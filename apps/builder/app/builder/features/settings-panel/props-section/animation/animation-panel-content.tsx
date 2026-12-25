@@ -151,6 +151,7 @@ const RangeValueInput = ({
 const DurationInput = ({
   id,
   ariaLabel,
+  schema = durationUnitValue,
   disabled,
   placeholder,
   value,
@@ -158,6 +159,7 @@ const DurationInput = ({
 }: {
   id?: string;
   ariaLabel?: string;
+  schema?: typeof durationUnitValue;
   disabled?: boolean;
   placeholder?: string;
   value: DurationUnitValue | undefined;
@@ -177,7 +179,7 @@ const DurationInput = ({
       if (rawValue.toLowerCase() === "auto") {
         return { success: true, data: undefined };
       }
-      const parsedValue = durationUnitValue.safeParse(styleValue);
+      const parsedValue = schema.safeParse(styleValue);
       return parsedValue.success
         ? { success: true, data: parsedValue.data }
         : { success: false };
@@ -235,7 +237,8 @@ const hasCustomAnimationSettings = (
   timing.direction !== undefined ||
   timing.endDelay !== undefined ||
   timing.iterationStart !== undefined ||
-  timing.composite !== undefined;
+  timing.composite !== undefined ||
+  timing.smoothing !== undefined;
 
 const AnimationSettingsTriggerButton = forwardRef<
   HTMLButtonElement,
@@ -320,6 +323,7 @@ export const AnimationSettingsPopover = ({
   const endDelayId = useId();
   const iterationStartId = useId();
   const compositeId = useId();
+  const smoothingId = useId();
   const isEndDelayEnabled =
     value.timing.duration !== undefined &&
     (value.timing.duration.type !== "unit" ||
@@ -351,6 +355,7 @@ export const AnimationSettingsPopover = ({
       endDelay: _endDelay,
       iterationStart: _iterationStart,
       composite: _composite,
+      smoothing: _smoothing,
       ...restTiming
     } = value.timing;
     handleChange({ ...value, timing: restTiming }, false);
@@ -435,6 +440,27 @@ export const AnimationSettingsPopover = ({
               aria-label="Composite"
               options={COMPOSITE_OPERATIONS}
               {...getTimingSelectProps("composite", "replace")}
+            />
+          </Grid>
+
+          <Grid gap={1} align="center" columns={2}>
+            <FieldLabel
+              htmlFor={smoothingId}
+              resettable={value.timing.smoothing !== undefined}
+              onReset={() => updateTimingField("smoothing", undefined, false)}
+            >
+              Scroll smoothing
+            </FieldLabel>
+            <DurationInput
+              id={smoothingId}
+              ariaLabel="Scroll smoothing"
+              placeholder="0ms"
+              schema={scrollAnimation.shape.timing.shape.smoothing.unwrap()}
+              disabled={value.timing.duration !== undefined}
+              value={value.timing.smoothing}
+              onChange={(smoothing, isEphemeral) =>
+                updateTimingField("smoothing", smoothing, isEphemeral)
+              }
             />
           </Grid>
         </PanelContent>

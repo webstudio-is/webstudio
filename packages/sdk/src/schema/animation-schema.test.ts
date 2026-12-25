@@ -13,6 +13,26 @@ import {
   toRuntimeBreakpoints,
 } from "../index";
 
+test("accepts nonnegative scroll smoothing times and CSS variables", () => {
+  const input = createAnimationActionInput({ parseCssValue });
+  const parse = (smoothing: unknown) =>
+    input.safeParse({
+      type: "scroll",
+      animations: [{ timing: { smoothing } }],
+    });
+  for (const smoothing of [
+    { type: "unit", value: 0, unit: "ms" },
+    { type: "unit", value: 0.3, unit: "s" },
+    { type: "var", value: "lag" },
+  ]) {
+    expect(parse(smoothing).data?.animations[0].timing).toEqual({ smoothing });
+  }
+  for (const value of [-1, Infinity, NaN]) {
+    expect(parse({ type: "unit", value, unit: "ms" }).success).toBe(false);
+  }
+  expect(parse({ type: "unit", value: 12, unit: "px" }).success).toBe(false);
+});
+
 test("normalizes authored animation actions", () => {
   const animationActionInput = createAnimationActionInput({ parseCssValue });
 

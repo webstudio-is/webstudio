@@ -11893,6 +11893,7 @@ test("round-trips Global Root @keyframes per-stop animation-timing-function and 
                 timing: {
                   duration: { type: "unit", value: 600, unit: "ms" },
                   endDelay: { type: "unit", value: 150, unit: "ms" },
+                  smoothing: { type: "var", value: "lag" },
                   direction: "alternate-reverse",
                   iterationStart: 0.5,
                   composite: "add",
@@ -11929,6 +11930,7 @@ test("round-trips Global Root @keyframes per-stop animation-timing-function and 
               timing: {
                 duration: { type: "unit", value: 600, unit: "ms" },
                 endDelay: { type: "unit", value: 150, unit: "ms" },
+                smoothing: { type: "var", value: "lag" },
                 direction: "alternate-reverse",
                 iterationStart: 0.5,
                 composite: "add",

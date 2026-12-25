@@ -42,17 +42,20 @@ export const rangeUnitValue = z.union([
 export const TIME_UNITS = ["ms", "s"] as const;
 const timeUnit = literalUnion(TIME_UNITS);
 
-export const durationUnitValue = z.union([
-  z.object({
-    type: z.literal("unit"),
-    value: z.number(),
-    unit: timeUnit,
-  }),
-  z.object({
-    type: z.literal("var"),
-    value: z.string(),
-  }),
-]);
+const timeValue = (value: z.ZodNumber) =>
+  z.union([
+    z.object({
+      type: z.literal("unit"),
+      value,
+      unit: timeUnit,
+    }),
+    z.object({
+      type: z.literal("var"),
+      value: z.string(),
+    }),
+  ]);
+
+export const durationUnitValue = timeValue(z.number());
 
 const iterationsUnitValue = z.union([z.number(), z.literal("infinite")]);
 
@@ -96,6 +99,7 @@ export const keyframeEffectOptions = z.object({
     .optional(), // FillMode
   direction: animationDirection.optional(),
   duration: durationUnitValue.optional(),
+  smoothing: timeValue(z.number().nonnegative()).optional(),
   delay: durationUnitValue.optional(),
   endDelay: durationUnitValue.optional(),
   iterations: iterationsUnitValue.optional(),

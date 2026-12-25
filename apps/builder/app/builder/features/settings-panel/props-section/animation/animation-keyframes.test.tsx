@@ -1245,6 +1245,19 @@ describe("Animation Group keyframe easing UI", () => {
         ?.animations[0].timing.composite
     ).toBe("add");
 
+    const smoothing = settingsDialog!.querySelector<HTMLInputElement>(
+      'input[aria-label="Scroll smoothing"]'
+    )!;
+    expect(smoothing?.disabled).toBe(false);
+    expect(
+      compositeTrigger!.compareDocumentPosition(smoothing) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    commitInput(smoothing, "300ms");
+    expect(
+      (committed.at(-1) as AnimationAction).animations[0].timing.smoothing
+    ).toEqual({ type: "unit", value: 300, unit: "ms" });
+
     // Parent animation panel is still open; set Duration so End delay becomes enabled
     const animationDialog = Array.from(
       document.querySelectorAll<HTMLElement>('[role="dialog"]')
@@ -1280,6 +1293,12 @@ describe("Animation Group keyframe easing UI", () => {
       document.querySelectorAll<HTMLElement>('[role="dialog"]')
     ).find((dialog) => dialog.textContent?.includes("Animation settings"));
     expect(reopenedSettingsDialog).toBeDefined();
+    const disabledSmoothing =
+      reopenedSettingsDialog!.querySelector<HTMLInputElement>(
+        'input[aria-label="Scroll smoothing"]'
+      )!;
+    expect(disabledSmoothing.disabled).toBe(true);
+    expect(disabledSmoothing.value).toBe("300");
     expect(reopenedSettingsDialog!.textContent).not.toContain(
       "Requires a duration."
     );
@@ -1354,6 +1373,7 @@ describe("Animation Group keyframe easing UI", () => {
         endDelay: { type: "unit", value: 100, unit: "ms" },
         iterationStart: 0.25,
         composite: "accumulate",
+        smoothing: { type: "var", value: "lag" },
       },
       keyframes: [
         { offset: 0, styles: {} },
@@ -1418,6 +1438,7 @@ describe("Animation Group keyframe easing UI", () => {
       endDelay: { type: "unit", value: 100, unit: "ms" },
       iterationStart: 0.25,
       composite: "accumulate",
+      smoothing: { type: "var", value: "lag" },
     });
 
     // Alt+click resets only Animation settings fields while preserving scroll rangeStart and duration

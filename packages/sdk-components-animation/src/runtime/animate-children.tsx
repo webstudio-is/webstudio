@@ -71,6 +71,7 @@ import { extractCssProperties } from "./shared/extract-css-properties";
 import { StyleUpdateFix } from "./shared/style-update-fix";
 import { createMemoizedTimeline } from "./shared/memoized-timeline";
 import { markAnimationAsDurationEvent } from "./shared/is-duration-fix";
+import { smoothScrollAnimation } from "./shared/smooth-scroll-animation";
 
 const componentAttributeId = `data-ws-animate-id`;
 
@@ -407,6 +408,32 @@ const resolveTimeValue = (
   );
 };
 
+const createSmoothingDuration = (
+  smoothing: DurationUnitValue,
+  computedStyle: CSSStyleDeclaration
+) => {
+  if (smoothing.type === "unit") {
+    const duration =
+      smoothing.unit === "ms" ? smoothing.value : smoothing.value * 1000;
+    return () => duration;
+  }
+  let previousTime = "";
+  let milliseconds = 0;
+  return () => {
+    const time = computedStyle.getPropertyValue(`--${smoothing.value}`);
+    if (time !== previousTime) {
+      previousTime = time;
+      try {
+        // The native or polyfilled Typed OM accepts one time, including calc().
+        milliseconds = CSSNumericValue.parse(time).to("ms").value;
+      } catch {
+        milliseconds = 0;
+      }
+    }
+    return milliseconds;
+  };
+};
+
 const getAnimationId = (id: string, animationName: string, index: number) => {
   return `${animationName}-=#=-${id}-=#=-${index}`;
 };
@@ -550,7 +577,9 @@ const Animate = ({
         continue;
       }
 
-      for (const animation of action.animations) {
+      const proxyProgress = isProxyProgress(element);
+      const proxySample = isProxySample(element);
+      for (const [entryIndex, animation] of action.animations.entries()) {
         const activeKeyframes = resolveKeyframes(animation, globalKeyframes);
 
         if (activeKeyframes === undefined || activeKeyframes.length === 0) {
@@ -693,8 +722,6 @@ const Animate = ({
           return keyframe;
         });
 
-        let nativeAnimation;
-
         const duration = resolveTimeValue(
           animation.timing.duration,
           element,
@@ -748,7 +775,8 @@ const Animate = ({
         const animationId = getAnimationId(
           id,
           `${animation.name ?? "-"}`,
-          index
+          // Match each progress tracker to its sample even for duplicate names.
+          proxyProgress || proxySample ? entryIndex : index
         );
 
         if (duration !== undefined) {
@@ -912,63 +940,81 @@ const Animate = ({
               }
             : () => {};
 
-        if (isProxyProgress(element)) {
-          // Progress doesn’t animate anything. It’s used by underlying animations to track their progress,
-          // so pass empty keyframes.
-          nativeAnimation = safeAnimate(element, onError)([], {
-            ...keyframeEffectTimelineOptions,
-            timeline,
-            rangeStart,
-            rangeEnd,
-            id: animationId,
-          });
-
-          if (duration !== undefined && nativeAnimation !== undefined) {
-            // In Safari for Stggering and Text duration animations to work without glitches
-            // we need to know is animation is used for firing duration animation
-            disposables.push(markAnimationAsDurationEvent(nativeAnimation));
-          }
-
-          if (nativeAnimation !== undefined) {
-            createDurationAnimation(nativeAnimation);
-          }
-        } else if (isProxySample(element)) {
+        const animate = safeAnimate(element, onError);
+        if (proxySample) {
           // Sample helps underlying animations compute properties at any progress.
-          nativeAnimation = safeAnimate(element, onError)(keyframes, {
+          const sample = animate(keyframes, {
             easing: "linear",
             fill: "both",
             duration: 1000,
             id: animationId,
           });
-          nativeAnimation?.pause();
-
-          // index++;
-        } else {
-          nativeAnimation = safeAnimate(element, onError)(keyframeTimeline, {
-            ...keyframeEffectTimelineOptions,
-            // Scroll dependent options
-            timeline,
-            rangeStart,
-            rangeEnd,
-            id: animationId,
-          });
-
-          if (nativeAnimation) {
-            createDurationAnimation(nativeAnimation);
-          }
-          index++;
+          sample?.pause();
+          disposables.push(() => sample?.cancel());
+          continue;
         }
 
-        disposables.push(() => {
-          nativeAnimation?.cancel();
+        const options = {
+          ...keyframeEffectTimelineOptions,
+          timeline,
+          rangeStart,
+          rangeEnd,
+        };
+        const nativeAnimation = animate(proxyProgress ? [] : keyframeTimeline, {
+          ...options,
+          id: animationId,
         });
+        if (!proxyProgress) {
+          index++;
+        }
+        if (!nativeAnimation) {
+          continue;
+        }
+        disposables.push(() => nativeAnimation.cancel());
+        if (duration !== undefined) {
+          if (proxyProgress) {
+            disposables.push(markAnimationAsDurationEvent(nativeAnimation));
+          }
+          createDurationAnimation(nativeAnimation);
+          continue;
+        }
+
+        const { smoothing } = animation.timing;
+        if (
+          prefersReducedMotion ||
+          smoothing === undefined ||
+          typeof CSS.percent !== "function" ||
+          (smoothing.type === "var" &&
+            typeof window.CSSNumericValue?.parse !== "function") ||
+          (smoothing.type === "unit" && smoothing.value === 0)
+        ) {
+          continue;
+        }
+        const tracker = animate([], { ...options, fill: "both" });
+        if (tracker) {
+          disposables.push(
+            smoothScrollAnimation(
+              nativeAnimation,
+              tracker,
+              createSmoothingDuration(smoothing, computedStyle)
+            )
+          );
+        }
       }
     }
 
     return () => {
       disposables.forEach((dispose) => dispose());
     };
-  }, [action, globalKeyframes, id, isCanvas, onError, resolveKeyframes]);
+  }, [
+    action,
+    globalKeyframes,
+    id,
+    isCanvas,
+    onError,
+    resolveKeyframes,
+    prefersReducedMotion,
+  ]);
 
   return undefined;
 };

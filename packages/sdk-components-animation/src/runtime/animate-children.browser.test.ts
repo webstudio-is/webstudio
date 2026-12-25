@@ -16,6 +16,7 @@ import {
 } from "./animate-children";
 import type { RuntimeBreakpoint } from "@webstudio-is/sdk/runtime";
 import { StaggerAnimation } from "./stagger-animation";
+import { smoothScrollAnimation } from "./shared/smooth-scroll-animation";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -717,6 +718,331 @@ const renderViewAnimation = ({
       createElement("div", { key: "after", style: { height: afterHeight } }),
     ],
   });
+
+test("smooths stagger progress during continuous scrolling without delaying a sibling entry", async () => {
+  const { scroller, target, cleanup } = await renderAnimation({
+    children: [
+      createElement(
+        "header",
+        { key: "header", style: { position: "sticky", top: 0 } },
+        createElement(
+          AnimateChildren,
+          {
+            action: {
+              type: "scroll",
+              source: "closest",
+              animations: [
+                {
+                  timing: {
+                    fill: "both",
+                    smoothing: { type: "unit", value: 500, unit: "ms" },
+                  },
+                  keyframes: opacityKeyframes,
+                },
+                {
+                  timing: { fill: "both" },
+                  keyframes: [
+                    {
+                      offset: 0,
+                      styles: { translate: { type: "unparsed", value: "0px" } },
+                    },
+                    {
+                      offset: 1,
+                      styles: {
+                        translate: { type: "unparsed", value: "100px" },
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+          createElement("div", {
+            "data-testid": "target",
+            style: { height: "10px" },
+          }),
+          createElement(
+            StaggerAnimation,
+            null,
+            createElement("button", null, "A")
+          )
+        )
+      ),
+      createElement("div", { key: "spacer", style: { height: "500px" } }),
+    ],
+  });
+  const button = scroller.querySelector("button")!;
+  try {
+    await waitForFrames(5);
+    const max = scroller.scrollHeight - scroller.clientHeight;
+    for (let i = 1; i <= 5; i++) {
+      scroller.scrollTop = (max * i) / 5;
+      await waitForFrames(1);
+    }
+    await waitForFrames(1);
+    expect(getComputedStyle(target).translate).toBe("100px");
+    const opacity = Number(getComputedStyle(target).opacity);
+    expect(opacity).toBeGreaterThan(0);
+    expect(opacity).toBeLessThan(1);
+    expect(Number(button.style.opacity)).toBeGreaterThan(0);
+    expect(Number(button.style.opacity)).toBeLessThan(1);
+    await vi.waitFor(() => expect(button.style.opacity).toBe("1"));
+  } finally {
+    await cleanup();
+  }
+});
+
+test("never schedules animation work if readiness resolves after cleanup", async () => {
+  const element = document.createElement("div");
+  const animation = element.animate([], { duration: 1000 });
+  const tracker = element.animate([], { duration: 1000 });
+  Object.defineProperty(tracker, "timeline", { value: { source: element } });
+  const ready = Promise.resolve(tracker);
+  Object.defineProperty(tracker, "ready", { value: ready });
+  const request = vi.spyOn(window, "requestAnimationFrame");
+  try {
+    const cleanup = smoothScrollAnimation(animation, tracker, () => 300);
+    cleanup();
+    request.mockClear();
+    await ready;
+    expect(request).not.toHaveBeenCalled();
+  } finally {
+    request.mockRestore();
+    animation.cancel();
+  }
+});
+
+test("shares a frame across smoothed entries and stops scheduling on unmount", async () => {
+  const { scroller, cleanup } = await renderScrollAnimation({
+    action: {
+      type: "scroll",
+      source: "nearest",
+      animations: [100, 200].map((value) => ({
+        timing: {
+          fill: "both",
+          smoothing: { type: "unit", value, unit: "ms" },
+        },
+        keyframes: opacityKeyframes,
+      })),
+    },
+  });
+  await waitForFrames(5);
+  const request = vi.spyOn(window, "requestAnimationFrame");
+  try {
+    scroller.dispatchEvent(new Event("scroll"));
+    expect(request).toHaveBeenCalledTimes(1);
+  } finally {
+    await cleanup();
+    request.mockClear();
+    scroller.dispatchEvent(new Event("scroll"));
+    const calls = request.mock.calls.length;
+    request.mockRestore();
+    expect(calls).toBe(0);
+  }
+});
+
+test("resamples view progress after a subject or preceding sibling resizes", async () => {
+  const { scroller, target, cleanup } = await renderViewAnimation({
+    action: {
+      type: "view",
+      animations: [
+        {
+          timing: {
+            fill: "both",
+            smoothing: { type: "unit", value: 100, unit: "ms" },
+          },
+          keyframes: opacityKeyframes,
+        },
+      ],
+    },
+  });
+  try {
+    await waitForFrames();
+    scroller.scrollTop = 200;
+    await vi.waitFor(() =>
+      expect(Number(getComputedStyle(target).opacity)).toBeCloseTo(0.5)
+    );
+    target.style.height = "300px";
+    await vi.waitFor(() =>
+      expect(Number(getComputedStyle(target).opacity)).toBeCloseTo(0.25)
+    );
+    scroller.style.overflowAnchor = "none";
+    (scroller.firstElementChild as HTMLElement).style.height = "250px";
+    await vi.waitFor(() =>
+      expect(Number(getComputedStyle(target).opacity)).toBeCloseTo(0.125)
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+test.skipIf(typeof ViewTimeline === "undefined")(
+  "keeps native scroll tracking without CSS numeric APIs",
+  async () => {
+    const percent = Object.getOwnPropertyDescriptor(CSS, "percent")!;
+    const parse = Object.getOwnPropertyDescriptor(CSSNumericValue, "parse")!;
+    try {
+      Object.defineProperty(CSS, "percent", { value: undefined });
+      Object.defineProperty(CSSNumericValue, "parse", { value: undefined });
+      const { scroller, target, cleanup } = await renderScrollAnimation({
+        targetStyle: { "--lag": "300ms" },
+        action: {
+          type: "scroll",
+          source: "nearest",
+          animations: [
+            {
+              timing: {
+                fill: "both",
+                smoothing: { type: "var", value: "lag" },
+              },
+              keyframes: opacityKeyframes,
+            },
+          ],
+        },
+      });
+      try {
+        await waitForFrames();
+        scroller.scrollTop = 200;
+        await waitForFrames();
+        expect(Number(getComputedStyle(target).opacity)).toBe(0.5);
+      } finally {
+        await cleanup();
+      }
+    } finally {
+      Object.defineProperty(CSS, "percent", percent);
+      Object.defineProperty(CSSNumericValue, "parse", parse);
+    }
+  }
+);
+
+test("reads chained CSS time calculations and live smoothing changes on scroll", async () => {
+  const { scroller, target, cleanup } = await renderScrollAnimation({
+    targetStyle: { "--lag": "var(--time)", "--time": "0ms", "--base": "0.1s" },
+    action: {
+      type: "scroll",
+      source: "nearest",
+      animations: [
+        {
+          timing: { fill: "both", smoothing: { type: "var", value: "lag" } },
+          keyframes: opacityKeyframes,
+        },
+      ],
+    },
+  });
+  try {
+    await waitForFrames();
+    target.style.setProperty("--time", "calc(var(--base) + 200ms)");
+    scroller.scrollTop = 200;
+    await waitForFrames();
+    expect(Number(getComputedStyle(target).opacity)).toBeLessThan(0.5);
+    await vi.waitFor(() =>
+      expect(Number(getComputedStyle(target).opacity)).toBe(0.5)
+    );
+    target.style.setProperty("--time", "0ms");
+    scroller.scrollTop = 300;
+    await waitForFrames();
+    expect(Number(getComputedStyle(target).opacity)).toBe(0.75);
+  } finally {
+    await cleanup();
+  }
+});
+
+test.each(["500px", "500ms, 1s"])(
+  "tracks directly with an invalid smoothing variable %s",
+  async (time) => {
+    const { scroller, target, cleanup } = await renderScrollAnimation({
+      targetStyle: { "--lag": time },
+      action: {
+        type: "scroll",
+        source: "nearest",
+        animations: [
+          {
+            timing: { fill: "both", smoothing: { type: "var", value: "lag" } },
+            keyframes: opacityKeyframes,
+          },
+        ],
+      },
+    });
+    try {
+      await waitForFrames();
+      scroller.scrollTop = 200;
+      await waitForFrames();
+      expect(Number(getComputedStyle(target).opacity)).toBe(0.5);
+    } finally {
+      await cleanup();
+    }
+  }
+);
+
+test("smooths scroll animation time across repeats and reverses from the displayed frame", async () => {
+  const { scroller, target, cleanup } = await renderScrollAnimation({
+    targetStyle: { "--lag": "0.5s" },
+    action: {
+      type: "scroll",
+      source: "nearest",
+      animations: [
+        {
+          timing: {
+            fill: "both",
+            iterations: 2,
+            direction: "alternate",
+            smoothing: { type: "var", value: "lag" },
+          },
+          keyframes: opacityKeyframes,
+        },
+      ],
+    },
+  });
+  const opacity = () => Number(getComputedStyle(target).opacity);
+  try {
+    await waitForFrames();
+    expect(opacity()).toBe(0);
+    scroller.scrollTop = 400;
+    await vi.waitFor(() => expect(opacity()).toBeGreaterThan(0.1));
+    scroller.scrollTop = 0;
+    await waitForFrames(1);
+    expect(opacity()).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(opacity()).toBe(0));
+    scroller.scrollTop = 300;
+    await vi.waitFor(() => expect(opacity()).toBe(0.5));
+    scroller.style.height = "200px";
+    await vi.waitFor(() => expect(opacity()).toBe(0));
+  } finally {
+    await cleanup();
+  }
+});
+
+test("smooths view progress within a named range and releases unfilled styles", async () => {
+  const { scroller, target, cleanup } = await renderViewAnimation({
+    cssText: '[data-testid="target"] { opacity: 0.375; }',
+    action: {
+      type: "view",
+      animations: [
+        {
+          timing: {
+            fill: "backwards",
+            rangeEnd: ["entry", { type: "unit", value: 100, unit: "%" }],
+            smoothing: { type: "unit", value: 400, unit: "ms" },
+          },
+          keyframes: opacityKeyframes,
+        },
+      ],
+    },
+  });
+  const opacity = () => Number(getComputedStyle(target).opacity);
+  try {
+    await waitForFrames();
+    expect(opacity()).toBe(0);
+    scroller.scrollTop = 180;
+    await waitForFrames();
+    expect(opacity()).toBeLessThan(0.8);
+    await vi.waitFor(() => expect(opacity()).toBeCloseTo(0.8));
+    scroller.scrollTop = 300;
+    await vi.waitFor(() => expect(opacity()).toBe(0.375));
+  } finally {
+    await cleanup();
+  }
+});
 
 test("falls back to named range defaults on unresolved or malformed range vars instead of passing unresolved var() through CSS.supports", async () => {
   // Unresolved vars without fallbacks must fall back to "0%" / "100%" (0..400px),
@@ -1946,6 +2272,7 @@ test("suppresses unconfigured animations under prefers-reduced-motion: reduce wh
                 name: "global-hero",
                 keyframeName: "heroReveal",
                 timing: {
+                  smoothing: { type: "unit", value: 500, unit: "ms" },
                   fill: "both",
                   rangeStart: ["start", { type: "unit", value: 0, unit: "%" }],
                   rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
@@ -2062,6 +2389,7 @@ test("suppresses unconfigured animations under prefers-reduced-motion: reduce wh
     ).getKeyframes();
     expect(heroReducedFrames[0].opacity).toBe("0.2");
     expect(heroReducedFrames[0].translate).toBeUndefined();
+    expect(heroReduced.playState).not.toBe("paused");
 
     const reduceOnly = reducedAnimations.find((item) =>
       item.id.includes("reduce-only-fade")
@@ -2102,6 +2430,7 @@ test("suppresses unconfigured animations under prefers-reduced-motion: reduce wh
     const heroNormal = normalAnimations.find((item) =>
       item.id.includes("global-hero")
     )!;
+    expect(heroNormal.playState).toBe("paused");
     expect(
       (heroNormal.effect as KeyframeEffect).getKeyframes()[0].translate
     ).toBe("0px 80px");

@@ -9541,6 +9541,56 @@ export const runtimeOperationContractData = [
                                                     },
                                                   ],
                                                 },
+                                                smoothing: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                          minimum: 0,
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
                                                 delay: {
                                                   anyOf: [
                                                     {
@@ -10351,6 +10401,56 @@ export const runtimeOperationContractData = [
                                                         },
                                                         value: {
                                                           type: "number",
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
+                                                smoothing: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                          minimum: 0,
                                                         },
                                                         unit: {
                                                           anyOf: [
@@ -13059,6 +13159,56 @@ export const runtimeOperationContractData = [
                                                     },
                                                   ],
                                                 },
+                                                smoothing: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                          minimum: 0,
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
                                                 delay: {
                                                   anyOf: [
                                                     {
@@ -13869,6 +14019,56 @@ export const runtimeOperationContractData = [
                                                         },
                                                         value: {
                                                           type: "number",
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
+                                                smoothing: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                          minimum: 0,
                                                         },
                                                         unit: {
                                                           anyOf: [
@@ -16696,6 +16896,56 @@ export const runtimeOperationContractData = [
                                                     },
                                                   ],
                                                 },
+                                                smoothing: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                          minimum: 0,
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
                                                 delay: {
                                                   anyOf: [
                                                     {
@@ -17506,6 +17756,56 @@ export const runtimeOperationContractData = [
                                                         },
                                                         value: {
                                                           type: "number",
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
+                                                smoothing: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                          minimum: 0,
                                                         },
                                                         unit: {
                                                           anyOf: [
@@ -20214,6 +20514,56 @@ export const runtimeOperationContractData = [
                                                     },
                                                   ],
                                                 },
+                                                smoothing: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                          minimum: 0,
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
                                                 delay: {
                                                   anyOf: [
                                                     {
@@ -21024,6 +21374,56 @@ export const runtimeOperationContractData = [
                                                         },
                                                         value: {
                                                           type: "number",
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
+                                                smoothing: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                          minimum: 0,
                                                         },
                                                         unit: {
                                                           anyOf: [
@@ -26674,6 +27074,56 @@ export const runtimeOperationContractData = [
                                                           },
                                                         ],
                                                       },
+                                                      smoothing: {
+                                                        anyOf: [
+                                                          {
+                                                            type: "object",
+                                                            properties: {
+                                                              type: {
+                                                                type: "string",
+                                                                const: "unit",
+                                                              },
+                                                              value: {
+                                                                type: "number",
+                                                                minimum: 0,
+                                                              },
+                                                              unit: {
+                                                                anyOf: [
+                                                                  {
+                                                                    type: "string",
+                                                                    const: "ms",
+                                                                  },
+                                                                  {
+                                                                    type: "string",
+                                                                    const: "s",
+                                                                  },
+                                                                ],
+                                                              },
+                                                            },
+                                                            required: [
+                                                              "type",
+                                                              "value",
+                                                              "unit",
+                                                            ],
+                                                          },
+                                                          {
+                                                            type: "object",
+                                                            properties: {
+                                                              type: {
+                                                                type: "string",
+                                                                const: "var",
+                                                              },
+                                                              value: {
+                                                                type: "string",
+                                                              },
+                                                            },
+                                                            required: [
+                                                              "type",
+                                                              "value",
+                                                            ],
+                                                          },
+                                                        ],
+                                                      },
                                                       delay: {
                                                         anyOf: [
                                                           {
@@ -27568,6 +28018,56 @@ export const runtimeOperationContractData = [
                                                               },
                                                               value: {
                                                                 type: "number",
+                                                              },
+                                                              unit: {
+                                                                anyOf: [
+                                                                  {
+                                                                    type: "string",
+                                                                    const: "ms",
+                                                                  },
+                                                                  {
+                                                                    type: "string",
+                                                                    const: "s",
+                                                                  },
+                                                                ],
+                                                              },
+                                                            },
+                                                            required: [
+                                                              "type",
+                                                              "value",
+                                                              "unit",
+                                                            ],
+                                                          },
+                                                          {
+                                                            type: "object",
+                                                            properties: {
+                                                              type: {
+                                                                type: "string",
+                                                                const: "var",
+                                                              },
+                                                              value: {
+                                                                type: "string",
+                                                              },
+                                                            },
+                                                            required: [
+                                                              "type",
+                                                              "value",
+                                                            ],
+                                                          },
+                                                        ],
+                                                      },
+                                                      smoothing: {
+                                                        anyOf: [
+                                                          {
+                                                            type: "object",
+                                                            properties: {
+                                                              type: {
+                                                                type: "string",
+                                                                const: "unit",
+                                                              },
+                                                              value: {
+                                                                type: "number",
+                                                                minimum: 0,
                                                               },
                                                               unit: {
                                                                 anyOf: [
@@ -30402,6 +30902,56 @@ export const runtimeOperationContractData = [
                                                           },
                                                         ],
                                                       },
+                                                      smoothing: {
+                                                        anyOf: [
+                                                          {
+                                                            type: "object",
+                                                            properties: {
+                                                              type: {
+                                                                type: "string",
+                                                                const: "unit",
+                                                              },
+                                                              value: {
+                                                                type: "number",
+                                                                minimum: 0,
+                                                              },
+                                                              unit: {
+                                                                anyOf: [
+                                                                  {
+                                                                    type: "string",
+                                                                    const: "ms",
+                                                                  },
+                                                                  {
+                                                                    type: "string",
+                                                                    const: "s",
+                                                                  },
+                                                                ],
+                                                              },
+                                                            },
+                                                            required: [
+                                                              "type",
+                                                              "value",
+                                                              "unit",
+                                                            ],
+                                                          },
+                                                          {
+                                                            type: "object",
+                                                            properties: {
+                                                              type: {
+                                                                type: "string",
+                                                                const: "var",
+                                                              },
+                                                              value: {
+                                                                type: "string",
+                                                              },
+                                                            },
+                                                            required: [
+                                                              "type",
+                                                              "value",
+                                                            ],
+                                                          },
+                                                        ],
+                                                      },
                                                       delay: {
                                                         anyOf: [
                                                           {
@@ -31296,6 +31846,56 @@ export const runtimeOperationContractData = [
                                                               },
                                                               value: {
                                                                 type: "number",
+                                                              },
+                                                              unit: {
+                                                                anyOf: [
+                                                                  {
+                                                                    type: "string",
+                                                                    const: "ms",
+                                                                  },
+                                                                  {
+                                                                    type: "string",
+                                                                    const: "s",
+                                                                  },
+                                                                ],
+                                                              },
+                                                            },
+                                                            required: [
+                                                              "type",
+                                                              "value",
+                                                              "unit",
+                                                            ],
+                                                          },
+                                                          {
+                                                            type: "object",
+                                                            properties: {
+                                                              type: {
+                                                                type: "string",
+                                                                const: "var",
+                                                              },
+                                                              value: {
+                                                                type: "string",
+                                                              },
+                                                            },
+                                                            required: [
+                                                              "type",
+                                                              "value",
+                                                            ],
+                                                          },
+                                                        ],
+                                                      },
+                                                      smoothing: {
+                                                        anyOf: [
+                                                          {
+                                                            type: "object",
+                                                            properties: {
+                                                              type: {
+                                                                type: "string",
+                                                                const: "unit",
+                                                              },
+                                                              value: {
+                                                                type: "number",
+                                                                minimum: 0,
                                                               },
                                                               unit: {
                                                                 anyOf: [
@@ -33762,6 +34362,49 @@ export const runtimeOperationContractData = [
                                         },
                                       ],
                                     },
+                                    smoothing: {
+                                      anyOf: [
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "unit",
+                                            },
+                                            value: {
+                                              type: "number",
+                                              minimum: 0,
+                                            },
+                                            unit: {
+                                              anyOf: [
+                                                {
+                                                  type: "string",
+                                                  const: "ms",
+                                                },
+                                                {
+                                                  type: "string",
+                                                  const: "s",
+                                                },
+                                              ],
+                                            },
+                                          },
+                                          required: ["type", "value", "unit"],
+                                        },
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "var",
+                                            },
+                                            value: {
+                                              type: "string",
+                                            },
+                                          },
+                                          required: ["type", "value"],
+                                        },
+                                      ],
+                                    },
                                     delay: {
                                       anyOf: [
                                         {
@@ -34533,6 +35176,49 @@ export const runtimeOperationContractData = [
                                             },
                                             value: {
                                               type: "number",
+                                            },
+                                            unit: {
+                                              anyOf: [
+                                                {
+                                                  type: "string",
+                                                  const: "ms",
+                                                },
+                                                {
+                                                  type: "string",
+                                                  const: "s",
+                                                },
+                                              ],
+                                            },
+                                          },
+                                          required: ["type", "value", "unit"],
+                                        },
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "var",
+                                            },
+                                            value: {
+                                              type: "string",
+                                            },
+                                          },
+                                          required: ["type", "value"],
+                                        },
+                                      ],
+                                    },
+                                    smoothing: {
+                                      anyOf: [
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "unit",
+                                            },
+                                            value: {
+                                              type: "number",
+                                              minimum: 0,
                                             },
                                             unit: {
                                               anyOf: [
@@ -36335,6 +37021,49 @@ export const runtimeOperationContractData = [
                                         },
                                       ],
                                     },
+                                    smoothing: {
+                                      anyOf: [
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "unit",
+                                            },
+                                            value: {
+                                              type: "number",
+                                              minimum: 0,
+                                            },
+                                            unit: {
+                                              anyOf: [
+                                                {
+                                                  type: "string",
+                                                  const: "ms",
+                                                },
+                                                {
+                                                  type: "string",
+                                                  const: "s",
+                                                },
+                                              ],
+                                            },
+                                          },
+                                          required: ["type", "value", "unit"],
+                                        },
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "var",
+                                            },
+                                            value: {
+                                              type: "string",
+                                            },
+                                          },
+                                          required: ["type", "value"],
+                                        },
+                                      ],
+                                    },
                                     delay: {
                                       anyOf: [
                                         {
@@ -37106,6 +37835,49 @@ export const runtimeOperationContractData = [
                                             },
                                             value: {
                                               type: "number",
+                                            },
+                                            unit: {
+                                              anyOf: [
+                                                {
+                                                  type: "string",
+                                                  const: "ms",
+                                                },
+                                                {
+                                                  type: "string",
+                                                  const: "s",
+                                                },
+                                              ],
+                                            },
+                                          },
+                                          required: ["type", "value", "unit"],
+                                        },
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "var",
+                                            },
+                                            value: {
+                                              type: "string",
+                                            },
+                                          },
+                                          required: ["type", "value"],
+                                        },
+                                      ],
+                                    },
+                                    smoothing: {
+                                      anyOf: [
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "unit",
+                                            },
+                                            value: {
+                                              type: "number",
+                                              minimum: 0,
                                             },
                                             unit: {
                                               anyOf: [
@@ -45905,6 +46677,56 @@ export const runtimeOperationContractData = [
                                                     },
                                                   ],
                                                 },
+                                                smoothing: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                          minimum: 0,
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
                                                 delay: {
                                                   anyOf: [
                                                     {
@@ -46715,6 +47537,56 @@ export const runtimeOperationContractData = [
                                                         },
                                                         value: {
                                                           type: "number",
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
+                                                smoothing: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                          minimum: 0,
                                                         },
                                                         unit: {
                                                           anyOf: [
@@ -49508,6 +50380,56 @@ export const runtimeOperationContractData = [
                                                     },
                                                   ],
                                                 },
+                                                smoothing: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                          minimum: 0,
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
                                                 delay: {
                                                   anyOf: [
                                                     {
@@ -50318,6 +51240,56 @@ export const runtimeOperationContractData = [
                                                         },
                                                         value: {
                                                           type: "number",
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
+                                                smoothing: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                          minimum: 0,
                                                         },
                                                         unit: {
                                                           anyOf: [
@@ -56855,6 +57827,53 @@ export const runtimeOperationContractData = [
                                             },
                                           ],
                                         },
+                                        smoothing: {
+                                          anyOf: [
+                                            {
+                                              type: "object",
+                                              properties: {
+                                                type: {
+                                                  type: "string",
+                                                  const: "unit",
+                                                },
+                                                value: {
+                                                  type: "number",
+                                                  minimum: 0,
+                                                },
+                                                unit: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "ms",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "s",
+                                                    },
+                                                  ],
+                                                },
+                                              },
+                                              required: [
+                                                "type",
+                                                "value",
+                                                "unit",
+                                              ],
+                                            },
+                                            {
+                                              type: "object",
+                                              properties: {
+                                                type: {
+                                                  type: "string",
+                                                  const: "var",
+                                                },
+                                                value: {
+                                                  type: "string",
+                                                },
+                                              },
+                                              required: ["type", "value"],
+                                            },
+                                          ],
+                                        },
                                         delay: {
                                           anyOf: [
                                             {
@@ -57634,6 +58653,53 @@ export const runtimeOperationContractData = [
                                                 },
                                                 value: {
                                                   type: "number",
+                                                },
+                                                unit: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "ms",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "s",
+                                                    },
+                                                  ],
+                                                },
+                                              },
+                                              required: [
+                                                "type",
+                                                "value",
+                                                "unit",
+                                              ],
+                                            },
+                                            {
+                                              type: "object",
+                                              properties: {
+                                                type: {
+                                                  type: "string",
+                                                  const: "var",
+                                                },
+                                                value: {
+                                                  type: "string",
+                                                },
+                                              },
+                                              required: ["type", "value"],
+                                            },
+                                          ],
+                                        },
+                                        smoothing: {
+                                          anyOf: [
+                                            {
+                                              type: "object",
+                                              properties: {
+                                                type: {
+                                                  type: "string",
+                                                  const: "unit",
+                                                },
+                                                value: {
+                                                  type: "number",
+                                                  minimum: 0,
                                                 },
                                                 unit: {
                                                   anyOf: [
@@ -63101,6 +64167,53 @@ export const runtimeOperationContractData = [
                                             },
                                           ],
                                         },
+                                        smoothing: {
+                                          anyOf: [
+                                            {
+                                              type: "object",
+                                              properties: {
+                                                type: {
+                                                  type: "string",
+                                                  const: "unit",
+                                                },
+                                                value: {
+                                                  type: "number",
+                                                  minimum: 0,
+                                                },
+                                                unit: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "ms",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "s",
+                                                    },
+                                                  ],
+                                                },
+                                              },
+                                              required: [
+                                                "type",
+                                                "value",
+                                                "unit",
+                                              ],
+                                            },
+                                            {
+                                              type: "object",
+                                              properties: {
+                                                type: {
+                                                  type: "string",
+                                                  const: "var",
+                                                },
+                                                value: {
+                                                  type: "string",
+                                                },
+                                              },
+                                              required: ["type", "value"],
+                                            },
+                                          ],
+                                        },
                                         delay: {
                                           anyOf: [
                                             {
@@ -63880,6 +64993,53 @@ export const runtimeOperationContractData = [
                                                 },
                                                 value: {
                                                   type: "number",
+                                                },
+                                                unit: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "ms",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "s",
+                                                    },
+                                                  ],
+                                                },
+                                              },
+                                              required: [
+                                                "type",
+                                                "value",
+                                                "unit",
+                                              ],
+                                            },
+                                            {
+                                              type: "object",
+                                              properties: {
+                                                type: {
+                                                  type: "string",
+                                                  const: "var",
+                                                },
+                                                value: {
+                                                  type: "string",
+                                                },
+                                              },
+                                              required: ["type", "value"],
+                                            },
+                                          ],
+                                        },
+                                        smoothing: {
+                                          anyOf: [
+                                            {
+                                              type: "object",
+                                              properties: {
+                                                type: {
+                                                  type: "string",
+                                                  const: "unit",
+                                                },
+                                                value: {
+                                                  type: "number",
+                                                  minimum: 0,
                                                 },
                                                 unit: {
                                                   anyOf: [
@@ -69596,6 +70756,49 @@ export const runtimeOperationContractData = [
                                         },
                                       ],
                                     },
+                                    smoothing: {
+                                      anyOf: [
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "unit",
+                                            },
+                                            value: {
+                                              type: "number",
+                                              minimum: 0,
+                                            },
+                                            unit: {
+                                              anyOf: [
+                                                {
+                                                  type: "string",
+                                                  const: "ms",
+                                                },
+                                                {
+                                                  type: "string",
+                                                  const: "s",
+                                                },
+                                              ],
+                                            },
+                                          },
+                                          required: ["type", "value", "unit"],
+                                        },
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "var",
+                                            },
+                                            value: {
+                                              type: "string",
+                                            },
+                                          },
+                                          required: ["type", "value"],
+                                        },
+                                      ],
+                                    },
                                     delay: {
                                       anyOf: [
                                         {
@@ -70381,6 +71584,49 @@ export const runtimeOperationContractData = [
                                             },
                                             value: {
                                               type: "number",
+                                            },
+                                            unit: {
+                                              anyOf: [
+                                                {
+                                                  type: "string",
+                                                  const: "ms",
+                                                },
+                                                {
+                                                  type: "string",
+                                                  const: "s",
+                                                },
+                                              ],
+                                            },
+                                          },
+                                          required: ["type", "value", "unit"],
+                                        },
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "var",
+                                            },
+                                            value: {
+                                              type: "string",
+                                            },
+                                          },
+                                          required: ["type", "value"],
+                                        },
+                                      ],
+                                    },
+                                    smoothing: {
+                                      anyOf: [
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "unit",
+                                            },
+                                            value: {
+                                              type: "number",
+                                              minimum: 0,
                                             },
                                             unit: {
                                               anyOf: [

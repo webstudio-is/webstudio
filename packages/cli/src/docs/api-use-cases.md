@@ -730,6 +730,8 @@ Notes:
 - For a reusable reduced-motion alternative, define a `@keyframes` variant for the existing animation name on a `prefers-reduced-motion:reduce` breakpoint with standard CSS in `update-styles`; it replaces that keyframe definition across all widths for both CSS and Animation Group.
 - For a one-off Animation Group alternative, use structured JSON in `update-props` (`type: "animationAction"`) with `enabled` set to `false` at Base and `true` at the reduced-motion breakpoint. An explicit `false` at the reduced-motion breakpoint always wins.
 
+- To smooth a scroll or view animation, set its `timing.smoothing` to `{"type":"unit","value":300,"unit":"ms"}` or `{"type":"var","value":"lag"}` for `var(--lag)`. Omit it or use zero for direct tracking. Fixed duration and reduced motion bypass smoothing.
+
 ## Delete local styles
 
 Commands:

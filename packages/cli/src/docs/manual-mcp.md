@@ -446,7 +446,7 @@ terms, agents can:
 - List and update text children.
 - Update plain text and expression text.
 - Update structured rich text.
-- Add, update, delete, and bind instance props (including Animation Group `animationAction` props). Animation Group timing supports direction, end delay, iteration start, and composite. Each keyframe also can set composite and easing. The existing Global Root keyframe selector remains in the Keyframes row.
+- Add, update, delete, and bind instance props (including Animation Group `animationAction` props). Animation Group timing supports direction, end delay, iteration start, composite and scroll smoothing. Each keyframe also can set composite and easing. The existing Global Root keyframe selector remains in the Keyframes row.
 - Bind props to expressions, resources, actions, and runtime system values.
 - Read, add, update, delete, and replace local styles (including `hidden` declarations and per-layer `hidden` flags on `animation*` longhands).
 - Update selected style-source styles.
