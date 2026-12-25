@@ -12213,3 +12213,103 @@ test("supports reduced-motion breakpoint, Global Root @keyframes replacement, an
     keyframes: [expectedFadeKeyframe],
   });
 });
+
+test.each(["scroll", "view"] as const)(
+  "validates newly authored %s iterations in JSX and update-props while retaining saved values",
+  async (type) => {
+    const instance = {
+      id: "group",
+      type: "instance" as const,
+      component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+      children: [],
+    };
+    const update = async (
+      timings: Array<{
+        iterations: number | "infinite";
+        duration?: { type: "unit"; value: number; unit: "ms" };
+      }>,
+      saved?: typeof timings
+    ) => {
+      const action = (values: typeof timings) => ({
+        type,
+        animations: values.map((timing) => ({ timing, keyframes: [] })),
+      });
+      const prop = {
+        id: "action",
+        name: "action",
+        instanceId: instance.id,
+        type: "animationAction" as const,
+      };
+      return executeBuilderRuntimeOperation({
+        id: "instances.updateProps",
+        state: {
+          instances: new Map([[instance.id, instance]]),
+          props: new Map(
+            saved ? [[prop.id, { ...prop, value: action(saved) }]] : []
+          ),
+          assets: new Map(),
+        },
+        input: {
+          updates: [
+            {
+              instanceId: instance.id,
+              name: "action",
+              type: "animationAction",
+              value: action(timings),
+            },
+          ],
+        },
+        context: { createId: () => "id" },
+      });
+    };
+    for (const iterations of [-1, "infinite"] as const) {
+      const timing = { iterations };
+      await expect.soft(update([timing])).rejects.toMatchObject({
+        code: "INVALID_INPUT",
+        issues: [
+          expect.objectContaining({
+            path: [
+              "updates",
+              "0",
+              "value",
+              "animations",
+              "0",
+              "timing",
+              "iterations",
+            ],
+          }),
+        ],
+      });
+      const value = { type, animations: [{ timing }] };
+      await expect
+        .soft(
+          parseWebstudioJsxFragment(
+            `<AnimateChildren action={${JSON.stringify(value)}}><div /></AnimateChildren>`
+          )
+        )
+        .rejects.toThrow();
+      await expect
+        .soft(update([{ iterations: 0 }, timing], [timing]))
+        .resolves.toBeDefined();
+      await expect
+        .soft(update([timing, timing], [timing]))
+        .rejects.toMatchObject({ code: "INVALID_INPUT" });
+    }
+    const loop = {
+      iterations: "infinite" as const,
+      duration: { type: "unit" as const, value: 10, unit: "ms" as const },
+    };
+    await expect(update([{ iterations: 2.5 }, loop])).resolves.toBeDefined();
+    const savedLoop = { iterations: "infinite" as const };
+    await expect(update([loop, savedLoop], [savedLoop])).resolves.toBeDefined();
+    await expect(update([savedLoop, loop], [loop])).rejects.toMatchObject({
+      code: "INVALID_INPUT",
+    });
+    await expect(update([loop, savedLoop], [loop])).rejects.toMatchObject({
+      code: "INVALID_INPUT",
+    });
+    await expect(
+      update([{ iterations: "infinite" }], [loop])
+    ).resolves.toBeDefined();
+  }
+);

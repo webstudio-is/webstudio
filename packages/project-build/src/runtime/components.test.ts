@@ -4562,62 +4562,67 @@ test("insertFragment preserves exact payload order, token-only omissions, styles
   // 1) Token-only insert omits dataSources/resources/instances/props even when fragment includes them,
   //    emits removals only on styles (strictly before replace/add), and upserts styleSourceSelections.
   const tokenState = makeBaseState(createParent());
+  const tokenFragment: WebstudioFragment = {
+    ...createEmptyWebstudioFragment(),
+    breakpoints: [
+      { id: "base", label: "Base" },
+      { id: "desktop", label: "Desktop", minWidth: 1280 },
+    ],
+    assets: [makeAsset("asset-1", "hero.png")],
+    dataSources: [
+      {
+        id: "root-ds",
+        scopeInstanceId: ROOT_INSTANCE_ID,
+        type: "variable",
+        name: "globalVar",
+        value: { type: "string", value: "v" },
+      },
+    ],
+    resources: [
+      {
+        id: "root-res",
+        name: "api",
+        url: '"https://example.com"',
+        method: "get",
+        headers: [],
+      },
+    ],
+    props: [
+      {
+        id: "root-prop",
+        instanceId: ROOT_INSTANCE_ID,
+        name: "data-root",
+        type: "string",
+        value: "ignored",
+      },
+    ],
+    styleSources: [
+      { type: "local", id: "in-root" },
+      { type: "token", id: "tok", name: "Card" },
+    ],
+    styleSourceSelections: [
+      { instanceId: ROOT_INSTANCE_ID, values: ["in-root", "tok"] },
+    ],
+    styles: [
+      incomingFadeBase,
+      {
+        styleSourceId: "tok",
+        breakpointId: "base",
+        property: "color",
+        value: { type: "keyword", value: "blue" },
+      },
+    ],
+  };
+  const contentOnly = insertFragment(
+    tokenState,
+    { contentMode: true, fragment: tokenFragment },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  expect(contentOnly.payload).toEqual([]);
+  expect(contentOnly.noop).toBe(true);
   const tokenMutation = insertFragment(
     tokenState,
-    {
-      fragment: {
-        ...createEmptyWebstudioFragment(),
-        breakpoints: [
-          { id: "base", label: "Base" },
-          { id: "desktop", label: "Desktop", minWidth: 1280 },
-        ],
-        assets: [makeAsset("asset-1", "hero.png")],
-        dataSources: [
-          {
-            id: "root-ds",
-            scopeInstanceId: ROOT_INSTANCE_ID,
-            type: "variable",
-            name: "globalVar",
-            value: { type: "string", value: "v" },
-          },
-        ],
-        resources: [
-          {
-            id: "root-res",
-            name: "api",
-            url: '"https://example.com"',
-            method: "get",
-            headers: [],
-          },
-        ],
-        props: [
-          {
-            id: "root-prop",
-            instanceId: ROOT_INSTANCE_ID,
-            name: "data-root",
-            type: "string",
-            value: "ignored",
-          },
-        ],
-        styleSources: [
-          { type: "local", id: "in-root" },
-          { type: "token", id: "tok", name: "Card" },
-        ],
-        styleSourceSelections: [
-          { instanceId: ROOT_INSTANCE_ID, values: ["in-root", "tok"] },
-        ],
-        styles: [
-          incomingFadeBase,
-          {
-            styleSourceId: "tok",
-            breakpointId: "base",
-            property: "color",
-            value: { type: "keyword", value: "blue" },
-          },
-        ],
-      },
-      rootStyleConflictResolution: "theirs",
-    },
+    { fragment: tokenFragment, rootStyleConflictResolution: "theirs" },
     { createId: createIdFactory(), projectId: "project-id" }
   );
   expect(tokenMutation.payload.map((change) => change.namespace)).toEqual([

@@ -21,7 +21,10 @@ import {
   type PropMeta,
 } from "@webstudio-is/sdk";
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
-import { validateJsonLd } from "@webstudio-is/sdk/runtime";
+import {
+  resolveAnimationIterations,
+  validateJsonLd,
+} from "@webstudio-is/sdk/runtime";
 import type { BuilderState } from "../state/builder-state";
 import {
   throwBuilderRuntimeError,
@@ -198,6 +201,8 @@ const propValueBaseInput = {
 
 const animationActionInput = createAnimationActionInput({
   parseCssValue,
+  // Updates compare against the stored action so legacy values can move with their rows.
+  deferIterationValidation: true,
 });
 
 const propValueInputVariants = [
@@ -963,7 +968,7 @@ const getJsonLdCodeErrors = (instance: Instance, update: PropValueInput) => {
     .map(({ path, message }) => `JSON-LD ${path}: ${message}`);
 };
 
-const getAnimationActionEasingIssues = ({
+const getAnimationActionIssues = ({
   next,
   existing,
   updateIndex,
@@ -972,65 +977,53 @@ const getAnimationActionEasingIssues = ({
   existing: AnimationAction | undefined;
   updateIndex: number;
 }): SemanticValidationIssue[] => {
-  const createChangedEasingCollector = () => {
-    const displacedOldCounts = new Map<string, number>();
-    const changedNext: Array<{ easing: string; path: string[] }> = [];
+  const collectChanges = <T extends number | string>() => {
+    const displaced = new Map<T, number>();
+    const changed: Array<{ value: T; path: string[] }> = [];
     return {
-      record: ({
-        oldEasing,
-        nextEasing,
+      record({
+        oldValue,
+        value,
         path,
         transferOld = true,
       }: {
-        oldEasing: string | undefined;
-        nextEasing: string | undefined;
+        oldValue: T | undefined;
+        value: T | undefined;
         path: string[];
         transferOld?: boolean;
-      }) => {
-        const trimmedOld = oldEasing?.trim();
-        if (trimmedOld === nextEasing) {
+      }) {
+        if (oldValue === value) {
           return;
         }
-        if (transferOld && trimmedOld !== undefined) {
-          displacedOldCounts.set(
-            trimmedOld,
-            (displacedOldCounts.get(trimmedOld) ?? 0) + 1
-          );
+        if (transferOld && oldValue !== undefined) {
+          displaced.set(oldValue, (displaced.get(oldValue) ?? 0) + 1);
         }
-        if (nextEasing !== undefined) {
-          changedNext.push({ easing: nextEasing, path });
+        if (value !== undefined) {
+          changed.push({ value, path });
         }
       },
-      getIssues: (): SemanticValidationIssue[] => {
-        const issues: SemanticValidationIssue[] = [];
-        for (const { easing, path } of changedNext) {
-          const count = displacedOldCounts.get(easing) ?? 0;
-          if (count > 0) {
-            displacedOldCounts.set(easing, count - 1);
-            continue;
+      added() {
+        return changed.filter(({ value }) => {
+          const count = displaced.get(value) ?? 0;
+          if (!count) {
+            return true;
           }
-          if (isValidSingleEasingValue(easing) === false) {
-            issues.push({
-              code: "INVALID_EASING",
-              path: [
-                "updates",
-                String(updateIndex),
-                "value",
-                "animations",
-                ...path,
-              ],
-              message: `Invalid CSS easing value "${easing}"`,
-              constraint: "valid_css_easing",
-            });
-          }
-        }
-        return issues;
+          displaced.set(value, count - 1);
+          return false;
+        });
       },
     };
   };
 
-  const timingCollector = createChangedEasingCollector();
-  const stopCollector = createChangedEasingCollector();
+  const timingCollector = collectChanges<string>();
+  const stopCollector = collectChanges<string>();
+  const iterationsCollector = collectChanges<number | "infinite">();
+  // Reserve existing fixed-duration loops before matching legacy timeline values.
+  // Removing Duration can retain a loop, adding a fixed loop cannot consume a legacy one.
+  let fixedLoops = next.animations.filter(
+    ({ timing }) =>
+      timing.iterations === "infinite" && timing.duration !== undefined
+  ).length;
   const existingAnimations = existing?.animations ?? [];
   const animationCount = Math.max(
     existingAnimations.length,
@@ -1044,10 +1037,33 @@ const getAnimationActionEasingIssues = ({
   ) {
     const prevAnimation = existingAnimations[animationIndex];
     const nextAnimation = next.animations[animationIndex];
+    const timingPath = [String(animationIndex), "timing"];
     timingCollector.record({
-      oldEasing: prevAnimation?.timing.easing,
-      nextEasing: nextAnimation?.timing.easing,
-      path: [String(animationIndex), "timing", "easing"],
+      oldValue: prevAnimation?.timing.easing?.trim(),
+      value: nextAnimation?.timing.easing,
+      path: [...timingPath, "easing"],
+    });
+    const timing = nextAnimation?.timing;
+    const previous = prevAnimation?.timing;
+    let oldValue = previous?.iterations;
+    if (
+      oldValue === "infinite" &&
+      previous?.duration !== undefined &&
+      fixedLoops > 0
+    ) {
+      fixedLoops--;
+      oldValue = undefined;
+    }
+    iterationsCollector.record({
+      oldValue,
+      value:
+        resolveAnimationIterations(
+          timing?.iterations,
+          timing?.duration !== undefined
+        ) === undefined
+          ? timing?.iterations
+          : undefined,
+      path: [...timingPath, "iterations"],
     });
     const prevKeyframes = prevAnimation?.keyframes ?? [];
     const nextKeyframes = nextAnimation?.keyframes ?? [];
@@ -1056,8 +1072,8 @@ const getAnimationActionEasingIssues = ({
     const stopCount = Math.max(prevLastIndex, nextLastIndex);
     for (let keyframeIndex = 0; keyframeIndex < stopCount; keyframeIndex += 1) {
       stopCollector.record({
-        oldEasing: prevKeyframes[keyframeIndex]?.easing,
-        nextEasing:
+        oldValue: prevKeyframes[keyframeIndex]?.easing?.trim(),
+        value:
           keyframeIndex < nextLastIndex
             ? nextKeyframes[keyframeIndex]?.easing
             : undefined,
@@ -1071,8 +1087,30 @@ const getAnimationActionEasingIssues = ({
       });
     }
   }
-
-  return [...timingCollector.getIssues(), ...stopCollector.getIssues()];
+  const prefix = ["updates", String(updateIndex), "value", "animations"];
+  const issues: SemanticValidationIssue[] = [];
+  for (const { value, path } of [
+    ...timingCollector.added(),
+    ...stopCollector.added(),
+  ]) {
+    if (!isValidSingleEasingValue(value)) {
+      issues.push({
+        code: "INVALID_EASING",
+        path: [...prefix, ...path],
+        message: `Invalid CSS easing value "${value}"`,
+        constraint: "valid_css_easing",
+      });
+    }
+  }
+  for (const { path } of iterationsCollector.added()) {
+    issues.push({
+      code: "INVALID_ITERATIONS",
+      path: [...prefix, ...path],
+      message: "Operation input is invalid.",
+      constraint: "valid_animation_iterations",
+    });
+  }
+  return issues;
 };
 
 export const updateProps = (
@@ -1111,16 +1149,16 @@ export const updateProps = (
     }
     const existing = findProp(props.values(), update.instanceId, update.name);
     if (update.type === "animationAction") {
-      const easingIssues = getAnimationActionEasingIssues({
+      const animationIssues = getAnimationActionIssues({
         next: update.value,
         existing:
           existing?.type === "animationAction" ? existing.value : undefined,
         updateIndex,
       });
-      if (easingIssues.length > 0) {
+      if (animationIssues.length > 0) {
         return throwBuilderValidationError(
-          easingIssues[0].message,
-          easingIssues
+          animationIssues[0].message,
+          animationIssues
         );
       }
     }

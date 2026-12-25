@@ -1701,15 +1701,26 @@ test("checks current root styles after resolving token conflicts", async () => {
     color: "red",
   });
   addRootTokenStyle({ styleSourceId: "target-token", value: "blue" });
-  vi.spyOn(builderApiTesting.api, "showTokenConflictDialog").mockImplementation(
-    async () => {
+  const tokenDialog = vi
+    .spyOn(builderApiTesting.api, "showTokenConflictDialog")
+    .mockImplementation(async () => {
       updateRootLocalStyle("blue");
       return "ours";
-    }
-  );
+    });
   const rootConflictDialog = vi
     .spyOn(builderApiTesting.api, "showRootStyleConflictDialog")
     .mockResolvedValue("ours");
+
+  tokenDialog.mockImplementationOnce(async () => {
+    $project.set({ id: "other-project" } as Project);
+    updateRootLocalStyle("blue");
+    return "ours";
+  });
+  await handlePastePage(clipboardData ?? "", ROOT_FOLDER_ID);
+  expect(tokenDialog).toHaveBeenCalledOnce();
+  expect(rootConflictDialog).not.toHaveBeenCalled();
+  $project.set({ id: "target-project" } as Project);
+  updateRootLocalStyle("red");
 
   await handlePastePage(clipboardData ?? "", ROOT_FOLDER_ID);
 

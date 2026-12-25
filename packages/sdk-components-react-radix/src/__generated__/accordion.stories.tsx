@@ -211,9 +211,9 @@ const Story = {
     display: grid;
     overflow-x: hidden;
     overflow-y: hidden;
+    animation-duration: var(--radix-accordion-duration, 200ms);
     font-size: 0.875rem;
-    line-height: 1.25rem;
-    animation-duration: var(--radix-accordion-duration, 200ms)
+    line-height: 1.25rem
   }
   .w-item-content-1[data-state="closed"] {
     grid-template-rows: 0fr;
@@ -278,9 +278,9 @@ const Story = {
     display: grid;
     overflow-x: hidden;
     overflow-y: hidden;
+    animation-duration: var(--radix-accordion-duration, 200ms);
     font-size: 0.875rem;
-    line-height: 1.25rem;
-    animation-duration: var(--radix-accordion-duration, 200ms)
+    line-height: 1.25rem
   }
   .w-item-content-2[data-state="closed"] {
     grid-template-rows: 0fr;
@@ -345,9 +345,9 @@ const Story = {
     display: grid;
     overflow-x: hidden;
     overflow-y: hidden;
+    animation-duration: var(--radix-accordion-duration, 200ms);
     font-size: 0.875rem;
-    line-height: 1.25rem;
-    animation-duration: var(--radix-accordion-duration, 200ms)
+    line-height: 1.25rem
   }
   .w-item-content-3[data-state="closed"] {
     grid-template-rows: 0fr;

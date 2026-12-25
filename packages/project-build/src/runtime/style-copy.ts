@@ -1,3 +1,4 @@
+import { normalizeMediaOptions } from "@webstudio-is/css-data";
 import {
   getKeyframesName,
   isKeyframesProperty,
@@ -140,7 +141,7 @@ const assetIdentityTransformValue: TransformValue = (value) => {
   return undefined;
 };
 
-const toComparableRootStyleValue = (value: StyleDecl["value"]) =>
+const toComparableStyleValue = (value: StyleDecl["value"]) =>
   toValue(value, assetIdentityTransformValue);
 
 export const stripFragmentRootLocalStyles = (
@@ -169,8 +170,8 @@ export const areKeyframeValuesEqual = (
   right: KeyframesValue
 ) =>
   Boolean(left.hidden) === Boolean(right.hidden) &&
-  toComparableRootStyleValue({ ...left, hidden: false }) ===
-    toComparableRootStyleValue({ ...right, hidden: false });
+  toComparableStyleValue({ ...left, hidden: false }) ===
+    toComparableStyleValue({ ...right, hidden: false });
 
 type KeyframesStyleDecl = StyleDecl & {
   property: KeyframesProperty;
@@ -298,8 +299,8 @@ export const detectRootStyleConflicts = ({
     }
     if (
       existingStyle !== undefined &&
-      toComparableRootStyleValue(existingStyle.value) !==
-        toComparableRootStyleValue(incomingStyle.value)
+      toComparableStyleValue(existingStyle.value) !==
+        toComparableStyleValue(incomingStyle.value)
     ) {
       conflicts.push({ existingStyle, incomingStyle });
     }
@@ -370,11 +371,33 @@ export const getStyleSourceStylesSignature = (
       const breakpointId =
         mergedBreakpointIds.get(decl.breakpointId) ?? decl.breakpointId;
       const breakpoint = breakpoints.get(breakpointId);
-      const breakpointKey = breakpoint
-        ? JSON.stringify({ minWidth: breakpoint.minWidth })
-        : "base";
-      const state = decl.state ?? "";
-      return `${breakpointKey}|${state}|${decl.property}:${toValue(decl.value)}`;
+      const media = breakpoint
+        ? [
+            breakpoint.minWidth,
+            breakpoint.maxWidth,
+            normalizeMediaOptions(breakpoint).condition,
+          ]
+        : breakpointId;
+      // CSS omits hidden layers. Keep their original positions and values for editing.
+      const { value } = decl;
+      const hiddenLayers =
+        value.type === "layers"
+          ? value.value.flatMap((layer, index) =>
+              layer.hidden
+                ? [[index, toComparableStyleValue({ ...layer, hidden: false })]]
+                : []
+            )
+          : [];
+      return JSON.stringify([
+        media,
+        decl.state ?? "",
+        decl.property,
+        value.hidden === true,
+        toComparableStyleValue(
+          value.hidden ? { ...value, hidden: false } : value
+        ),
+        hiddenLayers,
+      ]);
     })
     .sort()
     .join(";");
@@ -432,7 +455,7 @@ export const findTokenWithMatchingStyles = ({
       existing.id,
       existingStyles,
       breakpoints,
-      mergedBreakpointIds
+      new Map()
     );
     if (existingSignature === signature) {
       return { hasConflict: false, matchingToken: existing };
@@ -513,9 +536,13 @@ export const detectTokenConflicts = ({
     if (result.matchingToken === undefined) {
       comparedTokens.push(styleSource);
       comparedStyles.push(
-        ...fragmentStyles.filter(
-          (declaration) => declaration.styleSourceId === styleSource.id
-        )
+        ...fragmentStyles
+          .filter((declaration) => declaration.styleSourceId === styleSource.id)
+          .map((decl) => ({
+            ...decl,
+            breakpointId:
+              mergedBreakpointIds.get(decl.breakpointId) ?? decl.breakpointId,
+          }))
       );
     }
   }

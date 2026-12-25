@@ -693,6 +693,35 @@ describe("applyPendingKeyframeChanges", () => {
     return { result, deleted, written, renames };
   };
 
+  test("keeps the original uploaded image for subsequent edits after a rename", () => {
+    const original: KeyframesValue = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            "background-image": {
+              type: "layers",
+              value: [
+                { type: "image", value: { type: "asset", value: "logo" } },
+              ],
+            },
+          },
+        },
+      ],
+    };
+    const renamed = "@keyframes renamed";
+    const parsed = parseKeyframesBlock(
+      formatKeyframesRule(renamed, original)!
+    ).keyframes.get(renamed)!;
+    const { result, renames } = runApply({
+      old: [["@keyframes fade", original]],
+      next: [[renamed, parsed]],
+    });
+    expect(renames).toEqual([["fade", "renamed"]]);
+    expect(result.applied.get(renamed)).toEqual(original);
+  });
+
   test("does not infer renames for ambiguous equal bodies (2-to-1 and 1-to-2)", () => {
     const bodyA = makeKeyframes(0);
 

@@ -875,6 +875,23 @@ describe("insert webstudio component at", () => {
     $assets.set(new Map());
   });
 
+  test.each(["page", "project"])(
+    "aborts conflict-free insertion if the %s changes before commit",
+    async (change) => {
+      const insertion = insertWebstudioComponentAt(elementComponent, {
+        parentSelector: ["bodyId"],
+        position: "end",
+      });
+      if (change === "page") {
+        $selectedPageId.set(undefined);
+      } else {
+        $project.set({ id: "another_project" } as Project);
+      }
+      expect(await insertion).toBe(false);
+      expect($instances.get().get("bodyId")?.children).toEqual([]);
+    }
+  );
+
   test("inserts a File Input and keeps its upload controls after reopening saved props", async () => {
     const previousTemplates = $registeredTemplates.get();
     $registeredTemplates.set(

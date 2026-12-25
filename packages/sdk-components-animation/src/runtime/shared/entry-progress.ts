@@ -1,3 +1,4 @@
+import { shallowEqual } from "shallow-equal";
 import { easings } from "./easings";
 import type { Progress } from "./proxy-helpers";
 
@@ -68,6 +69,11 @@ export const hasRelevantMutations = (mutations: MutationRecord[]): boolean => {
   return !skipUpdate && nodes.size > 0;
 };
 
+export type EntryStyles = {
+  applied: Record<string, string>;
+  original: Map<string, [value: string, priority: string]>;
+};
+
 export const applyEntryProgressStyles = ({
   elements,
   previousStyles,
@@ -79,7 +85,7 @@ export const applyEntryProgressStyles = ({
   onRender,
 }: {
   elements: ArrayLike<HTMLElement> | undefined;
-  previousStyles: (string | undefined)[];
+  previousStyles: EntryStyles[];
   progress: Readonly<Progress>;
   slidingWindow: number;
   easing: keyof typeof easings;
@@ -94,8 +100,7 @@ export const applyEntryProgressStyles = ({
     return;
   }
 
-  const updateQueue: [target: HTMLElement, styles: Record<string, string>][] =
-    [];
+  const updateQueue: [target: HTMLElement, entry: EntryStyles][] = [];
   const max = elements.length + slidingWindow - 1;
   const scaledProgress =
     progress.length > 0 ? multiplyVector(progress, max) : undefined;
@@ -104,39 +109,42 @@ export const applyEntryProgressStyles = ({
   for (let i = 0; i < elements.length; i++) {
     const element = elements[i];
 
-    if (scaledProgress === undefined) {
-      if (previousStyles[i] === undefined) {
-        continue;
-      }
-      element.style.cssText = "";
-      previousStyles[i] = undefined;
+    const previous = previousStyles[i];
+    const applied =
+      scaledProgress === undefined
+        ? {}
+        : getStylesAt(
+            scaledProgress.map((tp) =>
+              tp === undefined
+                ? undefined
+                : 1 - step(ease, clamp(tp, 0, max), slidingWindow, i)
+            ),
+            progressPrecision
+          );
+    if (shallowEqual(previous?.applied ?? {}, applied)) {
       continue;
     }
-
-    const t = scaledProgress.map((tp) =>
-      tp === undefined
-        ? undefined
-        : 1 - step(ease, clamp(tp, 0, max), slidingWindow, i)
-    );
-
-    const styles = getStylesAt(t, progressPrecision);
-    const stylesJson = JSON.stringify(styles);
-
-    if (previousStyles[i] === stylesJson) {
-      continue;
-    }
-
-    updateQueue.push([element, styles]);
-    previousStyles[i] = stylesJson;
+    const entry = { applied, original: previous?.original ?? new Map() };
+    previousStyles[i] = entry;
+    updateQueue.push([element, entry]);
   }
 
-  // Move all writes at the end to batch DOM updates
-  for (const [element, styles] of updateQueue) {
-    // cleanup
-    element.style.cssText = "";
-
-    for (const [key, value] of Object.entries(styles)) {
-      element.style.setProperty(key, value);
+  // Batch writes after sampling. Stagger targets can have their own inline styles.
+  for (const [{ style }, { applied, original }] of updateQueue) {
+    for (const [key, [value, priority]] of original) {
+      if (!Object.hasOwn(applied, key)) {
+        style.setProperty(key, value, priority);
+        original.delete(key);
+      }
+    }
+    for (const [key, value] of Object.entries(applied)) {
+      if (!original.has(key)) {
+        original.set(key, [
+          style.getPropertyValue(key),
+          style.getPropertyPriority(key),
+        ]);
+      }
+      style.setProperty(key, value);
     }
   }
 

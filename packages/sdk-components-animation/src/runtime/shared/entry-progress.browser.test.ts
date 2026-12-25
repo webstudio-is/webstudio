@@ -4,11 +4,11 @@ import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { atom } from "nanostores";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { easeInCubic, easeOutCubic } from "./easings";
 import { TextAnimationProgress } from "./text-animation-progress";
 import { StaggerAnimationProgress } from "./stagger-animation-progress";
-import type { Progress } from "./proxy-helpers";
+import { sampleAnimation, type Progress } from "./proxy-helpers";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -77,3 +77,108 @@ test.each([
     }
   }
 );
+
+test("samples multiword CSS properties and preserves custom property case", () => {
+  const sample = document.createElement("div");
+  document.body.append(sample);
+  const animation = sample.animate(
+    [
+      { marginLeft: "0px", "--customSize": "2px" },
+      { marginLeft: "20px", "--customSize": "2px" },
+    ],
+    { duration: 1000, fill: "both" }
+  );
+  animation.pause();
+  try {
+    expect(sampleAnimation([0.5], sample, new Map(), 3)).toMatchObject({
+      "margin-left": "10px",
+      "--customSize": "2px",
+    });
+  } finally {
+    animation.cancel();
+    sample.remove();
+  }
+});
+
+test("samples prefixed and reserved CSS names without confusing offset metadata", () => {
+  const sample = document.createElement("div");
+  document.body.append(sample);
+  const animation = sample.animate([{ opacity: 1 }], {
+    duration: 1000,
+    fill: "both",
+  });
+  animation.pause();
+  // Browsers expose different sets of prefixed keys.
+  const frames = vi
+    .spyOn(animation.effect as KeyframeEffect, "getKeyframes")
+    .mockReturnValue([
+      {
+        offset: 0,
+        computedOffset: 0,
+        easing: "linear",
+        composite: "auto",
+        webkitTextStrokeColor: "red",
+        MozTransition: "none",
+        "-webkit-text-fill-color": "red",
+        cssOffset: "none",
+        cssFloat: "left",
+      },
+    ]);
+  try {
+    expect(
+      Object.keys(sampleAnimation([0], sample, new Map(), 3)).sort()
+    ).toEqual([
+      "-moz-transition",
+      "-webkit-text-fill-color",
+      "-webkit-text-stroke-color",
+      "float",
+      "offset",
+    ]);
+  } finally {
+    frames.mockRestore();
+    animation.cancel();
+    sample.remove();
+  }
+});
+
+test("stagger restores only properties it animated as effects end", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const $progress = atom<Progress>([0]);
+  try {
+    await act(async () => {
+      root.render(
+        createElement(StaggerAnimationProgress, {
+          $progress,
+          slidingWindow: 1,
+          easing: "linear",
+          getStylesAt: ([progress]): Record<string, string> =>
+            progress === 0
+              ? { opacity: "0", "margin-left": "10px" }
+              : { opacity: "0.5" },
+          children: createElement("div", {
+            style: { color: "red", opacity: 0.8 },
+            "data-testid": "child",
+          }),
+        })
+      );
+    });
+    const child = container.querySelector<HTMLElement>(
+      '[data-testid="child"]'
+    )!;
+    expect.soft(child.style.color).toBe("red");
+    expect(child.style.marginLeft).toBe("10px");
+    child.style.color = "blue";
+    $progress.set([0.5]);
+    expect.soft(child.style.color).toBe("blue");
+    expect(child.style.marginLeft).toBe("");
+    expect(child.style.opacity).toBe("0.5");
+    $progress.set([]);
+    expect.soft(child.style.color).toBe("blue");
+    expect(child.style.opacity).toBe("0.8");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});

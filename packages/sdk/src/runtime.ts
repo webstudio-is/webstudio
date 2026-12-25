@@ -38,6 +38,22 @@ export const getIndexWithinAncestorFromProps = (
 export const animationCanPlayOnCanvasProperty =
   "data-ws-animation-can-play-on-canvas";
 
+export const resolveAnimationIterations = (
+  iterations: number | "infinite" | undefined,
+  hasDuration: boolean
+) => {
+  if (iterations === "infinite") {
+    return hasDuration ? Infinity : undefined;
+  }
+  if (
+    iterations !== undefined &&
+    Number.isFinite(iterations) &&
+    iterations >= 0
+  ) {
+    return iterations;
+  }
+};
+
 export type RuntimeBreakpointReducedMotion = "unconditional" | "conditional";
 
 export type RuntimeBreakpoint = {

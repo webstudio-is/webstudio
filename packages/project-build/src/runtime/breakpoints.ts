@@ -184,7 +184,7 @@ export const findClosestBreakpoint = (
 
 /**
  * Build a map of merged breakpoint IDs from fragment breakpoints to existing breakpoints.
- * Breakpoints are merged when they have matching minWidth, maxWidth, condition, and label.
+ * Breakpoints are merged by normalized media, regardless of label.
  * Note: minWidth/maxWidth and condition are mutually exclusive.
  *
  * @param fragmentBreakpoints - Breakpoints from the fragment being inserted
@@ -198,6 +198,7 @@ export const buildMergedBreakpointIds = (
   options?: {
     maxBreakpointCount?: number;
     onBreakpointMergedDueToLimit?: () => void;
+    insertBreakpoint?: (breakpoint: Breakpoint) => string;
   }
 ): Map<Breakpoint["id"], Breakpoint["id"]> => {
   const mergedBreakpointIds = new Map<Breakpoint["id"], Breakpoint["id"]>();
@@ -234,7 +235,12 @@ export const buildMergedBreakpointIds = (
       continue;
     }
 
-    acceptedBreakpoints.push(newBreakpoint);
+    // Resolve collisions before subsequent declarations can reuse this ID.
+    const id = options?.insertBreakpoint?.(newBreakpoint) ?? newBreakpoint.id;
+    if (id !== newBreakpoint.id) {
+      mergedBreakpointIds.set(newBreakpoint.id, id);
+    }
+    acceptedBreakpoints.push({ ...newBreakpoint, id });
     normalizedAccepted.push(normalizedNew);
   }
   return mergedBreakpointIds;

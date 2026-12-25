@@ -3490,3 +3490,73 @@ test("copies animation-only breakpoints and maps enabled IDs onto equivalent tar
   );
   expect(fragment.props).toEqual(original);
 });
+
+test("keeps duplicate reduced-motion IDs separate from the destination width with the same ID", () => {
+  const source = renderData(<Box ws:id="group" />);
+  const reduce = {
+    label: "Reduce",
+    condition: "prefers-reduced-motion:reduce",
+  };
+  source.breakpoints.set("phone", { id: "phone", ...reduce });
+  source.breakpoints.set("motion", { id: "motion", ...reduce });
+  source.breakpoints.set("width", {
+    id: "width",
+    maxWidth: 767,
+    label: "Phone",
+  });
+  source.props.set("action", {
+    type: "animationAction",
+    id: "action",
+    name: "action",
+    instanceId: "group",
+    value: {
+      type: "view",
+      animations: [
+        {
+          timing: {},
+          keyframes: [],
+          enabled: [
+            ["phone", false],
+            ["motion", true],
+            ["width", false],
+          ],
+        },
+      ],
+    },
+  });
+  const fragment = extractWebstudioFragment(source, "group");
+  const target = renderData(<Body ws:id="body" />);
+  target.breakpoints.set("phone", {
+    id: "phone",
+    maxWidth: 767,
+    label: "Phone",
+  });
+  insertWebstudioFragmentCopy({
+    data: target,
+    fragment,
+    availableVariables: [],
+    projectId: "target",
+  });
+  const created = [...target.breakpoints.values()].find(
+    (bp) => bp.condition === reduce.condition
+  );
+  expect(created).toBeDefined();
+  expect([...target.props.values()]).toContainEqual(
+    expect.objectContaining({
+      type: "animationAction",
+      value: {
+        type: "view",
+        animations: [
+          {
+            timing: {},
+            keyframes: [],
+            enabled: [
+              [created?.id, true],
+              ["phone", false],
+            ],
+          },
+        ],
+      },
+    })
+  );
+});

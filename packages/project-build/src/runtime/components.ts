@@ -1465,6 +1465,13 @@ export const insertFragment = (
   if (htmlEmbedError !== undefined) {
     return throwBuilderRuntimeError("BAD_REQUEST", htmlEmbedError.message);
   }
+  if (input.contentMode && input.fragment.children.length === 0) {
+    return createRuntimeMutation({
+      payload: [],
+      result: { instanceIds: [], rootInstanceIds: [], removedInstanceIds: [] },
+      invalidatesNamespaces: [],
+    });
+  }
   const targetData = getRequiredComponentInsertState(state);
   const fragment =
     input.contentMode === true

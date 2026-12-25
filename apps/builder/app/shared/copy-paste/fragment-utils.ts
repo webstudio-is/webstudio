@@ -151,6 +151,14 @@ export type RootStyleConflictResolutionSession<
   keepBothBaseNameBySuffixedName: ReadonlyMap<string, string>;
 };
 
+export const canContinueFragmentPaste = (
+  session: RootStyleConflictResolutionSession
+) =>
+  canCommitWebstudioData() &&
+  $project.get()?.id === session.initialProjectId &&
+  (!session.requireSelectedPage ||
+    $selectedPage.get()?.id === session.initialPageId);
+
 export function resolveFragmentRootStyleConflictsSession(
   fragment: WebstudioFragment,
   options: {
@@ -185,7 +193,7 @@ export async function resolveFragmentRootStyleConflictsSession(
   const allowKeepBoth = options?.allowKeepBoth ?? true;
   const requireSelectedPage = options?.requireSelectedPage ?? true;
   const applyResolutionToFragment = options?.applyResolutionToFragment ?? true;
-  const emptySession = (): RootStyleConflictResolutionSession => ({
+  const session: RootStyleConflictResolutionSession = {
     fragment,
     initialProjectId,
     initialPageId,
@@ -195,9 +203,9 @@ export async function resolveFragmentRootStyleConflictsSession(
     resolution: undefined,
     approvedExistingStyles: new Map(),
     keepBothBaseNameBySuffixedName: new Map(),
-  });
+  };
   if (hasFragmentRootStyles(fragment) === false) {
-    return emptySession();
+    return session;
   }
   if (canCommitWebstudioData() === false) {
     return undefined;
@@ -205,12 +213,7 @@ export async function resolveFragmentRootStyleConflictsSession(
   const promptParams = {
     initialData: getWebstudioData(),
     getLatestData: () =>
-      canCommitWebstudioData() &&
-      $project.get()?.id === initialProjectId &&
-      (requireSelectedPage === false ||
-        $selectedPage.get()?.id === initialPageId)
-        ? getWebstudioData()
-        : undefined,
+      canContinueFragmentPaste(session) ? getWebstudioData() : undefined,
     detectConflicts: (targetData: WebstudioData) => ({
       conflicts: detectFragmentRootStyleConflicts({ fragment, targetData }),
       incomingBreakpoints: fragment.breakpoints,
@@ -230,7 +233,7 @@ export async function resolveFragmentRootStyleConflictsSession(
     return undefined;
   }
   if (stable.resolution === undefined) {
-    return emptySession();
+    return session;
   }
   const keepBothBaseNameBySuffixedName = new Map<string, string>();
   const resolvedFragment = applyResolutionToFragment
@@ -248,17 +251,13 @@ export async function resolveFragmentRootStyleConflictsSession(
       })
     : fragment;
   return {
+    ...session,
     fragment: resolvedFragment,
-    initialProjectId,
-    initialPageId,
-    allowKeepBoth,
-    requireSelectedPage,
-    applyResolutionToFragment,
     resolution: stable.resolution,
     approvedExistingStyles:
       stable.resolution === "theirs" || applyResolutionToFragment === false
         ? getApprovedExistingStyles(stable.conflicts)
-        : new Map(),
+        : session.approvedExistingStyles,
     keepBothBaseNameBySuffixedName,
   };
 }
@@ -292,16 +291,11 @@ export async function revalidateFragmentRootStyleConflictsBeforeInsert({
     }
   | undefined
 > {
+  if (!canContinueFragmentPaste(session)) {
+    return undefined;
+  }
   if (hasFragmentRootStyles(fragment) === false) {
     return { fragment, resolution: undefined };
-  }
-  if (
-    canCommitWebstudioData() === false ||
-    $project.get()?.id !== session.initialProjectId ||
-    (session.requireSelectedPage &&
-      $selectedPage.get()?.id !== session.initialPageId)
-  ) {
-    return undefined;
   }
   const latestData = getWebstudioData();
   const latestConflicts = detectFragmentRootStyleConflicts({

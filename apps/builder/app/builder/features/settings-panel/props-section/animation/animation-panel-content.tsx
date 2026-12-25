@@ -466,17 +466,17 @@ export const AnimationSettingsPopover = ({
 const IterationsInput = ({
   value,
   onChange,
-  disabled,
+  allowInfinite,
 }: {
   value: IterationsUnitValue | undefined;
   onChange: (
     value: IterationsUnitValue | undefined,
     isEphemeral: boolean
   ) => void;
-  disabled?: boolean;
+  allowInfinite: boolean;
 }) => {
   const styleValue: StyleValue | undefined =
-    value === undefined
+    value === undefined || (value === "infinite" && !allowInfinite)
       ? { type: "unit", value: 1, unit: "number" }
       : value === "infinite"
         ? { type: "keyword", value: "infinite" }
@@ -487,21 +487,22 @@ const IterationsInput = ({
       value={styleValue}
       placeholder="1"
       property="animation-iteration-count"
-      disabled={disabled}
       getOptions={() => [
-        { type: "keyword" as const, value: "infinite" },
+        ...(allowInfinite
+          ? [{ type: "keyword" as const, value: "infinite" }]
+          : []),
         ...$availableUnitVariables.get(),
       ]}
       onValidate={(styleValue, rawValue) => {
         if (rawValue === "auto") {
           return { success: true, data: undefined };
         }
-        if (rawValue === "infinite") {
+        if (allowInfinite && rawValue === "infinite") {
           return { success: true, data: "infinite" as const };
         }
         if (styleValue.type === "unit" && styleValue.unit === "number") {
           const numValue = styleValue.value;
-          if (typeof numValue === "number" && numValue > 0) {
+          if (Number.isFinite(numValue) && numValue >= 0) {
             return { success: true, data: numValue };
           }
         }
@@ -668,7 +669,6 @@ export const AnimationPanelContent = ({
 
   const isRangeEndEnabled = value.timing.duration === undefined;
   const isRangeStartEnabled = value.timing.delay === undefined;
-  const isIterationsEnabled = value.timing.duration !== undefined;
 
   const handleChange = createAnimationChangeHandler(type, onChange);
   const updateTimingField = createTimingFieldUpdater(value, handleChange);
@@ -1114,7 +1114,7 @@ export const AnimationPanelContent = ({
               Iterations
             </FieldLabel>
             <IterationsInput
-              disabled={!isIterationsEnabled}
+              allowInfinite={value.timing.duration !== undefined}
               value={value.timing.iterations}
               onChange={(iterations, isEphemeral) => {
                 updateTimingField("iterations", iterations, isEphemeral);

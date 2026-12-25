@@ -788,6 +788,14 @@ const insertFragmentBreakpointsMutable = ({
     breakpoints,
     {
       maxBreakpointCount: maxBreakpoints,
+      insertBreakpoint: (breakpoint) => {
+        let id = breakpoint.id;
+        while (breakpoints.has(id)) {
+          id = createId();
+        }
+        breakpoints.set(id, { ...breakpoint, id });
+        return id;
+      },
       onBreakpointMergedDueToLimit: () => {
         didMergeBreakpointsDueToLimit = true;
       },
@@ -795,21 +803,6 @@ const insertFragmentBreakpointsMutable = ({
   );
   if (didMergeBreakpointsDueToLimit) {
     onBreakpointLimitMerge?.();
-  }
-  for (const newBreakpoint of fragment.breakpoints) {
-    if (mergedBreakpointIds.has(newBreakpoint.id) === false) {
-      let newBreakpointId = newBreakpoint.id;
-      while (breakpoints.has(newBreakpointId)) {
-        newBreakpointId = createId();
-      }
-      breakpoints.set(newBreakpointId, {
-        ...newBreakpoint,
-        id: newBreakpointId,
-      });
-      if (newBreakpointId !== newBreakpoint.id) {
-        mergedBreakpointIds.set(newBreakpoint.id, newBreakpointId);
-      }
-    }
   }
   return { mergedBreakpointIds, didMergeBreakpointsDueToLimit };
 };
@@ -1230,11 +1223,10 @@ export const detectFragmentTokenConflicts = ({
   fragment: WebstudioFragment;
   targetData: WebstudioData;
 }) => {
-  const mergedBreakpointIds = buildMergedBreakpointIds(
-    fragment.breakpoints,
-    targetData.breakpoints,
-    { maxBreakpointCount: maxBreakpoints }
-  );
+  const mergedBreakpointIds = buildFragmentInsertionBreakpointIds({
+    fragmentBreakpoints: fragment.breakpoints,
+    targetBreakpoints: targetData.breakpoints,
+  });
 
   return detectTokenConflicts({
     fragmentStyleSources: fragment.styleSources,
@@ -1525,11 +1517,10 @@ export const detectPageTokenConflicts = ({
     ...pageFragment.breakpoints,
   ];
 
-  const mergedBreakpointIds = buildMergedBreakpointIds(
-    combinedBreakpoints,
-    targetData.breakpoints,
-    { maxBreakpointCount: maxBreakpoints }
-  );
+  const mergedBreakpointIds = buildFragmentInsertionBreakpointIds({
+    fragmentBreakpoints: combinedBreakpoints,
+    targetBreakpoints: targetData.breakpoints,
+  });
 
   return detectTokenConflicts({
     fragmentStyleSources: combinedStyleSources,

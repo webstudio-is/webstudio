@@ -30,10 +30,11 @@ import type {
 import {
   animationCanPlayOnCanvasProperty,
   createAnimationBreakpointMatcher,
+  resolveAnimationIterations,
   type RuntimeBreakpoint,
 } from "@webstudio-is/sdk/runtime";
 import { ClientOnly, ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
-import { PolyfillLoader } from "./shared/scroll-polyfill";
+import { PolyfillLoader, isPolyfillRequired } from "./shared/scroll-polyfill";
 import { DebugDelayLoader } from "./shared/debug-delay-loader";
 import {
   escapeCssSpecifier,
@@ -712,19 +713,33 @@ const Animate = ({
           0
         );
 
-        const iterations =
-          animation.timing.iterations === undefined
-            ? undefined
-            : animation.timing.iterations === "infinite"
-              ? Infinity
-              : animation.timing.iterations;
+        const iterations = resolveAnimationIterations(
+          animation.timing.iterations,
+          duration !== undefined
+        );
 
-        // Scroll timelines don't support iterations (especially Infinity) or time-based endDelay,
-        // so we apply direction, iterationStart, composite, easing, fill, and delay here.
         const keyframeEffectTimelineOptions: KeyframeEffectOptions = {
           ...keyframeEffectOptions,
           delay,
+          // A numeric duration lets equal range bounds fire a finish event.
+          duration: 1,
         };
+        // A fixed-duration animation uses the timeline only as its trigger.
+        if (duration === undefined) {
+          keyframeEffectTimelineOptions.iterations = iterations;
+          // The polyfill samples a document timeline. Scale sub-millisecond
+          // intervals and delays together to preserve their scroll proportions.
+          if (
+            isPolyfillRequired &&
+            iterations !== undefined &&
+            iterations > 0 &&
+            iterations < 1
+          ) {
+            const scale = 100_000;
+            keyframeEffectTimelineOptions.duration = scale;
+            keyframeEffectTimelineOptions.delay = (delay ?? 0) * scale;
+          }
+        }
         let keyframeTimeline = keyframes;
 
         const animationId = getAnimationId(
@@ -902,9 +917,6 @@ const Animate = ({
             timeline,
             rangeStart,
             rangeEnd,
-
-            // Undefined duration, doesn't allow finish event to fire in case of rangeStart === rangeEnd (seems like a bug)
-            duration: 1,
             id: animationId,
           });
 
@@ -935,9 +947,6 @@ const Animate = ({
             timeline,
             rangeStart,
             rangeEnd,
-
-            // Undefined duration, doesn't allow finish event to fire in case of rangeStart === rangeEnd (seems like a bug)
-            duration: 1,
             id: animationId,
           });
 

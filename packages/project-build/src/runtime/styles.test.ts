@@ -6345,6 +6345,62 @@ describe("updateStyleDeclarations CSS-string support", () => {
     }
   });
 
+  test.each(["visible", "hidden"])(
+    "keeps both visible and hidden keyframes when converting the %s root local to a token",
+    (styleSourceId) => {
+      const state = createStyleState();
+      const ids = ["visible", "hidden"];
+      state.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+        instanceId: ROOT_INSTANCE_ID,
+        values: ids,
+      });
+      for (const id of ids) {
+        state.styleSources.set(id, { type: "local", id });
+        const decl: StyleDecl = {
+          styleSourceId: id,
+          breakpointId: "base",
+          property: "@keyframes fade",
+          value: {
+            type: "keyframes",
+            hidden: id === "hidden",
+            value: [
+              {
+                offset: 1,
+                styles: {
+                  opacity: {
+                    type: "unit",
+                    unit: "number",
+                    value: id === "hidden" ? 0 : 1,
+                  },
+                },
+              },
+            ],
+          },
+        };
+        state.styles.set(getStyleDeclKey(decl), decl);
+      }
+      const { payload } = convertLocalStyleSourceToToken(
+        state,
+        { instanceId: ROOT_INSTANCE_ID, styleSourceId },
+        { createId: () => "replacement" }
+      );
+      const next = applyBuilderPatchTransactions(state, [
+        { id: "convert", payload },
+      ]).state;
+      const locals = next.styleSourceSelections
+        ?.get(ROOT_INSTANCE_ID)
+        ?.values.filter((id) => next.styleSources?.get(id)?.type === "local");
+      expect(
+        locals?.map(
+          (id) => next.styles?.get(`${id}:base:@keyframes fade:`)?.value
+        )
+      ).toEqual([...state.styles.values()].map(({ value }) => value));
+      expect(next.styles?.has(`${styleSourceId}:base:@keyframes fade:`)).toBe(
+        false
+      );
+    }
+  );
+
   test("convertLocalStyleSourceToToken preserves cascade precedence across multiple root local sources and protects keyframes even when called with a non-root instanceId", () => {
     const kfLow: StyleValue = {
       type: "keyframes",

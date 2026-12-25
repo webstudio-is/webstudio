@@ -2,6 +2,7 @@ import { camelCase } from "change-case";
 import * as csstree from "css-tree";
 import {
   equalMedia,
+  formatMediaRuleQuery,
   isKeyframesProperty,
   isStandaloneMediaQueryList,
   isValidKeyframesName,
@@ -1718,11 +1719,12 @@ const collectAndMediaFeatures = (
   return undefined;
 };
 
-const normalizeMediaQueryList = (queryList: string): string | undefined => {
+const parseMediaQueryList = (queryList: string, positions = false) => {
   try {
     let syntaxError = false;
     const ast = csstree.parse(queryList, {
       context: "mediaQueryList",
+      positions,
       onParseError: (
         _error: { message: string },
         fallbackNode?: csstree.CssNode | null
@@ -1735,13 +1737,72 @@ const normalizeMediaQueryList = (queryList: string): string | undefined => {
     if (syntaxError || ast.type !== "MediaQueryList") {
       return undefined;
     }
+    return ast;
+  } catch {
+    return;
+  }
+};
+
+const normalizeMediaQueryList = (queryList: string): string | undefined => {
+  const ast = parseMediaQueryList(queryList);
+  if (ast) {
     canonicalizeMediaQueryListAst(ast);
     return ast.children
       .toArray()
       .map((query) => csstree.generate(query))
       .join(", ");
-  } catch {
-    return undefined;
+  }
+};
+
+// The runtime parser preserves range syntax as opaque text. Check the
+// complete query grammar before accepting newly authored conditions.
+export const parseAuthoredMediaCondition = (
+  condition: string
+): csstree.MediaQueryList | undefined => {
+  if (!parseMediaQueryCondition(condition)) {
+    return;
+  }
+  const query = formatMediaRuleQuery(condition);
+  if (!query.includes("=")) {
+    return parseMediaQueryList(query);
+  }
+
+  // css-tree 3.2.1 fails to consume standalone "=" in FeatureRange.
+  // Parse it as ">" and restore only complete two-term comparisons.
+  const source = query.split("");
+  const equals = new Set<number>();
+  let previousEnd = 0;
+  const { Comment, WhiteSpace, Delim } = csstree.tokenTypes;
+  csstree.tokenize(query, (type, start, end) => {
+    if (type === WhiteSpace || type === Comment) {
+      return;
+    }
+    if (
+      type === Delim &&
+      query[start] === "=" &&
+      query[start - 1] !== "<" &&
+      query[start - 1] !== ">"
+    ) {
+      source[start] = ">";
+      equals.add(previousEnd);
+    }
+    previousEnd = end;
+  });
+  const ast = parseMediaQueryList(source.join(""), equals.size > 0);
+  if (ast && equals.size) {
+    csstree.walk(ast, (node) => {
+      if (
+        node.type === "FeatureRange" &&
+        !node.right &&
+        node.left.loc &&
+        equals.delete(node.left.loc.end.offset)
+      ) {
+        node.leftComparison = "=";
+      }
+    });
+  }
+  if (equals.size === 0) {
+    return ast;
   }
 };
 

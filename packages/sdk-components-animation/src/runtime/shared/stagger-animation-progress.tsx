@@ -12,6 +12,7 @@ import type { Atom } from "nanostores";
 import type { Progress } from "./proxy-helpers";
 import {
   applyEntryProgressStyles,
+  type EntryStyles,
   hasRelevantMutations,
 } from "./entry-progress";
 
@@ -56,7 +57,7 @@ export const StaggerAnimationProgress = forwardRef<
     const nakedId = useId();
     const id = escapeCssSpecifier(nakedId);
     const childrenElements = useRef<HTMLElement[]>();
-    const previousStyles = useRef<(string | undefined)[]>([]);
+    const previousStyles = useRef<EntryStyles[]>([]);
     const getStylesAtRef = useRef(getStylesAt);
     getStylesAtRef.current = getStylesAt;
     const [updateKey, setUpdateKey] = useState(0);

@@ -766,6 +766,82 @@ test("edits keyframes owned by the selected style source", async () => {
   expect(previewedKeyframes.at(-1)).toBeUndefined();
 });
 
+test("preserves uploaded keyframe images in preview and on commit until the declaration is removed", () => {
+  const image = {
+    type: "layers",
+    value: [
+      { type: "image", value: { type: "asset", value: "logo" } },
+      { type: "image", value: { type: "url", url: "background.png" } },
+    ],
+  } as const;
+  const property = "@keyframes fadeIn";
+  let preview: KeyframesValue | undefined;
+  let committed: KeyframesValue | undefined;
+  const container = render(
+    <StyleBlockEditor
+      inline
+      declarations={[]}
+      keyframes={[
+        {
+          property,
+          value: {
+            type: "keyframes",
+            value: [
+              { offset: 1, styles: { backgroundImage: image.value[0] } },
+              {
+                offset: 0,
+                styles: {
+                  backgroundImage: { ...image, value: [...image.value] },
+                  opacity: { type: "unit", unit: "number", value: 0 },
+                },
+              },
+            ],
+          },
+        },
+      ]}
+      sourceDeclarations={[]}
+      readonly={false}
+      onApplyDocument={({ keyframes }) => {
+        committed = keyframes?.newKeyframes.get(property);
+        return { appliedKeyframes: keyframes?.newKeyframes };
+      }}
+      onPreviewDocument={(doc) => {
+        preview = doc?.keyframes?.get(property);
+      }}
+    />
+  );
+  const view = EditorView.findFromDOM(
+    container.querySelector<HTMLElement>(".cm-content")!
+  )!;
+  const replace = (text: string, insert: string) => {
+    const from = view.state.doc.toString().indexOf(text);
+    expect(from).toBeGreaterThanOrEqual(0);
+    act(() =>
+      view.dispatch({ changes: { from, to: from + text.length, insert } })
+    );
+  };
+  const commit = () =>
+    act(() => {
+      view.contentDOM.focus();
+      view.contentDOM.blur();
+    });
+  replace("opacity: 0;", "opacity: 0.5;");
+  expect.soft(preview?.value[0].styles["background-image"]).toEqual(image);
+  commit();
+  expect.soft(committed?.value[0].styles["background-image"]).toEqual(image);
+  expect(committed?.value[1].styles["background-image"]).toEqual(
+    image.value[0]
+  );
+  replace('background-image: none, url("background.png");', "");
+  expect(preview?.value[0].styles).toEqual({
+    opacity: { type: "unit", unit: "number", value: 0.5 },
+  });
+  commit();
+  expect(committed?.value[0].styles).toEqual({
+    opacity: { type: "unit", unit: "number", value: 0.5 },
+  });
+});
+
 test("malformed keyframes edit sets canDelete false without dropping existing definitions", async () => {
   let appliedKeyframes: ApplyKeyframesChanges | undefined;
   const container = render(

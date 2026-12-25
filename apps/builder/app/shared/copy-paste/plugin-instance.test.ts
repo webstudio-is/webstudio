@@ -2472,6 +2472,64 @@ test("paste Keep Both recomputes keyframe names against current project state af
   });
 });
 
+test("aborts paste when the page changes after choosing ours removes all incoming root styles", async () => {
+  const setup = (opacity: number, color: string) =>
+    setupRootKeyframePasteProject({
+      includeCardToken: true,
+      styles: [
+        createOpacityKeyframeDecl("@keyframes fadeIn", opacity),
+        {
+          styleSourceId: "box-local",
+          breakpointId: "base",
+          property: "animationName",
+          value: { type: "unparsed", value: "fadeIn" },
+        },
+        {
+          styleSourceId: "card-token",
+          breakpointId: "base",
+          property: "color",
+          value: { type: "keyword", value: color },
+        },
+      ],
+    });
+  setup(0, "red");
+  selectInstance(["box", "body"]);
+  const clipboard = (await instanceText.onCopy?.()) ?? "";
+  setup(0.5, "blue");
+  const pages = createDefaultPages({
+    homePageId: "home-page",
+    rootInstanceId: "body",
+  });
+  pages.pages.set("other", {
+    ...pages.pages.get("home-page")!,
+    id: "other",
+    path: "/other",
+    rootInstanceId: "other-body",
+  });
+  $pages.set(pages);
+  $instances.set(
+    new Map($instances.get()).set(
+      "other-body",
+      createInstance("other-body", "Body", [])
+    )
+  );
+  const rootDialog = vi
+    .spyOn(builderApiTesting.api, "showRootStyleConflictDialog")
+    .mockResolvedValue("ours");
+  const tokenDialog = vi
+    .spyOn(builderApiTesting.api, "showTokenConflictDialog")
+    .mockImplementationOnce(async () => {
+      $selectedPageId.set("other");
+      return "ours";
+    });
+  selectInstance(["body"]);
+  const before = $instances.get();
+  await instanceText.onPaste?.(clipboard);
+  expect(rootDialog).toHaveBeenCalledOnce();
+  expect(tokenDialog).toHaveBeenCalledOnce();
+  expect($instances.get()).toEqual(before);
+});
+
 test("paste Keep Both re-validates root keyframe conflicts immediately before insertion after a later token conflict dialog", async () => {
   const sourceFade = createOpacityKeyframeDecl("@keyframes fadeIn", 0);
   const boxAnim: StyleDecl = {
@@ -2766,7 +2824,6 @@ test("paste pre-insert re-validation skips second dialog on asset-ID-only rewrit
     selectInstance(["body"]);
   };
 
-  // 1. Asset-ID-only rewrite after approving "theirs" should not show a second style dialog.
   resetTargetProject();
   const rootConflictSpy = vi
     .spyOn(builderApiTesting.api, "showRootStyleConflictDialog")
@@ -2778,6 +2835,18 @@ test("paste pre-insert re-validation skips second dialog on asset-ID-only rewrit
     .spyOn(builderApiTesting.api, "importAssets")
     .mockResolvedValue(new Map([[sourceAsset.id, importedAsset]]));
 
+  tokenConflictSpy.mockImplementationOnce(async () => {
+    $selectedPageId.set(undefined);
+    return "ours";
+  });
+  await instanceText.onPaste?.(clipboardData);
+  expect(tokenConflictSpy).toHaveBeenCalledOnce();
+  expect(importAssetsSpy).not.toHaveBeenCalled();
+
+  // 1. Asset-ID-only rewrite after approving "theirs" should not show a second style dialog.
+  resetTargetProject();
+  rootConflictSpy.mockClear();
+  tokenConflictSpy.mockClear();
   const beforeCount1 = $instances.get().size;
   await instanceText.onPaste?.(clipboardData);
 

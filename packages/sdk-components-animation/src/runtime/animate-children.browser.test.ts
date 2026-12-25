@@ -2132,3 +2132,167 @@ test("pre-hydration CSS in the real browser CSS engine respects disabled width/m
     container.remove();
   }
 });
+
+test.each(["scroll", "view"] as const)(
+  "repeats finite iterations across the %s range without a duration",
+  async (type) => {
+    const render =
+      type === "view" ? renderViewAnimation : renderScrollAnimation;
+    for (const iterations of [2.5, 0, "infinite", -1] as const) {
+      const animation = {
+        timing: { iterations, fill: "both" as const },
+        keyframes: opacityKeyframes,
+      };
+      const rendered = await render({
+        action:
+          type === "view"
+            ? { type, axis: "y", animations: [animation] }
+            : { type, source: "nearest", axis: "y", animations: [animation] },
+      });
+      try {
+        expect(rendered.onError).not.toHaveBeenCalled();
+        expect(rendered.animation.effect?.getTiming().iterations).toBe(
+          iterations === "infinite" || iterations === -1 ? 1 : iterations
+        );
+        if (iterations === 2.5) {
+          // Halfway through either range is a quarter into the second iteration.
+          rendered.scroller.scrollTop = 200;
+          await waitForFrames();
+          expect(Number(getComputedStyle(rendered.target).opacity)).toBeCloseTo(
+            0.25,
+            2
+          );
+        }
+      } finally {
+        await rendered.cleanup();
+      }
+    }
+  }
+);
+
+test.each([
+  ["steps(1, end)", 1, "both", undefined, 0],
+  ["steps(1, end)", 1, "none", undefined, 0],
+  ["steps(1, end)", 3, "none", undefined, 0],
+  ["steps(1, end)", 1, "backwards", undefined, 0],
+  ["steps(1, end)", 1, "forwards", undefined, 0],
+  ["linear", 0.0001, "both", undefined, 0.00005],
+  ["linear", 0.0001, "none", 0, 0.00005],
+  ["linear", 0.0001, "none", 1, 0.375],
+] as const)(
+  "reaches the scroll endpoint with %s, %s iterations, %s fill and %s delay",
+  async (easing, iterations, fill, delay, midpoint) => {
+    const { scroller, target, animation, cleanup } =
+      await renderScrollAnimation({
+        targetStyle: { opacity: "0.375" },
+        action: {
+          type: "scroll",
+          source: "nearest",
+          axis: "y",
+          animations: [
+            {
+              timing: {
+                iterations,
+                fill,
+                easing,
+                delay:
+                  delay === undefined
+                    ? undefined
+                    : { type: "unit", value: delay, unit: "ms" },
+                rangeStart: ["start", { type: "unit", value: 30, unit: "%" }],
+              },
+              keyframes: opacityKeyframes,
+            },
+          ],
+        },
+      });
+    try {
+      scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight;
+      await waitForFrames();
+      expect(animation.effect?.getComputedTiming().fill).toBe(fill);
+      expect(animation.effect?.getComputedTiming().progress).toBeCloseTo(
+        Math.min(iterations, 1),
+        5
+      );
+      expect(Number(getComputedStyle(target).opacity)).toBeCloseTo(
+        Math.min(iterations, 1),
+        5
+      );
+      scroller.scrollTop = 260;
+      await waitForFrames();
+      expect(Number(getComputedStyle(target).opacity)).toBeCloseTo(midpoint, 5);
+      scroller.scrollTop = 0;
+      await waitForFrames();
+      expect(Number(getComputedStyle(target).opacity)).toBe(
+        fill === "none" || fill === "forwards" ? 0.375 : 0
+      );
+    } finally {
+      await cleanup();
+    }
+  }
+);
+
+test("does not extend an unfilled shorter range to the scroll endpoint", async () => {
+  const { scroller, target, animation, cleanup } = await renderScrollAnimation({
+    targetStyle: { opacity: "0.375" },
+    action: {
+      type: "scroll",
+      source: "nearest",
+      axis: "y",
+      animations: [
+        {
+          timing: {
+            fill: "none",
+            rangeEnd: ["end", { type: "unit", value: 25, unit: "%" }],
+          },
+          keyframes: opacityKeyframes,
+        },
+      ],
+    },
+  });
+  try {
+    scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight;
+    await waitForFrames();
+    expect(animation.effect?.getComputedTiming().progress).toBeNull();
+    expect(Number(getComputedStyle(target).opacity)).toBe(0.375);
+  } finally {
+    await cleanup();
+  }
+});
+
+test.each([
+  [300, 100, null],
+  [100, 100, 1],
+  [0, 50, 1],
+] as const)(
+  "uses the scroller limit for the view scroll endpoint with a %spx spacer and %s%% range",
+  async (after, rangeEnd, expected) => {
+    const { scroller, animation, cleanup } = await renderViewAnimation({
+      action: {
+        type: "view",
+        axis: "y",
+        animations: [
+          {
+            timing: {
+              fill: "none",
+              easing: "steps(1, end)",
+              rangeEnd: ["cover", { type: "unit", value: rangeEnd, unit: "%" }],
+            },
+            keyframes: opacityKeyframes,
+          },
+        ],
+      },
+    });
+    try {
+      // A 100px subject at y=200 covers the scrollport over scrollTop 100–300.
+      (scroller.lastElementChild as HTMLElement).style.height = after + "px";
+      await waitForFrames();
+      expect(scroller.scrollHeight - scroller.clientHeight).toBe(200 + after);
+      scroller.scrollTop = 100 + 2 * rangeEnd;
+      await waitForFrames();
+      expect(animation.effect?.getComputedTiming().progress).toBe(expected);
+    } finally {
+      await cleanup();
+    }
+  }
+);

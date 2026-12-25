@@ -5,6 +5,7 @@ import {
   getTagStyleId,
   ROOT_INSTANCE_ID,
   type Asset,
+  type Breakpoint,
   type StyleDecl,
 } from "@webstudio-is/sdk";
 import {
@@ -19,6 +20,7 @@ import {
   parseTokenTransferData,
 } from "./data-formats/token-css";
 import { remapFragmentAssets } from "./fragment";
+import { maxBreakpoints } from "./breakpoints";
 import { applyBuilderPatchTransactions } from "../state/patch";
 
 const style = (
@@ -1369,6 +1371,35 @@ test("reserves undefined variable references in the incoming token", () => {
   });
 });
 
+test("rejects token paste into an over-limit project even if all media already exist", () => {
+  const target = {
+    assets: new Map(),
+    breakpoints: new Map<string, Breakpoint>([
+      ["base", { id: "base", label: "Base" }],
+    ]),
+    styleSources: new Map(),
+    styleSourceSelections: new Map(),
+    styles: new Map(),
+  };
+  const copied = copyDesignToken(
+    {
+      ...target,
+      styleSources: new Map([
+        ["token", { id: "token", type: "token", name: "Button" }],
+      ]),
+      styles: styleMap([style("token", "base", "color", "red")]),
+    },
+    { tokenId: "token" }
+  );
+  for (let width = 1; width <= maxBreakpoints + 1; width++) {
+    const id = String(width);
+    target.breakpoints.set(id, { id, label: id, maxWidth: width });
+  }
+  expect(() => pasteDesignToken(target, { data: copied.data })).toThrow(
+    expect.objectContaining({ code: "CONFLICT" })
+  );
+});
+
 test("rejects incomplete token data", () => {
   expect(() =>
     pasteDesignToken(
@@ -2025,4 +2056,52 @@ test("round-trips Design Token and Local styles referencing keyframes on compoun
       condition
     ).toEqual({ type: "unparsed", value: "pulse" });
   }
+});
+
+test("keeps an existing base ID when it matches an incoming breakpoint ID", () => {
+  const copied = copyDesignToken(
+    {
+      assets: new Map(),
+      breakpoints: new Map([
+        ["base", { id: "base", label: "Base" }],
+        ["small", { id: "small", label: "Small", maxWidth: 600 }],
+      ]),
+      styleSources: new Map([
+        ["token", { id: "token", type: "token", name: "Button" }],
+      ]),
+      styleSourceSelections: new Map(),
+      styles: styleMap([
+        style("token", "base", "color", "red"),
+        style("token", "small", "paddingTop", "12px"),
+      ]),
+    },
+    { tokenId: "token" }
+  );
+  const parsed = parseTokenTransferData(copied.data);
+  if (!parsed.valid) {
+    throw new Error("Missing token");
+  }
+  const baseId = parsed.data.fragment.breakpoints.find(
+    (bp) => bp.maxWidth === 600
+  )!.id;
+  const target = {
+    assets: new Map(),
+    breakpoints: new Map([[baseId, { id: baseId, label: "Base" }]]),
+    styleSources: new Map(),
+    styleSourceSelections: new Map(),
+    styles: new Map(),
+  };
+  let index = 0;
+  const mutation = pasteDesignToken(
+    target,
+    { data: copied.data },
+    { createId: () => "id" + index++ }
+  );
+  const pasted = applyBuilderPatchTransactions(target, [
+    { id: "paste", payload: mutation.payload },
+  ]).state;
+  expect(
+    [...pasted.styles!.values()].find((s) => s.property === "color")
+      ?.breakpointId
+  ).toBe(baseId);
 });

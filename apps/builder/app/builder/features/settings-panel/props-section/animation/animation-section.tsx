@@ -26,7 +26,11 @@ import {
   RANGE_UNITS,
 } from "@webstudio-is/sdk";
 import { createAnimationBreakpointMatcher } from "@webstudio-is/sdk/runtime";
-import { parseCssValue, parseMediaQuery } from "@webstudio-is/css-data";
+import {
+  parseAuthoredMediaCondition,
+  parseCssValue,
+} from "@webstudio-is/css-data";
+import * as csstree from "css-tree";
 import {
   ArrowDownIcon,
   ArrowRightIcon,
@@ -406,6 +410,82 @@ const AnimationConfigButton = forwardRef<
   );
 });
 
+// Only inherit widths guaranteed by the selected condition. Strict comparisons
+// use the same bounds since a viewport may have a fractional CSS pixel width.
+const getAnimationWidthBounds = (condition: string) => {
+  const ast = parseAuthoredMediaCondition(condition);
+  if (ast?.children.size !== 1) {
+    return;
+  }
+  let minWidth = 0;
+  let maxWidth = Number.MAX_SAFE_INTEGER;
+  let hasWidth = false;
+  let conjunction = true;
+  const include = (
+    node: csstree.CssNode | null,
+    comparison: string,
+    reversed = false
+  ) => {
+    if (node?.type !== "Dimension" || node.unit.toLowerCase() !== "px") {
+      return;
+    }
+    const width = Number(node.value);
+    hasWidth = true;
+    if (comparison === "=" || comparison.startsWith(">") !== reversed) {
+      minWidth = Math.max(minWidth, width);
+    }
+    if (comparison === "=" || comparison.startsWith("<") !== reversed) {
+      maxWidth = Math.min(maxWidth, width);
+    }
+  };
+  csstree.walk(ast, (node) => {
+    if (
+      (node.type === "MediaQuery" && node.modifier?.toLowerCase() === "not") ||
+      (node.type === "Condition" &&
+        node.children
+          .toArray()
+          .some(
+            (child) =>
+              child.type === "Identifier" && child.name.toLowerCase() !== "and"
+          ))
+    ) {
+      conjunction = false;
+    }
+    if (node.type === "Feature") {
+      switch (node.name.toLowerCase()) {
+        case "min-width":
+          include(node.value, ">=");
+          break;
+        case "max-width":
+          include(node.value, "<=");
+          break;
+        case "width":
+          include(node.value, "=");
+          break;
+      }
+    }
+    if (node.type === "FeatureRange") {
+      if (
+        node.left.type === "Identifier" &&
+        node.left.name.toLowerCase() === "width"
+      ) {
+        include(node.middle, node.leftComparison);
+      } else if (
+        node.middle.type === "Identifier" &&
+        node.middle.name.toLowerCase() === "width"
+      ) {
+        include(node.left, node.leftComparison, true);
+        if (node.rightComparison) {
+          include(node.right, node.rightComparison);
+        }
+      }
+    }
+  });
+  if (conjunction && hasWidth && minWidth <= maxWidth) {
+    return { minWidth, maxWidth };
+  }
+};
+
 export const createAnimationBreakpointState = ({
   breakpoints,
   selectedBreakpointId,
@@ -434,18 +514,15 @@ export const createAnimationBreakpointState = ({
 
   if (isReducedMotionBreakpoint) {
     const condition = breakpoints.get(selectedBreakpointId)?.condition;
-    const range = condition && parseMediaQuery(condition);
-    if (
-      range &&
-      (range.minWidth !== undefined || range.maxWidth !== undefined)
-    ) {
+    const range = condition && getAnimationWidthBounds(condition);
+    if (range) {
       // Only inherit widths that cover the entire selected condition.
       const widths = Array.from(breakpoints.values())
         .filter(
           (bp) =>
             bp.id !== baseBreakpointId &&
-            matchMedia(bp, range.minWidth ?? 0) &&
-            matchMedia(bp, range.maxWidth ?? Number.MAX_SAFE_INTEGER)
+            matchMedia(bp, range.minWidth) &&
+            matchMedia(bp, range.maxWidth)
         )
         .sort(compareMedia);
       applicableBreakpointIds.splice(

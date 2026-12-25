@@ -67,6 +67,8 @@ import {
   propertyDescriptions,
 } from "@webstudio-is/css-data";
 import {
+  formatKeyframeOffset,
+  resolveKeyframeStops,
   hyphenateProperty,
   isKeyframesProperty,
   toKeyframesProperty,
@@ -358,6 +360,22 @@ const getLocalKeyframes = (
   keyframes: KeyframesDeclaration[] | undefined
 ): Map<KeyframesProperty, KeyframesValue> =>
   new Map((keyframes ?? []).map(({ property, value }) => [property, value]));
+
+// The CSS editor formats uploaded assets as none. Match stops by the
+// displayed offset because parsing sorts stops and combines repeated offsets.
+const keyframeStylesByOffset = (value: KeyframesValue) => {
+  const stops = new Map<string, Map<string, StyleValue>>();
+  for (const { offsetLabel, declarations } of resolveKeyframeStops(
+    value.value
+  )) {
+    const styles = stops.get(offsetLabel) ?? new Map<string, StyleValue>();
+    for (const [property, declaration] of declarations) {
+      styles.set(property, declaration);
+    }
+    stops.set(offsetLabel, styles);
+  }
+  return stops;
+};
 
 const extendCssVars = (
   baseVars: ReadonlyMap<string, string>,
@@ -1089,6 +1107,52 @@ export const StyleBlockEditor = ({
     updateSyncedRefs,
   ]);
 
+  const preserveKeyframeLayers = (
+    edited: Map<KeyframesProperty, KeyframesValue>
+  ) => {
+    const result = new Map(edited);
+    for (const [property, value] of edited) {
+      const stored = oldKeyframesRef.current.get(property);
+      const initial = initialParsedKeyframesRef.current.get(property);
+      if (!stored || !initial) {
+        continue;
+      }
+      const originals = keyframeStylesByOffset(stored);
+      const parsed = keyframeStylesByOffset(initial);
+      result.set(property, {
+        ...value,
+        value: value.value.map((stop) => {
+          if (stop.offset === undefined) {
+            return stop;
+          }
+          const label = formatKeyframeOffset(stop.offset);
+          const original = originals.get(label);
+          const before = parsed.get(label);
+          if (!original || !before) {
+            return stop;
+          }
+          const styles = preserveLayerMetadata(
+            original,
+            before,
+            new Map(Object.entries(stop.styles))
+          );
+          for (const [name, style] of styles) {
+            const saved = original.get(name);
+            if (
+              saved?.type === "image" &&
+              saved.value.type === "asset" &&
+              toValue(style) === "none"
+            ) {
+              styles.set(name, saved);
+            }
+          }
+          return { ...stop, styles: Object.fromEntries(styles) };
+        }),
+      });
+    }
+    return result;
+  };
+
   const applyChanges = () => {
     if (codeRef.current === appliedCodeRef.current) {
       clearPreview();
@@ -1117,7 +1181,7 @@ export const StyleBlockEditor = ({
         ? {
             oldKeyframes: oldKeyframesRef.current,
             initialParsedKeyframes: initialParsedKeyframesRef.current,
-            newKeyframes: parsedKeyframes.keyframes,
+            newKeyframes: preserveKeyframeLayers(parsedKeyframes.keyframes),
             mentionedProperties: parsedKeyframes.mentionedProperties,
             canDelete: parsedKeyframes.canDelete,
           }
@@ -1270,15 +1334,13 @@ export const StyleBlockEditor = ({
             initialParsedRef.current,
             localParsed.styleMap
           );
-          const previewKeyframes =
-            parsedKeyframes.hasGroup === false
-              ? undefined
-              : parsedKeyframes.canDelete
-                ? parsedKeyframes.keyframes
-                : new Map([
-                    ...oldKeyframesRef.current,
-                    ...parsedKeyframes.keyframes,
-                  ]);
+          let previewKeyframes;
+          if (parsedKeyframes.hasGroup) {
+            const edited = preserveKeyframeLayers(parsedKeyframes.keyframes);
+            previewKeyframes = parsedKeyframes.canDelete
+              ? edited
+              : new Map([...oldKeyframesRef.current, ...edited]);
+          }
           onPreviewDocument?.({
             styles: previewStyles,
             keyframes: previewKeyframes,

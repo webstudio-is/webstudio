@@ -914,9 +914,14 @@ describe("breakpoint runtime", () => {
   });
 });
 
-test("rejects malformed condition changes and preserves unchanged legacy conditions", () => {
+test.each([
+  "(min-width: 700px",
+  "(width >=)",
+  "(>=)",
+  "(width > 400px) or (width <)",
+])("rejects new malformed conditions but preserves saved %s", (condition) => {
   const state = createState();
-  const condition = "(min-width: 700px";
+
   expect(() =>
     createBreakpoint(
       state,

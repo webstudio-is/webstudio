@@ -1,4 +1,4 @@
-import { parseMediaQueryCondition } from "@webstudio-is/css-engine";
+import { parseAuthoredMediaCondition } from "@webstudio-is/css-data";
 import type { Breakpoint, PageRedirect } from "@webstudio-is/sdk";
 import {
   breakpoint,
@@ -697,7 +697,7 @@ const parseBreakpoint = (input: Breakpoint, previous?: Breakpoint) => {
       ({ condition }) =>
         condition === undefined ||
         condition === previous?.condition ||
-        parseMediaQueryCondition(condition) !== undefined,
+        parseAuthoredMediaCondition(condition) !== undefined,
       { path: ["condition"] }
     )
     .safeParse(input);

@@ -165,17 +165,17 @@ test("distinct similar declarations from different breakpoints", () => {
   });
   expect(generateAtomic(sheet, { getKey: () => "" }).cssText)
     .toMatchInlineSnapshot(`
-"@media all {
-  .cumb2su {
-    display: block
-  }
-}
-@media all {
-  .c1u3btle {
-    display: block
-  }
-}"
-`);
+      "@media all {
+        .c1u3btle {
+          display: block
+        }
+      }
+      @media all {
+        .cumb2su {
+          display: block
+        }
+      }"
+    `);
 });
 
 test("support descendant suffix", () => {

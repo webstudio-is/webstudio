@@ -331,29 +331,30 @@ const resolveOverlappingBreakpoints = (breakpoints: Breakpoint[]) => {
     (b) => b.maxWidth !== undefined && b.minWidth === undefined
   );
 
-  // Adjust range vs range overlaps
-  for (let i = 0; i < rangeBreakpoints.length - 1; i++) {
-    const current = rangeBreakpoints[i];
-    const next = rangeBreakpoints[i + 1];
-    if (current.maxWidth! >= next.minWidth!) {
-      current.maxWidth = next.minWidth! - 1;
+  // Keep the overlap if trimming would collapse or invert the range.
+  const clampMaxWidth = (range: Breakpoint, minWidth: number) => {
+    if (range.maxWidth! >= minWidth && range.minWidth! < minWidth - 1) {
+      range.maxWidth = minWidth - 1;
     }
+  };
+
+  for (let i = 0; i < rangeBreakpoints.length - 1; i++) {
+    clampMaxWidth(rangeBreakpoints[i], rangeBreakpoints[i + 1].minWidth!);
   }
 
   // Adjust range vs min-width-only overlaps
   for (const range of rangeBreakpoints) {
     for (const minBp of minOnlyBreakpoints) {
-      if (range.maxWidth! >= minBp.minWidth!) {
-        range.maxWidth = minBp.minWidth! - 1;
-      }
+      clampMaxWidth(range, minBp.minWidth!);
     }
   }
 
   // Adjust range vs max-width-only overlaps
   for (const range of rangeBreakpoints) {
     for (const maxBp of maxOnlyBreakpoints) {
-      if (range.minWidth! <= maxBp.maxWidth!) {
-        range.minWidth = maxBp.maxWidth! + 1;
+      const maxWidth = maxBp.maxWidth!;
+      if (range.minWidth! <= maxWidth && maxWidth + 1 < range.maxWidth!) {
+        range.minWidth = maxWidth + 1;
       }
     }
   }

@@ -609,6 +609,14 @@ export const renderTemplate = (
     });
     return id;
   };
+  const uniqueBreakpointId = (preferred: string) => {
+    let id = preferred;
+    let suffix = 1;
+    while (breakpoints.some((item) => item.id === id)) {
+      id = `${preferred}-${suffix++}`;
+    }
+    return id;
+  };
   // lazily create breakpoint
   const getBreakpointId = (mediaQuery: undefined | string) => {
     if (mediaQuery === undefined) {
@@ -619,7 +627,7 @@ export const renderTemplate = (
           item.condition === undefined
       );
       if (baseBreakpoint === undefined) {
-        baseBreakpoint = { id: "base", label: "" };
+        baseBreakpoint = { id: uniqueBreakpointId("base"), label: "" };
         breakpoints.push(baseBreakpoint);
       }
       return baseBreakpoint.id;
@@ -643,7 +651,7 @@ export const renderTemplate = (
       equalNormalizedMedia(item, parsedMediaQuery)
     );
     if (breakpoint === undefined) {
-      const id = getIdForList(breakpoints);
+      const id = uniqueBreakpointId(getIdForList(breakpoints));
       const label =
         parsedMediaQuery.condition ??
         `${parsedMediaQuery.minWidth ?? parsedMediaQuery.maxWidth}`;

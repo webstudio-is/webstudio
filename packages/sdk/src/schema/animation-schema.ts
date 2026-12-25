@@ -9,7 +9,7 @@ import {
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import { z } from "zod";
-import { RANGE_UNITS } from "../runtime";
+import { RANGE_UNITS, resolveAnimationIterations } from "../runtime";
 
 // Helper for creating union of string literals from array
 const literalUnion = <T extends readonly string[]>(arr: T) =>
@@ -244,7 +244,9 @@ const trimmedKeyframeNameInput = z
 export const createAnimationActionInput = ({
   parseCssValue,
   isValidEasingValue,
+  deferIterationValidation = false,
 }: {
+  deferIterationValidation?: boolean;
   parseCssValue: (property: string, value: string) => StyleValue;
   isValidEasingValue?: (value: string) => boolean;
 }) => {
@@ -301,6 +303,19 @@ export const createAnimationActionInput = ({
             code: "custom",
             path: ["animations", animationIndex, "keyframeName"],
             message: `Invalid CSS @keyframes name "${animation.keyframeName}"`,
+          });
+        }
+        if (
+          !deferIterationValidation &&
+          animation.timing.iterations !== undefined &&
+          resolveAnimationIterations(
+            animation.timing.iterations,
+            animation.timing.duration !== undefined
+          ) === undefined
+        ) {
+          context.addIssue({
+            code: "custom",
+            path: ["animations", animationIndex, "timing", "iterations"],
           });
         }
         if (isValidEasingValue === undefined) {

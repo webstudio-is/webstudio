@@ -60,7 +60,7 @@ function updateInternal(scrollTimelineInstance) {
  * @param axis {String}
  * @returns {Number}
  */
-function directionAwareScrollOffset(source, axis) {
+export function directionAwareScrollOffset(source, axis) {
   if (!source) return null;
   const sourceMeasurements = sourceDetails.get(source).sourceMeasurements;
 

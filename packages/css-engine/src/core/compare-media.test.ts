@@ -41,6 +41,22 @@ describe("Compare media", () => {
     expect(sorted).toStrictEqual(expected);
   });
 
+  test("sorts bounded ranges consistently with max-only and min-only rules", () => {
+    const expected = [
+      {},
+      { minWidth: undefined, maxWidth: 767 },
+      { minWidth: 300 },
+      { minWidth: 400 },
+      { minWidth: 400, maxWidth: 900 },
+      { minWidth: 400, maxWidth: 720 },
+    ];
+    for (let index = 0; index < expected.length; index++) {
+      const rotated = [...expected.slice(index), ...expected.slice(0, index)];
+      expect.soft(rotated.sort(compareMedia)).toStrictEqual(expected);
+      expect.soft(compareMedia(expected[index], expected[index])).toBe(0);
+    }
+  });
+
   test("mixed max and min", () => {
     const initial = [
       {},

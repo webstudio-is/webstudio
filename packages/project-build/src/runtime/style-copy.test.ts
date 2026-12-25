@@ -185,6 +185,59 @@ describe("root style conflict helpers", () => {
 });
 
 describe("token conflict helpers", () => {
+  test("keeps asset IDs, hidden declarations and editable animation layers distinct", () => {
+    const conflicts = (
+      property: StyleProperty,
+      incoming: StyleValue,
+      existing: StyleValue
+    ) =>
+      findTokenWithMatchingStyles({
+        tokenName: "Primary",
+        tokenStyles: [style("incoming", "base", property, incoming)],
+        existingTokens: [token("existing", "Primary")],
+        existingStyles: [style("existing", "base", property, existing)],
+        breakpoints: baseBreakpoints,
+        mergedBreakpointIds: new Map(),
+      }).hasConflict;
+    const image = (id: string): StyleValue => ({
+      type: "layers",
+      value: [{ type: "image", value: { type: "asset", value: id } }],
+    });
+    const spin = { type: "unparsed", value: "spin" } as const;
+    const visible: StyleValue = { type: "layers", value: [spin] };
+    const hidden = { ...spin, hidden: true };
+    const animation: StyleValue = { type: "layers", value: [spin, hidden] };
+    expect
+      .soft(conflicts("backgroundImage", image("a"), image("b")))
+      .toBe(true);
+    expect
+      .soft(conflicts("backgroundImage", image("a"), image("a")))
+      .toBe(false);
+    expect
+      .soft(conflicts("animationName", visible, { ...visible, hidden: true }))
+      .toBe(true);
+    expect.soft(conflicts("animationName", visible, animation)).toBe(true);
+    expect
+      .soft(
+        conflicts("animationName", animation, {
+          type: "layers",
+          value: [hidden, spin],
+        })
+      )
+      .toBe(true);
+    expect
+      .soft(
+        conflicts("animationName", animation, {
+          type: "layers",
+          value: [spin, { ...hidden, value: "fade" }],
+        })
+      )
+      .toBe(true);
+    expect(
+      conflicts("animationName", animation, structuredClone(animation))
+    ).toBe(false);
+  });
+
   test("creates stable style signatures independent of declaration order", () => {
     const first = [
       style("token", "base", "color", red),
@@ -642,4 +695,53 @@ test("collects selected style sources and styles from instances", () => {
       style("token", "base", "backgroundColor", blue),
     ],
   });
+});
+
+test("compares the resolved media of incoming tokens without mapping destination IDs", () => {
+  const breakpoints = toMap<Breakpoint>([
+    { id: "phone", label: "Phone", maxWidth: 767 },
+    {
+      id: "motion",
+      label: "Motion",
+      condition: "prefers-reduced-motion:reduce",
+    },
+    { id: "desktop", label: "Desktop", minWidth: 1024 },
+  ]);
+  const conflict = (
+    incoming: string,
+    existing: string,
+    mergedBreakpointIds = new Map<string, string>()
+  ) =>
+    findTokenWithMatchingStyles({
+      tokenName: "Spin",
+      tokenStyles: [
+        style("incoming", incoming, "animationName", {
+          type: "unparsed",
+          value: "spin",
+        }),
+      ],
+      existingTokens: [token("existing", "Spin")],
+      existingStyles: [
+        style("existing", existing, "animationName", {
+          type: "unparsed",
+          value: "spin",
+        }),
+      ],
+      breakpoints,
+      mergedBreakpointIds,
+    }).hasConflict;
+  expect.soft(conflict("motion", "phone")).toBe(true);
+  expect
+    .soft(conflict("phone", "phone", new Map([["phone", "desktop"]])))
+    .toBe(true);
+  expect(
+    conflict(
+      "other",
+      "phone",
+      new Map([
+        ["other", "phone"],
+        ["phone", "desktop"],
+      ])
+    )
+  ).toBe(false);
 });

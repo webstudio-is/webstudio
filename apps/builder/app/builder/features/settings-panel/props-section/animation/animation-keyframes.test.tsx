@@ -1603,6 +1603,51 @@ describe("Animation Group keyframe easing UI", () => {
     );
   });
 
+  test.each([
+    ["(width <= 767px)", false],
+    ["(767px >= width)", false],
+    ["(400px <= width <= 767px)", false],
+    ["(767px >= width >= 400px)", false],
+    ["(width: 500px)", false],
+    ["(width = 767px)", false],
+    ["(width < 768px)", true],
+    ["(width <= 768px)", true],
+    ["((width <= 767px) or (width > 900px))", true],
+    ["(height <= 767px)", true],
+  ] as const)(
+    "inherits a disabled mobile override only when %s fits completely",
+    async (query, expected) => {
+      const { createAnimationBreakpointState } =
+        await import("./animation-section");
+      const { isAnimationEnabled } = createAnimationBreakpointState({
+        breakpoints: new Map([
+          ["base", { id: "base", label: "Base" }],
+          ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
+          [
+            "reduce",
+            {
+              id: "reduce",
+              label: "Reduced",
+              condition: query + " and (prefers-reduced-motion: reduce)",
+            },
+          ],
+        ]),
+        selectedBreakpointId: "reduce",
+        reducedMotionKeyframeNames: new Set(["fade"]),
+      });
+      expect(isAnimationEnabled([["mobile", false]], "fade")).toBe(expected);
+      expect(
+        isAnimationEnabled(
+          [
+            ["mobile", false],
+            ["reduce", true],
+          ],
+          "fade"
+        )
+      ).toBe(true);
+    }
+  );
+
   test("AnimationSection adds reduce-only entries when reduced-motion breakpoint is selected and preserves explicit reduced-motion eye toggles", async () => {
     const { AnimationSection, createAnimationBreakpointState } =
       await import("./animation-section");
@@ -2338,3 +2383,38 @@ describe("Animation Group keyframe easing UI", () => {
     expect(scrollRangeValues).toEqual(["0", "0"]);
   });
 });
+
+test.each(["scroll", "view"] as const)(
+  "allows finite iterations on a %s timeline and reserves infinite for fixed duration",
+  (type) => {
+    const updates: unknown[] = [];
+    const render = (duration?: ViewAnimation["timing"]["duration"]) => {
+      act(() =>
+        root.render(
+          <TooltipProvider>
+            <AnimationPanelContent
+              type={type}
+              value={{ timing: { duration }, keyframes: [] }}
+              onChange={(next, ephemeral) => {
+                if (!ephemeral) {
+                  updates.push(next?.timing.iterations);
+                }
+              }}
+            />
+          </TooltipProvider>
+        )
+      );
+      return container.querySelector<HTMLInputElement>(
+        'input[name="animation-iteration-count"]'
+      )!;
+    };
+    const input = render();
+    expect(input.disabled).toBe(false);
+    commitInput(input, "2.5");
+    commitInput(input, "0");
+    commitInput(input, "infinite");
+    expect(updates).toEqual([2.5, 0]);
+    commitInput(render({ type: "unit", value: 400, unit: "ms" }), "infinite");
+    expect(updates).toEqual([2.5, 0, "infinite"]);
+  }
+);

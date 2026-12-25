@@ -375,30 +375,24 @@ const pasteStyleSource = (
     }
   }
   // The CSS parser creates only token and root-variable styles with matching breakpoints.
+  const breakpointPatches: BuilderPatchChange["patches"] = [];
   const breakpointIds = buildMergedBreakpointIds(
     fragment.breakpoints,
-    target.breakpoints
-  );
-  const newBreakpoints = fragment.breakpoints.filter(
-    (breakpoint) => breakpointIds.has(breakpoint.id) === false
-  );
-  if (target.breakpoints.size + newBreakpoints.length > maxBreakpoints + 1) {
-    return throwBuilderRuntimeError("CONFLICT", "Breakpoint limit reached");
-  }
-  const breakpointPatches: BuilderPatchChange["patches"] = [];
-  for (const breakpoint of newBreakpoints) {
-    const id = context.createId();
-    for (const [sourceId, mappedId] of breakpointIds) {
-      if (mappedId === breakpoint.id) {
-        breakpointIds.set(sourceId, id);
-      }
+    target.breakpoints,
+    {
+      insertBreakpoint: (breakpoint) => {
+        const id = context.createId();
+        breakpointPatches.push({
+          op: "add",
+          path: [id],
+          value: { ...breakpoint, id },
+        });
+        return id;
+      },
     }
-    breakpointIds.set(breakpoint.id, id);
-    breakpointPatches.push({
-      op: "add",
-      path: [id],
-      value: { ...breakpoint, id },
-    });
+  );
+  if (target.breakpoints.size + breakpointPatches.length > maxBreakpoints + 1) {
+    return throwBuilderRuntimeError("CONFLICT", "Breakpoint limit reached");
   }
 
   const selection = target.styleSourceSelections.get(ROOT_INSTANCE_ID);

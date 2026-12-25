@@ -1,4 +1,4 @@
-import { parseMediaQueryCondition } from "@webstudio-is/css-engine";
+import { parseAuthoredMediaCondition } from "@webstudio-is/css-data";
 import type { Breakpoint } from "@webstudio-is/sdk";
 
 /**
@@ -59,7 +59,7 @@ export const buildBreakpointFromEditorState = (
     if (draft.condition === original.condition) {
       return { id, label, condition: original.condition };
     }
-    if (parseMediaQueryCondition(condition)) {
+    if (parseAuthoredMediaCondition(condition) !== undefined) {
       return { id, label, condition };
     }
     return;

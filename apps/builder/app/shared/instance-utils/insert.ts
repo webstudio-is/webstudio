@@ -185,13 +185,11 @@ const isValidTargetSelectorChain = ({
 const resolveComponentInsertRootKeyframeConflicts = ({
   component,
   target,
-  initialProjectId,
-  initialPageId,
+  canInsert,
 }: {
   component: string;
   target: NonNullable<ReturnType<typeof getComponentInsertTarget>>;
-  initialProjectId: string | undefined;
-  initialPageId: string | undefined;
+  canInsert: () => boolean;
 }) => {
   const initialData = getWebstudioData();
   const initialSelectorInstanceIds = target.parentSelector.filter(
@@ -201,11 +199,7 @@ const resolveComponentInsertRootKeyframeConflicts = ({
     initialData,
     source: "component",
     getLatestData: () => {
-      if (
-        canCommitWebstudioData() === false ||
-        $project.get()?.id !== initialProjectId ||
-        $selectedPage.get()?.id !== initialPageId
-      ) {
+      if (!canInsert()) {
         return undefined;
       }
       const latestData = getWebstudioData();
@@ -248,6 +242,10 @@ export const insertWebstudioComponentAt = async (
   }
   const initialProjectId = $project.get()?.id;
   const initialPageId = $selectedPage.get()?.id;
+  const canInsert = () =>
+    canCommitWebstudioData() &&
+    $project.get()?.id === initialProjectId &&
+    $selectedPage.get()?.id === initialPageId;
   let result: ReturnType<
     typeof executeRuntimeMutation<"instances.insertComponent">
   >;
@@ -255,10 +253,9 @@ export const insertWebstudioComponentAt = async (
     const resolved = await resolveComponentInsertRootKeyframeConflicts({
       component,
       target,
-      initialProjectId,
-      initialPageId,
+      canInsert,
     });
-    if (resolved.status === "abort") {
+    if (resolved.status === "abort" || !canInsert()) {
       return false;
     }
     const currentParent = $instances.get().get(target.parentInstanceId);

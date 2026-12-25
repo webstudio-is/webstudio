@@ -1,3 +1,5 @@
+import { kebabCase } from "change-case";
+
 const subjectForDataAttribute = `data-ws-subject-for`;
 
 export const proxySubjectFor = (id: string) => ({
@@ -30,6 +32,30 @@ export const noInitialAnimationProps = {
 };
 
 export type Progress = (number | undefined)[];
+
+// KeyframeEffect returns JS property keys, while getPropertyValue and
+// setProperty expect CSS names. Custom properties are case-sensitive.
+const getSampleProperty = (key: string) => {
+  if (key.startsWith("-")) {
+    return key;
+  }
+  if (key === "cssOffset") {
+    return "offset";
+  }
+  if (key === "cssFloat") {
+    return "float";
+  }
+  const name = kebabCase(key, { locale: false });
+  if (
+    name.startsWith("webkit-") ||
+    name.startsWith("moz-") ||
+    name.startsWith("ms-") ||
+    name.startsWith("o-")
+  ) {
+    return "-" + name;
+  }
+  return name;
+};
 
 let hit = 0;
 let miss = 0;
@@ -91,7 +117,7 @@ export const sampleAnimation = (
         if (
           !["offset", "easing", "composite", "computedOffset"].includes(prop)
         ) {
-          props.add(prop);
+          props.add(getSampleProperty(prop));
         }
       }
     }

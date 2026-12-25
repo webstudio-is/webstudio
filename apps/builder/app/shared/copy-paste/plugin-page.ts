@@ -33,6 +33,7 @@ import {
 } from "@webstudio-is/project-build/runtime";
 import { resolveTokenConflicts } from "../resolve-token-conflicts";
 import {
+  canContinueFragmentPaste,
   resolveFragmentRootStyleConflictsSession,
   revalidateFragmentRootStyleConflictsBeforeInsert,
 } from "./fragment-utils";
@@ -711,7 +712,7 @@ export const handlePastePage = async (
       })
     );
     const conflictResolution = await resolveTokenConflicts(conflicts);
-    if (conflictResolution === "cancel") {
+    if (conflictResolution === "cancel" || $project.get()?.id !== projectId) {
       return pasteHandled;
     }
     const firstPageLikeItem = sourcePageItems[0];
@@ -726,7 +727,11 @@ export const handlePastePage = async (
               applyResolutionToFragment: false,
             }
           );
-    if (firstPageLikeItem !== undefined && rootStyleSession === undefined) {
+    if (
+      firstPageLikeItem !== undefined &&
+      (rootStyleSession === undefined ||
+        !canContinueFragmentPaste(rootStyleSession))
+    ) {
       return pasteHandled;
     }
     let rootStyleConflictResolution = rootStyleSession?.resolution;

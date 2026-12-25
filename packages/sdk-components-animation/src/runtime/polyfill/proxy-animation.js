@@ -2,6 +2,8 @@ import {
   ANIMATION_RANGE_NAMES,
   ScrollTimeline,
   addAnimation,
+  calculateMaxScrollOffset,
+  directionAwareScrollOffset,
   removeAnimation,
   fractionalOffset,
 } from "./scroll-timeline-base";
@@ -483,21 +485,42 @@ function syncCurrentTime(details) {
   }
 }
 
-// Sets the time of the underlying animation, nudging the time slightly if at
-// a scroll-timeline boundary to remain in the active phase.
+// Include the final instant only at the scroll limit. A view timeline can
+// reach 100% before or after that limit. Seeking just before the end skips
+// the last jump of steps(1, end).
+// https://drafts.csswg.org/web-animations-2/#at-timeline-boundary
 function setNativeCurrentTime(details, time) {
-  const timeline = details.timeline;
-  const playbackRate = details.animation.playbackRate;
-  const atScrollTimelineBoundary =
-    timeline.currentTime &&
-    timeline.currentTime.value == (playbackRate < 0 ? 0 : 100);
-  const delta = atScrollTimelineBoundary
-    ? playbackRate < 0
-      ? 0.001
-      : -0.001
-    : 0;
+  const { animation, timeline } = details;
+  const { source, axis } = timeline;
+  const position = directionAwareScrollOffset(source, axis);
+  const reverse = animation.playbackRate < 0;
+  // Subtracting a nonzero range start can leave a rounding error in ms.
+  const atEnd =
+    !reverse &&
+    position !== null &&
+    position === calculateMaxScrollOffset(source, axis) &&
+    Math.abs(time - effectEnd(details)) < 1e-6;
+  if (atEnd && !details.boundaryFill) {
+    const { fill } = normalizedTiming(details);
+    if (fill !== "both" && fill !== "forwards") {
+      KeyframeEffect.prototype.updateTiming.call(animation.effect, {
+        fill: "forwards",
+      });
+      details.boundaryFill = fill;
+    }
+  } else if (!atEnd) {
+    restoreBoundaryFill(details);
+  }
+  animation.currentTime = reverse && position === 0 ? time + 0.001 : time;
+}
 
-  details.animation.currentTime = time + delta;
+function restoreBoundaryFill(details) {
+  if (details.boundaryFill) {
+    KeyframeEffect.prototype.updateTiming.call(details.animation.effect, {
+      fill: details.boundaryFill,
+    });
+    details.boundaryFill = undefined;
+  }
 }
 
 function resetPendingTasks(details) {
@@ -708,6 +731,7 @@ function tickAnimation(timelineTime) {
 }
 
 function renormalizeTiming(details) {
+  restoreBoundaryFill(details);
   // Force renormalization.
   details.specifiedTiming = null;
 }
@@ -740,6 +764,7 @@ function createProxyEffect(details) {
       const timing = target.apply(effect);
 
       if (details.timeline) {
+        timing.fill = details.boundaryFill ?? timing.fill;
         const rangeDuration = details.duration ?? 100;
         timing.localTime = toCssNumberish(details, timing.localTime);
         timing.endTime = toCssNumberish(details, timing.endTime);
@@ -848,6 +873,7 @@ function createProxyEffect(details) {
       if (details.specifiedTiming) {
         target.apply(effect, [details.specifiedTiming]);
       }
+      details.boundaryFill = undefined;
       target.apply(effect, argumentsList);
       renormalizeTiming(details);
     },
@@ -1202,6 +1228,7 @@ export class ProxyAnimation {
   }
   set effect(newEffect) {
     const details = proxyAnimations.get(this);
+    restoreBoundaryFill(details);
     details.animation.effect = newEffect;
     // Reset proxy to force re-initialization the next time it is accessed.
     details.effect = null;
@@ -1345,6 +1372,7 @@ export class ProxyAnimation {
       // Deferred step 11 from above.  Clearing the proxy's timeline will
       // re-associate the proxy with the native animation.
       removeAnimation(details.timeline, details.animation);
+      restoreBoundaryFill(details);
       details.timeline = null;
 
       // If from finite timeline and previous current time is resolved,

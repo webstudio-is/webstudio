@@ -3173,17 +3173,33 @@ export const convertLocalStyleSourceToToken = (
   const preserveKeyframes =
     sourceRootIndex !== -1 && sourceKeyframeDecls.length > 0;
 
-  let remainingRootLocalIds: StyleSource["id"][] = [];
+  const declarationAt = (decl: StyleDecl, id: string) =>
+    styleState.styles.get(getStyleDeclKey({ ...decl, styleSourceId: id }));
+  let mergeableRootLocalIds: StyleSource["id"][] = [];
   if (preserveKeyframes) {
     const exclusiveRootLocalIds = getFragmentExclusiveRootLocalStyleSourceIds({
       styleSources: styleState.styleSources.values(),
       styleSourceSelections: styleState.styleSourceSelections.values(),
     });
-    remainingRootLocalIds = rootSelectionValues.filter(
+    const candidates = rootSelectionValues.filter(
       (id) => id !== styleSourceId && exclusiveRootLocalIds.has(id)
     );
+    // Hidden rules do not participate in the CSS cascade. Combining them
+    // with visible rules at the same key would discard one of the two.
+    const needsSeparateSource = sourceKeyframeDecls.some((decl) =>
+      candidates.some((id) => {
+        const other = declarationAt(decl, id);
+        return (
+          other !== undefined &&
+          (decl.value.hidden === true) !== (other.value.hidden === true)
+        );
+      })
+    );
+    if (!needsSeparateSource) {
+      mergeableRootLocalIds = candidates;
+    }
   }
-  const existingRemainingRootLocalId = remainingRootLocalIds.at(-1);
+  const existingRemainingRootLocalId = mergeableRootLocalIds.at(-1);
   const createdPreservedLocalId =
     preserveKeyframes && existingRemainingRootLocalId === undefined
       ? context.createId()
@@ -3227,26 +3243,22 @@ export const convertLocalStyleSourceToToken = (
   }
   // Only an already attached root source can need a replacement local.
   if (createdPreservedLocalId !== undefined) {
-    selectionPatches.push(
-      createAppendStyleSourceSelectionPatch(
-        ROOT_INSTANCE_ID,
-        rootSelectionValues,
-        createdPreservedLocalId
-      )
-    );
+    selectionPatches.push({
+      op: "add",
+      path: [ROOT_INSTANCE_ID, "values", sourceRootIndex + 1],
+      value: createdPreservedLocalId,
+    });
   }
   payload.push(...createStyleSourceSelectionPayload(selectionPatches));
   if (sourceKeyframeDecls.length > 0) {
     const migrationPatches: BuilderPatch[] = [];
     if (preservedLocalStyleSourceId !== undefined) {
-      const laterRemainingRootLocalIds = remainingRootLocalIds.filter(
+      const laterRemainingRootLocalIds = mergeableRootLocalIds.filter(
         (id) => rootSelectionValues.lastIndexOf(id) > sourceRootIndex
       );
       for (const styleDecl of sourceKeyframeDecls) {
-        const hasLaterRootDeclaration = laterRemainingRootLocalIds.some((id) =>
-          styleState.styles.has(
-            getStyleDeclKey(updateStyleDecl(styleDecl, { styleSourceId: id }))
-          )
+        const hasLaterRootDeclaration = laterRemainingRootLocalIds.some(
+          (id) => declarationAt(styleDecl, id) !== undefined
         );
         if (hasLaterRootDeclaration) {
           continue;

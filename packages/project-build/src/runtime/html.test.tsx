@@ -1901,6 +1901,40 @@ describe("style tag to tokens", () => {
       expect(bp!.condition).toBeUndefined();
     });
 
+    test.each([
+      "(min-width: 400px)",
+      "(max-width: 1200px)",
+      "(min-width: 600px) and (max-width: 950px)",
+      "(min-width: 601px)",
+      "(max-width: 899px)",
+    ])(
+      "keeps a valid keyframe range when clamping against %s would empty it",
+      (query) => {
+        const fragment = generateFragmentFromHtml(`
+        <style>
+          @media (min-width: 600px) and (max-width: 900px) {
+            @keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+          }
+          @media ${query} { .box { color: red } }
+        </style>
+      `);
+        const fade = fragment.styles.find(
+          (style) => style.property === "@keyframes fade"
+        );
+        expect(
+          fragment.breakpoints.find(({ id }) => id === fade?.breakpointId)
+        ).toMatchObject({
+          minWidth: 600,
+          maxWidth: 900,
+        });
+        for (const { minWidth, maxWidth } of fragment.breakpoints) {
+          if (minWidth !== undefined && maxWidth !== undefined) {
+            expect(minWidth).toBeLessThan(maxWidth);
+          }
+        }
+      }
+    );
+
     test("overlapping min/max-width breakpoints get rounded to non-overlapping values", () => {
       const fragment = generateFragmentFromHtml(`
         <style>

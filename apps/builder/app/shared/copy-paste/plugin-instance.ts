@@ -58,6 +58,7 @@ import { builderApi } from "../builder-api";
 import { pasteHandled, pasteIgnored, type Plugin } from "./copy-paste";
 import { resolveFragmentTokenConflicts } from "../resolve-token-conflicts";
 import {
+  canContinueFragmentPaste,
   reportFragmentContentModelWarnings,
   resolveFragmentRootStyleConflictsSession,
   revalidateFragmentRootStyleConflictsBeforeInsert,
@@ -495,7 +496,10 @@ const insertPastedFragment = async ({
     const resolvedFragment = rootStyleSession.fragment;
     const conflictResolution =
       await resolveFragmentTokenConflicts(resolvedFragment);
-    if (conflictResolution === "cancel") {
+    if (
+      conflictResolution === "cancel" ||
+      !canContinueFragmentPaste(rootStyleSession)
+    ) {
       return pasteHandled;
     }
     const progress = hasNonReusableAssets({

@@ -532,7 +532,7 @@ export const applyPendingKeyframeChanges = (
           }
           const [oldProperty] = oldList;
           const [newProperty] = newList;
-          const newValue = pendingWrites.get(newProperty)!;
+          const original = applied.get(oldProperty)!;
           pendingDeletions.delete(oldProperty);
           pendingWrites.delete(newProperty);
           if (
@@ -545,7 +545,7 @@ export const applyPendingKeyframeChanges = (
             continue;
           }
           applied.delete(oldProperty);
-          applied.set(newProperty, newValue);
+          applied.set(newProperty, original);
         }
       }
     }

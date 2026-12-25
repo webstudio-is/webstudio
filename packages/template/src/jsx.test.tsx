@@ -907,6 +907,36 @@ test("generate breakpoints", () => {
   ]);
 });
 
+test.each([
+  { id: "0", label: "Base" },
+  { id: "base", label: "Motion", condition: "prefers-reduced-motion:reduce" },
+])(
+  "keeps supplied breakpoint $id distinct from newly created media",
+  (initial) => {
+    const { breakpoints, styles } = renderTemplate(
+      <Body
+        ws:style={css`
+          color: red;
+          @media (prefers-reduced-motion: reduce) {
+            color: blue;
+          }
+        `}
+      />,
+      undefined,
+      [initial]
+    );
+    expect(breakpoints).toHaveLength(2);
+    expect(breakpoints[0]).toEqual(initial);
+    expect(new Set(breakpoints.map(({ id }) => id)).size).toBe(2);
+    expect(
+      styles.map(
+        ({ breakpointId }) =>
+          breakpoints.find(({ id }) => id === breakpointId)?.condition
+      )
+    ).toEqual([undefined, "prefers-reduced-motion:reduce"]);
+  }
+);
+
 test("keeps condition-only media queries and the base breakpoint distinct", () => {
   const { breakpoints, styles } = renderTemplate(
     <Body

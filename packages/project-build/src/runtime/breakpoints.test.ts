@@ -257,3 +257,20 @@ test("groups a bounded range only once", () => {
   const range = breakpoint("range", { minWidth: 768, maxWidth: 991 });
   expect(groupBreakpoints([range]).widthBased).toEqual([range]);
 });
+
+test("includes broader widths in the range cascade regardless of insertion order", () => {
+  const values = [
+    breakpoint("base"),
+    breakpoint("range", { minWidth: 400, maxWidth: 900 }),
+    breakpoint("phone", { maxWidth: 767 }),
+    breakpoint("wide", { minWidth: 300 }),
+  ];
+  for (const order of [values, [...values].reverse()]) {
+    expect(
+      getApplicableBreakpointIds(
+        new Map(order.map((item) => [item.id, item])),
+        "range"
+      )
+    ).toEqual(["base", "wide", "range"]);
+  }
+});

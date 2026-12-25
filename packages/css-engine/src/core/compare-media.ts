@@ -42,7 +42,7 @@ const getReducedMotionConditionRank = (condition: string | undefined) => {
 
 /**
  * Sort media queries for CSS cascade order.
- * Width-based: minWidth descending, then maxWidth ascending
+ * Width-based: minWidth ascending, then maxWidth descending
  * Custom conditions: sorted by reduced-motion condition rank then alphabetically,
  * placed between base and width-based
  *
@@ -88,23 +88,13 @@ export const compareMedia = (
     return 1; // optionA (width) after optionB (condition)
   }
 
-  // Ensures a media with no min/max is always first
-  if (optionA.minWidth === undefined && optionA.maxWidth === undefined) {
-    return -1;
+  // Missing bounds are unbounded. Sort wider ranges first for the same
+  // minimum, so a narrower range can override all containing breakpoints.
+  if (optionA.minWidth !== optionB.minWidth) {
+    return (optionA.minWidth ?? -Infinity) - (optionB.minWidth ?? -Infinity);
   }
-  if (optionB.minWidth === undefined && optionB.maxWidth === undefined) {
-    return 1;
+  if (optionA.maxWidth !== optionB.maxWidth) {
+    return (optionB.maxWidth ?? Infinity) - (optionA.maxWidth ?? Infinity);
   }
-
-  // Both are defined by minWidth, put the bigger one first
-  if (optionA.minWidth !== undefined && optionB.minWidth !== undefined) {
-    return optionA.minWidth - optionB.minWidth;
-  }
-  // Both are defined by maxWidth, put the smaller one first
-  if (optionA.maxWidth !== undefined && optionB.maxWidth !== undefined) {
-    return optionB.maxWidth - optionA.maxWidth;
-  }
-
-  // Media with maxWith should render before minWith just to have the same sorting visually in the UI as in CSSOM.
-  return "minWidth" in optionA ? 1 : -1;
+  return 0;
 };

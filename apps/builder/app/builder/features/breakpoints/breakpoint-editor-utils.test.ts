@@ -212,8 +212,14 @@ describe("breakpoint-editor-utils", () => {
   });
 });
 
-test("rejects incomplete condition edits but keeps unchanged saved conditions", () => {
-  const condition = "(min-width: 700px";
+test.each([
+  "(min-width: 700px",
+  "(width >=)",
+  "(>=)",
+  "(width =)",
+  "(width == 767px)",
+  "(width > 400px) or (width <)",
+])("rejects new malformed conditions but preserves saved %s", (condition) => {
   const draft = {
     label: "Name",
     condition,
@@ -225,5 +231,21 @@ test("rejects incomplete condition edits but keeps unchanged saved conditions", 
   ).toBeUndefined();
   expect(
     buildBreakpointFromEditorState({ id: "id", label: "Old", condition }, draft)
+  ).toEqual({ id: "id", label: "Name", condition });
+});
+
+test.each([
+  "width >= 400px",
+  "(width = 767px)",
+  "(767px = width)",
+  "(400px < width <= 900px)",
+  "(aspect-ratio >= 3/2)",
+  "(width > calc(100px + 1em))",
+])("accepts a valid range %s", (condition) => {
+  expect(
+    buildBreakpointFromEditorState(
+      { id: "id", label: "Old" },
+      { label: "Name", condition, type: "minWidth", width: 0 }
+    )
   ).toEqual({ id: "id", label: "Name", condition });
 });

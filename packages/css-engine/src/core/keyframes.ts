@@ -122,9 +122,10 @@ export const calcKeyframeOffsets = (
       continue;
     }
 
-    const next = validOffsets.findIndex(
-      (value, index) => index >= i && value !== undefined
-    );
+    let next = i + 1;
+    while (validOffsets[next] === undefined) {
+      next++;
+    }
     const step = (validOffsets[next]! - validOffsets[prev]!) / (next - prev);
 
     for (let j = prev + 1; j < next; j++) {
