@@ -15,6 +15,7 @@ import {
   buildStylesBeforeAnimateCss,
 } from "./animate-children";
 import type { RuntimeBreakpoint } from "@webstudio-is/sdk/runtime";
+import { StaggerAnimation } from "./stagger-animation";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -42,6 +43,97 @@ const waitForFrames = async (count = 3) => {
     await new Promise((resolve) => requestAnimationFrame(resolve));
   }
 };
+
+test("updates staggered children inside a fixed header as the page scrolls", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const originalScroll = window.scrollY;
+  try {
+    await act(async () => {
+      root.render(
+        createElement(
+          ReactSdkContext.Provider,
+          {
+            value: {
+              imageLoader: ({ src }) => src,
+              assetBaseUrl: "/",
+              resources: {},
+              breakpoints: [],
+              keyframes: {},
+              onError: vi.fn(),
+            },
+          },
+          createElement("div", { style: { height: "400vh" } }),
+          createElement(
+            "header",
+            { style: { position: "fixed", top: 0, left: 0 } },
+            createElement(
+              AnimateChildren,
+              {
+                action: {
+                  type: "scroll",
+                  source: "root",
+                  axis: "y",
+                  animations: [
+                    {
+                      name: "Fade",
+                      timing: {
+                        fill: "both",
+                        duration: { type: "unit", value: 2000, unit: "ms" },
+                        rangeStart: [
+                          "start",
+                          { type: "unit", value: 1, unit: "%" },
+                        ],
+                      },
+                      keyframes: [
+                        {
+                          offset: 0,
+                          styles: {
+                            opacity: { type: "unit", value: 0, unit: "number" },
+                          },
+                        },
+                        {
+                          offset: 1,
+                          styles: {
+                            opacity: { type: "unit", value: 1, unit: "number" },
+                          },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+              createElement(
+                StaggerAnimation,
+                null,
+                ...[1, 2, 3].map((n) =>
+                  createElement("button", { key: n }, String(n))
+                )
+              )
+            )
+          )
+        )
+      );
+    });
+    const buttons = container.querySelectorAll("button");
+    window.scrollTo(0, 100);
+    await vi.waitFor(
+      () => {
+        const values = Array.from(buttons, (button) =>
+          Number(button.style.opacity)
+        );
+        expect(buttons[0].style.opacity).not.toBe("");
+        expect(values[0]).toBeGreaterThan(values[2]);
+      },
+      { timeout: 5000 }
+    );
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    window.scrollTo(0, originalScroll);
+  }
+});
 
 const renderAnimation = async ({
   scrollerStyle,

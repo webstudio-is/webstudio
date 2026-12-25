@@ -1,4 +1,4 @@
-import { getSourceElement } from "./scroll";
+import { getAnonymousSourceElement } from "./scroll-from-scroll-timeline";
 
 /**
  * A single IntersectionObserver with `root: document` does not handle `rootMargin`
@@ -40,7 +40,7 @@ export const observe = (
   };
 
   let target: Element = element;
-  let scrollable = getSourceElement("nearest", target);
+  let scrollable = getAnonymousSourceElement("nearest", target, "viewport");
 
   const disposables: (() => void)[] = [];
   while (scrollable) {
@@ -74,7 +74,10 @@ export const observe = (
 
     // Move up the chain: current scrollable becomes the new target.
     target = scrollable;
-    scrollable = getSourceElement("nearest", target);
+    if (target === document.scrollingElement) {
+      break;
+    }
+    scrollable = getAnonymousSourceElement("nearest", target, "viewport");
   }
 
   // Cleanup function: disconnects all observers.
