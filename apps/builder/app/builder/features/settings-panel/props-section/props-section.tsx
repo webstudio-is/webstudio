@@ -83,6 +83,7 @@ import {
 import {
   createMdxAssetReferenceValues,
   findProp,
+  getApplicableBreakpointIds,
   getRootKeyframeNames,
 } from "@webstudio-is/project-build/runtime";
 import { resolveAssetValueReferences } from "@webstudio-is/content-engine";
@@ -398,31 +399,41 @@ const $emptyRootKeyframeStyleData = atom<
 
 const ConnectedAnimationSection = (props: ConnectedAnimationSectionProps) => {
   const breakpoints = useStore($breakpoints);
-  const hasReducedMotion = Array.from(breakpoints.values()).some((bp) =>
-    isReducedMotionMediaCondition(bp.condition)
+  const isSelectedReducedMotion = isReducedMotionMediaCondition(
+    breakpoints.get(props.selectedBreakpointId)?.condition
   );
   const rootKeyframeStyleData = useStore(
-    hasReducedMotion ? $rootKeyframeStyleData : $emptyRootKeyframeStyleData
+    isSelectedReducedMotion
+      ? $rootKeyframeStyleData
+      : $emptyRootKeyframeStyleData
   );
 
-  const breakpointState = useMemo(
-    () =>
-      createAnimationBreakpointState({
-        breakpoints,
-        selectedBreakpointId: props.selectedBreakpointId,
-        getReducedMotionKeyframeNames:
-          rootKeyframeStyleData === undefined
-            ? undefined
-            : (ids) =>
-                getRootKeyframeNames(
-                  rootKeyframeStyleData.styles,
-                  rootKeyframeStyleData.rootLocalStyleSourceIds,
-                  ids,
-                  { includeHidden: false }
-                ),
-      }),
-    [breakpoints, props.selectedBreakpointId, rootKeyframeStyleData]
-  );
+  const breakpointState = useMemo(() => {
+    const reducedMotionKeyframeNames =
+      rootKeyframeStyleData === undefined
+        ? undefined
+        : getRootKeyframeNames(
+            rootKeyframeStyleData.styles,
+            rootKeyframeStyleData.rootLocalStyleSourceIds,
+            new Set(
+              getApplicableBreakpointIds(
+                breakpoints,
+                props.selectedBreakpointId
+              ).filter((breakpointId) =>
+                isReducedMotionMediaCondition(
+                  breakpoints.get(breakpointId)?.condition
+                )
+              )
+            ),
+            { includeHidden: false }
+          );
+
+    return createAnimationBreakpointState({
+      breakpoints,
+      selectedBreakpointId: props.selectedBreakpointId,
+      reducedMotionKeyframeNames,
+    });
+  }, [breakpoints, props.selectedBreakpointId, rootKeyframeStyleData]);
 
   return <AnimationSection {...props} {...breakpointState} />;
 };

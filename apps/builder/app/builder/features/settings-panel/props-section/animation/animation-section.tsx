@@ -45,7 +45,6 @@ import {
 } from "@webstudio-is/css-engine";
 import {
   getApplicableBreakpointIds,
-  groupBreakpoints,
   isBaseWidthBreakpoint,
 } from "@webstudio-is/project-build/runtime";
 import {
@@ -54,10 +53,7 @@ import {
 } from "~/builder/features/style-panel/shared/css-value-input";
 import { FieldLabel } from "../../property-label";
 import type { PropAndMeta } from "../use-props-logic";
-import {
-  AnimationsSelect,
-  type AnimationBreakpointProps,
-} from "./animations-select";
+import { AnimationsSelect } from "./animations-select";
 import { SubjectSelect } from "./subject-select";
 
 const animationTypeDescription: Record<AnimationAction["type"], string> = {
@@ -493,13 +489,11 @@ const getAnimationWidthBounds = (condition: string) => {
 export const createAnimationBreakpointState = ({
   breakpoints,
   selectedBreakpointId,
-  getReducedMotionKeyframeNames,
+  reducedMotionKeyframeNames,
 }: {
   breakpoints: ReadonlyMap<string, Breakpoint>;
   selectedBreakpointId: string | undefined;
-  getReducedMotionKeyframeNames?: (
-    ids: ReadonlySet<string>
-  ) => ReadonlySet<string>;
+  reducedMotionKeyframeNames?: ReadonlySet<string>;
 }) => {
   const reducedMotionBreakpointIds = new Set<string>();
   let baseBreakpointId: string | undefined;
@@ -510,76 +504,55 @@ export const createAnimationBreakpointState = ({
       reducedMotionBreakpointIds.add(breakpoint.id);
     }
   }
-  const { widthBased, custom } = groupBreakpoints([...breakpoints.values()]);
-  const breakpointOptions = [...widthBased, ...custom];
-  const matchers = new Map(
-    breakpointOptions.map(({ id }) => {
-      const isReducedMotionBreakpoint = reducedMotionBreakpointIds.has(id);
-      const applicableBreakpointIds = getApplicableBreakpointIds(
-        breakpoints,
-        id
+  const isReducedMotionBreakpoint =
+    selectedBreakpointId !== undefined &&
+    reducedMotionBreakpointIds.has(selectedBreakpointId);
+  const applicableBreakpointIds =
+    selectedBreakpointId === undefined
+      ? []
+      : getApplicableBreakpointIds(breakpoints, selectedBreakpointId);
+
+  if (isReducedMotionBreakpoint) {
+    const condition = breakpoints.get(selectedBreakpointId)?.condition;
+    const range = condition && getAnimationWidthBounds(condition);
+    if (range) {
+      // Only inherit widths that cover the entire selected condition.
+      const widths = Array.from(breakpoints.values())
+        .filter(
+          (bp) =>
+            bp.id !== baseBreakpointId &&
+            matchMedia(bp, range.minWidth) &&
+            matchMedia(bp, range.maxWidth)
+        )
+        .sort(compareMedia);
+      applicableBreakpointIds.splice(
+        baseBreakpointId === undefined ? 0 : 1,
+        0,
+        ...widths.map((bp) => bp.id)
       );
-
-      if (isReducedMotionBreakpoint) {
-        const condition = breakpoints.get(id)?.condition;
-        const range = condition && getAnimationWidthBounds(condition);
-        if (range) {
-          // Only inherit widths that cover the entire selected condition.
-          const widths = Array.from(breakpoints.values())
-            .filter(
-              (bp) =>
-                bp.id !== baseBreakpointId &&
-                matchMedia(bp, range.minWidth) &&
-                matchMedia(bp, range.maxWidth)
-            )
-            .sort(compareMedia);
-          applicableBreakpointIds.splice(
-            baseBreakpointId === undefined ? 0 : 1,
-            0,
-            ...widths.map((bp) => bp.id)
-          );
-        }
-      }
-
-      const { isEnabled } = createAnimationBreakpointMatcher({
-        matchingBreakpointIds: applicableBreakpointIds,
-        reducedMotionBreakpointIds,
-        prefersReducedMotion: isReducedMotionBreakpoint,
-      });
-
-      const names = isReducedMotionBreakpoint
-        ? getReducedMotionKeyframeNames?.(
-            new Set(
-              applicableBreakpointIds.filter((bp) =>
-                reducedMotionBreakpointIds.has(bp)
-              )
-            )
-          )
-        : undefined;
-      return [id, { isEnabled, names }] as const;
-    })
-  );
-  const isAnimationEnabled: AnimationBreakpointProps["isAnimationEnabled"] = (
-    enabled,
-    keyframeName,
-    id = selectedBreakpointId
-  ) => {
-    if (id === undefined) {
-      return;
     }
-    const matcher = matchers.get(id);
-    return matcher?.isEnabled(
+  }
+
+  const { isEnabled } = createAnimationBreakpointMatcher({
+    matchingBreakpointIds: applicableBreakpointIds,
+    reducedMotionBreakpointIds,
+    prefersReducedMotion: isReducedMotionBreakpoint,
+  });
+
+  const isAnimationEnabled = (
+    enabled: [breakpointId: string, enabled: boolean][] | undefined,
+    keyframeName?: string
+  ): boolean | undefined =>
+    isEnabled(
       enabled,
-      keyframeName !== undefined && matcher.names?.has(keyframeName) === true
+      keyframeName !== undefined &&
+        reducedMotionKeyframeNames?.has(keyframeName) === true
     );
-  };
 
   return {
     baseBreakpointId,
-    breakpointOptions,
-    isReducedMotionBreakpoint:
-      selectedBreakpointId !== undefined &&
-      reducedMotionBreakpointIds.has(selectedBreakpointId),
+    isReducedMotionBreakpoint,
+    reducedMotionBreakpointIds,
     isAnimationEnabled,
   };
 };
@@ -587,11 +560,23 @@ export const createAnimationBreakpointState = ({
 export const AnimationSection = ({
   animationAction: animationActionProp,
   onChange,
-  ...breakpointProps
-}: AnimationBreakpointProps & {
+  isAnimationEnabled,
+  selectedBreakpointId,
+  baseBreakpointId,
+  isReducedMotionBreakpoint = false,
+  reducedMotionBreakpointIds,
+}: {
   animationAction: PropAndMeta;
   onChange: ((value: undefined, isEphemeral: true) => void) &
     ((value: AnimationAction, isEphemeral: boolean) => void);
+  isAnimationEnabled: (
+    enabled: [breakpointId: string, enabled: boolean][] | undefined,
+    keyframeName?: string
+  ) => boolean | undefined;
+  selectedBreakpointId: string;
+  baseBreakpointId?: string;
+  isReducedMotionBreakpoint?: boolean;
+  reducedMotionBreakpointIds?: ReadonlySet<string>;
 }) => {
   const { prop } = animationActionProp;
 
@@ -687,7 +672,11 @@ export const AnimationSection = ({
           }
           value={value}
           onChange={handleChange}
-          {...breakpointProps}
+          isAnimationEnabled={isAnimationEnabled}
+          selectedBreakpointId={selectedBreakpointId}
+          baseBreakpointId={baseBreakpointId}
+          isReducedMotionBreakpoint={isReducedMotionBreakpoint}
+          reducedMotionBreakpointIds={reducedMotionBreakpointIds}
         />
       </Grid>
     </Grid>

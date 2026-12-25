@@ -63,9 +63,15 @@ Each animation in the Animation Group can be enabled or disabled per breakpoint.
 - Creating different animation experiences across screen sizes
 - Showing simpler animations on smaller screens while keeping rich effects on desktop
 
-Open the animation’s menu and select a breakpoint to enable or disable the animation there. A checkmark means the animation is enabled at that breakpoint.
+To control animation visibility at a breakpoint:
+
+1. Select a breakpoint in the canvas
+2. Hover over an animation in the list
+3. Click the eye icon to toggle visibility
 
 When disabled at a breakpoint, the animation won't run, but the element still displays in its final "in" state (as designed on the canvas).
+
+<figure><picture><source srcset="../../.gitbook/assets/animation-group-disable-breakpoint-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/animation-group-disable-breakpoint-light.png" alt="Fade in animation row with its breakpoint visibility toggle" width="240"></picture><figcaption><p>Hover over an animation to reveal the visibility toggle for the current breakpoint</p></figcaption></figure>
 
 ### Debug mode
 

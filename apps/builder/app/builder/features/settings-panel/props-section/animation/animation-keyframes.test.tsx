@@ -415,7 +415,6 @@ describe("Animation Group keyframe easing UI", () => {
               },
             }}
             isAnimationEnabled={() => true}
-            breakpointOptions={[{ id: "base", label: "Base" }]}
             selectedBreakpointId="base"
             onChange={(next, isEphemeral) => {
               if (next !== undefined && !isEphemeral) {
@@ -474,47 +473,12 @@ describe("Animation Group keyframe easing UI", () => {
     );
   });
 
-  const openAnimationMenu = async (index: number) => {
-    const row = container.querySelector<HTMLElement>(
-      `[data-animation-index="${index}"]`
-    )!;
-    await userEvent.hover(row.parentElement!);
-    const trigger = row.parentElement!.querySelector<HTMLButtonElement>(
-      'button[aria-haspopup="menu"]'
-    );
-    expect(trigger?.getAttribute("aria-label")).toBe("Animation actions");
-    await userEvent.click(trigger!);
-    await flushAnimationFrame();
-    return Array.from(
-      document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')
-    );
-  };
-
-  test("AnimationSection exposes a row menu to change an inherited breakpoint and delete only that row", async () => {
-    const { AnimationSection, createAnimationBreakpointState } =
-      await import("./animation-section");
-    const state = createAnimationBreakpointState({
-      breakpoints: new Map([
-        ["base", { id: "base", label: "Base" }],
-        ["tablet", { id: "tablet", label: "Tablet", maxWidth: 991 }],
-        ["mobile", { id: "mobile", label: "Mobile", maxWidth: 479 }],
-        [
-          "reduce",
-          {
-            id: "reduce",
-            label: "Reduced",
-            condition: "prefers-reduced-motion:reduce",
-          },
-        ],
-      ]),
-      selectedBreakpointId: "base",
-    });
-    const onChange = vi.fn();
+  test("exposes accessible names on AnimationSection icon-only controls and updates toggle label with breakpoint state", async () => {
+    const { AnimationSection } = await import("./animation-section");
     const initialAction = {
       type: "view" as const,
       isPinned: false,
       animations: [
-        { name: "Slide", timing: {}, keyframes: [] },
         {
           name: "Fade",
           timing: {},
@@ -543,11 +507,12 @@ describe("Animation Group keyframe easing UI", () => {
                 required: false,
               },
             }}
-            {...state}
+            isAnimationEnabled={(enabled) =>
+              new Map(enabled).get("base") ?? true
+            }
             selectedBreakpointId="base"
             onChange={(next, isEphemeral) => {
               if (next !== undefined && !isEphemeral) {
-                onChange(next);
                 setAction(next as typeof initialAction);
               }
             }}
@@ -567,51 +532,37 @@ describe("Animation Group keyframe easing UI", () => {
       container.querySelector('button[aria-label="Add animation"]')
     ).not.toBeNull();
 
-    const items = await openAnimationMenu(1);
+    const disableButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Disable animation at breakpoint"]'
+    );
+    expect(disableButton).not.toBeNull();
+
+    act(() => {
+      disableButton!.click();
+    });
+
     expect(
-      items.map((item) => [item.textContent, item.getAttribute("aria-checked")])
-    ).toEqual([
-      ["Base", "true"],
-      ["Tablet", "true"],
-      ["Mobile", "true"],
-      ["Reduced", "false"],
-    ]);
-    await userEvent.click(items[1]);
-    expect(onChange.mock.calls[0][0].animations).toEqual([
-      initialAction.animations[0],
-      { ...initialAction.animations[1], enabled: [["tablet", false]] },
-    ]);
-    const updated = await openAnimationMenu(1);
-    expect(updated.map((item) => item.getAttribute("aria-checked"))).toEqual([
-      "true",
-      "false",
-      "false",
-      "false",
-    ]);
-    await userEvent.click(updated[2]);
-    expect(onChange.mock.calls[1][0].animations[1].enabled).toEqual([
-      ["tablet", false],
-      ["mobile", true],
-    ]);
-    await openAnimationMenu(1);
-    const remove = document.querySelector<HTMLElement>('[role="menuitem"]')!;
-    expect(remove.textContent).toBe("Delete animation");
-    await userEvent.keyboard("{Home}{Enter}");
-    await flushAnimationFrame();
-    expect(onChange.mock.calls[2][0].animations).toEqual([
-      initialAction.animations[0],
-    ]);
-    expect(document.activeElement?.getAttribute("aria-label")).toBe(
-      "Add animation"
+      container.querySelector(
+        'button[aria-label="Disable animation at breakpoint"]'
+      )
+    ).toBeNull();
+    const enableButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Enable animation at breakpoint"]'
     );
-    await userEvent.keyboard("{Tab}{ArrowRight}{Enter}");
-    await flushAnimationFrame();
-    await userEvent.keyboard("{Home}{Enter}");
-    await flushAnimationFrame();
-    expect(onChange.mock.calls[3][0].animations).toEqual([]);
-    expect(document.activeElement?.getAttribute("aria-label")).toBe(
-      "Add animation"
+    expect(enableButton).not.toBeNull();
+
+    const deleteButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Delete animation"]'
     );
+    expect(deleteButton).not.toBeNull();
+
+    act(() => {
+      deleteButton!.click();
+    });
+
+    expect(
+      container.querySelector('button[aria-label="Delete animation"]')
+    ).toBeNull();
   });
 
   test.each([
@@ -699,7 +650,6 @@ describe("Animation Group keyframe easing UI", () => {
                 },
               }}
               isAnimationEnabled={() => true}
-              breakpointOptions={[{ id: "base", label: "Base" }]}
               selectedBreakpointId="base"
               onChange={(next, isEphemeral) => {
                 if (next !== undefined && !isEphemeral) {
@@ -1094,7 +1044,6 @@ describe("Animation Group keyframe easing UI", () => {
               },
             }}
             isAnimationEnabled={() => true}
-            breakpointOptions={[{ id: "base", label: "Base" }]}
             selectedBreakpointId="base"
             onChange={(next, isEphemeral) => {
               if (next !== undefined && !isEphemeral) {
@@ -1530,7 +1479,6 @@ describe("Animation Group keyframe easing UI", () => {
               },
             }}
             isAnimationEnabled={() => true}
-            breakpointOptions={[{ id: "base", label: "Base" }]}
             selectedBreakpointId="base"
             onChange={() => {}}
           />
@@ -1596,7 +1544,7 @@ describe("Animation Group keyframe easing UI", () => {
     const mobileState = createAnimationBreakpointState({
       breakpoints,
       selectedBreakpointId: "mobile",
-      getReducedMotionKeyframeNames: () => reducedMotionKeyframeNames,
+      reducedMotionKeyframeNames,
     });
     expect(mobileState.isReducedMotionBreakpoint).toBe(false);
     expect(mobileState.isAnimationEnabled(reduceOnlyEnabled)).toBe(false);
@@ -1606,7 +1554,7 @@ describe("Animation Group keyframe easing UI", () => {
     const reducedState = createAnimationBreakpointState({
       breakpoints,
       selectedBreakpointId: "reduced",
-      getReducedMotionKeyframeNames: () => reducedMotionKeyframeNames,
+      reducedMotionKeyframeNames,
     });
     expect(reducedState.baseBreakpointId).toBe("base");
     expect(reducedState.isReducedMotionBreakpoint).toBe(true);
@@ -1625,7 +1573,7 @@ describe("Animation Group keyframe easing UI", () => {
     const mobileReducedState = createAnimationBreakpointState({
       breakpoints,
       selectedBreakpointId: "mobile-reduced",
-      getReducedMotionKeyframeNames: () => reducedMotionKeyframeNames,
+      reducedMotionKeyframeNames,
     });
     expect(mobileReducedState.isReducedMotionBreakpoint).toBe(true);
     expect(
@@ -1653,43 +1601,6 @@ describe("Animation Group keyframe easing UI", () => {
     expect(mobileReducedState.isAnimationEnabled(undefined, "heroReveal")).toBe(
       true
     );
-  });
-
-  test("resolves each menu breakpoint from Base without leaking reduced variants to unrelated conditions", async () => {
-    const { createAnimationBreakpointState } =
-      await import("./animation-section");
-    const { isAnimationEnabled } = createAnimationBreakpointState({
-      selectedBreakpointId: "base",
-      breakpoints: new Map([
-        ["base", { id: "base", label: "Base" }],
-        ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
-        [
-          "reduce",
-          {
-            id: "reduce",
-            label: "Reduce",
-            condition: "(prefers-reduced-motion: reduce)",
-          },
-        ],
-        [
-          "small",
-          {
-            id: "small",
-            label: "Small",
-            condition:
-              "(max-width: 767px) and (prefers-reduced-motion: reduce)",
-          },
-        ],
-      ]),
-      getReducedMotionKeyframeNames: (ids) =>
-        new Set(ids.has("small") ? ["fade"] : []),
-    });
-    expect(isAnimationEnabled(undefined, "fade", "reduce")).toBe(false);
-    expect(isAnimationEnabled(undefined, "fade", "small")).toBe(true);
-    expect(isAnimationEnabled([["mobile", false]], "fade", "small")).toBe(
-      false
-    );
-    expect(isAnimationEnabled([["mobile", false]], "fade")).toBeUndefined();
   });
 
   test.each([
@@ -1722,7 +1633,7 @@ describe("Animation Group keyframe easing UI", () => {
           ],
         ]),
         selectedBreakpointId: "reduce",
-        getReducedMotionKeyframeNames: () => new Set(["fade"]),
+        reducedMotionKeyframeNames: new Set(["fade"]),
       });
       expect(isAnimationEnabled([["mobile", false]], "fade")).toBe(expected);
       expect(
@@ -1737,7 +1648,7 @@ describe("Animation Group keyframe easing UI", () => {
     }
   );
 
-  test("AnimationSection adds reduce-only entries when reduced-motion breakpoint is selected and preserves explicit reduced-motion menu toggles", async () => {
+  test("AnimationSection adds reduce-only entries when reduced-motion breakpoint is selected and preserves explicit reduced-motion eye toggles", async () => {
     const { AnimationSection, createAnimationBreakpointState } =
       await import("./animation-section");
 
@@ -1755,7 +1666,7 @@ describe("Animation Group keyframe easing UI", () => {
     const breakpointState = createAnimationBreakpointState({
       breakpoints,
       selectedBreakpointId: "reduced",
-      getReducedMotionKeyframeNames: () => new Set(["heroReveal"]),
+      reducedMotionKeyframeNames: new Set(["heroReveal"]),
     });
 
     const onChange = vi.fn();
@@ -1801,8 +1712,15 @@ describe("Animation Group keyframe easing UI", () => {
                   required: false,
                 },
               }}
-              {...breakpointState}
+              isAnimationEnabled={breakpointState.isAnimationEnabled}
               selectedBreakpointId="reduced"
+              baseBreakpointId={breakpointState.baseBreakpointId}
+              isReducedMotionBreakpoint={
+                breakpointState.isReducedMotionBreakpoint
+              }
+              reducedMotionBreakpointIds={
+                breakpointState.reducedMotionBreakpointIds
+              }
               onChange={onChange}
             />
           </TooltipProvider>
@@ -1812,33 +1730,26 @@ describe("Animation Group keyframe easing UI", () => {
     renderSection(initialAction);
 
     // Unconfigured inline animation starts disabled on reduced; toggling enables it and keeps ["reduced", true]
-    const row = container.querySelector<HTMLButtonElement>(
-      '[data-animation-index="0"]'
-    )!;
-    row.focus();
-    expect(document.activeElement).toBe(row);
-    await userEvent.keyboard("{Enter}");
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-    await userEvent.keyboard("{ArrowRight}{Enter}");
-    await flushAnimationFrame();
-    const enableButton = document.querySelectorAll<HTMLElement>(
-      '[role="menuitemcheckbox"]'
-    )[1];
-    expect(enableButton.getAttribute("aria-checked")).toBe("false");
-    await userEvent.keyboard("{End}{Enter}");
-    await flushAnimationFrame();
-    expect(document.activeElement).toBe(
-      row.parentElement!.querySelector('button[aria-haspopup="menu"]')
+    const enableButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Enable animation at breakpoint"]'
     );
+    expect(enableButton).not.toBeNull();
+    act(() => {
+      enableButton!.click();
+    });
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange.mock.calls[0][0].animations[0].enabled).toEqual([
       ["reduced", true],
     ]);
 
     // Global Root animation with reduced variant starts enabled; toggling disables it with ["reduced", false]
-    const disableButton = (await openAnimationMenu(1))[1];
-    expect(disableButton.getAttribute("aria-checked")).toBe("true");
-    await userEvent.click(disableButton);
+    const disableButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Disable animation at breakpoint"]'
+    );
+    expect(disableButton).not.toBeNull();
+    act(() => {
+      disableButton!.click();
+    });
     expect(onChange).toHaveBeenCalledTimes(2);
     expect(onChange.mock.calls[1][0].animations[1].enabled).toEqual([
       ["reduced", false],
@@ -1846,19 +1757,15 @@ describe("Animation Group keyframe easing UI", () => {
 
     // Re-enabling Global Root animation removes ["reduced", false] back to undefined rather than persisting ["reduced", true]
     renderSection(onChange.mock.calls[1][0]);
-    const reEnableButton = (await openAnimationMenu(1))[1];
-    expect(reEnableButton.getAttribute("aria-checked")).toBe("false");
-    await userEvent.click(reEnableButton);
+    const reEnableButtons = container.querySelectorAll<HTMLButtonElement>(
+      'button[aria-label="Enable animation at breakpoint"]'
+    );
+    expect(reEnableButtons).toHaveLength(2);
+    act(() => {
+      reEnableButtons[1].click();
+    });
     expect(onChange).toHaveBeenCalledTimes(3);
     expect(onChange.mock.calls[2][0].animations[1].enabled).toBeUndefined();
-
-    // Keep an explicit opt-out even if reduced motion currently defaults to off.
-    renderSection(onChange.mock.calls[0][0]);
-    const reduced = (await openAnimationMenu(0))[1];
-    await userEvent.click(reduced);
-    expect(onChange.mock.calls[3][0].animations[0].enabled).toEqual([
-      ["reduced", false],
-    ]);
 
     // Adding Fade in while reduced breakpoint is selected creates enabled: [["base", false], ["reduced", true]]
     const addButton = container.querySelector<HTMLButtonElement>(
@@ -1880,8 +1787,8 @@ describe("Animation Group keyframe easing UI", () => {
     act(() => {
       fadeInItem!.click();
     });
-    expect(onChange).toHaveBeenCalledTimes(5);
-    const addedAnimation = onChange.mock.calls[4][0].animations.at(-1);
+    expect(onChange).toHaveBeenCalledTimes(4);
+    const addedAnimation = onChange.mock.calls[3][0].animations.at(-1);
     expect(addedAnimation?.name).toBe("Fade in");
     expect(addedAnimation?.enabled).toEqual([
       ["base", false],
@@ -1989,12 +1896,14 @@ describe("Animation Group keyframe easing UI", () => {
         document.querySelectorAll<HTMLElement>('[role="dialog"]')
       ).some((dialog) => dialog.textContent?.includes("Hero reveal"))
     ).toBe(true);
-    const row = container.querySelector<HTMLButtonElement>(
-      '[data-animation-index="0"]'
-    )!;
-    expect(row.getAttribute("aria-disabled")).toBe("true");
+    // Without a reduced-motion @keyframes variant, eye toggle reports disabled
+    expect(
+      container.querySelector(
+        'button[aria-label="Enable animation at breakpoint"]'
+      )
+    ).not.toBeNull();
 
-    // Adding a Global Root reduced-motion @keyframes variant updates the row live
+    // Adding a Global Root reduced-motion @keyframes variant updates eye state live
     const reducedKeyframeDecl = {
       styleSourceId: "root-local",
       breakpointId: "reduced",
@@ -2021,7 +1930,11 @@ describe("Animation Group keyframe easing UI", () => {
       );
     });
     await flushAnimationFrame();
-    expect(row.getAttribute("aria-disabled")).toBe("false");
+    expect(
+      container.querySelector(
+        'button[aria-label="Disable animation at breakpoint"]'
+      )
+    ).not.toBeNull();
 
     // Switch back to Base: dialog still remains mounted
     act(() => {
@@ -2033,15 +1946,6 @@ describe("Animation Group keyframe easing UI", () => {
         document.querySelectorAll<HTMLElement>('[role="dialog"]')
       ).some((dialog) => dialog.textContent?.includes("Hero reveal"))
     ).toBe(true);
-
-    await userEvent.keyboard("{Escape}");
-    const reduced = (await openAnimationMenu(0))[1];
-    expect(reduced.getAttribute("aria-checked")).toBe("true");
-    act(() => {
-      $styles.set(new Map());
-    });
-    await flushAnimationFrame();
-    expect(reduced.getAttribute("aria-checked")).toBe("false");
   });
 
   test("marks explicitly set Animation Group optional fields and resets only the targeted field", async () => {
@@ -2079,7 +1983,6 @@ describe("Animation Group keyframe easing UI", () => {
           <AnimationSection
             animationAction={makeActionProp(action)}
             isAnimationEnabled={() => true}
-            breakpointOptions={[{ id: "base", label: "Base" }]}
             selectedBreakpointId="base"
             onChange={(next, isEphemeral) => {
               if (!isEphemeral && next !== undefined) {
