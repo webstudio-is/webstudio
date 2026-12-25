@@ -50,13 +50,18 @@ import {
   useComputedStyleDecl,
   useComputedStyles,
 } from "../../shared/model";
-import { createBatchUpdate } from "../../shared/use-style-data";
+import {
+  createBatchUpdate,
+  publishStyleUpdates,
+  setProperty,
+} from "../../shared/use-style-data";
 import { TextControl } from "../../controls";
 import {
-  addDefaultsForTransormSection,
+  getTransformDefault,
+  getTransformProperty,
   isTransformPanelPropertyUsed,
-  handleDeleteTransformProperty,
-  handleHideTransformProperty,
+  getTransformRemoval,
+  getTransformVisibilityUpdate,
   getHumanizedTextFromTransformLayer,
   transformPanels,
   type TransformPanel,
@@ -98,6 +103,7 @@ const advancedProperties = [
 export const properties = [
   "transform",
   "translate",
+  "rotate",
   "scale",
   ...advancedProperties,
 ] satisfies [CssProperty, ...CssProperty[]];
@@ -190,11 +196,9 @@ export const Section = () => {
   const controlsDisabled = unavailable || readonly;
 
   const styles = useComputedStyles(properties);
-  const isAnyTransformPropertyAdded = transformPanels.some((panel) =>
-    isTransformPanelPropertyUsed({
-      panel,
-      styles,
-    })
+  const rows: TransformPanel[] = [...transformPanels, "legacyRotate"];
+  const activePanels = rows.filter((panel) =>
+    isTransformPanelPropertyUsed({ panel, styles })
   );
   const dots = getDots(styles);
 
@@ -235,16 +239,17 @@ export const Section = () => {
                   >
                     {transformPanels.map((panel) => (
                       <DropdownMenuItem
-                        disabled={isTransformPanelPropertyUsed({
-                          panel,
-                          styles,
-                        })}
+                        disabled={activePanels.includes(panel)}
                         key={panel}
                         onSelect={() => {
-                          addDefaultsForTransormSection({
+                          const transform = styles.find(
+                            (style) => style.property === "transform"
+                          );
+                          const { property, value } = getTransformDefault(
                             panel,
-                            styles,
-                          });
+                            transform?.cascadedValue
+                          );
+                          setProperty(property)(value);
                           setIsOpen(true);
                         }}
                       >
@@ -265,18 +270,12 @@ export const Section = () => {
         </SectionTitle>
       }
     >
-      {isAnyTransformPropertyAdded && (
+      {activePanels.length > 0 && (
         <InteractiveListArrowFocus>
           <Flex direction="column">
-            {transformPanels.map(
-              (panel, index) =>
-                isTransformPanelPropertyUsed({
-                  panel,
-                  styles,
-                }) && (
-                  <TransformSection key={panel} index={index} panel={panel} />
-                )
-            )}
+            {activePanels.map((panel, index) => (
+              <TransformSection key={panel} index={index} panel={panel} />
+            ))}
           </Flex>
         </InteractiveListArrowFocus>
       )}
@@ -292,7 +291,7 @@ const TransformSection = ({
   panel: TransformPanel;
 }) => {
   const readonly = useReadonly();
-  const property = panel === "rotate" || panel === "skew" ? "transform" : panel;
+  const property = getTransformProperty(panel);
   const styleDecl = useComputedStyleDecl(property);
   const values = getHumanizedTextFromTransformLayer(
     panel,
@@ -305,14 +304,19 @@ const TransformSection = ({
 
   return (
     <FloatingPanel
-      title={humanizeString(panel)}
+      title={humanizeString(panel === "legacyRotate" ? "rotate" : panel)}
       content={
         <PanelContent as={Flex} direction="column">
           {panel === "translate" && (
             <TranslatePanelContent disabled={readonly} />
           )}
           {panel === "scale" && <ScalePanelContent disabled={readonly} />}
-          {panel === "rotate" && <RotatePanelContent disabled={readonly} />}
+          {panel === "rotate" && (
+            <TextControl property="rotate" disabled={readonly} />
+          )}
+          {panel === "legacyRotate" && (
+            <RotatePanelContent disabled={readonly} />
+          )}
           {panel === "skew" && <SkewPanelContent disabled={readonly} />}
         </PanelContent>
       }
@@ -329,12 +333,13 @@ const TransformSection = ({
               pressed={value.hidden}
               disabled={readonly}
               tabIndex={-1}
-              onPressedChange={() =>
-                handleHideTransformProperty({
+              onPressedChange={() => {
+                const update = getTransformVisibilityUpdate(
                   panel,
-                  value: styleDecl.cascadedValue,
-                })
-              }
+                  styleDecl.cascadedValue
+                );
+                setProperty(update.property)(update.value);
+              }}
               icon={value.hidden ? <EyeClosedIcon /> : <EyeOpenIcon />}
             />
             <SmallIconButton
@@ -343,10 +348,9 @@ const TransformSection = ({
               tabIndex={-1}
               icon={<MinusIcon />}
               onClick={() =>
-                handleDeleteTransformProperty({
-                  panel,
-                  value: styleDecl.cascadedValue,
-                })
+                publishStyleUpdates([
+                  getTransformRemoval(panel, styleDecl.cascadedValue),
+                ])
               }
             />
           </>

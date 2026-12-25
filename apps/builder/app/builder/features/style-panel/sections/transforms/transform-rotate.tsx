@@ -13,6 +13,7 @@ import {
   useComputedStyleDecl,
 } from "../../shared/model";
 import { updateTransformFunction } from "./transform-utils";
+import { setProperty } from "../../shared/use-style-data";
 
 export const RotatePanelContent = ({ disabled }: { disabled?: boolean }) => {
   const styleDecl = useComputedStyleDecl("transform");
@@ -55,7 +56,14 @@ export const RotatePanelContent = ({ disabled }: { disabled?: boolean }) => {
           getOptions={() => $availableUnitVariables.get()}
           value={rotateX}
           onUpdate={(value, options) =>
-            updateTransformFunction(styleDecl, "rotateX", value, options)
+            setProperty("transform")(
+              updateTransformFunction(
+                styleDecl.cascadedValue,
+                "rotateX",
+                value
+              ),
+              options
+            )
           }
           onDelete={() => {}}
         />
@@ -76,7 +84,14 @@ export const RotatePanelContent = ({ disabled }: { disabled?: boolean }) => {
           getOptions={() => $availableUnitVariables.get()}
           value={rotateY}
           onUpdate={(value, options) =>
-            updateTransformFunction(styleDecl, "rotateY", value, options)
+            setProperty("transform")(
+              updateTransformFunction(
+                styleDecl.cascadedValue,
+                "rotateY",
+                value
+              ),
+              options
+            )
           }
           onDelete={() => {}}
         />
@@ -97,7 +112,14 @@ export const RotatePanelContent = ({ disabled }: { disabled?: boolean }) => {
           getOptions={() => $availableUnitVariables.get()}
           value={rotateZ}
           onUpdate={(value, options) =>
-            updateTransformFunction(styleDecl, "rotateZ", value, options)
+            setProperty("transform")(
+              updateTransformFunction(
+                styleDecl.cascadedValue,
+                "rotateZ",
+                value
+              ),
+              options
+            )
           }
           onDelete={() => {}}
         />

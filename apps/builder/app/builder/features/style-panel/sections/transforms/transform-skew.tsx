@@ -6,6 +6,7 @@ import { CssValueInputContainer } from "../../shared/css-value-input";
 import { PropertyInlineLabel } from "../../property-label";
 import { useComputedStyleDecl } from "../../shared/model";
 import { updateTransformFunction } from "./transform-utils";
+import { setProperty } from "../../shared/use-style-data";
 import { extractSkewPropertiesFromTransform } from "./transform-extractors";
 
 // We use fakeProperty to pass for the CssValueInputContainer.
@@ -41,7 +42,10 @@ export const SkewPanelContent = ({ disabled }: { disabled?: boolean }) => {
           property={fakeProperty}
           value={skewX}
           onUpdate={(value, options) =>
-            updateTransformFunction(styleDecl, "skewX", value, options)
+            setProperty("transform")(
+              updateTransformFunction(styleDecl.cascadedValue, "skewX", value),
+              options
+            )
           }
           onDelete={() => {}}
         />
@@ -61,7 +65,10 @@ export const SkewPanelContent = ({ disabled }: { disabled?: boolean }) => {
           property={fakeProperty}
           value={skewY}
           onUpdate={(value, options) =>
-            updateTransformFunction(styleDecl, "skewY", value, options)
+            setProperty("transform")(
+              updateTransformFunction(styleDecl.cascadedValue, "skewY", value),
+              options
+            )
           }
           onDelete={() => {}}
         />
