@@ -100,6 +100,10 @@ export const metaNavigationMenuContent: WsComponentMeta = {
   states: [
     { label: "Open", selector: '[data-state="open"]' },
     { label: "Closed", selector: '[data-state="closed"]' },
+    { label: "From start", selector: '[data-motion="from-start"]' },
+    { label: "From end", selector: '[data-motion="from-end"]' },
+    { label: "To start", selector: '[data-motion="to-start"]' },
+    { label: "To end", selector: '[data-motion="to-end"]' },
   ],
   presetStyle: {
     div,

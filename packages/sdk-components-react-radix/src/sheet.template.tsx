@@ -39,6 +39,13 @@ import {
   zIndex,
 } from "./shared/theme";
 import { getButtonStyle, iconEmbedStyle } from "./shared/styles";
+import {
+  fadeInKeyframes,
+  fadeOutKeyframes,
+  getFadeMotionStyles,
+  slideInLeftKeyframes,
+  slideOutLeftKeyframes,
+} from "./shared/animation-keyframes";
 
 /**
  * Styles source without animations:
@@ -75,17 +82,21 @@ export const meta: TemplateMeta = {
            * fixed inset-0 z-50 bg-background/80 backdrop-blur-sm
            * flex
            **/
-          ws:style={css`
-            position: fixed;
-            inset: 0;
-            z-index: ${zIndex[50]};
-            background-color: rgb(255 255 255 / 0.8);
-            backdrop-filter: ${blur.sm};
-            /* To allow positioning Content */
-            display: flex;
-            flex-direction: column;
-            overflow: auto;
-          `}
+          ws:style={[
+            ...css`
+              position: fixed;
+              inset: 0;
+              z-index: ${zIndex[50]};
+              background-color: rgb(0 0 0 / 0.15);
+              backdrop-filter: ${blur.sm};
+              /* To allow positioning Content */
+              display: flex;
+              flex-direction: column;
+              overflow-x: hidden;
+              overflow-y: auto;
+            `,
+            ...getFadeMotionStyles("--radix-sheet-duration"),
+          ]}
         >
           {setInstanceMeta(
             { label: "Sheet Content" },
@@ -96,22 +107,36 @@ export const meta: TemplateMeta = {
                * m-auto
                * border bg-background p-6 shadow-lg
                **/
-              ws:style={css`
-                width: ${width.full};
-                z-index: ${zIndex[50]};
-                display: flex;
-                flex-direction: column;
-                gap: ${spacing[4]};
-                border: ${borderWidth.DEFAULT} solid ${colors.border};
-                background-color: ${colors.background};
-                padding: ${spacing[6]};
-                box-shadow: ${boxShadow.lg};
-                position: relative;
-                /* side=left */
-                margin-right: auto;
-                max-width: ${maxWidth.sm};
-                flex-grow: 1;
-              `}
+              ws:style={[
+                ...fadeInKeyframes,
+                ...fadeOutKeyframes,
+                ...slideInLeftKeyframes,
+                ...slideOutLeftKeyframes,
+                ...css`
+                  width: ${width.full};
+                  z-index: ${zIndex[50]};
+                  display: flex;
+                  flex-direction: column;
+                  gap: ${spacing[4]};
+                  border: ${borderWidth.DEFAULT} solid ${colors.border};
+                  background-color: ${colors.background};
+                  padding: ${spacing[6]};
+                  box-shadow: ${boxShadow.lg};
+                  position: relative;
+                  /* side=left */
+                  margin-right: auto;
+                  max-width: ${maxWidth.sm};
+                  flex-grow: 1;
+                  animation-duration: var(--radix-sheet-duration, 200ms);
+                  &[data-state="open"] {
+                    animation-name: fade-in, slide-in-left;
+                  }
+                  &[data-state="closed"] {
+                    animation-name: fade-out, slide-out-left;
+                    animation-fill-mode: forwards;
+                  }
+                `,
+              ]}
             >
               {setInstanceMeta(
                 { label: "Navigation" },

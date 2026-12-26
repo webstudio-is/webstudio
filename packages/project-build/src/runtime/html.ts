@@ -4,24 +4,32 @@ import {
   parseFragment,
 } from "parse5";
 import {
+  addStyleSourceId,
   type WebstudioFragment,
   type Instance,
   elementComponent,
   type Prop,
   tags,
+  uniqueStyleSourceIds,
   type StyleDecl,
   type Breakpoint,
   type StyleSource,
   type StyleSourceSelection,
 } from "@webstudio-is/sdk";
 import {
+  analyzeCssKeyframes,
+  getSupportedKeyframesName,
+  isExtractableCssRuleMediaPrelude,
   parseCss,
+  parseCssAst,
+  parseCssKeyframes,
+  parseMediaQueryToBreakpointOptions,
   extractCssCustomProperties,
   parseClassBasedSelector,
-  parseMediaQuery,
   type ParsedStyleDecl,
   type ParsedClassSelector,
 } from "@webstudio-is/css-data";
+import { toKeyframesProperty } from "@webstudio-is/css-engine";
 import { richTextContentTags } from "./content-model";
 import { setIsSubsetOf } from "./set-utils";
 import {
@@ -32,7 +40,7 @@ import { ROOT_INSTANCE_ID } from "@webstudio-is/sdk";
 import * as csstree from "css-tree";
 import { titleCase } from "title-case";
 import { getHtmlAttributeTypes } from "./html-attribute-utils";
-import { mapParsedCssStyles } from "./style-utils";
+import { mapParsedCssStyles, normalizeKeyframesValue } from "./style-utils";
 
 type ElementNode = DefaultTreeAdapterMap["element"];
 
@@ -162,12 +170,10 @@ const classifyRules = (
   classRules: Map<string, ParsedStyleDecl[]>;
   nestedClassRules: Map<string, NestedClassRule>;
   rootRules: ParsedStyleDecl[];
-  hasNonClassRules: boolean;
 } => {
   const classRules = new Map<string, ParsedStyleDecl[]>();
   const nestedClassRules = new Map<string, NestedClassRule>();
   const rootRules: ParsedStyleDecl[] = [];
-  let hasNonClassRules = false;
 
   for (const decl of decls) {
     if (decl.selector === ":root") {
@@ -198,24 +204,24 @@ const classifyRules = (
         }
         rules.push(effectiveDecl);
       }
-    } else {
-      hasNonClassRules = true;
     }
   }
-  return { classRules, nestedClassRules, rootRules, hasNonClassRules };
+  return { classRules, nestedClassRules, rootRules };
 };
 
 /**
  * Build the leftover CSS (non-class rules) from the original style text.
- * We re-parse with css-tree and walk rules to classify them:
  * - Class-based selectors (simple and compound) are removed (extracted as tokens)
  * - Non-class selectors are kept as leftover
  * - For mixed comma-separated selectors (.card, div {}), only the non-class
  *   portions are kept
  */
-const buildLeftoverCss = (cssText: string): string => {
-  const ast = csstree.parse(cssText);
-  const parts: string[] = [];
+const buildLeftoverCss = (
+  cssText: string,
+  unextractableKeyframeNames: ReadonlySet<string>,
+  parsedAst?: csstree.CssNode
+): string => {
+  const ast = parsedAst ?? csstree.parse(cssText);
 
   /** Re-use parseClassBasedSelector as single source of truth */
   const isClassBasedSelector = (selector: csstree.CssNode): boolean => {
@@ -256,109 +262,43 @@ const buildLeftoverCss = (cssText: string): string => {
     return `${selectorStrs.join(",")}${body}`;
   };
 
-  // Walk only top-level children of the stylesheet
-  if (ast.type === "StyleSheet") {
-    for (const node of ast.children) {
+  const collect = (children: Iterable<csstree.CssNode>): string => {
+    const parts: string[] = [];
+    for (const node of children) {
       if (node.type === "Rule") {
         const leftover = getLeftoverRule(node);
         if (leftover) {
           parts.push(leftover);
         }
-      } else if (node.type === "Atrule") {
-        if (node.name === "media") {
-          // Check if this media query is unsupported by parseCss (print, non-px units)
-          // If so, keep the entire block as leftover
-          let isUnsupportedMedia = false;
-          if (node.prelude) {
-            csstree.walk(node.prelude, (walkNode) => {
-              if (
-                walkNode.type === "MediaQuery" &&
-                walkNode.mediaType === "print"
-              ) {
-                isUnsupportedMedia = true;
-              }
-            });
-          }
-          if (isUnsupportedMedia) {
-            parts.push(csstree.generate(node));
-          } else {
-            // For @media, check children — keep non-class rules
-            const leftoverRules: string[] = [];
-            if (node.block) {
-              for (const child of node.block.children) {
-                if (child.type === "Rule") {
-                  const leftover = getLeftoverRule(child);
-                  if (leftover) {
-                    leftoverRules.push(leftover);
-                  }
-                } else if (child.type === "Atrule") {
-                  // Nested at-rule within @media — keep if it contains non-class rules
-                  const nestedLeftover = collectNonClassFromAtrule(
-                    child,
-                    getLeftoverRule
-                  );
-                  if (nestedLeftover) {
-                    leftoverRules.push(nestedLeftover);
-                  }
-                }
-              }
-            }
-            if (leftoverRules.length > 0) {
-              const prelude = node.prelude
-                ? csstree.generate(node.prelude)
-                : "";
-              parts.push(`@media ${prelude}{${leftoverRules.join("")}}`);
-            }
-          }
-        } else {
-          // @keyframes, @font-face, @supports, etc. — always keep
-          parts.push(csstree.generate(node));
+        continue;
+      }
+      if (node.type !== "Atrule") {
+        continue;
+      }
+      const name = node.name.toLowerCase();
+      if (name === "keyframes") {
+        const keyframeName = getSupportedKeyframesName(node);
+        if (
+          keyframeName !== undefined &&
+          !unextractableKeyframeNames.has(keyframeName)
+        ) {
+          continue;
         }
       }
-    }
-  }
-  return parts.join("");
-};
-
-const collectNonClassFromAtrule = (
-  node: csstree.Atrule,
-  getLeftoverRule: (rule: csstree.Rule) => string | undefined
-): string | undefined => {
-  if (node.name === "media" && node.block) {
-    // Check if this nested @media is unsupported (e.g. print)
-    let isUnsupportedMedia = false;
-    if (node.prelude) {
-      csstree.walk(node.prelude, (walkNode) => {
-        if (walkNode.type === "MediaQuery" && walkNode.mediaType === "print") {
-          isUnsupportedMedia = true;
-        }
-      });
-    }
-    if (isUnsupportedMedia) {
-      return csstree.generate(node);
-    }
-    const leftoverRules: string[] = [];
-    for (const child of node.block.children) {
-      if (child.type === "Rule") {
-        const leftover = getLeftoverRule(child);
-        if (leftover) {
-          leftoverRules.push(leftover);
-        }
-      } else if (child.type === "Atrule") {
-        const nested = collectNonClassFromAtrule(child, getLeftoverRule);
+      if (name === "media" && isExtractableCssRuleMediaPrelude(node.prelude)) {
+        const nested = node.block ? collect(node.block.children) : "";
         if (nested) {
-          leftoverRules.push(nested);
+          const prelude = node.prelude ? csstree.generate(node.prelude) : "";
+          parts.push(`@media ${prelude}{${nested}}`);
         }
+        continue;
       }
+      // Keep unsupported media queries and other at-rules intact.
+      parts.push(csstree.generate(node));
     }
-    if (leftoverRules.length > 0) {
-      const prelude = node.prelude ? csstree.generate(node.prelude) : "";
-      return `@media ${prelude}{${leftoverRules.join("")}}`;
-    }
-    return undefined;
-  }
-  // Non-media at-rules (like @supports nested in @media) — always keep
-  return csstree.generate(node);
+    return parts.join("");
+  };
+  return ast.type === "StyleSheet" ? collect(ast.children) : "";
 };
 
 /**
@@ -393,29 +333,30 @@ const resolveOverlappingBreakpoints = (breakpoints: Breakpoint[]) => {
     (b) => b.maxWidth !== undefined && b.minWidth === undefined
   );
 
-  // Adjust range vs range overlaps
-  for (let i = 0; i < rangeBreakpoints.length - 1; i++) {
-    const current = rangeBreakpoints[i];
-    const next = rangeBreakpoints[i + 1];
-    if (current.maxWidth! >= next.minWidth!) {
-      current.maxWidth = next.minWidth! - 1;
+  // Keep the overlap if trimming would collapse or invert the range.
+  const clampMaxWidth = (range: Breakpoint, minWidth: number) => {
+    if (range.maxWidth! >= minWidth && range.minWidth! < minWidth - 1) {
+      range.maxWidth = minWidth - 1;
     }
+  };
+
+  for (let i = 0; i < rangeBreakpoints.length - 1; i++) {
+    clampMaxWidth(rangeBreakpoints[i], rangeBreakpoints[i + 1].minWidth!);
   }
 
   // Adjust range vs min-width-only overlaps
   for (const range of rangeBreakpoints) {
     for (const minBp of minOnlyBreakpoints) {
-      if (range.maxWidth! >= minBp.minWidth!) {
-        range.maxWidth = minBp.minWidth! - 1;
-      }
+      clampMaxWidth(range, minBp.minWidth!);
     }
   }
 
   // Adjust range vs max-width-only overlaps
   for (const range of rangeBreakpoints) {
     for (const maxBp of maxOnlyBreakpoints) {
-      if (range.minWidth! <= maxBp.maxWidth!) {
-        range.minWidth = maxBp.maxWidth! + 1;
+      const maxWidth = maxBp.maxWidth!;
+      if (range.minWidth! <= maxWidth && maxWidth + 1 < range.maxWidth!) {
+        range.minWidth = maxWidth + 1;
       }
     }
   }
@@ -514,10 +455,15 @@ export const generateFragmentFromHtml = (
 
   // Extract all CSS custom properties across all rules so cross-rule var()
   // references (e.g. --clr defined in .parent, used in .child) can be resolved.
-  const allCssVars = extractCssCustomProperties(allCssText);
+  const allCssAst = parseCssAst(allCssText);
+  const allCssVars = extractCssCustomProperties(allCssText, allCssAst);
 
   // Parse all CSS and classify rules
-  const { styles: allDecls } = parseCss(allCssText, allCssVars);
+  const { styles: allDecls } = parseCss(allCssText, allCssVars, allCssAst);
+  const {
+    keyframes: allKeyframes,
+    unextractableNames: unextractableKeyframeNames,
+  } = analyzeCssKeyframes(allCssText, allCssVars, {}, allCssAst);
   const { classRules, nestedClassRules, rootRules } = classifyRules(allDecls);
 
   // Track which class names are used by elements — IDs will be assigned later
@@ -532,53 +478,51 @@ export const generateFragmentFromHtml = (
     | { type: "keep-original" }
     | { type: "leftover"; css: string };
 
+  const nonEmptyStyleTagCount = styleTexts.filter(
+    (text) => text.length > 0 && spaceRegex.test(text) === false
+  ).length;
+
   const styleTagActions: StyleTagAction[] = [];
   for (const text of styleTexts) {
     if (spaceRegex.test(text) || text.length === 0) {
       styleTagActions.push({ type: "skip" });
       continue;
     }
-    const { styles: parsedDecls } = parseCss(text, allCssVars);
+    const reuseAllCss = nonEmptyStyleTagCount === 1;
+    const tagAst = reuseAllCss ? allCssAst : parseCssAst(text);
     const {
       classRules: tagClassRules,
       nestedClassRules: tagNestedRules,
       rootRules: tagRootRules,
-      hasNonClassRules: tagHasNonClass,
-    } = classifyRules(parsedDecls);
+      hasKeyframes: hasTagKeyframes,
+    } = reuseAllCss
+      ? {
+          classRules,
+          nestedClassRules,
+          rootRules,
+          hasKeyframes: allKeyframes.length > 0,
+        }
+      : {
+          ...classifyRules(parseCss(text, allCssVars, tagAst).styles),
+          hasKeyframes: parseCssKeyframes(text, allCssVars, {}, tagAst).some(
+            (kf) => unextractableKeyframeNames.has(kf.name) === false
+          ),
+        };
 
     if (
-      parsedDecls.length === 0 &&
       tagClassRules.size === 0 &&
       tagNestedRules.size === 0 &&
-      tagRootRules.length === 0
+      tagRootRules.length === 0 &&
+      hasTagKeyframes === false
     ) {
-      // Unparseable CSS — keep original
+      // Unparseable or only non-class, non-root, non-keyframes rules — keep original HtmlEmbed
       styleTagActions.push({ type: "keep-original" });
-    } else if (
-      tagClassRules.size === 0 &&
-      tagNestedRules.size === 0 &&
-      tagRootRules.length === 0
-    ) {
-      // Only non-class, non-root element rules — keep original HtmlEmbed
-      styleTagActions.push({ type: "keep-original" });
-    } else if (
-      tagClassRules.size === 0 &&
-      tagNestedRules.size === 0 &&
-      !tagHasNonClass
-    ) {
-      // Only :root rules — extracted to ROOT_INSTANCE_ID, skip HtmlEmbed
-      styleTagActions.push({ type: "skip" });
-    } else if (!tagHasNonClass) {
-      // Only class rules — also check for unsupported media like @media print
-      const leftover = buildLeftoverCss(text);
-      if (leftover.length > 0) {
-        styleTagActions.push({ type: "leftover", css: leftover });
-      } else {
-        styleTagActions.push({ type: "skip" });
-      }
     } else {
-      // Mixed — regenerate leftover
-      const leftover = buildLeftoverCss(text);
+      const leftover = buildLeftoverCss(
+        text,
+        unextractableKeyframeNames,
+        tagAst
+      );
       if (leftover.length > 0) {
         styleTagActions.push({ type: "leftover", css: leftover });
       } else {
@@ -596,52 +540,24 @@ export const generateFragmentFromHtml = (
     node: ElementNode,
     { preserveLeadingSpace = false }: { preserveLeadingSpace?: boolean } = {}
   ) => {
-    if (node.tagName === "script" && node.sourceCodeLocation) {
-      const { startCol, startOffset, endOffset } = node.sourceCodeLocation;
-      const indent = startCol - 1;
-      const htmlFragment = html
-        .slice(startOffset, endOffset)
-        .split("\n")
-        .map((line, index) => {
-          if (index > 0 && /^\s+$/.test(line.slice(0, indent))) {
-            return line.slice(indent);
-          }
-          return line;
-        })
-        .join("\n");
-      const instance: Instance = {
-        type: "instance",
-        id: getNewId(),
-        component: "HtmlEmbed",
-        label: "Script",
-        children: [],
-      };
-      instances.set(instance.id, instance);
-      props.push({
-        id: `${instance.id}:clientOnly`,
-        instanceId: instance.id,
-        name: "clientOnly",
-        type: "boolean",
-        value: true,
-      });
-      props.push({
-        id: `${instance.id}:code`,
-        instanceId: instance.id,
-        name: "code",
-        type: "string",
-        value: htmlFragment,
-      });
-      return { type: "id" as const, value: instance.id };
-    }
-    if (node.tagName === "style" && node.sourceCodeLocation) {
-      const tagIdx = styleTagIndex++;
-      const action = styleTagActions[tagIdx] ?? { type: "skip" };
-
-      if (action.type === "keep-original") {
-        // Preserve original formatting — use original HTML fragment
+    if (
+      (node.tagName === "script" || node.tagName === "style") &&
+      node.sourceCodeLocation
+    ) {
+      const isScript = node.tagName === "script";
+      const action: StyleTagAction | undefined = isScript
+        ? { type: "keep-original" }
+        : styleTagActions[styleTagIndex++];
+      if (action === undefined || action.type === "skip") {
+        return;
+      }
+      let code: string;
+      if (action.type === "leftover") {
+        code = `<style>${action.css}</style>`;
+      } else {
         const { startCol, startOffset, endOffset } = node.sourceCodeLocation;
         const indent = startCol - 1;
-        const htmlFragment = html
+        code = html
           .slice(startOffset, endOffset)
           .split("\n")
           .map((line, index) => {
@@ -651,45 +567,32 @@ export const generateFragmentFromHtml = (
             return line;
           })
           .join("\n");
-        const instance: Instance = {
-          type: "instance",
-          id: getNewId(),
-          component: "HtmlEmbed",
-          label: "Style",
-          children: [],
-        };
-        instances.set(instance.id, instance);
-        props.push({
-          id: `${instance.id}:code`,
-          instanceId: instance.id,
-          name: "code",
-          type: "string",
-          value: htmlFragment,
-        });
-        return { type: "id" as const, value: instance.id };
       }
-
-      if (action.type === "leftover") {
-        const instance: Instance = {
-          type: "instance",
-          id: getNewId(),
-          component: "HtmlEmbed",
-          label: "Style",
-          children: [],
-        };
-        instances.set(instance.id, instance);
+      const instance: Instance = {
+        type: "instance",
+        id: getNewId(),
+        component: "HtmlEmbed",
+        label: isScript ? "Script" : "Style",
+        children: [],
+      };
+      instances.set(instance.id, instance);
+      if (isScript) {
         props.push({
-          id: `${instance.id}:code`,
+          id: `${instance.id}:clientOnly`,
           instanceId: instance.id,
-          name: "code",
-          type: "string",
-          value: `<style>${action.css}</style>`,
+          name: "clientOnly",
+          type: "boolean",
+          value: true,
         });
-        return { type: "id" as const, value: instance.id };
       }
-
-      // action.type === "skip" — all rules were class rules (or empty)
-      return undefined;
+      props.push({
+        id: `${instance.id}:code`,
+        instanceId: instance.id,
+        name: "code",
+        type: "string",
+        value: code,
+      });
+      return { type: "id" as const, value: instance.id };
     }
     if (!tags.includes(node.tagName)) {
       return;
@@ -1019,6 +922,26 @@ export const generateFragmentFromHtml = (
 
   const tokenIdMap = new Map<string, string>(); // className → styleSourceId
 
+  const resolveBreakpointId = (breakpoint?: string): string | undefined => {
+    if (breakpoint === undefined) {
+      return getBaseBreakpointId();
+    }
+    const parsed = parseMediaQueryToBreakpointOptions(breakpoint);
+    return parsed === undefined ? undefined : getOrCreateBreakpoint(parsed);
+  };
+
+  const addParsedStyles = (styleSourceId: string, decls: ParsedStyleDecl[]) => {
+    styles.push(
+      ...mapParsedCssStyles(decls, (decl) => {
+        const breakpointId = resolveBreakpointId(decl.breakpoint);
+        if (breakpointId === undefined) {
+          return;
+        }
+        return { styleSourceId, breakpointId };
+      })
+    );
+  };
+
   for (const className of usedClassNames) {
     const styleSourceId = getNewId();
     tokenIdMap.set(className, styleSourceId);
@@ -1031,63 +954,31 @@ export const generateFragmentFromHtml = (
     const decls =
       classRules.get(className) ?? nestedClassRules.get(className)?.decls;
     if (decls) {
-      styles.push(
-        ...mapParsedCssStyles(decls, (decl) => {
-          let breakpointId: string;
-          if (decl.breakpoint) {
-            const parsed = parseMediaQuery(decl.breakpoint);
-            if (parsed === undefined) {
-              return;
-            }
-            const hasWidth =
-              parsed.minWidth !== undefined || parsed.maxWidth !== undefined;
-            if (parsed.condition !== undefined) {
-              const conditionParts: string[] = [];
-              if (parsed.minWidth !== undefined) {
-                conditionParts.push(`min-width:${parsed.minWidth}px`);
-              }
-              if (parsed.maxWidth !== undefined) {
-                conditionParts.push(`max-width:${parsed.maxWidth}px`);
-              }
-              conditionParts.push(parsed.condition);
-              breakpointId = getOrCreateBreakpoint({
-                condition: conditionParts.join(" and "),
-              });
-            } else if (hasWidth) {
-              breakpointId = getOrCreateBreakpoint({
-                ...(parsed.minWidth !== undefined
-                  ? { minWidth: parsed.minWidth }
-                  : {}),
-                ...(parsed.maxWidth !== undefined
-                  ? { maxWidth: parsed.maxWidth }
-                  : {}),
-              });
-            } else {
-              return;
-            }
-          } else {
-            breakpointId = getBaseBreakpointId();
-          }
-          return { styleSourceId, breakpointId };
-        })
-      );
+      addParsedStyles(styleSourceId, decls);
     }
   }
 
-  // Inject :root styles as a local style source on ROOT_INSTANCE_ID
-  if (rootRules.length > 0) {
+  // Inject :root styles and @keyframes as a local style source on ROOT_INSTANCE_ID
+  if (rootRules.length > 0 || allKeyframes.length > 0) {
     const rootStyleSourceId = getNewId();
     styleSources.push({ type: "local", id: rootStyleSourceId });
     styleSourceSelections.push({
       instanceId: ROOT_INSTANCE_ID,
       values: [rootStyleSourceId],
     });
-    styles.push(
-      ...mapParsedCssStyles(rootRules, () => ({
+    addParsedStyles(rootStyleSourceId, rootRules);
+    for (const keyframeRule of allKeyframes) {
+      const breakpointId = resolveBreakpointId(keyframeRule.breakpoint);
+      if (breakpointId === undefined) {
+        continue;
+      }
+      styles.push({
         styleSourceId: rootStyleSourceId,
-        breakpointId: getBaseBreakpointId(),
-      }))
-    );
+        breakpointId,
+        property: toKeyframesProperty(keyframeRule.name),
+        value: normalizeKeyframesValue(keyframeRule.value),
+      });
+    }
   }
 
   // Create style source selections for instances that use tokens
@@ -1095,13 +986,17 @@ export const generateFragmentFromHtml = (
     styleSourceSelections.map((sel) => [sel.instanceId, sel])
   );
   for (const [instanceId, classNames] of instanceTokenClasses) {
-    const tokenIds = classNames
-      .map((name) => tokenIdMap.get(name))
-      .filter((id): id is string => id !== undefined);
+    const tokenIds = uniqueStyleSourceIds(
+      classNames
+        .map((name) => tokenIdMap.get(name))
+        .filter((id): id is string => id !== undefined)
+    );
     if (tokenIds.length > 0) {
       const existingSelection = selectionsByInstance.get(instanceId);
       if (existingSelection) {
-        existingSelection.values = [...tokenIds, ...existingSelection.values];
+        for (const id of tokenIds.reverse()) {
+          addStyleSourceId(existingSelection.values, id, 0);
+        }
       } else {
         const newSelection: StyleSourceSelection = {
           instanceId,

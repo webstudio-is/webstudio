@@ -3,9 +3,6 @@ name: Run Builder E2E shard
 description: Run one Builder E2E shard and preserve diagnostics on failure.
 
 inputs:
-  submodules-ssh-key:
-    description: SSH key for private E2E dependencies.
-    required: false
   shard:
     description: Filename-derived shard name.
     required: true
@@ -16,10 +13,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: ./.github/actions/submodules-checkout
-      with:
-        submodules-ssh-key: ${{ inputs.submodules-ssh-key }}
-
     - name: Start E2E image pull
       shell: bash
       run: |

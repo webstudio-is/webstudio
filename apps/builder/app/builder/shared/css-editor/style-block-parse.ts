@@ -8,12 +8,14 @@ import { EditorState } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
 import { generate, parse, tokenize, tokenTypes } from "css-tree";
 import { menuItemCss } from "@webstudio-is/design-system";
+import { keywordValues, propertyDescriptions } from "@webstudio-is/css-data";
 import {
-  camelCaseProperty,
-  keywordValues,
-  propertyDescriptions,
-} from "@webstudio-is/css-data";
-import { type CssProperty, type CssStyleMap } from "@webstudio-is/css-engine";
+  hyphenateProperty,
+  toValue,
+  type CssProperty,
+  type CssStyleMap,
+  type StyleValue,
+} from "@webstudio-is/css-engine";
 import {
   getLikelyCssProperty,
   parsePropertyName,
@@ -32,12 +34,77 @@ export type ApplyChanges = {
   canDelete: boolean;
 };
 
+export const diffEditedStyleBlock = <Property extends string>({
+  oldStyles,
+  initialParsedStyles,
+  newStyles,
+  mentionedProperties,
+  canDelete,
+  includeMissingFromOldStyles = true,
+}: {
+  oldStyles: ReadonlyMap<Property, StyleValue>;
+  initialParsedStyles: ReadonlyMap<Property, StyleValue>;
+  newStyles: ReadonlyMap<Property, StyleValue>;
+  mentionedProperties: ReadonlySet<Property>;
+  canDelete: boolean;
+  includeMissingFromOldStyles?: boolean;
+}): {
+  deleted: Property[];
+  updated: Array<readonly [property: Property, value: StyleValue]>;
+  nextStyles: Map<Property, StyleValue>;
+} => {
+  const nextStyles = new Map(oldStyles);
+  const deleted: Property[] = [];
+  const updated: Array<readonly [property: Property, value: StyleValue]> = [];
+  for (const [property] of oldStyles) {
+    if (
+      canDelete &&
+      initialParsedStyles.has(property) &&
+      !newStyles.has(property) &&
+      !mentionedProperties.has(property)
+    ) {
+      nextStyles.delete(property);
+      deleted.push(property);
+    }
+  }
+  for (const [property, value] of newStyles) {
+    const previous = oldStyles.get(property);
+    const initialParsed = initialParsedStyles.get(property);
+    const isSameValue =
+      initialParsed !== undefined && toValue(initialParsed) === toValue(value);
+    if (
+      (includeMissingFromOldStyles && previous === undefined) ||
+      !isSameValue
+    ) {
+      nextStyles.set(property, value);
+      updated.push([property, value]);
+    }
+  }
+  return { deleted, updated, nextStyles };
+};
+
 export const cssBlockLanguage = cssLanguage.configure({ top: "Styles" });
+
+const keywordValuesByProperty = new Map<string, readonly string[]>(
+  Object.entries(keywordValues).filter(
+    (entry): entry is [string, string[]] => entry[1] !== undefined
+  )
+);
+
+const propertyDescriptionsByProperty = new Map<string, string>(
+  Object.entries(propertyDescriptions)
+    .filter((entry): entry is [string, string] => entry[1] !== undefined)
+    .map(([property, description]) => [
+      hyphenateProperty(property),
+      description,
+    ])
+);
 
 export const blockCompletionSource =
   (
     availableVariables: ReadonlyArray<{ value: string }>,
-    cssVars: Map<string, string>
+    cssVars: Map<string, string>,
+    availableAnimations: ReadonlyArray<string> = []
   ): CompletionSource =>
   async (context) => {
     const completion = await cssCompletionSource(context);
@@ -95,7 +162,8 @@ export const blockCompletionSource =
       });
       const result = await blockCompletionSource(
         availableVariables,
-        cssVars
+        cssVars,
+        availableAnimations
       )(new CompletionContext(lineState, pos - line.from, context.explicit));
       return (
         result && {
@@ -113,19 +181,35 @@ export const blockCompletionSource =
       const property = propertyNode
         ? state.doc.sliceString(propertyNode.from, propertyNode.to)
         : "";
-      const keywords = keywordValues[property as CssProperty] ?? [];
+      const normalizedProperty = property.startsWith("--")
+        ? property
+        : property.toLowerCase();
+      const keywords = keywordValuesByProperty.get(normalizedProperty) ?? [];
+      const animationOptions =
+        normalizedProperty === "animation-name" ||
+        normalizedProperty === "animation"
+          ? availableAnimations.map((name) => ({
+              label: name,
+              type: "keyword",
+            }))
+          : [];
+      const isLeadingDashError =
+        node.type.isError && state.doc.sliceString(node.from, node.to) === "-";
       return {
         from:
-          node.name === "VariableName"
+          node.name === "VariableName" || isLeadingDashError
             ? node.from
             : firstType === "keyword"
               ? (completion?.from ?? pos)
               : pos,
         to:
-          node.name === "VariableName" || node.name === "ValueName"
+          node.name === "VariableName" ||
+          node.name === "ValueName" ||
+          isLeadingDashError
             ? node.to
             : undefined,
         options: [
+          ...animationOptions,
           ...keywords.map((value) => ({ label: value, type: "keyword" })),
           ...availableVariables.map(({ value }) => ({
             label: `var(--${value})`,
@@ -159,8 +243,7 @@ export const blockCompletionSource =
           : undefined,
       filter: false,
       options: items.map((item) => {
-        const description =
-          propertyDescriptions[camelCaseProperty(item.property as CssProperty)];
+        const description = propertyDescriptionsByProperty.get(item.property);
         return {
           label: item.label,
           apply:

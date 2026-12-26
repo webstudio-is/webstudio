@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { collectAnimationNamesInStyleValue } from "@webstudio-is/css-data";
 import {
   blockTemplateComponent,
   blockBodyComponent,
@@ -7,6 +8,7 @@ import {
   elementComponent,
   encodeDataVariableId,
   getStyleDeclKey,
+  ROOT_INSTANCE_ID,
   type Instance,
   type Page,
   type PageTemplate,
@@ -15,14 +17,17 @@ import {
   type StyleDecl,
   type WsComponentMeta,
   type WebstudioData,
+  type WebstudioFragment,
 } from "@webstudio-is/sdk";
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 import {
+  detectComponentInsertRootKeyframeConflicts,
   insertCollection,
   insertComponent,
   insertComponentInput,
   insertFragment,
   insertFragmentInput,
+  insertHtml,
 } from "./components";
 import { getZodValidationIssues } from "./errors";
 import { getComponentTemplates } from "./component-templates";
@@ -1856,11 +1861,605 @@ test("inspects webstudio jsx fragment syntax without evaluation", () => {
 test("rejects unsupported css rules after interpolation", async () => {
   await expect(
     parseWebstudioJsxFragment(
-      '<ws.element ws:tag="div" ws:style={css`${"@keyframes pulse { 0% { opacity: 0; } 100% { opacity: 1; } }"} animation-name: pulse;`} />'
+      '<ws.element ws:tag="div" ws:style={css`${"@supports (display: grid) { color: red; }"}`} />'
     )
   ).rejects.toThrow(
-    "css templates do not support selectors or at-rules such as @keyframes"
+    "css templates do not support selectors or unsupported at-rules"
   );
+  await expect(
+    parseWebstudioJsxFragment(
+      '<ws.element ws:tag="div" ws:style={css`${".child { color: red; }"}`} />'
+    )
+  ).rejects.toThrow(
+    "css templates do not support selectors or unsupported at-rules"
+  );
+});
+
+test("rejects authored @keyframes in insert-fragment css templates while allowing animation references", async () => {
+  await expect(
+    parseWebstudioJsxFragment(
+      '<ws.element ws:tag="div" ws:style={css`@keyframes pulse { 0% { opacity: 0; } 100% { opacity: 1; } } animation: pulse 300ms ease-out;`} />'
+    )
+  ).rejects.toThrow("Global keyframes can only be defined on Global Root");
+
+  await expect(
+    parseWebstudioJsxFragment(
+      '<ws.element ws:tag="div" ws:style={[{ property: "@keyframes pulse", value: { type: "keyframes", value: [] } }]} />'
+    )
+  ).rejects.toThrow("Global keyframes can only be defined on Global Root");
+
+  const parent = createParent();
+  const fragment = await parseWebstudioJsxFragment(
+    '<ws.element ws:tag="div" ws:style={css`animation: pulse 300ms ease-out;`} />'
+  );
+  const mutation = insertFragment(
+    createState(parent),
+    { parentInstanceId: parent.id, fragment },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  const addedStyles = getAddedValues<StyleDecl>(mutation, "styles");
+  expect(
+    addedStyles.find((decl) => decl.property === "animationName")?.value
+  ).toEqual({
+    type: "unparsed",
+    value: "pulse",
+  });
+  expect(
+    addedStyles.find((decl) => decl.property === "animationDuration")?.value
+  ).toEqual({
+    type: "unit",
+    value: 300,
+    unit: "ms",
+  });
+});
+
+test("inserting a Radix component template hoists its @keyframes onto Global Root and preserves existing root definitions", async () => {
+  const parent = createParent();
+  const state = createState(parent);
+  state.styleSources.set("root-local", { type: "local", id: "root-local" });
+  state.styleSourceSelections.set(":root", {
+    instanceId: ":root",
+    values: ["root-local"],
+  });
+  const customFadeIn: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes fade-in",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.25 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.9 } },
+        },
+      ],
+    },
+  };
+  const customFadeInKey = getStyleDeclKey(customFadeIn);
+  state.styles.set(customFadeInKey, customFadeIn);
+
+  // Omitting rootStyleConflictResolution when a template @keyframes conflicts throws CONFLICT
+  expect(() =>
+    insertComponent(
+      state,
+      {
+        parentInstanceId: parent.id,
+        component: "@webstudio-is/sdk-components-react-radix:Dialog",
+      },
+      {
+        createId: createIdFactory(),
+        projectId: "project-id",
+      }
+    )
+  ).toThrow(
+    /Global root @keyframes conflicts \(fade-in\) require an explicit rootStyleConflictResolution/
+  );
+
+  const mutation = await insertComponent(
+    state,
+    {
+      parentInstanceId: parent.id,
+      component: "@webstudio-is/sdk-components-react-radix:Dialog",
+      rootStyleConflictResolution: "ours",
+    },
+    {
+      createId: createIdFactory(),
+      projectId: "project-id",
+    }
+  );
+  const addedStyles = getAddedValues<StyleDecl>(mutation, "styles");
+  const replacedStyles = getReplacedValues<StyleDecl>(mutation, "styles");
+  const addedKeyframes = addedStyles.filter((decl) =>
+    decl.property.startsWith("@keyframes ")
+  );
+  // Existing customized :root @keyframes fade-in is preserved ("ours"), while missing keyframes are added onto root-local.
+  expect(
+    addedKeyframes.some((decl) => decl.property === "@keyframes fade-in")
+  ).toBe(false);
+  expect(
+    replacedStyles.some((decl) => decl.property === "@keyframes fade-in")
+  ).toBe(false);
+  expect(
+    addedKeyframes.some(
+      (decl) =>
+        decl.styleSourceId === "root-local" &&
+        decl.property === "@keyframes fade-out"
+    )
+  ).toBe(true);
+  expect(
+    addedKeyframes.every((decl) => decl.styleSourceId === "root-local")
+  ).toBe(true);
+
+  const next = applyBuilderPatchTransactions(state, [
+    { id: "insert", payload: mutation.payload },
+  ]).state;
+  expect(next.styles?.get(customFadeInKey)).toEqual(customFadeIn);
+  expect(
+    next.styles?.get(
+      getStyleDeclKey({
+        styleSourceId: "root-local",
+        breakpointId: "base",
+        property: "@keyframes fade-out",
+      })
+    )
+  ).toMatchObject({
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes fade-out",
+    value: { type: "keyframes" },
+  });
+});
+
+test("reuses identical Global Root keyframes automatically when inserting Radix components", () => {
+  const createId = createIdFactory();
+  const parent = createParent();
+  const state = createState(parent);
+  state.breakpoints.clear();
+  state.breakpoints.set("bp-base", { id: "bp-base", label: "Base" });
+
+  // First insert creates fade-in and fade-out on Global Root under bp-base.
+  const firstMutation = insertComponent(
+    state,
+    {
+      parentInstanceId: parent.id,
+      component: "@webstudio-is/sdk-components-react-radix:Dialog",
+    },
+    { createId, projectId: "project-id" }
+  );
+  const afterDialog = applyBuilderPatchTransactions(state, [
+    { id: "first", payload: firstMutation.payload },
+  ]).state as ReturnType<typeof createState>;
+
+  // Inserting Sheet afterwards sees identical fade-in / fade-out -> zero conflicts.
+  expect(
+    detectComponentInsertRootKeyframeConflicts(
+      afterDialog,
+      {
+        parentInstanceId: parent.id,
+        component: "@webstudio-is/sdk-components-react-radix:Sheet",
+      },
+      { createId, projectId: "project-id" }
+    ).conflicts
+  ).toEqual([]);
+
+  const sheetMutation = insertComponent(
+    afterDialog,
+    {
+      parentInstanceId: parent.id,
+      component: "@webstudio-is/sdk-components-react-radix:Sheet",
+    },
+    { createId, projectId: "project-id" }
+  );
+  const afterSheet = applyBuilderPatchTransactions(afterDialog, [
+    { id: "second", payload: sheetMutation.payload },
+  ]).state as ReturnType<typeof createState>;
+
+  const rootKeyframeNames = Array.from(afterSheet.styles.values())
+    .filter((decl) => decl.property.startsWith("@keyframes "))
+    .map((decl) => decl.property)
+    .sort();
+  expect(rootKeyframeNames).toEqual([
+    "@keyframes fade-in",
+    "@keyframes fade-out",
+    "@keyframes slide-in-left",
+    "@keyframes slide-out-left",
+  ]);
+});
+
+test("resolves differing Global Root keyframe conflicts in insertComponent for theirs, keepBoth, and responsive variants", () => {
+  const createConflictState = () => {
+    const parent = createParent();
+    const state = createState(parent);
+    state.breakpoints.set("mobile", {
+      id: "mobile",
+      label: "Mobile",
+      maxWidth: 767,
+    });
+    state.styleSources.set("root-local", { type: "local", id: "root-local" });
+    state.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["root-local"],
+    });
+    const customFadeInBase: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fade-in",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.25 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const customFadeInMobile: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "mobile",
+      property: "@keyframes fade-in",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.5 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const existingFadeIn1: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fade-in-1",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.4 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const unrelatedKeyframe: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes keep-me",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const unrelatedRootStyle: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "color",
+      value: { type: "keyword", value: "rebeccapurple" },
+    };
+    state.styles.set(getStyleDeclKey(customFadeInBase), customFadeInBase);
+    state.styles.set(getStyleDeclKey(customFadeInMobile), customFadeInMobile);
+    state.styles.set(getStyleDeclKey(existingFadeIn1), existingFadeIn1);
+    state.styles.set(getStyleDeclKey(unrelatedKeyframe), unrelatedKeyframe);
+    state.styles.set(getStyleDeclKey(unrelatedRootStyle), unrelatedRootStyle);
+    return {
+      parent,
+      state,
+      customFadeInBase,
+      customFadeInMobile,
+      existingFadeIn1,
+      unrelatedKeyframe,
+      unrelatedRootStyle,
+    };
+  };
+
+  // Detection reports only conflicting fade-in (not missing fade-out / slide-in-left / slide-out-left)
+  {
+    const { parent, state } = createConflictState();
+    const detected = detectComponentInsertRootKeyframeConflicts(
+      state,
+      {
+        parentInstanceId: parent.id,
+        component: "@webstudio-is/sdk-components-react-radix:Sheet",
+      },
+      { createId: createIdFactory(), projectId: "project-id" }
+    );
+    expect(
+      detected.conflicts.map((conflict) => ({
+        property: conflict.incomingStyle.property,
+        existingBreakpointId: conflict.existingStyle.breakpointId,
+      }))
+    ).toEqual([
+      { property: "@keyframes fade-in", existingBreakpointId: "base" },
+      { property: "@keyframes fade-in", existingBreakpointId: "mobile" },
+    ]);
+    expect(detected.incomingBreakpoints).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: "base" })])
+    );
+  }
+
+  // "theirs" replaces fade-in family across breakpoints and removes stale mobile variant while preserving unrelated styles
+  {
+    const {
+      parent,
+      state,
+      customFadeInMobile,
+      unrelatedKeyframe,
+      unrelatedRootStyle,
+    } = createConflictState();
+    const mutation = insertComponent(
+      state,
+      {
+        parentInstanceId: parent.id,
+        component: "@webstudio-is/sdk-components-react-radix:Dialog",
+        rootStyleConflictResolution: "theirs",
+      },
+      { createId: createIdFactory(), projectId: "project-id" }
+    );
+    const next = applyBuilderPatchTransactions(state, [
+      { id: "theirs", payload: mutation.payload },
+    ]).state as ReturnType<typeof createState>;
+
+    expect(
+      next.styles.get(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fade-in",
+        })
+      )?.value
+    ).toEqual({
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    });
+    expect(next.styles.has(getStyleDeclKey(customFadeInMobile))).toBe(false);
+    expect(next.styles.get(getStyleDeclKey(unrelatedKeyframe))).toEqual(
+      unrelatedKeyframe
+    );
+    expect(next.styles.get(getStyleDeclKey(unrelatedRootStyle))).toEqual(
+      unrelatedRootStyle
+    );
+  }
+
+  // "keepBoth" preserves existing fade-in + fade-in-1 + unrelated styles, creates fade-in-2, and rewrites Sheet refs
+  {
+    const {
+      parent,
+      state,
+      customFadeInBase,
+      customFadeInMobile,
+      existingFadeIn1,
+      unrelatedKeyframe,
+      unrelatedRootStyle,
+    } = createConflictState();
+    const mutation = insertComponent(
+      state,
+      {
+        parentInstanceId: parent.id,
+        component: "@webstudio-is/sdk-components-react-radix:Sheet",
+        rootStyleConflictResolution: "keepBoth",
+      },
+      { createId: createIdFactory(), projectId: "project-id" }
+    );
+    const next = applyBuilderPatchTransactions(state, [
+      { id: "keepBoth", payload: mutation.payload },
+    ]).state as ReturnType<typeof createState>;
+
+    expect(next.styles.get(getStyleDeclKey(customFadeInBase))).toEqual(
+      customFadeInBase
+    );
+    expect(next.styles.get(getStyleDeclKey(customFadeInMobile))).toEqual(
+      customFadeInMobile
+    );
+    expect(next.styles.get(getStyleDeclKey(existingFadeIn1))).toEqual(
+      existingFadeIn1
+    );
+    expect(next.styles.get(getStyleDeclKey(unrelatedKeyframe))).toEqual(
+      unrelatedKeyframe
+    );
+    expect(next.styles.get(getStyleDeclKey(unrelatedRootStyle))).toEqual(
+      unrelatedRootStyle
+    );
+    expect(
+      next.styles.get(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fade-in-2",
+        })
+      )
+    ).toMatchObject({
+      property: "@keyframes fade-in-2",
+      value: { type: "keyframes" },
+    });
+
+    const animationNameDecls = Array.from(next.styles.values()).filter(
+      (decl) => decl.property === "animationName"
+    );
+    const openAnimationNameLists = animationNameDecls
+      .filter((decl) => decl.state === '[data-state="open"]')
+      .map((decl) =>
+        Array.from(
+          collectAnimationNamesInStyleValue("animation-name", decl.value)
+        )
+      );
+    expect(openAnimationNameLists).toContainEqual(["fade-in-2"]);
+    expect(openAnimationNameLists).toContainEqual([
+      "fade-in-2",
+      "slide-in-left",
+    ]);
+    expect(
+      animationNameDecls.some((decl) =>
+        collectAnimationNamesInStyleValue("animation-name", decl.value).has(
+          "fade-in"
+        )
+      )
+    ).toBe(false);
+  }
+});
+
+test("keeps non-keyframe :root style conflicts from built-in templates silently ours even under theirs", () => {
+  const templates = getComponentTemplates();
+  const component = "custom:RootStyleTemplate";
+  const previousTemplate = templates.get(component);
+  templates.set(component, {
+    category: "general",
+    template: {
+      ...createEmptyWebstudioFragment(),
+      children: [{ type: "id", value: "root-box" }],
+      instances: [
+        { type: "instance", id: "root-box", component: "Box", children: [] },
+      ],
+      breakpoints: [{ id: "base", label: "" }],
+      styleSources: [{ type: "local", id: ":root:ws:style" }],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: [":root:ws:style"] },
+      ],
+      styles: [
+        {
+          styleSourceId: ":root:ws:style",
+          breakpointId: "base",
+          property: "color",
+          value: { type: "keyword", value: "red" },
+        },
+        {
+          styleSourceId: ":root:ws:style",
+          breakpointId: "base",
+          property: "@keyframes custom-fade",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+              },
+              {
+                offset: 1,
+                styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+              },
+            ],
+          },
+        },
+      ],
+    },
+  });
+
+  try {
+    const parent = createParent();
+    const state = createState(parent);
+    state.styleSources.set("root-local", { type: "local", id: "root-local" });
+    state.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["root-local"],
+    });
+    const existingColor: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "color",
+      value: { type: "keyword", value: "blue" },
+    };
+    const existingKeyframe: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes custom-fade",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.3 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    state.styles.set(getStyleDeclKey(existingColor), existingColor);
+    state.styles.set(getStyleDeclKey(existingKeyframe), existingKeyframe);
+
+    // Only the keyframe conflict participates in component conflict detection
+    const { conflicts } = detectComponentInsertRootKeyframeConflicts(
+      state,
+      { parentInstanceId: parent.id, component },
+      { createId: createIdFactory(), projectId: "project-id" }
+    );
+    expect(
+      conflicts.map((conflict) => conflict.incomingStyle.property)
+    ).toEqual(["@keyframes custom-fade"]);
+
+    // Applying "theirs" replaces @keyframes custom-fade while preserving existing :root color
+    const mutation = insertComponent(
+      state,
+      {
+        parentInstanceId: parent.id,
+        component,
+        rootStyleConflictResolution: "theirs",
+      },
+      { createId: createIdFactory(), projectId: "project-id" }
+    );
+    const next = applyBuilderPatchTransactions(state, [
+      { id: "theirs-non-kf-ours", payload: mutation.payload },
+    ]).state as ReturnType<typeof createState>;
+
+    expect(next.styles.get(getStyleDeclKey(existingColor))).toEqual(
+      existingColor
+    );
+    expect(next.styles.get(getStyleDeclKey(existingKeyframe))?.value).toEqual({
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    });
+  } finally {
+    if (previousTemplate === undefined) {
+      templates.delete(component);
+    } else {
+      templates.set(component, previousTemplate);
+    }
+  }
 });
 
 test("explains unmatched jsx without implying session state", async () => {
@@ -2121,6 +2720,243 @@ test("uses component content models to require element children", async () => {
       { createId: createIdFactory(), projectId: "project-id" }
     )
   ).not.toThrow();
+});
+
+test("insertFragment enforces root-only keyframes including styleSourceId shared between root and non-root", () => {
+  const parent = createParent();
+  const baseKeyframes = {
+    type: "keyframes" as const,
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 0 },
+        },
+      },
+      {
+        offset: 1,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 1 },
+        },
+      },
+    ],
+  };
+
+  const sharedSourceFragment = {
+    children: [{ type: "id" as const, value: "box" }],
+    instances: [
+      { type: "instance" as const, id: "box", component: "Box", children: [] },
+    ],
+    props: [],
+    dataSources: [],
+    resources: [],
+    breakpoints: [{ id: "base", label: "Base" }],
+    assets: [],
+    styleSources: [{ type: "local" as const, id: "shared-local" }],
+    styleSourceSelections: [
+      { instanceId: ROOT_INSTANCE_ID, values: ["shared-local"] },
+      { instanceId: "box", values: ["shared-local"] },
+    ],
+    styles: [
+      {
+        styleSourceId: "shared-local",
+        breakpointId: "base",
+        property: "@keyframes fadeIn" as const,
+        value: baseKeyframes,
+      },
+    ],
+  };
+
+  expect(
+    insertFragmentInput.safeParse({
+      parentInstanceId: parent.id,
+      fragment: sharedSourceFragment,
+    }).success
+  ).toBe(false);
+
+  expect(() =>
+    insertFragment(
+      createState(parent),
+      { parentInstanceId: parent.id, fragment: sharedSourceFragment },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).toThrow("Global keyframes can only be defined on Global Root");
+
+  const nonRootFragment = {
+    ...sharedSourceFragment,
+    styleSources: [{ type: "local" as const, id: "box-local" }],
+    styleSourceSelections: [{ instanceId: "box", values: ["box-local"] }],
+    styles: [
+      {
+        styleSourceId: "box-local",
+        breakpointId: "base",
+        property: "@keyframes fadeIn" as const,
+        value: baseKeyframes,
+      },
+    ],
+  };
+
+  expect(() =>
+    insertFragment(
+      createState(parent),
+      { parentInstanceId: parent.id, fragment: nonRootFragment },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).toThrow("Global keyframes can only be defined on Global Root");
+});
+
+test("insertFragment requires explicit rootStyleConflictResolution when incoming :root @keyframes conflict with target", () => {
+  const parent: Instance = {
+    type: "instance",
+    id: "body",
+    component: elementComponent,
+    tag: "body",
+    children: [],
+  };
+  const existingKeyframes = {
+    type: "keyframes" as const,
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: {
+            type: "unit" as const,
+            unit: "number" as const,
+            value: 0.1,
+          },
+        },
+      },
+      {
+        offset: 1,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 1 },
+        },
+      },
+    ],
+  };
+  const incomingKeyframes = {
+    type: "keyframes" as const,
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: {
+            type: "unit" as const,
+            unit: "number" as const,
+            value: 0.9,
+          },
+        },
+      },
+      {
+        offset: 1,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 1 },
+        },
+      },
+    ],
+  };
+  const makeTargetState = () => {
+    const state = createState(parent);
+    state.styleSources.set("target-root-local", {
+      type: "local",
+      id: "target-root-local",
+    });
+    state.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["target-root-local"],
+    });
+    state.styles.set("target-root-local:base:@keyframes fadeIn:", {
+      styleSourceId: "target-root-local",
+      breakpointId: "base",
+      property: "@keyframes fadeIn",
+      value: existingKeyframes,
+    });
+    return state;
+  };
+  const incomingFragment = {
+    children: [{ type: "id" as const, value: "box" }],
+    instances: [
+      {
+        type: "instance" as const,
+        id: "box",
+        component: elementComponent,
+        tag: "div",
+        children: [],
+      },
+    ],
+    props: [],
+    dataSources: [],
+    resources: [],
+    assets: [],
+    breakpoints: [{ id: "base", label: "Base" }],
+    styleSources: [
+      { type: "local" as const, id: "incoming-root-local" },
+      { type: "local" as const, id: "incoming-box-local" },
+    ],
+    styleSourceSelections: [
+      { instanceId: ROOT_INSTANCE_ID, values: ["incoming-root-local"] },
+      { instanceId: "box", values: ["incoming-box-local"] },
+    ],
+    styles: [
+      {
+        styleSourceId: "incoming-root-local",
+        breakpointId: "base",
+        property: "@keyframes fadeIn" as const,
+        value: incomingKeyframes,
+      },
+      {
+        styleSourceId: "incoming-box-local",
+        breakpointId: "base",
+        property: "animationName" as const,
+        value: { type: "unparsed" as const, value: "fadeIn" },
+      },
+    ],
+  };
+
+  // Omitting rootStyleConflictResolution must throw CONFLICT
+  expect(() =>
+    insertFragment(
+      makeTargetState(),
+      { parentInstanceId: parent.id, fragment: incomingFragment },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).toThrow(/rootStyleConflictResolution/);
+
+  // "ours" preserves existing target keyframe
+  const oursState = makeTargetState();
+  const oursMutation = insertFragment(
+    oursState,
+    {
+      parentInstanceId: parent.id,
+      fragment: incomingFragment,
+      rootStyleConflictResolution: "ours",
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  const afterOurs = applyBuilderPatchTransactions(oursState, [
+    { id: "ours", payload: oursMutation.payload },
+  ]).state as typeof oursState;
+  expect(
+    afterOurs.styles.get("target-root-local:base:@keyframes fadeIn:")?.value
+  ).toEqual(existingKeyframes);
+
+  // "theirs" replaces existing target keyframe
+  const theirsState = makeTargetState();
+  const theirsMutation = insertFragment(
+    theirsState,
+    {
+      parentInstanceId: parent.id,
+      fragment: incomingFragment,
+      rootStyleConflictResolution: "theirs",
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  const afterTheirs = applyBuilderPatchTransactions(theirsState, [
+    { id: "theirs", payload: theirsMutation.payload },
+  ]).state as typeof theirsState;
+  expect(
+    afterTheirs.styles.get("target-root-local:base:@keyframes fadeIn:")?.value
+  ).toEqual(incomingKeyframes);
 });
 
 test("reports unsupported existing resource references in jsx", async () => {
@@ -3145,4 +3981,1019 @@ test("reports generated record collision context without exposing the id", async
     });
     expect(JSON.stringify(error)).not.toContain("generated-1");
   }
+});
+
+test("insertFragment checks token conflicts after keepBoth rewrites keyframe references", () => {
+  const parent = createParent();
+  const state = createState(parent);
+  state.styleSources.set("root-local", { type: "local", id: "root-local" });
+  state.styleSources.set("existing-card", {
+    type: "token",
+    id: "existing-card",
+    name: "Card",
+  });
+  state.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+    instanceId: ROOT_INSTANCE_ID,
+    values: ["root-local"],
+  });
+  const existingKeyframe: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes fade",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    },
+  };
+  const existingCardStyle: StyleDecl = {
+    styleSourceId: "existing-card",
+    breakpointId: "base",
+    property: "animationName",
+    value: { type: "keyword", value: "fade" },
+  };
+  state.styles.set(getStyleDeclKey(existingKeyframe), existingKeyframe);
+  state.styles.set(getStyleDeclKey(existingCardStyle), existingCardStyle);
+
+  const incomingFragment: WebstudioFragment = {
+    children: [{ type: "id", value: "incoming-box" }],
+    instances: [
+      {
+        type: "instance",
+        id: "incoming-box",
+        component: elementComponent,
+        tag: "div",
+        children: [],
+      },
+    ],
+    props: [],
+    assets: [],
+    dataSources: [],
+    resources: [],
+    breakpoints: [{ id: "base", label: "Base" }],
+    styleSources: [
+      { type: "local", id: "incoming-root" },
+      { type: "token", id: "incoming-card", name: "Card" },
+    ],
+    styleSourceSelections: [
+      { instanceId: ROOT_INSTANCE_ID, values: ["incoming-root"] },
+      { instanceId: "incoming-box", values: ["incoming-card"] },
+    ],
+    styles: [
+      {
+        styleSourceId: "incoming-root",
+        breakpointId: "base",
+        property: "@keyframes fade",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: { opacity: { type: "unit", unit: "number", value: 0.5 } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+            },
+          ],
+        },
+      },
+      {
+        styleSourceId: "incoming-card",
+        breakpointId: "base",
+        property: "animationName",
+        value: { type: "keyword", value: "fade" },
+      },
+    ],
+  };
+
+  // Before keepBoth rewrites incoming-card from fade -> fade-1, incoming-card
+  // matches existing-card ("fade"). After rewrite, it conflicts and must
+  // require conflictResolution.
+  expect(() =>
+    insertFragment(
+      state,
+      {
+        parentInstanceId: parent.id,
+        fragment: incomingFragment,
+        rootStyleConflictResolution: "keepBoth",
+      },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).toThrow(/conflictResolution/);
+
+  // Conversely, when existing-card already uses fade-1, keepBoth makes the
+  // rewritten incoming token match existing-card with no conflict.
+  const matchingState = createState(parent);
+  matchingState.styleSources.set("root-local", {
+    type: "local",
+    id: "root-local",
+  });
+  matchingState.styleSources.set("existing-card", {
+    type: "token",
+    id: "existing-card",
+    name: "Card",
+  });
+  matchingState.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+    instanceId: ROOT_INSTANCE_ID,
+    values: ["root-local"],
+  });
+  matchingState.styles.set(getStyleDeclKey(existingKeyframe), existingKeyframe);
+  const existingCardFade1: StyleDecl = {
+    styleSourceId: "existing-card",
+    breakpointId: "base",
+    property: "animationName",
+    value: { type: "keyword", value: "fade-1" },
+  };
+  matchingState.styles.set(
+    getStyleDeclKey(existingCardFade1),
+    existingCardFade1
+  );
+
+  expect(() =>
+    insertFragment(
+      matchingState,
+      {
+        parentInstanceId: parent.id,
+        fragment: incomingFragment,
+        rootStyleConflictResolution: "keepBoth",
+      },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).not.toThrow();
+});
+
+test("insertCollection requires rootStyleConflictResolution on conflicting :root @keyframes and honors ours/theirs/keepBoth", () => {
+  const parent: Instance = {
+    type: "instance",
+    id: "body",
+    component: "Body",
+    children: [],
+  };
+  const makeKf = (fromOpacity: number) => ({
+    type: "keyframes" as const,
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: {
+            type: "unit" as const,
+            unit: "number" as const,
+            value: fromOpacity,
+          },
+        },
+      },
+      {
+        offset: 1,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 1 },
+        },
+      },
+    ],
+  });
+  const makeState = () => {
+    const existingKf: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fade-in",
+      value: makeKf(0.1),
+    };
+    const state = createState(parent);
+    state.styleSources.set("root-local", { type: "local", id: "root-local" });
+    state.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["root-local"],
+    });
+    state.styles.set(getStyleDeclKey(existingKf), existingKf);
+    return state;
+  };
+  const itemFragment: WebstudioFragment = {
+    children: [{ type: "id", value: "item" }],
+    instances: [
+      {
+        type: "instance",
+        id: "item",
+        component: "ws:element",
+        tag: "div",
+        children: [],
+      },
+    ],
+    props: [],
+    dataSources: [],
+    resources: [],
+    breakpoints: [{ id: "base", label: "Base" }],
+    styleSources: [
+      { type: "local", id: "in-root" },
+      { type: "local", id: "in-item" },
+    ],
+    styleSourceSelections: [
+      { instanceId: ROOT_INSTANCE_ID, values: ["in-root"] },
+      { instanceId: "item", values: ["in-item"] },
+    ],
+    styles: [
+      {
+        styleSourceId: "in-root",
+        breakpointId: "base",
+        property: "@keyframes fade-in",
+        value: makeKf(0.5),
+      },
+      {
+        styleSourceId: "in-item",
+        breakpointId: "base",
+        property: "animationName",
+        value: { type: "unparsed", value: "fade-in" },
+      },
+    ],
+    assets: [],
+  };
+
+  expect(() =>
+    insertCollection(
+      makeState(),
+      {
+        parentInstanceId: parent.id,
+        data: { type: "json", value: [{ title: "A" }] },
+        itemFragment,
+      },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).toThrow(/rootStyleConflictResolution/);
+
+  const keepBothState = makeState();
+  const keepBothMutation = insertCollection(
+    keepBothState,
+    {
+      parentInstanceId: parent.id,
+      data: { type: "json", value: [{ title: "A" }] },
+      itemFragment,
+      rootStyleConflictResolution: "keepBoth",
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  const afterKeepBoth = applyBuilderPatchTransactions(keepBothState, [
+    { id: "col-keep-both", payload: keepBothMutation.payload },
+  ]).state;
+  expect(
+    afterKeepBoth.styles?.get("root-local:base:@keyframes fade-in:")?.value
+  ).toEqual(makeKf(0.1));
+  expect(
+    afterKeepBoth.styles?.get("root-local:base:@keyframes fade-in-1:")?.value
+  ).toEqual(makeKf(0.5));
+
+  const oursState = makeState();
+  const oursMutation = insertCollection(
+    oursState,
+    {
+      parentInstanceId: parent.id,
+      data: { type: "json", value: [{ title: "A" }] },
+      itemFragment,
+      rootStyleConflictResolution: "ours",
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  const afterOurs = applyBuilderPatchTransactions(oursState, [
+    { id: "col-ours", payload: oursMutation.payload },
+  ]).state;
+  expect(
+    afterOurs.styles?.get("root-local:base:@keyframes fade-in:")?.value
+  ).toEqual(makeKf(0.1));
+  expect(afterOurs.styles?.has("root-local:base:@keyframes fade-in-1:")).toBe(
+    false
+  );
+
+  const theirsState = makeState();
+  const theirsMutation = insertCollection(
+    theirsState,
+    {
+      parentInstanceId: parent.id,
+      data: { type: "json", value: [{ title: "A" }] },
+      itemFragment,
+      rootStyleConflictResolution: "theirs",
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  const afterTheirs = applyBuilderPatchTransactions(theirsState, [
+    { id: "col-theirs", payload: theirsMutation.payload },
+  ]).state;
+  expect(
+    afterTheirs.styles?.get("root-local:base:@keyframes fade-in:")?.value
+  ).toEqual(makeKf(0.5));
+});
+
+test("insertHtml parses pasted HTML with <style> @keyframes and @media breakpoints and enforces rootStyleConflictResolution", () => {
+  const parent: Instance = {
+    type: "instance",
+    id: "body",
+    component: "Body",
+    children: [],
+  };
+  const makeState = () => ({
+    pages: createPages(parent.id),
+    instances: new Map([[parent.id, parent]]),
+    props: new Map(),
+    dataSources: new Map(),
+    resources: new Map(),
+    breakpoints: new Map<
+      string,
+      { id: string; label: string; maxWidth?: number }
+    >([
+      ["base", { id: "base", label: "Base" }],
+      ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
+    ]),
+    styleSources: new Map([
+      ["root-local", { type: "local" as const, id: "root-local" }],
+    ]),
+    styleSourceSelections: new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+    ]),
+    styles: new Map<string, StyleDecl>([
+      [
+        "root-local:base:@keyframes pop:",
+        {
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes pop",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.2 },
+                },
+              },
+              {
+                offset: 1,
+                styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+              },
+            ],
+          },
+        },
+      ],
+    ]),
+    assets: new Map(),
+  });
+  const html = `
+    <style>
+      @keyframes pop {
+        from { opacity: 0; }
+        to { opacity: 1; }
+      }
+      @media (max-width: 767px) {
+        @keyframes pop {
+          from { opacity: 0.5; }
+          to { opacity: 1; }
+        }
+      }
+      .card { animation: pop 300ms ease-out; }
+    </style>
+    <div class="card">Hello</div>
+  `;
+
+  // Omitting rootStyleConflictResolution throws CONFLICT
+  expect(() =>
+    insertHtml(
+      makeState(),
+      { parentInstanceId: parent.id, html },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).toThrow(/rootStyleConflictResolution/);
+
+  // keepBoth preserves existing pop and renames incoming pop -> pop-1 across base & mobile
+  const keepBothState = makeState();
+  const keepBothMutation = insertHtml(
+    keepBothState,
+    {
+      parentInstanceId: parent.id,
+      html,
+      rootStyleConflictResolution: "keepBoth",
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  const afterKeepBoth = applyBuilderPatchTransactions(keepBothState, [
+    { id: "html-keep-both", payload: keepBothMutation.payload },
+  ]).state;
+  expect(
+    afterKeepBoth.styles?.get("root-local:base:@keyframes pop:")?.value
+  ).toEqual(makeState().styles.get("root-local:base:@keyframes pop:")?.value);
+  expect(
+    afterKeepBoth.styles?.get("root-local:base:@keyframes pop-1:")?.value.type
+  ).toBe("keyframes");
+  expect(
+    afterKeepBoth.styles?.get("root-local:mobile:@keyframes pop-1:")?.value.type
+  ).toBe("keyframes");
+  const cardAnimNames = Array.from(afterKeepBoth.styles?.values() ?? [])
+    .filter((decl) => decl.property === "animationName")
+    .flatMap((decl) =>
+      Array.from(collectAnimationNamesInStyleValue(decl.property, decl.value))
+    );
+  expect(cardAnimNames).toEqual(["pop-1"]);
+
+  // theirs replaces existing pop across breakpoints
+  const theirsState = makeState();
+  const theirsMutation = insertHtml(
+    theirsState,
+    {
+      parentInstanceId: parent.id,
+      html,
+      rootStyleConflictResolution: "theirs",
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  const afterTheirs = applyBuilderPatchTransactions(theirsState, [
+    { id: "html-theirs", payload: theirsMutation.payload },
+  ]).state;
+  expect(
+    afterTheirs.styles?.get("root-local:base:@keyframes pop:")?.value
+  ).toMatchObject({
+    type: "keyframes",
+    value: [{ offset: 0, styles: { opacity: { value: 0 } } }, { offset: 1 }],
+  });
+  expect(
+    afterTheirs.styles?.get("root-local:mobile:@keyframes pop:")?.value.type
+  ).toBe("keyframes");
+
+  // ours preserves existing pop across breakpoints without adding incoming mobile variant
+  const oursState = makeState();
+  const oursMutation = insertHtml(
+    oursState,
+    {
+      parentInstanceId: parent.id,
+      html,
+      rootStyleConflictResolution: "ours",
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  const afterOurs = applyBuilderPatchTransactions(oursState, [
+    { id: "html-ours", payload: oursMutation.payload },
+  ]).state;
+  expect(
+    afterOurs.styles?.get("root-local:base:@keyframes pop:")?.value
+  ).toEqual(makeState().styles.get("root-local:base:@keyframes pop:")?.value);
+  expect(afterOurs.styles?.has("root-local:mobile:@keyframes pop:")).toBe(
+    false
+  );
+  expect(afterOurs.styles?.has("root-local:base:@keyframes pop-1:")).toBe(
+    false
+  );
+
+  // Empty, whitespace, or plain-text-only HTML throws BAD_REQUEST
+  for (const emptyHtml of ["   ", "plain text only"]) {
+    expect(() =>
+      insertHtml(
+        makeState(),
+        { parentInstanceId: parent.id, html: emptyHtml },
+        { createId: createIdFactory(), projectId: "project-id" }
+      )
+    ).toThrow(/did not produce any Webstudio elements or styles/);
+  }
+
+  // Invalid parentInstanceId throws NOT_FOUND on both element and style-only HTML
+  expect(() =>
+    insertHtml(
+      makeState(),
+      { parentInstanceId: "missing-parent", html: "<div>Hello</div>" },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).toThrow(/Instance not found/);
+  expect(() =>
+    insertHtml(
+      makeState(),
+      {
+        parentInstanceId: "missing-parent",
+        html: "<style>@keyframes fresh { from { opacity: 0; } to { opacity: 1; } }</style>",
+      },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).toThrow(/Instance not found/);
+
+  // Missing parentInstanceId when HTML produces element children throws BAD_REQUEST
+  expect(() =>
+    insertHtml(
+      makeState(),
+      { html: "<div>Hello</div>" },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).toThrow(/Parent instance is required/);
+
+  // Unmatched nested selectors are returned in result.skippedSelectors
+  const skippedMutation = insertHtml(
+    makeState(),
+    {
+      parentInstanceId: parent.id,
+      html: '<style>.parent > .child { color: red; }</style><div class="other">Hi</div>',
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  expect(skippedMutation.result.skippedSelectors).toEqual([".parent > .child"]);
+});
+
+test("insertFragment preserves exact payload order, token-only omissions, styles-only sync removals, parent append, and Slot upsert", () => {
+  const makeFadeKeyframe = (
+    styleSourceId: string,
+    breakpointId: string,
+    startOpacity: number
+  ): StyleDecl => ({
+    styleSourceId,
+    breakpointId,
+    property: "@keyframes fade",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: { type: "unit", unit: "number", value: startOpacity },
+          },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    },
+  });
+  const makeAsset = (id: string, name: string) => ({
+    id,
+    name,
+    projectId: "other-project",
+    size: 10,
+    type: "image" as const,
+    format: "png",
+    meta: { width: 10, height: 10 },
+    createdAt: "2025-01-01T00:00:00.000Z",
+  });
+
+  const existingFadeBase = makeFadeKeyframe("root-local", "base", 0.1);
+  const existingFadeMobile = makeFadeKeyframe("root-local", "mobile", 0.2);
+  const incomingFadeBase = makeFadeKeyframe("in-root", "base", 0);
+
+  const makeBaseState = (root: Instance, extraInstances: Instance[] = []) => {
+    const state = createState(root);
+    for (const instance of extraInstances) {
+      state.instances.set(instance.id, instance);
+    }
+    state.breakpoints.set("mobile", {
+      id: "mobile",
+      label: "Mobile",
+      maxWidth: 767,
+    });
+    state.styleSources.set("root-local", { type: "local", id: "root-local" });
+    state.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["root-local"],
+    });
+    state.styles.set(getStyleDeclKey(existingFadeBase), existingFadeBase);
+    state.styles.set(getStyleDeclKey(existingFadeMobile), existingFadeMobile);
+    return state;
+  };
+
+  // 1) Token-only insert omits dataSources/resources/instances/props even when fragment includes them,
+  //    emits removals only on styles (strictly before replace/add), and upserts styleSourceSelections.
+  const tokenState = makeBaseState(createParent());
+  const tokenFragment: WebstudioFragment = {
+    ...createEmptyWebstudioFragment(),
+    breakpoints: [
+      { id: "base", label: "Base" },
+      { id: "desktop", label: "Desktop", minWidth: 1280 },
+    ],
+    assets: [makeAsset("asset-1", "hero.png")],
+    dataSources: [
+      {
+        id: "root-ds",
+        scopeInstanceId: ROOT_INSTANCE_ID,
+        type: "variable",
+        name: "globalVar",
+        value: { type: "string", value: "v" },
+      },
+    ],
+    resources: [
+      {
+        id: "root-res",
+        name: "api",
+        url: '"https://example.com"',
+        method: "get",
+        headers: [],
+      },
+    ],
+    props: [
+      {
+        id: "root-prop",
+        instanceId: ROOT_INSTANCE_ID,
+        name: "data-root",
+        type: "string",
+        value: "ignored",
+      },
+    ],
+    styleSources: [
+      { type: "local", id: "in-root" },
+      { type: "token", id: "tok", name: "Card" },
+    ],
+    styleSourceSelections: [
+      { instanceId: ROOT_INSTANCE_ID, values: ["in-root", "tok"] },
+    ],
+    styles: [
+      incomingFadeBase,
+      {
+        styleSourceId: "tok",
+        breakpointId: "base",
+        property: "color",
+        value: { type: "keyword", value: "blue" },
+      },
+    ],
+  };
+  const contentOnly = insertFragment(
+    tokenState,
+    { contentMode: true, fragment: tokenFragment },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  expect(contentOnly.payload).toEqual([]);
+  expect(contentOnly.noop).toBe(true);
+  const tokenMutation = insertFragment(
+    tokenState,
+    { fragment: tokenFragment, rootStyleConflictResolution: "theirs" },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  expect(tokenMutation.payload.map((change) => change.namespace)).toEqual([
+    "assets",
+    "breakpoints",
+    "styleSources",
+    "styleSourceSelections",
+    "styles",
+  ]);
+  for (const change of tokenMutation.payload) {
+    if (change.namespace !== "styles") {
+      expect(change.patches.some((patch) => patch.op === "remove")).toBe(false);
+    }
+  }
+  const tokenStylePatches =
+    tokenMutation.payload.find((c) => c.namespace === "styles")?.patches ?? [];
+  expect(tokenStylePatches.map((patch) => patch.op)).toEqual([
+    "remove",
+    "add",
+    "replace",
+  ]);
+  expect(tokenStylePatches[0]).toEqual({
+    op: "remove",
+    path: [getStyleDeclKey(existingFadeMobile)],
+  });
+  expect(
+    tokenMutation.payload
+      .find((c) => c.namespace === "styleSourceSelections")
+      ?.patches.map((patch) => [patch.op, patch.path])
+  ).toEqual([["replace", [ROOT_INSTANCE_ID]]]);
+
+  // 2) Parent append emits exact full 9-namespace order, upserts styleSourceSelections (replace + add),
+  //    and skips parent record replacement (handles children separately).
+  const existingChild: Instance = {
+    type: "instance",
+    id: "existing-child",
+    component: "Box",
+    children: [],
+  };
+  const parentWithChild: Instance = {
+    type: "instance",
+    id: "parent",
+    component: "Body",
+    children: [{ type: "id", value: existingChild.id }],
+  };
+  const appendState = makeBaseState(parentWithChild, [existingChild]);
+  const appendMutation = insertFragment(
+    appendState,
+    {
+      parentInstanceId: parentWithChild.id,
+      fragment: {
+        children: [{ type: "id", value: "box-1" }],
+        instances: [
+          {
+            type: "instance",
+            id: "box-1",
+            component: elementComponent,
+            tag: "div",
+            children: [],
+          },
+        ],
+        props: [
+          {
+            id: "p-1",
+            instanceId: "box-1",
+            name: "title",
+            type: "string",
+            value: "hello",
+          },
+        ],
+        dataSources: [
+          {
+            id: "ds-1",
+            scopeInstanceId: "box-1",
+            type: "resource",
+            name: "resData",
+            resourceId: "res-1",
+          },
+        ],
+        resources: [
+          {
+            id: "res-1",
+            name: "api",
+            url: '"https://example.com"',
+            method: "get",
+            headers: [],
+          },
+        ],
+        assets: [makeAsset("asset-2", "pic.png")],
+        breakpoints: [
+          { id: "base", label: "Base" },
+          { id: "desktop", label: "Desktop", minWidth: 1280 },
+        ],
+        styleSources: [
+          { type: "local", id: "in-root" },
+          { type: "token", id: "tok-append", name: "RootToken" },
+          { type: "local", id: "box-local" },
+        ],
+        styleSourceSelections: [
+          { instanceId: ROOT_INSTANCE_ID, values: ["in-root", "tok-append"] },
+          { instanceId: "box-1", values: ["box-local"] },
+        ],
+        styles: [
+          incomingFadeBase,
+          {
+            styleSourceId: "box-local",
+            breakpointId: "base",
+            property: "color",
+            value: { type: "keyword", value: "green" },
+          },
+        ],
+      },
+      rootStyleConflictResolution: "theirs",
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  expect(appendMutation.payload.map((change) => change.namespace)).toEqual([
+    "assets",
+    "breakpoints",
+    "dataSources",
+    "resources",
+    "styleSources",
+    "styleSourceSelections",
+    "styles",
+    "instances",
+    "props",
+  ]);
+  for (const change of appendMutation.payload) {
+    if (change.namespace !== "styles") {
+      expect(change.patches.some((patch) => patch.op === "remove")).toBe(false);
+    }
+  }
+  expect(
+    appendMutation.payload
+      .find((c) => c.namespace === "styleSourceSelections")
+      ?.patches.map((patch) => [patch.op, patch.path])
+  ).toEqual([
+    ["replace", [ROOT_INSTANCE_ID]],
+    ["add", [appendMutation.result.rootInstanceIds[0]]],
+  ]);
+  const appendInstancePatches =
+    appendMutation.payload.find((c) => c.namespace === "instances")?.patches ??
+    [];
+  expect(appendInstancePatches).toEqual([
+    {
+      op: "add",
+      path: [appendMutation.result.rootInstanceIds[0]],
+      value: {
+        type: "instance",
+        id: appendMutation.result.rootInstanceIds[0],
+        component: elementComponent,
+        tag: "div",
+        children: [],
+      },
+    },
+    {
+      op: "add",
+      path: [parentWithChild.id, "children", 1],
+      value: { type: "id", value: appendMutation.result.rootInstanceIds[0] },
+    },
+  ]);
+
+  // 3) Slot path upserts instances (adds new Fragment + inserted child, replaces updated Slot,
+  //    skips unchanged body/box, and compacts out unchanged namespaces).
+  const slotState = makeBaseState(
+    {
+      type: "instance",
+      id: "body",
+      component: "Body",
+      children: [{ type: "id", value: "slot1" }],
+    },
+    [
+      {
+        type: "instance",
+        id: "slot1",
+        component: "Slot",
+        children: [{ type: "id", value: "existing-box" }],
+      },
+      {
+        type: "instance",
+        id: "existing-box",
+        component: "Box",
+        children: [],
+      },
+    ]
+  );
+  const slotMutation = insertFragment(
+    slotState,
+    {
+      parentInstanceId: "slot1",
+      fragment: {
+        ...createEmptyWebstudioFragment(),
+        children: [{ type: "id", value: "item" }],
+        instances: [
+          {
+            type: "instance",
+            id: "item",
+            component: elementComponent,
+            tag: "span",
+            children: [],
+          },
+        ],
+        props: [
+          {
+            id: "p-slot",
+            instanceId: "item",
+            name: "title",
+            type: "string",
+            value: "in-slot",
+          },
+        ],
+      },
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  expect(slotMutation.payload.map((change) => change.namespace)).toEqual([
+    "instances",
+    "props",
+  ]);
+  expect(
+    slotMutation.payload
+      .find((c) => c.namespace === "instances")
+      ?.patches.map((patch) => [patch.op, patch.path])
+  ).toEqual([
+    ["replace", ["slot1"]],
+    ["add", [slotMutation.result.parentInstanceId]],
+    ["add", [slotMutation.result.rootInstanceIds[0]]],
+  ]);
+});
+
+test("generated ID conflicts preserve preflight deep-equal rejection, ROOT_INSTANCE_ID exclusion, stage precedence, and redaction", () => {
+  // 1) Preflight rejects even a deep-equal existing instance, takes precedence over later record conflicts, and redacts IDs
+  const parent = createParent();
+  const state = createState(parent);
+  state.instances.set("generated-0", {
+    type: "instance",
+    id: "generated-0",
+    component: elementComponent,
+    tag: "div",
+    children: [],
+  });
+  state.props.set("generated-1", {
+    id: "generated-1",
+    instanceId: parent.id,
+    name: "title",
+    type: "string",
+    value: "different-existing",
+  });
+  const fragment: WebstudioFragment = {
+    ...createEmptyWebstudioFragment(),
+    children: [{ type: "id", value: "box" }],
+    instances: [
+      {
+        type: "instance",
+        id: "box",
+        component: elementComponent,
+        tag: "div",
+        children: [],
+      },
+    ],
+    props: [
+      {
+        id: "p1",
+        instanceId: "box",
+        name: "title",
+        type: "string",
+        value: "incoming",
+      },
+    ],
+  };
+
+  try {
+    insertFragment(
+      state,
+      { parentInstanceId: parent.id, fragment },
+      { createId: createIdFactory(), projectId: "project-id" }
+    );
+    throw new Error("Expected preflight instance conflict");
+  } catch (error) {
+    expect(error).toMatchObject({
+      code: "CONFLICT",
+      message: "Generated record ID already exists in instances.",
+      issues: [
+        {
+          code: "generated_id_conflict",
+          path: [],
+          message:
+            "Generated record ID conflicts with an existing instances record.",
+          constraint: "unique_generated_id:instances",
+          detail: "stage:fragment-instance-insertion",
+        },
+      ],
+    });
+    expect(JSON.stringify(error)).not.toContain("generated-0");
+    expect(JSON.stringify(error)).not.toContain("generated-1");
+  }
+
+  // 2) ROOT_INSTANCE_ID in state.instances is excluded from preflight conflict
+  const rootParent = createParent();
+  const rootState = createState(rootParent);
+  rootState.instances.set(ROOT_INSTANCE_ID, {
+    type: "instance",
+    id: ROOT_INSTANCE_ID,
+    component: "Body",
+    children: [],
+  });
+  expect(() =>
+    insertFragment(
+      rootState,
+      { parentInstanceId: rootParent.id, fragment },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).not.toThrow();
+
+  // 3) Record-stage conflict in add mode rejects a changed colliding record and redacts its ID,
+  //    while a colliding deep-equal existing record is skipped without error.
+  const recordConflictState = createState(createParent());
+  recordConflictState.styleSources.set("secret-source-id", {
+    type: "token",
+    id: "secret-source-id",
+    name: "A",
+  });
+  try {
+    insertFragment(
+      recordConflictState,
+      {
+        fragment: {
+          ...createEmptyWebstudioFragment(),
+          styleSources: [{ type: "token", id: "incoming-tok", name: "B" }],
+        },
+      },
+      { createId: () => "secret-source-id", projectId: "project-id" }
+    );
+    throw new Error("Expected record-stage conflict");
+  } catch (error) {
+    expect(error).toMatchObject({
+      code: "CONFLICT",
+      message: "Generated record ID already exists in styleSources.",
+      issues: [
+        {
+          code: "generated_id_conflict",
+          path: [],
+          message:
+            "Generated record ID conflicts with an existing styleSources record.",
+          constraint: "unique_generated_id:styleSources",
+          detail: "stage:fragment-record-insertion",
+        },
+      ],
+    });
+    expect(JSON.stringify(error)).not.toContain("secret-source-id");
+  }
+
+  const deepEqualState = createState(createParent());
+  deepEqualState.styleSources.set("equal-source-id", {
+    type: "local",
+    id: "equal-source-id",
+  });
+  const deepEqualMutation = insertFragment(
+    deepEqualState,
+    {
+      fragment: {
+        ...createEmptyWebstudioFragment(),
+        styleSources: [{ type: "local", id: "in-root" }],
+        styleSourceSelections: [
+          { instanceId: ROOT_INSTANCE_ID, values: ["in-root"] },
+        ],
+      },
+    },
+    { createId: () => "equal-source-id", projectId: "project-id" }
+  );
+  expect(deepEqualMutation.payload.map((change) => change.namespace)).toEqual([
+    "styleSourceSelections",
+  ]);
 });

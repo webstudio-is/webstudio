@@ -16,6 +16,7 @@ import {
 import { runtimeOperationContracts } from "../contracts/builder-runtime";
 import { getRuntimeGeneratedInputPaths } from "../contracts/input-schema";
 import { builderRuntimeCutoverManifests } from "./cutover";
+import { BuilderRuntimeError } from "./errors";
 import {
   builderRuntimeOperations,
   executeBuilderRuntimeOperation,
@@ -2265,6 +2266,346 @@ describe("builder runtime read families", () => {
     ).toThrow();
   });
 
+  test("creates and reads global keyframes through style runtime operations", () => {
+    const rootState = {
+      ...state,
+      styleSources: new Map(state.styleSources).set("root-local", {
+        type: "local" as const,
+        id: "root-local",
+      }),
+      styleSourceSelections: new Map(state.styleSourceSelections).set(
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] }
+      ),
+    };
+    const keyframes = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: { type: "unit", value: 0, unit: "number" },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: { type: "unit", value: 1, unit: "number" },
+          },
+        },
+      ],
+    };
+    const mutation = executeBuilderRuntimeOperation({
+      id: "styles.updateDeclarations",
+      state: rootState,
+      input: {
+        updates: [
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            property: "@keyframes fade-in",
+            value: keyframes,
+          },
+        ],
+      },
+      context,
+    }) as BuilderRuntimeMutation;
+    const updatedState = applyBuilderPatchTransactions(rootState, [
+      { id: "add-global-keyframes", payload: mutation.payload },
+    ]).state;
+
+    expect(
+      executeBuilderRuntimeOperation({
+        id: "styles.getDeclarations",
+        state: updatedState,
+        input: {
+          instanceIds: [ROOT_INSTANCE_ID],
+          property: "@keyframes fade-in",
+          verbose: true,
+        },
+        context,
+      })
+    ).toMatchObject({
+      declarations: [
+        {
+          instanceId: ROOT_INSTANCE_ID,
+          property: "@keyframes fade-in",
+          value: keyframes,
+        },
+      ],
+    });
+  });
+
+  test("validates and normalizes keyframes through style and design token runtime operations", () => {
+    const rootState = {
+      ...state,
+      styleSources: new Map(state.styleSources).set("root-local", {
+        type: "local" as const,
+        id: "root-local",
+      }),
+      styleSourceSelections: new Map(state.styleSourceSelections).set(
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] }
+      ),
+    };
+    const validKeyframes = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            backgroundColor: { type: "keyword", value: "red" },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            "background-color": { type: "keyword", value: "blue" },
+          },
+        },
+      ],
+    };
+
+    const normalizedMutation = executeBuilderRuntimeOperation({
+      id: "styles.updateDeclarations",
+      state: rootState,
+      input: {
+        updates: [
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            property: "@keyframes fade-color",
+            value: validKeyframes,
+          },
+        ],
+      },
+      context,
+    }) as BuilderRuntimeMutation;
+    const normalizedState = applyBuilderPatchTransactions(rootState, [
+      { id: "add-normalized-keyframes", payload: normalizedMutation.payload },
+    ]).state;
+    expect(
+      executeBuilderRuntimeOperation({
+        id: "styles.getDeclarations",
+        state: normalizedState,
+        input: {
+          instanceIds: [ROOT_INSTANCE_ID],
+          property: "@keyframes fade-color",
+          verbose: true,
+        },
+        context,
+      })
+    ).toMatchObject({
+      declarations: [
+        {
+          property: "@keyframes fade-color",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: {
+                  "background-color": { type: "keyword", value: "red" },
+                },
+              },
+              {
+                offset: 1,
+                styles: {
+                  "background-color": { type: "keyword", value: "blue" },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    for (const [property, value, expectedError] of [
+      ["@keyframes none", validKeyframes, 'Invalid keyframes name "none"'],
+      [
+        "@keyframes bad name",
+        validKeyframes,
+        'Invalid keyframes name "bad name"',
+      ],
+      [
+        "@keyframes fade-in",
+        { type: "unparsed", value: "0% { opacity: 0 }" },
+        "Expected keyframes style value",
+      ],
+      [
+        "@keyframes fade-in",
+        {
+          type: "keyframes",
+          value: [
+            {
+              offset: 50,
+              styles: { opacity: { type: "unit", value: 0, unit: "number" } },
+            },
+          ],
+        },
+        "Invalid keyframe offset",
+      ],
+      [
+        "@keyframes fade-in",
+        {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: {
+                "@keyframes inner": { type: "keyframes", value: [] },
+              },
+            },
+          ],
+        },
+        "Nested keyframes are not allowed",
+      ],
+      [
+        "@keyframes fade-in",
+        {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: {
+                color: { type: "unparsed", value: "red; width: 10px" },
+              },
+            },
+          ],
+        },
+        "Expected one CSS declaration",
+      ],
+    ] as const) {
+      expect(() =>
+        executeBuilderRuntimeOperation({
+          id: "styles.updateDeclarations",
+          state: rootState,
+          input: {
+            updates: [
+              {
+                instanceId: ROOT_INSTANCE_ID,
+                property,
+                value,
+              },
+            ],
+          },
+          context,
+        })
+      ).toThrow(expectedError);
+    }
+
+    expect(() =>
+      executeBuilderRuntimeOperation({
+        id: "designTokens.create",
+        state: rootState,
+        input: {
+          tokens: [
+            {
+              name: "Bad Global Keyframes Token",
+              declarations: [
+                {
+                  property: "@keyframes -a1b2c3d4",
+                  value: { ...validKeyframes, name: "fade-in" },
+                },
+              ],
+            },
+          ],
+        },
+        context,
+      })
+    ).toThrow("Global keyframes can only be defined on Global Root");
+
+    const sharedSourceFragment = {
+      children: [{ type: "id" as const, value: "box-1" }],
+      instances: [
+        {
+          type: "instance" as const,
+          id: "box-1",
+          component: "Box",
+          children: [],
+        },
+      ],
+      props: [],
+      dataSources: [],
+      resources: [],
+      breakpoints: [{ id: "base", label: "Base" }],
+      assets: [],
+      styleSources: [{ type: "local" as const, id: "shared-local" }],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["shared-local"] },
+        { instanceId: "box-1", values: ["shared-local"] },
+      ],
+      styles: [
+        {
+          styleSourceId: "shared-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn" as const,
+          value: validKeyframes,
+        },
+      ],
+    };
+
+    const expectRootOnlyKeyframesValidationError = (run: () => unknown) => {
+      let caught: unknown;
+      try {
+        run();
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(BuilderRuntimeError);
+      expect((caught as BuilderRuntimeError).code).toBe("INVALID_INPUT");
+      expect((caught as BuilderRuntimeError).issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            message: "Global keyframes can only be defined on Global Root",
+          }),
+        ])
+      );
+    };
+
+    expectRootOnlyKeyframesValidationError(() =>
+      executeBuilderRuntimeOperation({
+        id: "instances.insertFragment",
+        state: rootState,
+        input: {
+          parentInstanceId: "body",
+          fragment: sharedSourceFragment,
+        },
+        context,
+      })
+    );
+
+    expectRootOnlyKeyframesValidationError(() =>
+      executeBuilderRuntimeOperation({
+        id: "pageTransfer.insert",
+        state: rootState,
+        input: {
+          projectId: "project",
+          targetFolderId: rootState.pages.rootFolderId,
+          item: {
+            type: "page",
+            page: {
+              id: "copied-page",
+              name: "Copied",
+              path: "/copied",
+              title: `"Copied"`,
+              meta: {},
+              rootInstanceId: "box-1",
+            },
+            rootFragment: {
+              ...sharedSourceFragment,
+              children: [],
+              instances: [],
+              styleSources: [],
+              styleSourceSelections: [],
+              styles: [],
+            },
+            bodyFragment: sharedSourceFragment,
+          },
+        },
+        context,
+      })
+    );
+  });
+
   test("validates asset update mutations through the public runtime operation", () => {
     expect(
       executeBuilderRuntimeOperation({
@@ -3169,6 +3510,7 @@ describe("builder runtime registry", () => {
       ["instances.insertMdxText", { parentInstanceId: "body" }],
       ["instances.insertCollection", { parentInstanceId: "body" }],
       ["instances.insertFragment", { parentInstanceId: "body" }],
+      ["instances.insertHtml", { parentInstanceId: "body", html: "" }],
       ["slots.attach", {}],
       ["slots.extract", {}],
       ["instances.move", { moves: {} }],
@@ -3217,6 +3559,8 @@ describe("builder runtime registry", () => {
       ["cssVariables.delete", { names: "--color" }],
       ["cssVariables.rewriteRefs", { map: [] }],
       ["cssVariables.rename", {}],
+      ["keyframes.rename", {}],
+      ["keyframes.delete", {}],
       ["variables.create", {}],
       ["variables.update", {}],
       ["variables.delete", {}],
@@ -3338,6 +3682,17 @@ describe("builder runtime registry", () => {
   });
 
   test("does not mutate caller state across representative public mutation surfaces", async () => {
+    const keyframeOperationState: BuilderState = structuredClone(state);
+    keyframeOperationState.styleSourceSelections?.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["local"],
+    });
+    keyframeOperationState.styles?.set("local:base:@keyframes fade-in:", {
+      styleSourceId: "local",
+      breakpointId: "base",
+      property: "@keyframes fade-in",
+      value: { type: "keyframes", value: [{ offset: 0, styles: {} }] },
+    });
     const inputs = new Map<string, unknown>([
       ["pages.create", { projectId: "project-1", name: "Docs", path: "/docs" }],
       [
@@ -3486,6 +3841,8 @@ describe("builder runtime registry", () => {
         { oldName: "--brand-color", newName: "--main-color" },
       ],
       ["cssVariables.delete", { names: ["--brand-color"], force: true }],
+      ["keyframes.rename", { oldName: "fade-in", newName: "fade-up" }],
+      ["keyframes.delete", { names: ["fade-in"], force: true }],
       [
         "variables.update",
         {
@@ -3572,18 +3929,21 @@ describe("builder runtime registry", () => {
     }
 
     for (const [id, input] of inputs) {
-      const before = structuredClone(state);
+      const operationState = id.startsWith("keyframes.")
+        ? keyframeOperationState
+        : state;
+      const before = structuredClone(operationState);
       let nextId = 0;
       await executeBuilderRuntimeOperation({
         id,
-        state,
+        state: operationState,
         input,
         context: {
           ...immutabilityContext,
           createId: () => `runtime-id-${++nextId}`,
         },
       });
-      expect(state).toEqual(before);
+      expect(operationState).toEqual(before);
     }
   });
 });

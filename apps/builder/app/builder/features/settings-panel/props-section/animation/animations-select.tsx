@@ -1,4 +1,4 @@
-import { useState, useMemo, type ReactNode, useRef } from "react";
+import { useState, type ReactNode, useRef } from "react";
 import {
   theme,
   DropdownMenu,
@@ -16,7 +16,9 @@ import {
   useSortable,
   InteractiveListArrowFocus,
   FloatingPanel,
+  DialogClose,
   DialogTitle,
+  DialogTitleActions,
   Tooltip,
   SectionTitleButton,
   SectionTitle,
@@ -36,6 +38,7 @@ import {
   PlusIcon,
 } from "@webstudio-is/icons";
 import {
+  createId,
   scrollAnimation,
   viewAnimation,
   type AnimationAction,
@@ -44,8 +47,12 @@ import {
 } from "@webstudio-is/sdk";
 import { newScrollAnimations } from "./new-scroll-animations";
 import { newViewAnimations } from "./new-view-animations";
-import { AnimationPanelContent } from "./animation-panel-content";
+import {
+  AnimationPanelContent,
+  AnimationSettingsPopover,
+} from "./animation-panel-content";
 import { CollapsibleSectionRoot } from "~/builder/shared/collapsible-section";
+import { moveItem } from "~/shared/array-utils";
 import { z } from "zod";
 import { readClipboardText } from "~/shared/clipboard";
 
@@ -63,9 +70,13 @@ type AnimationsSelectProps = {
   onChange: ((value: unknown, isEphemeral: boolean) => void) &
     ((value: undefined, isEphemeral: true) => void);
   isAnimationEnabled: (
-    enabled: [breakpointId: string, enabled: boolean][] | undefined
+    enabled: [breakpointId: string, enabled: boolean][] | undefined,
+    keyframeName?: string
   ) => boolean | undefined;
   selectedBreakpointId: string;
+  baseBreakpointId?: string;
+  isReducedMotionBreakpoint?: boolean;
+  reducedMotionBreakpointIds?: ReadonlySet<string>;
 };
 
 const floatingPanelOffset = { alignmentAxis: -100 };
@@ -96,12 +107,16 @@ const parseScrollAnimations = (text: string): ScrollAnimation[] => {
 
 const AnimationContextMenu = ({
   action,
-  onChange,
+  spliceAnimations,
   onOpenChange,
   children,
 }: {
   action: AnimationAction;
-  onChange: (newAction: AnimationAction) => void;
+  spliceAnimations: (
+    index: number,
+    deleteCount: number,
+    ...animations: (ScrollAnimation | ViewAnimation)[]
+  ) => void;
   onOpenChange: (open: boolean) => void;
   children: ReactNode;
 }) => {
@@ -125,18 +140,11 @@ const AnimationContextMenu = ({
         if (text === undefined) {
           return;
         }
-        if (action.type === "scroll") {
-          const animations = parseScrollAnimations(text);
-          const newAction = structuredClone(action);
-          newAction.animations.splice(index + 1, 0, ...animations);
-          onChange(newAction);
-        }
-        if (action.type === "view") {
-          const animations = parseViewAnimations(text);
-          const newAction = structuredClone(action);
-          newAction.animations.splice(index + 1, 0, ...animations);
-          onChange(newAction);
-        }
+        const animations =
+          action.type === "scroll"
+            ? parseScrollAnimations(text)
+            : parseViewAnimations(text);
+        spliceAnimations(index + 1, 0, ...animations);
       })
       .catch((error) => {
         toast.error("Pasted data is not valid animation");
@@ -149,9 +157,7 @@ const AnimationContextMenu = ({
     if (index === -1) {
       return;
     }
-    const newAction = structuredClone(action);
-    newAction.animations.splice(index, 1);
-    onChange(newAction);
+    spliceAnimations(index, 1);
   };
 
   return (
@@ -192,6 +198,9 @@ export const AnimationsSelect = ({
   onChange,
   isAnimationEnabled,
   selectedBreakpointId,
+  baseBreakpointId,
+  isReducedMotionBreakpoint = false,
+  reducedMotionBreakpointIds,
 }: AnimationsSelectProps) => {
   const [newAnimationHint, setNewAnimationHint] = useState<string | undefined>(
     undefined
@@ -200,31 +209,50 @@ export const AnimationsSelect = ({
 
   const newAnimations = newAnimationsPerType[value.type];
 
-  const sortableItems = useMemo(
-    () => value.animations.map((_, index) => ({ id: `${index}`, index })),
-    [value.animations]
-  );
+  // The stored animations have no IDs. Keep each panel's draft with its row.
+  const createRowIds = () => value.animations.map(() => createId("nano"));
+  const [rowIds, setRowIds] = useState(createRowIds);
+  if (rowIds.length !== value.animations.length) {
+    // An external list change has no row mapping, so close the stale editors.
+    setRowIds(createRowIds());
+  }
+  const rows = value.animations.map((animation, index) => ({
+    id: rowIds[index],
+    animation,
+  }));
 
+  const commitRows = (next: typeof rows) => {
+    setRowIds(next.map(({ id }) => id));
+    onChange(
+      { ...value, animations: next.map(({ animation }) => animation) },
+      false
+    );
+  };
+  const spliceAnimations = (
+    index: number,
+    deleteCount: number,
+    ...animations: (ScrollAnimation | ViewAnimation)[]
+  ) => {
+    const next = [...rows];
+    next.splice(
+      index,
+      deleteCount,
+      ...animations.map((animation) => ({ id: createId("nano"), animation }))
+    );
+    commitRows(next);
+  };
   const { dragItemId, placementIndicator, sortableRefCallback } = useSortable({
-    items: sortableItems,
+    items: rows,
     onSort: (newIndex, oldIndex) => {
-      const newAnimations = [...value.animations];
-      const [movedItem] = newAnimations.splice(oldIndex, 1);
-      newAnimations.splice(newIndex, 0, movedItem);
-      const newValue = { ...value, animations: newAnimations };
-      onChange(newValue, false);
+      commitRows(moveItem(rows, oldIndex, newIndex));
     },
   });
-
-  const handleChange = (newValue: unknown, isEphemeral: boolean) => {
-    onChange(newValue, isEphemeral);
-  };
 
   return (
     <AnimationContextMenu
       action={value}
       onOpenChange={setContextMenuOpen}
-      onChange={(newAction) => handleChange(newAction, false)}
+      spliceAnimations={spliceAnimations}
     >
       <CollapsibleSectionRoot
         isOpen
@@ -251,13 +279,19 @@ export const AnimationsSelect = ({
                       <DropdownMenuItem
                         key={index}
                         onSelect={() => {
-                          handleChange(
-                            {
-                              ...value,
-                              animations: value.animations.concat(animation),
-                            },
-                            false
-                          );
+                          const nextAnimation: typeof animation =
+                            isReducedMotionBreakpoint &&
+                            baseBreakpointId !== undefined &&
+                            baseBreakpointId !== selectedBreakpointId
+                              ? {
+                                  ...animation,
+                                  enabled: [
+                                    [baseBreakpointId, false],
+                                    [selectedBreakpointId, true],
+                                  ],
+                                }
+                              : animation;
+                          spliceAnimations(rows.length, 0, nextAnimation);
                         }}
                         onFocus={() =>
                           setNewAnimationHint(animation.description)
@@ -304,14 +338,50 @@ export const AnimationsSelect = ({
       >
         <InteractiveListArrowFocus dragItemId={dragItemId}>
           <Grid ref={sortableRefCallback}>
-            {value.animations.map((animation, index) => {
-              const isEnabled = isAnimationEnabled(animation.enabled) ?? true;
+            {rows.map(({ id, animation }, index) => {
+              const isEnabled =
+                isAnimationEnabled(animation.enabled, animation.keyframeName) ??
+                true;
+              const toggleEnabledLabel = isEnabled
+                ? "Disable animation at breakpoint"
+                : "Enable animation at breakpoint";
+
+              const handleAnimationChange = (
+                nextAnimation: ScrollAnimation | ViewAnimation | undefined,
+                isEphemeral: boolean
+              ) => {
+                if (nextAnimation === undefined) {
+                  // Reset ephemeral state
+                  onChange(undefined, true);
+                  return;
+                }
+
+                const newAnimations = [...value.animations];
+                newAnimations[index] = nextAnimation;
+                const newValue = {
+                  ...value,
+                  animations: newAnimations,
+                };
+                onChange(newValue, isEphemeral);
+              };
 
               return (
                 <FloatingPanel
-                  key={index}
+                  key={id}
                   title={
-                    <DialogTitle css={{ paddingLeft: theme.spacing[6] }}>
+                    <DialogTitle
+                      css={{ paddingLeft: theme.spacing[6] }}
+                      suffix={
+                        <DialogTitleActions>
+                          <AnimationSettingsPopover
+                            type={value.type}
+                            value={animation}
+                            onChange={handleAnimationChange}
+                          />
+                          <DialogClose />
+                        </DialogTitleActions>
+                      }
+                    >
                       {animation.name}
                     </DialogTitle>
                   }
@@ -319,21 +389,7 @@ export const AnimationsSelect = ({
                     <AnimationPanelContent
                       type={value.type}
                       value={animation}
-                      onChange={(animation, isEphemeral) => {
-                        if (animation === undefined) {
-                          // Reset ephemeral state
-                          handleChange(undefined, true);
-                          return;
-                        }
-
-                        const newAnimations = [...value.animations];
-                        newAnimations[index] = animation;
-                        const newValue = {
-                          ...value,
-                          animations: newAnimations,
-                        };
-                        handleChange(newValue, isEphemeral);
-                      }}
+                      onChange={handleAnimationChange}
                     />
                   }
                   offset={floatingPanelOffset}
@@ -344,14 +400,17 @@ export const AnimationsSelect = ({
                       (originalEvent instanceof PointerEvent &&
                         originalEvent.button === 2) ||
                       (originalEvent.target instanceof Element &&
-                        originalEvent.target.closest('[role="menu"]') !== null)
+                        (originalEvent.target.closest('[role="menu"]') !==
+                          null ||
+                          originalEvent.target.closest(
+                            "[data-floating-panel]"
+                          ) !== null))
                     ) {
                       event.preventDefault();
                     }
                   }}
                 >
                   <InteractiveListItem
-                    key={index}
                     {...{ [copyAttribute]: index }}
                     label={
                       <Label disabled={false} truncate>
@@ -360,44 +419,57 @@ export const AnimationsSelect = ({
                     }
                     hidden={!isEnabled}
                     draggable
-                    active={dragItemId === String(index)}
+                    active={dragItemId === id}
                     state={undefined}
                     index={index}
-                    id={String(index)}
+                    id={id}
                     buttons={
                       <>
-                        <Tooltip
-                          content={
-                            isEnabled
-                              ? "Disable animation at breakpoint"
-                              : "Enable animation at breakpoint"
-                          }
-                        >
+                        <Tooltip content={toggleEnabledLabel}>
                           <SmallToggleButton
+                            aria-label={toggleEnabledLabel}
                             pressed={!isEnabled}
                             onPressedChange={() => {
                               const enabledMap = new Map(animation.enabled);
-                              enabledMap.set(selectedBreakpointId, !isEnabled);
+                              const nextEnabled = !isEnabled;
+                              if (nextEnabled) {
+                                const withoutCurrentMap = new Map(enabledMap);
+                                withoutCurrentMap.delete(selectedBreakpointId);
+                                const withoutCurrent = [...withoutCurrentMap];
+                                const implicitEnabled =
+                                  isAnimationEnabled(
+                                    withoutCurrent.length === 0
+                                      ? undefined
+                                      : withoutCurrent,
+                                    animation.keyframeName
+                                  ) ?? true;
+                                if (implicitEnabled === true) {
+                                  enabledMap.delete(selectedBreakpointId);
+                                } else {
+                                  enabledMap.set(selectedBreakpointId, true);
+                                }
+                              } else {
+                                enabledMap.set(selectedBreakpointId, false);
+                              }
 
                               const enabled = [...enabledMap];
+                              const shouldPruneEnabled = enabled.every(
+                                ([breakpointId, isBpEnabled]) =>
+                                  isBpEnabled &&
+                                  reducedMotionBreakpointIds?.has(
+                                    breakpointId
+                                  ) !== true
+                              );
 
-                              const newAnimations = [...value.animations];
-                              const newAnimation = {
-                                ...animation,
-                                enabled: enabled.every(
-                                  ([_, enabled]) => enabled
-                                )
-                                  ? undefined
-                                  : [...enabledMap],
-                              };
-
-                              newAnimations[index] = newAnimation;
-
-                              const newValue = {
-                                ...value,
-                                animations: newAnimations,
-                              };
-                              handleChange(newValue, false);
+                              handleAnimationChange(
+                                {
+                                  ...animation,
+                                  enabled: shouldPruneEnabled
+                                    ? undefined
+                                    : enabled,
+                                },
+                                false
+                              );
                             }}
                             variant="normal"
                             tabIndex={-1}
@@ -408,19 +480,11 @@ export const AnimationsSelect = ({
                         </Tooltip>
 
                         <SmallIconButton
+                          aria-label="Delete animation"
                           variant="destructive"
                           tabIndex={-1}
                           icon={<MinusIcon />}
-                          onClick={() => {
-                            const newAnimations = [...value.animations];
-                            newAnimations.splice(index, 1);
-
-                            const newValue = {
-                              ...value,
-                              animations: newAnimations,
-                            };
-                            handleChange(newValue, false);
-                          }}
+                          onClick={() => spliceAnimations(index, 1)}
                         />
                       </>
                     }

@@ -28,10 +28,6 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: ${{ github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name == 'safe-to-deploy' }}
 
-      - uses: ./.github/actions/submodules-checkout
-        with:
-          submodules-ssh-key: ${{ secrets.PRIVATE_GITHUB_DEPLOY_TOKEN }}
-
       - uses: ./.github/actions/ci-setup
 
       - name: Build packaged SSG fixture
@@ -39,7 +35,7 @@ jobs:
 
   tests:
     name: tests (${{ matrix.environment }}, ${{ matrix.suite.name }})
-    timeout-minutes: ${{ (matrix.suite.name == 'builder-app' || matrix.suite.name == 'packages') && 12 || 7 }}
+    timeout-minutes: ${{ (matrix.suite.name == 'builder-app' || matrix.suite.name == 'packages' || matrix.suite.name == 'cli') && 12 || 7 }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -74,7 +70,6 @@ jobs:
 
       - uses: ./.github/actions/test-suite
         with:
-          submodules-ssh-key: ${{ secrets.PRIVATE_GITHUB_DEPLOY_TOKEN }}
           script: ${{ matrix.suite.script }}
           browsers: ${{ matrix.suite.browsers }}
 
@@ -144,10 +139,6 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: ${{ github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name == 'safe-to-deploy' }}
 
-      - uses: ./.github/actions/submodules-checkout
-        with:
-          submodules-ssh-key: ${{ secrets.PRIVATE_GITHUB_DEPLOY_TOKEN }}
-
       - uses: ./.github/actions/ci-setup
 
       - run: pnpm --filter "{./fixtures/*}..." build
@@ -174,8 +165,6 @@ jobs:
 
       - id: build
         uses: ./.github/actions/builder-e2e-build
-        with:
-          submodules-ssh-key: ${{ secrets.PRIVATE_GITHUB_DEPLOY_TOKEN }}
 
   supabase-migrations:
     name: Supabase migrations
@@ -227,5 +216,4 @@ jobs:
 
       - uses: ./.github/actions/builder-e2e-shard
         with:
-          submodules-ssh-key: ${{ secrets.PRIVATE_GITHUB_DEPLOY_TOKEN }}
           shard: ${{ matrix.shard }}

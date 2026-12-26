@@ -109,6 +109,22 @@ const Story = {
     box-sizing: border-box
   }
 }
+@keyframes fade-in {
+  0% {
+    opacity: 0
+  }
+  100% {
+    opacity: 1
+  }
+}
+@keyframes fade-out {
+  0% {
+    opacity: 1
+  }
+  100% {
+    opacity: 0
+  }
+}
 @media all {
   .w-button-1 {
     display: inline-flex;
@@ -149,12 +165,20 @@ const Story = {
     bottom: 0;
     left: 0;
     z-index: 50;
-    background-color: rgb(255 255 255 / 0.8);
+    background-color: rgb(0 0 0 / 0.15);
     -webkit-backdrop-filter: blur(0 1px 2px 0 rgb(0 0 0/0.05));
     backdrop-filter: blur(0 1px 2px 0 rgb(0 0 0/0.05));
     display: flex;
     overflow-x: auto;
-    overflow-y: auto
+    overflow-y: auto;
+    animation-duration: var(--radix-dialog-duration, 200ms)
+  }
+  .w-dialog-overlay-1[data-state="closed"] {
+    animation-name: fade-out;
+    animation-fill-mode: forwards
+  }
+  .w-dialog-overlay-1[data-state="open"] {
+    animation-name: fade-in
   }
   .w-dialog-content-1 {
     width: 100%;
@@ -167,9 +191,17 @@ const Story = {
     background-color: rgb(255 255 255 / 1);
     box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
     position: relative;
+    animation-duration: var(--radix-dialog-duration, 200ms);
     border: 1px solid rgb(226 232 240 / 1);
     margin: auto;
     padding: 1.5rem
+  }
+  .w-dialog-content-1[data-state="closed"] {
+    animation-name: fade-out;
+    animation-fill-mode: forwards
+  }
+  .w-dialog-content-1[data-state="open"] {
+    animation-name: fade-in
   }
   .w-dialog-header {
     display: flex;
@@ -218,6 +250,20 @@ const Story = {
     width: 100%;
     height: 100%;
     line-height: 0
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .w-dialog-overlay-1[data-state="closed"] {
+    animation-name: none
+  }
+  .w-dialog-overlay-1[data-state="open"] {
+    animation-name: none
+  }
+  .w-dialog-content-1[data-state="closed"] {
+    animation-name: none
+  }
+  .w-dialog-content-1[data-state="open"] {
+    animation-name: none
   }
 }
       `}

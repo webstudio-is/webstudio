@@ -1,6 +1,6 @@
 import { lazy } from "react";
 import { type MetaFunction } from "@remix-run/react";
-import { ClientOnly } from "~/shared/client-only";
+import { ClientOnly } from "@webstudio-is/react-sdk/runtime";
 export { ErrorBoundary } from "~/shared/error/error-boundary";
 
 export const meta = () => {

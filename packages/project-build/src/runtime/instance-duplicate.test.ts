@@ -499,3 +499,98 @@ test("creates runtime mutation for duplicating an instance after itself", () => 
     },
   ]);
 });
+
+test("duplicateInstanceAfterItself does not mutate :root local styles or @keyframes across multiple :root sources", () => {
+  const data = createWebstudioData();
+  const makeKf = (fromOpacity: number) => ({
+    type: "keyframes" as const,
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: {
+            type: "unit" as const,
+            unit: "number" as const,
+            value: fromOpacity,
+          },
+        },
+      },
+      {
+        offset: 1,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 1 },
+        },
+      },
+    ],
+  });
+  data.styleSources.set("root-local-1", { type: "local", id: "root-local-1" });
+  data.styleSources.set("root-local-2", { type: "local", id: "root-local-2" });
+  data.styleSources.set("source-local", { type: "local", id: "source-local" });
+  data.styleSourceSelections.set(":root", {
+    instanceId: ":root",
+    values: ["root-local-1", "root-local-2"],
+  });
+  data.styleSourceSelections.set("source", {
+    instanceId: "source",
+    values: ["source-local"],
+  });
+  data.styles.set("root-local-1:base:@keyframes fadeIn:", {
+    styleSourceId: "root-local-1",
+    breakpointId: "base",
+    property: "@keyframes fadeIn",
+    value: makeKf(0.1),
+  });
+  data.styles.set("root-local-2:base:@keyframes fadeIn:", {
+    styleSourceId: "root-local-2",
+    breakpointId: "base",
+    property: "@keyframes fadeIn",
+    value: makeKf(0.9),
+  });
+  data.styles.set("source-local:base:animationName:", {
+    styleSourceId: "source-local",
+    breakpointId: "base",
+    property: "animationName",
+    value: { type: "unparsed", value: "fadeIn" },
+  });
+
+  let nextId = 0;
+  const cloneMutation = cloneInstance(
+    data,
+    {
+      sourceInstanceId: "source",
+    },
+    {
+      createId: () => `dup-${nextId++}`,
+      projectId: "project-id",
+    }
+  );
+  applyMutation(data, cloneMutation);
+
+  expect(
+    data.styles.get("root-local-1:base:@keyframes fadeIn:")?.value
+  ).toEqual(makeKf(0.1));
+  expect(
+    data.styles.get("root-local-2:base:@keyframes fadeIn:")?.value
+  ).toEqual(makeKf(0.9));
+
+  const dupMutation = duplicateInstanceAfterItself(
+    data,
+    {
+      sourceInstanceId: "source",
+      parentInstanceId: "parent",
+    },
+    {
+      createId: () => `dup-${nextId++}`,
+      projectId: "project-id",
+    }
+  );
+  expect(
+    dupMutation.payload.some(
+      (change) =>
+        change.namespace === "styles" &&
+        change.patches.some((patch) =>
+          String(patch.path[0]).includes("@keyframes fadeIn")
+        )
+    )
+  ).toBe(false);
+});

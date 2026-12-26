@@ -16,6 +16,9 @@ import { evaluateMath } from "./evaluate-math";
 
 const unitsList = Object.values(units).flat();
 
+const normalizableKeywordPattern =
+  /^[A-Za-z][A-Za-z0-9]*(?:(?:-| +)[A-Za-z0-9]+)*$/;
+
 const getDefaultUnit = (property: CssProperty): Unit => {
   const unitGroups = propertiesData[property]?.unitGroups ?? [];
 
@@ -129,11 +132,14 @@ export const parseIntermediateOrInvalidValue = (
     }
   }
 
-  // Probably in kebab-case value will be valid
-  styleInput = parseCssValue(property, kebabCase(value));
+  // Probably in kebab-case value will be valid (only for plain letter-led words,
+  // spaces, and hyphens so malformed CSS punctuation is not stripped into keywords).
+  if (normalizableKeywordPattern.test(value)) {
+    styleInput = parseCssValue(property, kebabCase(value));
 
-  if (styleInput.type !== "invalid") {
-    return styleInput;
+    if (styleInput.type !== "invalid") {
+      return styleInput;
+    }
   }
 
   // Try evaluate something like 10px + 4 or 13 + 4em

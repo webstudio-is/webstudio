@@ -28,7 +28,7 @@ import { areBuilderDataUrlsEqual } from "~/shared/router-utils/path-utils";
 import env from "~/env/env.server";
 
 import builderStyles from "~/builder/builder.css?url";
-import { ClientOnly } from "~/shared/client-only";
+import { ClientOnly } from "@webstudio-is/react-sdk/runtime";
 import { parseBuilderUrl } from "@webstudio-is/protocol";
 import { preventCrossOriginCookie } from "~/services/no-cross-origin-cookie";
 import { redirect } from "~/services/no-store-redirect";

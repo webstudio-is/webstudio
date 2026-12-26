@@ -16,7 +16,8 @@ const hasPrivateFolders =
   readdirSync(`${rootDir}/packages`, { withFileTypes: true }).some((entry) => {
     return (
       entry.isDirectory() &&
-      existsSync(`${rootDir}/packages/${entry.name}/private-src`)
+      entry.name.startsWith("sdk-components-") &&
+      existsSync(`${rootDir}/packages/${entry.name}/src/runtime`)
     );
   });
 

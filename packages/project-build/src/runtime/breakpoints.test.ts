@@ -4,7 +4,9 @@ import {
   breakpointLimitWarning,
   breakpointPasteLimitWarning,
   buildMergedBreakpointIds,
+  doesBreakpointApplyTo,
   findClosestBreakpoint,
+  getApplicableBreakpointIds,
   groupBreakpoints,
   hasReachedBreakpointLimit,
   isBaseBreakpoint,
@@ -139,4 +141,136 @@ describe("breakpoint grouping and matching", () => {
 
     expect(merged.has("incoming")).toBe(false);
   });
+
+  test("merges equivalent custom-condition breakpoints regardless of outer parentheses, spacing, casing, or ratio whitespace", () => {
+    const existing = new Map([
+      ["base", { id: "base", label: "Base" }],
+      [
+        "rm",
+        {
+          id: "rm",
+          label: "Reduced Motion",
+          condition: "(prefers-reduced-motion: reduce)",
+        },
+      ],
+      [
+        "ratio",
+        {
+          id: "ratio",
+          label: "Wide Ratio",
+          condition: "(MIN-WIDTH: 40EM) and (ASPECT-RATIO: 16 / 9)",
+        },
+      ],
+    ]);
+    const merged = buildMergedBreakpointIds(
+      [
+        {
+          id: "incoming-rm",
+          label: "prefers-reduced-motion:reduce",
+          condition: "prefers-reduced-motion:reduce",
+        },
+        {
+          id: "incoming-ratio",
+          label: "(min-width:40em) and (aspect-ratio:16/9)",
+          condition: "(min-width:40em) and (aspect-ratio:16/9)",
+        },
+      ],
+      existing
+    );
+    expect(merged.get("incoming-rm")).toBe("rm");
+    expect(merged.get("incoming-ratio")).toBe("ratio");
+  });
+
+  test("doesBreakpointApplyTo inherits unconditional reduced-motion breakpoints into compound reduced-motion breakpoints without leaking into non-reduced or sibling compound breakpoints", () => {
+    const breakpoints: Breakpoints = new Map([
+      ["base", breakpoint("base")],
+      ["mobile", breakpoint("mobile", { maxWidth: 767 })],
+      [
+        "dark",
+        breakpoint("dark", { condition: "(prefers-color-scheme: dark)" }),
+      ],
+      [
+        "reduced",
+        breakpoint("reduced", { condition: "prefers-reduced-motion:reduce" }),
+      ],
+      [
+        "reduced-bool",
+        breakpoint("reduced-bool", { condition: "(prefers-reduced-motion)" }),
+      ],
+      [
+        "reduced-neg",
+        breakpoint("reduced-neg", {
+          condition: "not (prefers-reduced-motion: no-preference)",
+        }),
+      ],
+      [
+        "mobile-reduced",
+        breakpoint("mobile-reduced", {
+          condition: "(max-width: 767px) and (prefers-reduced-motion: reduce)",
+        }),
+      ],
+      [
+        "desktop-reduced",
+        breakpoint("desktop-reduced", {
+          condition: "(min-width: 1280px) and (prefers-reduced-motion: reduce)",
+        }),
+      ],
+    ]);
+
+    // Pure unconditional reduced-motion applies to compound reduced-motion breakpoints
+    expect(
+      doesBreakpointApplyTo("reduced", "mobile-reduced", breakpoints)
+    ).toBe(true);
+    expect(
+      doesBreakpointApplyTo("reduced-bool", "mobile-reduced", breakpoints)
+    ).toBe(true);
+    expect(
+      doesBreakpointApplyTo("reduced-neg", "desktop-reduced", breakpoints)
+    ).toBe(true);
+    // Does not leak into width or unrelated condition breakpoints
+    expect(doesBreakpointApplyTo("reduced", "mobile", breakpoints)).toBe(false);
+    expect(doesBreakpointApplyTo("reduced", "dark", breakpoints)).toBe(false);
+    // Sibling compound reduced-motion breakpoints do not apply to each other
+    expect(
+      doesBreakpointApplyTo("mobile-reduced", "desktop-reduced", breakpoints)
+    ).toBe(false);
+    expect(
+      doesBreakpointApplyTo("desktop-reduced", "reduced", breakpoints)
+    ).toBe(false);
+
+    expect(getApplicableBreakpointIds(breakpoints, "mobile-reduced")).toEqual([
+      "base",
+      "reduced-bool",
+      "reduced-neg",
+      "reduced",
+      "mobile-reduced",
+    ]);
+    expect(getApplicableBreakpointIds(breakpoints, "mobile")).toEqual([
+      "base",
+      "mobile",
+    ]);
+    expect(getApplicableBreakpointIds(breakpoints, "missing")).toEqual([]);
+  });
+});
+
+test("groups a bounded range only once", () => {
+  const range = breakpoint("range", { minWidth: 768, maxWidth: 991 });
+  expect(groupBreakpoints([range]).widthBased).toEqual([range]);
+});
+
+test("includes broader widths in the range cascade regardless of insertion order", () => {
+  const values = [
+    breakpoint("base"),
+    breakpoint("range", { minWidth: 400, maxWidth: 900 }),
+    breakpoint("phone", { maxWidth: 767 }),
+    breakpoint("wide", { minWidth: 300 }),
+  ];
+  for (const order of [values, [...values].reverse()]) {
+    expect(
+      getApplicableBreakpointIds(
+        new Map(order.map((item) => [item.id, item])),
+        "range"
+      )
+    ).toEqual(["base", "wide", "range"]);
+  }
 });

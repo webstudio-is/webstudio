@@ -305,8 +305,7 @@ const pollQueue = async (signal: AbortSignal) => {
               continue polling;
             }
           }
-          // when versions mismatched ask user to reload
-          // user may cancel to copy own state before reloading
+          // pause synchronization on fatal patch errors until the user reloads
           if (
             result.status === "version_mismatched" ||
             result.status === "authorization_error" ||
@@ -321,11 +320,6 @@ const pollQueue = async (signal: AbortSignal) => {
                     .join("\n")
                 : undefined) ??
               "Unknown version mismatch. Please reload.";
-
-            const shouldReload = confirm(error);
-            if (shouldReload) {
-              location.reload();
-            }
 
             $syncStatus.set({ status: "fatal", error });
             if (result.status === "partial") {
@@ -343,12 +337,10 @@ const pollQueue = async (signal: AbortSignal) => {
               completeTransactions(false);
             }
 
-            if (shouldReload === false) {
-              toast.error(
-                "Synchronization has been paused. Please reload to continue.",
-                { duration: Number.POSITIVE_INFINITY, copyText: error }
-              );
-            }
+            toast.error(
+              "Synchronization has been paused. Please reload to continue.",
+              { duration: Number.POSITIVE_INFINITY, copyText: error }
+            );
 
             // stop synchronization and wait til user reload
             break polling;

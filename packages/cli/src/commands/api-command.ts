@@ -713,6 +713,11 @@ export const insertComponentCommandOptions = (yargs: CommonYargsArgv) =>
     .option("insert-index", {
       type: "number",
       describe: "Zero-based child index for insertion",
+    })
+    .option("root-style-conflict-resolution", {
+      choices: ["ours", "theirs", "keepBoth"] as const,
+      describe:
+        "How to resolve conflicting Global Root @keyframes when inserting a component template (ours, theirs, or keepBoth)",
     });
 
 export const moveInstanceCommandOptions = (yargs: CommonYargsArgv) =>
@@ -1454,6 +1459,7 @@ export type ApiCommandOptions = {
   parent?: string;
   source?: string;
   insertIndex?: number;
+  rootStyleConflictResolution?: "ours" | "theirs" | "keepBoth";
   childIndex?: number;
   text?: string;
   childDepth?: number;
@@ -2750,6 +2756,11 @@ const apiCommandHandlers: Partial<Record<ApiCommandName, ApiCommandHandler>> = {
       component: requireOption(options.component, "--component"),
       mode: instanceInsertModeOption(options.mode),
       insertIndex: options.insertIndex,
+      ...(options.rootStyleConflictResolution === undefined
+        ? {}
+        : {
+            rootStyleConflictResolution: options.rootStyleConflictResolution,
+          }),
     };
     return runProjectSessionCommand(
       "insert-component",

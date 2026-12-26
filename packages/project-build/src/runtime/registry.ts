@@ -1002,8 +1002,8 @@ export const builderRuntimeOperations = [
     "breakpoints.delete",
     api("delete-breakpoint", "deleteBreakpoint"),
     mutationContract({
-      readNamespaces: ["breakpoints", "styles"],
-      writeNamespaces: ["breakpoints", "styles"],
+      readNamespaces: ["breakpoints", "styles", "props"],
+      writeNamespaces: ["breakpoints", "styles", "props"],
       retryOnConflict: true,
     }),
     projectSettings.breakpointDeleteInput,
@@ -1338,6 +1338,16 @@ export const builderRuntimeOperations = [
     components.insertFragmentInput,
     ({ state, input, context }) =>
       components.insertFragment(state, input, context)
+  ),
+  runtimeOperation(
+    "instances.insertHtml",
+    api("insert-html", "insertHtml"),
+    mutationContract({
+      readNamespaces: components.componentInsertReadNamespaces,
+      writeNamespaces: components.componentInsertNamespaces,
+    }),
+    components.insertHtmlInput,
+    ({ state, input, context }) => components.insertHtml(state, input, context)
   ),
   runtimeOperation(
     "slots.attach",
@@ -2043,8 +2053,8 @@ export const builderRuntimeOperations = [
       "convertLocalStyleSourceToToken"
     ),
     mutationContract({
-      readNamespaces: ["instances", "styleSources", "styleSourceSelections"],
-      writeNamespaces: ["styleSources", "styleSourceSelections"],
+      readNamespaces: ["instances", ...styleNamespaces],
+      writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
     }),
     styles.styleSourceConvertLocalToTokenInput,
     ({ state, input, context }) =>
@@ -2098,6 +2108,34 @@ export const builderRuntimeOperations = [
     }),
     styles.cssVariableRenameInput,
     ({ state, input }) => styles.renameCssVariable(state, input)
+  ),
+  runtimeOperation(
+    "keyframes.list",
+    api("list-keyframes", "listGlobalKeyframes"),
+    readContract([...styleNamespaces, "breakpoints", "instances", "props"]),
+    styles.keyframesListInput,
+    ({ state, input }) => styles.listGlobalKeyframes(state, input)
+  ),
+  runtimeOperation(
+    "keyframes.rename",
+    api("rename-keyframes", "renameGlobalKeyframes"),
+    mutationContract({
+      readNamespaces: [...styleNamespaces, "breakpoints", "props"],
+      writeNamespaces: ["styles", "props"],
+    }),
+    styles.keyframesRenameInput,
+    ({ state, input }) => styles.renameGlobalKeyframes(state, input)
+  ),
+  runtimeOperation(
+    "keyframes.delete",
+    api("delete-keyframes", "deleteGlobalKeyframes"),
+    mutationContract({
+      readNamespaces: [...styleNamespaces, "breakpoints", "props"],
+      writeNamespaces: ["styles"],
+      requiresConfirm: true,
+    }),
+    styles.keyframesDeleteInput,
+    ({ state, input }) => styles.deleteGlobalKeyframes(state, input)
   ),
   runtimeOperation(
     "variables.list",

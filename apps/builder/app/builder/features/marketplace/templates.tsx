@@ -1,10 +1,13 @@
 import { findClosestInsertable } from "~/shared/instance-utils/insert";
-import { insertWebstudioFragmentAt } from "~/shared/instance-utils/insert";
 import {
   detectPageTokenConflicts,
   extractWebstudioFragment,
 } from "@webstudio-is/project-build/runtime";
-import { executeRuntimeMutation } from "~/shared/instance-utils/data";
+import {
+  canCommitWebstudioData,
+  executeRuntimeMutation,
+  getWebstudioData,
+} from "~/shared/instance-utils/data";
 import { useMemo } from "react";
 import {
   PanelContent,
@@ -32,16 +35,15 @@ import type { MarketplaceProduct } from "@webstudio-is/project-build";
 import { mapGroupBy } from "~/shared/shim";
 import { CollapsibleSection } from "~/builder/shared/collapsible-section";
 import { builderUrl } from "~/shared/router-utils";
-import { getWebstudioData } from "~/shared/instance-utils/data";
 import { $project } from "~/shared/sync/data-stores";
 import { Card } from "./card";
 import type { MarketplaceOverviewItem } from "~/shared/marketplace/types";
 import { selectPage } from "~/shared/nano-states";
+import { resolveTokenConflicts } from "~/shared/resolve-token-conflicts";
 import {
-  resolveFragmentTokenConflicts,
-  resolveTokenConflicts,
-} from "~/shared/resolve-token-conflicts";
-import { resolveRootStyleConflicts } from "~/shared/resolve-root-style-conflicts";
+  insertFragmentWithConflictResolution,
+  resolveFragmentRootStyleConflictsSession,
+} from "~/shared/copy-paste/fragment-utils";
 
 const isBody = (instance: Instance) =>
   instance.component === "Body" ||
@@ -75,11 +77,7 @@ const insertSection = async ({
     if (insertable.position === "end") {
       insertable.position = "after";
     }
-    const conflictResolution = await resolveFragmentTokenConflicts(fragment);
-    if (conflictResolution === "cancel") {
-      return;
-    }
-    await insertWebstudioFragmentAt(fragment, insertable, conflictResolution);
+    await insertFragmentWithConflictResolution(fragment, insertable);
   }
 };
 
@@ -90,6 +88,10 @@ const insertPage = async ({
   data: WebstudioData;
   pageId: Page["id"];
 }) => {
+  const initialProjectId = $project.get()?.id;
+  if (initialProjectId === undefined || canCommitWebstudioData() === false) {
+    return;
+  }
   const tokenTargetData = getWebstudioData();
   const conflicts = detectPageTokenConflicts({
     sourceData,
@@ -97,20 +99,27 @@ const insertPage = async ({
     pageId,
   });
   const conflictResolution = await resolveTokenConflicts(conflicts);
-  if (conflictResolution === "cancel") {
+  if (
+    conflictResolution === "cancel" ||
+    $project.get()?.id !== initialProjectId ||
+    canCommitWebstudioData() === false
+  ) {
     return;
   }
-  const rootStyleTargetData = getWebstudioData();
   const rootFragment = extractWebstudioFragment(sourceData, ROOT_INSTANCE_ID);
-  const rootStyleConflictResolution = await resolveRootStyleConflicts({
-    fragment: rootFragment,
-    targetData: rootStyleTargetData,
-  });
-  if (rootStyleConflictResolution === "cancel") {
-    return;
-  }
-  const projectId = $project.get()?.id;
-  if (projectId === undefined) {
+  const rootStyleSession = await resolveFragmentRootStyleConflictsSession(
+    rootFragment,
+    {
+      allowKeepBoth: false,
+      requireSelectedPage: false,
+      applyResolutionToFragment: false,
+    }
+  );
+  if (
+    rootStyleSession === undefined ||
+    $project.get()?.id !== initialProjectId ||
+    canCommitWebstudioData() === false
+  ) {
     return;
   }
   const result = executeRuntimeMutation({
@@ -119,9 +128,9 @@ const insertPage = async ({
       sourceData,
       pageId,
       parentFolderId: ROOT_FOLDER_ID,
-      projectId,
+      projectId: initialProjectId,
       conflictResolution,
-      rootStyleConflictResolution,
+      rootStyleConflictResolution: rootStyleSession.resolution,
     },
   });
   const newPageId = result?.result.pageId;

@@ -117,23 +117,24 @@ Each animation can be customized using the following properties:
 
 #### **Timing**
 
-- **Range Start** and **Range End** – Define when the animation starts and stops, typically based on element position or scroll progress. See [Scroll-driven Animations](https://scroll-driven-animations.style/tools/view-timeline/ranges) for an interactive tool that explains the various options.
-  - **Entry** – Animates during the subject element entry (starts entering → fully visible)
-  - **Exit** – Animates during the subject element exit (starts exiting → fully hidden)
-  - **Contain** – Animates only while the subject element is fully in view (fully visible after entering → starts exiting)
-  - **Cover** – Animates entire time the subject element is visible (starts entering → ends after exiting)
-  - **Entry Crossing** – Animates as the subject element enters (leading edge → trailing edge enters view)
-  - **Exit Crossing** – Animates as the subject element exits (leading edge → trailing edge leaves view)
-- **Duration** – Setting a duration will play the animation when it enters the scrollport (taking into account Range Start and Inset), then animate for the duration and end. On the published site, the animation will play just once, but in the builder, it will play multiple times to aid in building. Because the duration dictates when the animation will end, the Range End field will be disabled.
-- **Fill Mode** – Controls how an element appears before and after the animation:
-  - **None** – Only displays its animation styles _during_ the animation.
-  - **Forwards** – The animation transitions from the **canvas styles → animation styles**. Preferred for "_out_" animations.
-  - **Backwards** – The animation transitions from the **animation styles → canvas styles**. Preferred for "_in_" animations. For example, the opacity is "1" by default on the canvas so to fade it in, you'd set "0" in the animation. It then transitions from the animation style (0) to the canvas style (1).
-  - **Both** – Combines "Forwards" and "Backwards," transitioning smoothly before and after animation.
+- **Range start** and **Range end** – Define when the animation starts and stops, typically based on element position or scroll progress. See [Scroll-driven Animations](https://scroll-driven-animations.style/tools/view-timeline/ranges) for an interactive tool that explains the various options.
+  - `entry` – Animates during the subject element entry (starts entering → fully visible)
+  - `exit` – Animates during the subject element exit (starts exiting → fully hidden)
+  - `contain` – Runs while the subject is fully visible or, if it’s taller than the viewport, while it covers the viewport.
+  - `cover` – Animates entire time the subject element is visible (starts entering → ends after exiting)
+  - `entry-crossing` – Animates as the subject element enters (leading edge → trailing edge enters view)
+  - `exit-crossing` – Animates as the subject element exits (leading edge → trailing edge leaves view)
+- **Duration** – Setting a duration will play the animation when it enters the scrollport (taking into account Range start and Inset), then animate for the duration and end. The animation starts once on the published site. In the Builder, you can trigger it again to preview your changes. Because the duration dictates when the animation will end, the Range end field will be disabled.
+- **Iterations** – Set how many times the animation plays. For view and scroll animations, leave **Duration** empty to spread the repeats across the range. For example, set **Iterations** to `2` to play twice. Set **Duration** to use `infinite` for a continuous loop.
+- **Fill mode** – Controls how an element appears before and after the animation:
+  - `none` – Only displays its animation styles _during_ the animation.
+  - `forwards` – The animation transitions from the **canvas styles → animation styles**. Preferred for "_out_" animations.
+  - `backwards` – The animation transitions from the **animation styles → canvas styles**. Preferred for "_in_" animations. For example, the opacity is "1" by default on the canvas so to fade it in, you'd set "0" in the animation. It then transitions from the animation style (0) to the canvas style (1).
+  - `both` – Combines `forwards` and `backwards`, transitioning smoothly before and after animation.
 - **Easing** – Defines the speed curve of the animation:
-  - **Linear** – Moves at a constant speed.
-  - **Ease-In** – Starts slow, then accelerates.
-  - **Ease-Out** – Starts fast, then decelerates.
+  - `linear` – Moves at a constant speed.
+  - `ease-in` – Starts slow, then accelerates.
+  - `ease-out` – Starts fast, then decelerates.
 
 #### **Keyframes**
 
@@ -141,7 +142,22 @@ Each animation can be customized using the following properties:
 - Each keyframe can modify multiple CSS properties.
 - Offset values determine when changes occur in the keyframe timeline. Use `0` for the start of the timeline and `1` for the end.
 
+Animation Group timing supports direction, end delay, iteration start, and composite. Each keyframe also can set composite and easing. Choose a Global Root keyframe in the Keyframes row to use it instead of the inline keyframes. While the editor stays open, switching the name to `none` or adding a keyframe restores your inline keyframes. Closing the animation editor while a Global Root keyframe is selected discards the inline keyframes.
+
+In **Animation settings**, set **Scroll smoothing** to `300ms` to let the animation catch up over 300 milliseconds after scrolling stops. Use `0ms` for direct tracking or a CSS variable to share a value across animations. Smoothing is inactive with a fixed **Duration** or reduced motion.
+
 You can stack multiple animations on the same element by adding additional animations to your Animation Group. This enables complex, multi-step effects.
+
+## Reduced motion
+
+Animation Group entries are off by default when `prefers-reduced-motion: reduce` is active across duration, scroll, and view timelines. Webstudio does not automatically convert motion into a fade or strip movement properties.
+
+To provide a reduced-motion alternative, add a `(prefers-reduced-motion: reduce)` [breakpoint](../foundations/breakpoints.md#example-reduced-motion) and use either approach:
+
+- **Reusable alternative (Global Root `@keyframes`)** – Check existing Global Root `@keyframes` first, then define a reduced-motion `@keyframes` variant for the same animation name on **Global Root**. It replaces that keyframe definition across all widths for both CSS animations and Animation Group entries referencing it. See [CSS keyframes](../foundations/css-keyframes.md#reduced-motion).
+- **One-off alternative** – Select the reduced-motion breakpoint and add or enable an Animation Group entry for that breakpoint only (disabled on **Base**, enabled on the reduced-motion breakpoint).
+
+Explicitly disabling an Animation Group entry on the reduced-motion breakpoint always wins, even when a reduced-motion Global Root `@keyframes` variant exists.
 
 ## Helper animation components
 
@@ -220,9 +236,46 @@ In this pattern, the Animation Group animates custom properties ([CSS variables]
 
 Beyond accessing Style Panel capabilities, this pattern offers another major advantage: only a single Animation Group is needed for the entire composition. The Animation Group controls the _values_ of the CSS variables, not _where_ they’re applied. In contrast, the direct style pattern manages both values and their application (the group’s direct children).
 
+## Examples
+
+### Move a row sideways as you scroll down
+
+1. On a vertically scrolling page, make a section `300dvh` tall. Add a Box at the top. Set `position: sticky`, `top: 0`, `height: 100dvh` and `overflow: clip` on the Box.
+2. Inside the sticky Box, add an Animation Group. Put a row directly inside the group and set its width to `200%`.
+3. Set **Type** to `view`, keep the Y axis and choose the tall section as **Subject**. Set **Top inset** and **Bottom inset** to `0px`.
+4. Add **New animation** and leave **Duration** empty. Set **Range start** to `contain 0%` and **Range end** to `contain 100%`. The animation runs while the section covers the viewport.
+5. Set `translate: 0 0` at 0%. Add a keyframe at 100% and set `translate: -50% 0`. The row moves left by half its own width while the Box stays pinned.
+
+For a vertical pan, replace the row with a tall image and end with `translate: 0 calc(-100% + 100dvh)`. The percentage uses the image’s own height. If the image starts at the top of the Box, is taller than the Box and the visible area is exactly `100dvh` high, their bottom edges line up at the end.
+
+### Match a fade to parallax
+
+A translated image can still be below the viewport when its subject starts entering. If the fade starts too soon, use **Set custom range** to move its **Range start** from `entry 0%` to `entry 25%`. Or set opacity to `0` at both 0% and 25%, then to `1` at 100%. Change the group’s insets if you want to adjust the viewing area for all its animations.
+
+### Reveal an image with a wipe
+
+Animate `clip-path` from `inset(0 100% 0 0)` to `inset(0)`. Set both keyframes, or set `clip-path: inset(0)` in the Style Panel and define only the 0% keyframe. With the default `none`, the clipping shape changes abruptly.
+
+### Combine effects
+
+Stack a fade and a slide in one group to animate the same children over different ranges. To slide a card and fade only its caption, wrap the card in one group and the caption in another inside the card.
+
+### Choose what starts the animation
+
+- Leave **Duration** empty in a view animation to follow scrolling in both directions.
+- Set **Duration** to `400ms` to start a timed reveal at **Range start**. The reveal continues even if you stop scrolling.
+- For a hover or focus effect, apply a [CSS keyframe animation](../foundations/css-keyframes.md) to the element’s `:hover` or `:focus` state.
+
+### Use CSS variables
+
+Set `--distance: 80px` on a card and override it with `24px` at a smaller breakpoint. Animate from `translate: 0 var(--distance)` to `translate: 0 0` to reuse the same keyframes at both sizes.
+
+To animate a descendant, set `--reveal: 1` on the card and `opacity: var(--reveal)` on its caption. Make the card a direct child of the Animation Group and animate `--reveal` from `0` to `1`. The caption inherits the changing value. For a smooth fade, use a browser that supports `CSS.registerProperty()`.
+
 ## Related
 
 - [Stagger Animation](stagger-animation.md) – Stagger animations across multiple children
 - [Text Animation](text-animation.md) – Split text for character/word animations
 - [Video Animation](video-animation.md) – Control video playback with scroll
 - [Animations](../foundations/animations.md) – Animation concepts and workflows
+- [CSS keyframes](../foundations/css-keyframes.md) – Reusable Global Root `@keyframes` and reduced-motion variants

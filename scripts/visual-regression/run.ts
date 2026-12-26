@@ -227,22 +227,6 @@ const prepareBaselineCheckout = async (checkout: string) => {
         }
   );
 
-  const currentSubmodules = await getCommandOutput("git", [
-    "submodule",
-    "status",
-    "--recursive",
-  ]);
-  if (
-    currentSubmodules
-      .split("\n")
-      .some((status) => status !== "" && status.startsWith("-") === false)
-  ) {
-    await run({
-      command: "git",
-      commandArgs: ["submodule", "update", "--init", "--recursive"],
-      cwd: checkout,
-    });
-  }
   return { baselineCommit, currentCommit, currentRevisionIsClean };
 };
 

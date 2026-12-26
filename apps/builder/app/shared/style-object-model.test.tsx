@@ -15,12 +15,13 @@ import {
   renderData,
 } from "@webstudio-is/template";
 import { camelCaseProperty, parseCss } from "@webstudio-is/css-data";
-import type {
-  ColorValue,
-  CssProperty,
-  LayersValue,
-  ShadowValue,
-  StyleValue,
+import {
+  styleValue,
+  type ColorValue,
+  type CssProperty,
+  type LayersValue,
+  type ShadowValue,
+  type StyleValue,
 } from "@webstudio-is/css-engine";
 import {
   type StyleObjectModel,
@@ -468,6 +469,96 @@ test("compute custom properties in shadows", () => {
           alpha: 1,
         },
       },
+    ],
+  });
+});
+
+test("keeps schema-valid shadow values when shadow vars resolve to incompatible types", () => {
+  const model = createModel({
+    css: `
+      bodyLocal {
+        --unit-only: 5px;
+        box-shadow: 10px 20px;
+      }
+    `,
+    jsx: <Body ws:id="body" class="bodyLocal"></Body>,
+  });
+  const layers = model.styles.get("bodyLocal:base:boxShadow:")
+    ?.value as LayersValue;
+  const shadowValue = layers.value[0] as ShadowValue;
+  shadowValue.blur = { type: "var", value: "missing-blur" };
+  shadowValue.color = { type: "var", value: "unit-only" };
+
+  const computed = getComputedStyleDecl({
+    model,
+    instanceSelector: ["body"],
+    property: "box-shadow",
+  }).computedValue;
+  expect(styleValue.safeParse(computed).success).toBe(true);
+  expect(computed).toEqual({
+    type: "layers",
+    value: [
+      {
+        type: "shadow",
+        position: "outset",
+        offsetX: { type: "unit", unit: "px", value: 10 },
+        offsetY: { type: "unit", unit: "px", value: 20 },
+        blur: { type: "var", value: "missing-blur" },
+        color: { type: "var", value: "unit-only" },
+      },
+    ],
+  });
+});
+
+test("keeps schema-valid layers and tuples when var substitution resolves to nested containers", () => {
+  const model = createModel({
+    css: `
+      bodyLocal {
+        text-shadow: 1px 1px black;
+      }
+      boxLocal {
+        text-shadow: var(--missing), 2px 2px red;
+        transform-origin: var(--missing) 10px;
+      }
+    `,
+    jsx: (
+      <Body ws:id="body" class="bodyLocal">
+        <Box ws:id="box" class="boxLocal"></Box>
+      </Body>
+    ),
+  });
+
+  const computedShadow = getComputedStyleDecl({
+    model,
+    instanceSelector: ["box", "body"],
+    property: "text-shadow",
+  }).computedValue;
+  expect(styleValue.safeParse(computedShadow).success).toBe(true);
+  expect(computedShadow).toEqual({
+    type: "layers",
+    value: [
+      { type: "unparsed", value: "1px 1px black" },
+      {
+        type: "shadow",
+        position: "outset",
+        offsetX: { type: "unit", unit: "px", value: 2 },
+        offsetY: { type: "unit", unit: "px", value: 2 },
+        color: { type: "keyword", value: "red" },
+      },
+    ],
+  });
+
+  const computedOrigin = getComputedStyleDecl({
+    model,
+    instanceSelector: ["box", "body"],
+    property: "transform-origin",
+  }).computedValue;
+  expect(styleValue.safeParse(computedOrigin).success).toBe(true);
+  expect(computedOrigin).toEqual({
+    type: "tuple",
+    value: [
+      { type: "unparsed", value: "50% 50% 0px" },
+      { type: "unit", unit: "px", value: 10 },
     ],
   });
 });

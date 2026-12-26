@@ -2,10 +2,7 @@ import {
   breakpointPasteLimitWarning,
   extractWebstudioFragment,
   findChildReferenceIndex,
-  findSafeFragmentPasteTarget,
-  getCommonAncestorSelector,
   getInstancePath,
-  getPasteRootInstanceIds,
   getFragmentContentModelWarnings,
   mergeWebstudioFragments,
   type InstanceSelector,
@@ -31,9 +28,13 @@ import { startGlobalProgress } from "../global-progress";
 import {
   blockComponent,
   contentBlockSourceProp,
+  findTreeInstanceIdsExcludingSlotDescendants,
   getContentBlockSource,
   isMdxFileAsset,
+  portalComponent,
+  ROOT_INSTANCE_ID,
   type Instance,
+  type Instances,
   type WebstudioFragment,
   isComponentDetachable,
 } from "@webstudio-is/sdk";
@@ -42,6 +43,7 @@ import {
   $assets,
   $instances,
   $project,
+  $styleSourceSelections,
   readBuilderStateStores,
 } from "~/shared/sync/data-stores";
 import { deleteInstanceBySelector } from "../instance-utils/mutation";
@@ -57,7 +59,12 @@ import {
 import { builderApi } from "../builder-api";
 import { pasteHandled, pasteIgnored, type Plugin } from "./copy-paste";
 import { resolveFragmentTokenConflicts } from "../resolve-token-conflicts";
-import { reportFragmentContentModelWarnings } from "./fragment-utils";
+import {
+  canContinueFragmentPaste,
+  reportFragmentContentModelWarnings,
+  resolveFragmentRootStyleConflictsSession,
+  revalidateFragmentRootStyleConflictsBeforeInsert,
+} from "./fragment-utils";
 import { transferFragmentAssets } from "./asset-transfer-utils";
 import { hasNonReusableAssets } from "~/shared/asset-reuse";
 import { mapUploadProgress } from "~/shared/upload-progress";
@@ -77,6 +84,127 @@ import {
 
 const invalidPasteDataMessage =
   "Could not paste Webstudio instance data. The clipboard data appears to be incomplete or invalid.";
+
+const getPasteRootInstanceIds = ({
+  rootInstanceIds,
+  fragment,
+}: {
+  rootInstanceIds: Instance["id"][];
+  fragment: WebstudioFragment;
+}) => {
+  const instanceIds = new Set(
+    fragment.instances.map((instance) => instance.id)
+  );
+  const fragmentRootIds = new Set<Instance["id"]>();
+  for (const child of fragment.children) {
+    if (child.type === "id") {
+      fragmentRootIds.add(child.value);
+    }
+  }
+  const seen = new Set<Instance["id"]>();
+  return rootInstanceIds.filter((instanceId) => {
+    if (
+      instanceIds.has(instanceId) === false ||
+      fragmentRootIds.has(instanceId) === false ||
+      seen.has(instanceId)
+    ) {
+      return false;
+    }
+    seen.add(instanceId);
+    return true;
+  });
+};
+
+const getCommonAncestorSelector = (
+  instanceSelectors: Instance["id"][][]
+): undefined | Instance["id"][] => {
+  const [firstSelector] = instanceSelectors;
+  if (firstSelector === undefined) {
+    return;
+  }
+  const ancestorSelector: Instance["id"][] = [];
+  for (let index = 1; index <= firstSelector.length; index += 1) {
+    const ancestorId = firstSelector[firstSelector.length - index];
+    if (
+      instanceSelectors.every(
+        (selector) => selector[selector.length - index] === ancestorId
+      )
+    ) {
+      ancestorSelector.unshift(ancestorId);
+      continue;
+    }
+    break;
+  }
+  return ancestorSelector.length > 0 ? ancestorSelector : undefined;
+};
+
+const getPortalFragmentSelector = (
+  instances: Instances,
+  instanceSelector: Instance["id"][]
+) => {
+  const instance = instances.get(instanceSelector[0]);
+  if (
+    instance?.component !== portalComponent ||
+    instance.children.length === 0 ||
+    instance.children[0].type !== "id"
+  ) {
+    return;
+  }
+  return [instance.children[0].value, ...instanceSelector];
+};
+
+const findSafeFragmentPasteTarget = ({
+  fragment,
+  instances,
+  insertTarget,
+}: {
+  fragment: WebstudioFragment;
+  instances: Instances;
+  insertTarget: Insertable;
+}): undefined | Insertable => {
+  if (fragment.instances.length === 0) {
+    return;
+  }
+
+  const fragmentInstances: Instances = new Map(
+    fragment.instances.map((instance) => [instance.id, instance])
+  );
+  const copiedRootInstanceIds = new Set<Instance["id"]>();
+  for (const child of fragment.children) {
+    if (child.type !== "id") {
+      continue;
+    }
+    for (const instanceId of findTreeInstanceIdsExcludingSlotDescendants(
+      fragmentInstances,
+      child.value
+    )) {
+      copiedRootInstanceIds.add(instanceId);
+    }
+  }
+
+  const preservedChildIds = new Set<Instance["id"]>();
+  for (const instance of fragment.instances) {
+    for (const child of instance.children) {
+      if (
+        child.type === "id" &&
+        copiedRootInstanceIds.has(child.value) === false
+      ) {
+        preservedChildIds.add(child.value);
+      }
+    }
+  }
+
+  const dropTargetSelector =
+    getPortalFragmentSelector(instances, insertTarget.parentSelector) ??
+    insertTarget.parentSelector;
+  for (const instanceId of dropTargetSelector) {
+    if (preservedChildIds.has(instanceId)) {
+      return;
+    }
+  }
+
+  return insertTarget;
+};
 
 const getTreeData = async (
   instanceSelector: InstanceSelector,
@@ -206,7 +334,10 @@ const stringifyMultiRoot = (data: InstancesTransferData) => {
   return JSON.stringify({ [instancesTransferDataVersion]: data });
 };
 
-const stringifyMultiRootSelection = (selectedData: InstanceTransferData[]) => {
+const stringifyMultiRootSelection = (
+  selectedData: InstanceTransferData[],
+  rootStyleSourceOrder: readonly string[] | undefined
+) => {
   const firstData = selectedData[0];
   if (firstData === undefined) {
     return;
@@ -219,7 +350,11 @@ const stringifyMultiRootSelection = (selectedData: InstanceTransferData[]) => {
       ...selectedData.map(({ assetPaths }) => assetPaths ?? {})
     ),
     rootInstanceIds,
-    fragment: mergeWebstudioFragments(rootInstanceIds, selectedData),
+    fragment: mergeWebstudioFragments(
+      rootInstanceIds,
+      selectedData,
+      rootStyleSourceOrder
+    ),
   });
 };
 
@@ -362,12 +497,22 @@ const insertPastedFragment = async ({
       fragment,
       metas: $registeredComponentMetas.get(),
     });
-    const conflictResolution = await resolveFragmentTokenConflicts(fragment);
-    if (conflictResolution === "cancel") {
+    const rootStyleSession =
+      await resolveFragmentRootStyleConflictsSession(fragment);
+    if (rootStyleSession === undefined) {
+      return pasteHandled;
+    }
+    const resolvedFragment = rootStyleSession.fragment;
+    const conflictResolution =
+      await resolveFragmentTokenConflicts(resolvedFragment);
+    if (
+      conflictResolution === "cancel" ||
+      !canContinueFragmentPaste(rootStyleSession)
+    ) {
       return pasteHandled;
     }
     const progress = hasNonReusableAssets({
-      assets: fragment.assets,
+      assets: resolvedFragment.assets,
       existingAssets: $assets.get(),
       projectId,
       sourceOrigin,
@@ -378,7 +523,7 @@ const insertPastedFragment = async ({
       const transferred = await transferFragmentAssets({
         sourceOrigin,
         projectId,
-        fragments: [fragment],
+        fragments: [resolvedFragment],
         importAssets: builderApi.importAssets,
         onProgress:
           progress === undefined
@@ -401,7 +546,7 @@ const insertPastedFragment = async ({
             await builderApi.rewriteTransferredDocumentAssetReferences({
               sourceOrigin,
               projectId,
-              sourceAssets: fragment.assets,
+              sourceAssets: resolvedFragment.assets,
               sourceAssetPaths: assetPaths,
               importedAssets: transferred.assets,
             });
@@ -425,16 +570,28 @@ const insertPastedFragment = async ({
         } as const;
       }
       progress?.set(90);
-      const transferredFragment = transferred.fragments.get(fragment);
+      const transferredFragment = transferred.fragments.get(resolvedFragment);
       if (transferredFragment === undefined) {
+        return pasteHandled;
+      }
+      const revalidated =
+        await revalidateFragmentRootStyleConflictsBeforeInsert({
+          fragment: transferredFragment,
+          session: rootStyleSession,
+          importedAssets: transferred.assets,
+        });
+      if (revalidated === undefined) {
         return pasteHandled;
       }
       const result = await executeRuntimeMutationAsync({
         id: "instances.insertFragment",
         input: {
           parentInstanceId: pasteTarget.parentSelector[0],
-          fragment: transferredFragment,
+          fragment: revalidated.fragment,
           conflictResolution,
+          ...(revalidated.resolution === undefined
+            ? {}
+            : { rootStyleConflictResolution: revalidated.resolution }),
           insertIndex:
             typeof pasteTarget.position === "number"
               ? pasteTarget.position
@@ -545,6 +702,10 @@ const handleCopyInstanceAsync = async () => {
     return stringify(data);
   }
 
+  const rootStyleSourceOrder = $styleSourceSelections
+    .get()
+    .get(ROOT_INSTANCE_ID)?.values;
+
   const selectedData = (
     await Promise.all(
       selectedInstanceSelectors.map((instanceSelector) =>
@@ -558,7 +719,7 @@ const handleCopyInstanceAsync = async () => {
   if (selectedData.length < selectedInstanceSelectors.length) {
     reportSkippedSelectedInstances("copied");
   }
-  return stringifyMultiRootSelection(selectedData);
+  return stringifyMultiRootSelection(selectedData, rootStyleSourceOrder);
 };
 
 const handleCutInstanceAsync = async (
@@ -614,7 +775,10 @@ const handleCutInstanceAsync = async (
     if (selectedPathData.length < selectedInstanceSelectors.length) {
       reportSkippedSelectedInstances("cut");
     }
-    const clipboardData = stringifyMultiRootSelection(selectedPathData);
+    const clipboardData = stringifyMultiRootSelection(
+      selectedPathData,
+      sourceData.styleSourceSelections.get(ROOT_INSTANCE_ID)?.values
+    );
     if (
       clipboardData === undefined ||
       (await writeClipboard(clipboardData)) === false ||

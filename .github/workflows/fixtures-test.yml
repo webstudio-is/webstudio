@@ -9,9 +9,6 @@ on:
       environment:
         required: true
         type: string
-    secrets:
-      PRIVATE_GITHUB_DEPLOY_TOKEN:
-        required: true
 
 permissions:
   contents: read # to fetch code (actions/checkout)
@@ -39,10 +36,6 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: ${{ github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name == 'safe-to-deploy' }}
-      # Test that everything is working with submodules
-      - uses: ./.github/actions/submodules-checkout
-        with:
-          submodules-ssh-key: ${{ secrets.PRIVATE_GITHUB_DEPLOY_TOKEN }}
 
       - uses: ./.github/actions/ci-setup
 
@@ -112,16 +105,11 @@ jobs:
           find . -type f -path "./fixtures/*/.webstudio/data.json" -exec sed -i 's|"origin": ".*"|"origin": "https://main.development.webstudio.is"|g' {} +
 
       - name: Test git diff
-        # Submodule checkout can move the pinned commit to its current branch.
-        run: |
-          git diff --name-only HEAD --exit-code -- . ':(exclude)packages/sdk-components-animation/private-src'
-          git -C packages/sdk-components-animation/private-src diff --name-only HEAD --exit-code
+        run: git diff --name-only HEAD --exit-code
 
       - name: Show changed files and diff
         if: ${{ failure() }}
         run: |
           echo "Changed files are:"
-          git diff --name-only HEAD -- . ':(exclude)packages/sdk-components-animation/private-src'
-          git -C packages/sdk-components-animation/private-src diff --name-only HEAD
-          git diff HEAD -- . ':(exclude)packages/sdk-components-animation/private-src' | head -n 1000
-          git -C packages/sdk-components-animation/private-src diff HEAD | head -n 1000
+          git diff --name-only HEAD
+          git diff HEAD | head -n 1000

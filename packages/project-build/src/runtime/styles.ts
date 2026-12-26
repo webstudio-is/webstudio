@@ -1,22 +1,48 @@
 import { z } from "zod";
 import deepEqual from "fast-deep-equal";
+import * as csstree from "css-tree";
 import {
+  analyzeCssKeyframes,
   camelCaseProperty,
+  equalNormalizedMedia,
+  hasUnsupportedCssTemplateRules,
+  isValidDeclaration,
+  normalizeSupportedMediaPrelude,
   parseCss,
   parseCssValue,
+  parseMediaQueryToBreakpointOptions,
+  parseValidatedCssStylesheet,
+  collectAnimationNamesInStyleValue,
+  getAnimationRewritableProperty,
+  renameAnimationNamesInStyleValue,
+  validateKeyframesName,
   shorthandProperties,
   validateSelector,
 } from "@webstudio-is/css-data";
 import {
+  compareMedia,
+  getKeyframesName,
   hyphenateProperty,
+  isKeyframesProperty,
   styleValue,
+  toKeyframesProperty,
   toValue,
+  type CssProperty,
+  type KeyframesProperty,
+  type KeyframesValue,
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import {
+  addStyleSourceId,
+  countKeyframeReferencesInAnimationAction,
   createId,
+  getHtmlTagFromInstance,
+  getHtmlTagsFromProps,
+  getRootLocalStyleSourceIds,
   getStyleDeclKey,
+  getStyleSourceAdditionIndex,
   getTagFromStyleId,
+  renameKeyframeNamesInAnimationAction,
   ROOT_INSTANCE_ID,
   styleDecl as styleDeclSchema,
   type Breakpoint,
@@ -29,29 +55,46 @@ import {
   type StyleSourceSelections,
   type StyleSources,
   type Styles,
+  type WsComponentMeta,
 } from "@webstudio-is/sdk";
+import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 
 import type { BuilderPatch, BuilderPatchChange } from "../contracts/patch";
 import {
   paginateOutput,
+  paginatedOutputInputSchema,
   projectOutput,
   type PaginatedOutputInput,
 } from "./output";
 import type { BuilderState } from "../state/builder-state";
 import { findSerializedPageByInput, getSerializedPages } from "./pages";
+import {
+  doesBreakpointApplyTo,
+  getApplicableBreakpointIds,
+  isBaseWidthBreakpoint,
+} from "./breakpoints";
 import { getInstanceDepths } from "./instances";
 import { addZodValidationIssue, throwBuilderRuntimeError } from "./errors";
 import { runtimeGeneratedIdInput } from "./generated-id-input";
 import { createRuntimeMutation } from "./mutation";
 import {
+  isKeyframesStyleValue,
+  KEYFRAMES_VALUE_REQUIRES_AT_KEYFRAMES_ERROR,
   mapCssValueVariables,
+  normalizeKeyframesValue,
+  parseGeneratedStyleDeclaration,
   serializeStyleDeclarations,
+  traverseStyleValue,
 } from "./style-utils";
 import { createPropValue } from "./props";
-import { getStyleSourceStylesSignature } from "./style-copy";
-import { isBaseWidthBreakpoint } from "./breakpoints";
+import {
+  getFragmentExclusiveRootLocalStyleSourceIds,
+  getStyleSourceStylesSignature,
+  isKeyframesDecl,
+} from "./style-copy";
 
 const createNanoId = () => createId("nano");
+const shorthandPropertySet: ReadonlySet<string> = new Set(shorthandProperties);
 
 export const serializeDesignTokens = ({
   styleSources,
@@ -248,8 +291,11 @@ export const getStyleDeclarations = (
     pageInstanceIds === undefined
       ? inputInstanceIds
       : new Set(
-          Array.from(inputInstanceIds ?? pageInstanceIds).filter((instanceId) =>
-            pageInstanceIds.has(instanceId)
+          Array.from(inputInstanceIds ?? pageInstanceIds).filter(
+            (instanceId) =>
+              pageInstanceIds.has(instanceId) ||
+              (instanceId === ROOT_INSTANCE_ID &&
+                inputInstanceIds?.has(ROOT_INSTANCE_ID) === true)
           )
         );
   const declarations = serializeStyleDeclarations({
@@ -265,7 +311,15 @@ export const getStyleDeclarations = (
   }).map(({ value, ...compact }) =>
     projectOutput({
       input,
-      compact: { ...compact, valueType: value.type },
+      compact: {
+        ...compact,
+        valueType: value.type,
+        ...(value.hidden === true ? { hidden: true } : {}),
+        ...(value.type === "layers" &&
+        value.value.some((item) => item.hidden === true)
+          ? { hasHiddenLayers: true }
+          : {}),
+      },
       expanded: () => ({ value }),
     })
   );
@@ -388,7 +442,9 @@ const typedStyleValueInput = z
     }
   })
   .transform((value) => value as StyleValue)
-  .describe("Typed CSS StyleValue object.");
+  .describe(
+    'Typed CSS StyleValue object. Supports optional hidden:true on whole declarations (including KeyframesValue) and per-layer hidden:true inside { type: "layers", value: [...] } on layered longhands such as animation*.'
+  );
 
 export const styleUpdateInput = z
   .object({
@@ -426,8 +482,32 @@ const jsonArrayStringInput = (value: unknown) => {
 const jsonArrayInput = <Item extends z.ZodTypeAny>(item: Item) =>
   z.preprocess(jsonArrayStringInput, z.array(item).min(1));
 
+const cssStyleUpdateDescription =
+  'CSS declarations, @media, or @keyframes rules. @keyframes are global and allowed only on Global Root (":root"); inspect and reuse existing root keyframes first.';
+
+export const cssStyleUpdateInput = z
+  .object({
+    instanceId: z.string(),
+    css: z
+      .string()
+      .min(1)
+      .meta({
+        description: cssStyleUpdateDescription,
+        examples: ["color: red;"],
+      })
+      .describe(cssStyleUpdateDescription),
+    breakpoint: z
+      .string()
+      .optional()
+      .describe("Breakpoint id from list-breakpoints; omit for the base."),
+    state: styleStateInput.optional(),
+    listed: z.boolean().optional(),
+    createLocalIfMissing: z.boolean().optional(),
+  })
+  .strict();
+
 export const styleUpdateDeclarationsInput = z.object({
-  updates: jsonArrayInput(styleUpdateInput),
+  updates: jsonArrayInput(z.union([styleUpdateInput, cssStyleUpdateInput])),
 });
 
 export const styleDeleteDeclarationsInput = z.object({
@@ -542,11 +622,18 @@ export type CssVariableNameError =
 export const cssVariableValueInput = z
   .union([z.string(), styleValue])
   .superRefine((value, context) => {
-    if (
-      typeof value === "string" ||
-      value.type !== "color" ||
-      value.colorSpace !== "hex"
-    ) {
+    if (typeof value === "string") {
+      return;
+    }
+    if (value.type === "keyframes") {
+      context.addIssue({
+        code: "custom",
+        path: ["type"],
+        message: KEYFRAMES_VALUE_REQUIRES_AT_KEYFRAMES_ERROR,
+      });
+      return;
+    }
+    if (value.type !== "color" || value.colorSpace !== "hex") {
       return;
     }
     if (value.components.some((component) => component < 0 || component > 1)) {
@@ -588,6 +675,54 @@ export const cssVariableRewriteRefsInput = z.object({
 export const cssVariableRenameInput = z.object({
   oldName: z.string(),
   newName: z.string(),
+});
+
+export const keyframesListInput = paginatedOutputInputSchema.extend({
+  name: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Exact Global Root @keyframes name to filter."),
+  breakpoint: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Breakpoint ID to resolve cascaded Global Root @keyframes applicable at that breakpoint."
+    ),
+  includeHidden: z
+    .boolean()
+    .optional()
+    .describe(
+      "Include hidden Global Root @keyframes declarations (defaults to true)."
+    ),
+  withUsage: z
+    .boolean()
+    .optional()
+    .describe(
+      "Include project-wide usage count, styleSourceIds, and referencing instanceIds (including local, token, and HTML tag styles)."
+    ),
+  verbose: z
+    .boolean()
+    .optional()
+    .describe("Include full KeyframesValue stop definitions."),
+});
+
+export const keyframesRenameInput = z.object({
+  oldName: z.string().min(1),
+  newName: z.string().min(1),
+});
+
+export const keyframesDeleteInput = z.object({
+  names: z.array(z.string().min(1)).min(1),
+  breakpoint: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Optional breakpoint ID to delete only that breakpoint's Global Root @keyframes definitions with fallback-aware reference checking. When omitted, deletes definitions across all breakpoints."
+    ),
+  force: z.boolean().optional(),
 });
 
 export const validateCssVariableNameWithStyles = ({
@@ -1243,6 +1378,289 @@ export const createCssVariableRenamePayload = ({
   };
 };
 
+export const collectInstanceIdsByStyleSourceId = ({
+  instances,
+  props,
+  styleSources,
+  styleSourceSelections,
+  metas = componentMetas,
+  htmlTagsByInstanceId,
+}: {
+  instances: ReadonlyMap<Instance["id"], Instance>;
+  props: ReadonlyMap<Prop["id"], Prop>;
+  styleSources: ReadonlyMap<StyleSource["id"], StyleSource>;
+  styleSourceSelections: ReadonlyMap<
+    StyleSourceSelection["instanceId"],
+    StyleSourceSelection
+  >;
+  metas?: ReadonlyMap<string, WsComponentMeta>;
+  htmlTagsByInstanceId?: ReadonlyMap<Instance["id"], string>;
+}): Map<StyleSource["id"], Set<Instance["id"]>> => {
+  const instanceIdsByStyleSourceId = new Map<
+    StyleSource["id"],
+    Set<Instance["id"]>
+  >();
+  const addStyleSourceInstance = (
+    styleSourceId: StyleSource["id"],
+    instanceId: Instance["id"]
+  ) => {
+    const instanceIds =
+      instanceIdsByStyleSourceId.get(styleSourceId) ?? new Set();
+    instanceIds.add(instanceId);
+    instanceIdsByStyleSourceId.set(styleSourceId, instanceIds);
+  };
+  for (const selection of styleSourceSelections.values()) {
+    if (
+      selection.instanceId !== ROOT_INSTANCE_ID &&
+      instances.has(selection.instanceId) === false
+    ) {
+      continue;
+    }
+    for (const styleSourceId of selection.values) {
+      addStyleSourceInstance(styleSourceId, selection.instanceId);
+    }
+  }
+  const tagStyleIdByTag = new Map<string, StyleSource["id"]>();
+  for (const styleSource of styleSources.values()) {
+    if (styleSource.type === "tag") {
+      tagStyleIdByTag.set(styleSource.tag, styleSource.id);
+    }
+  }
+  if (tagStyleIdByTag.size > 0) {
+    const resolvedHtmlTagsByInstanceId =
+      htmlTagsByInstanceId ?? getHtmlTagsFromProps(props);
+    for (const instance of instances.values()) {
+      const tag = getHtmlTagFromInstance({
+        instance,
+        metas,
+        props,
+        htmlTagsByInstanceId: resolvedHtmlTagsByInstanceId,
+      });
+      const tagStyleId =
+        tag === undefined ? undefined : tagStyleIdByTag.get(tag);
+      if (tagStyleId !== undefined) {
+        addStyleSourceInstance(tagStyleId, instance.id);
+      }
+    }
+  }
+  return instanceIdsByStyleSourceId;
+};
+
+export const collectGlobalKeyframeUsage = ({
+  name,
+  styles,
+  props,
+  styleSources,
+  breakpoints,
+  instanceIdsByStyleSourceId,
+}: {
+  name: string;
+  styles: Iterable<StyleDecl>;
+  props?: Iterable<Prop>;
+  styleSources: ReadonlyMap<StyleSource["id"], StyleSource>;
+  breakpoints: ReadonlyMap<Breakpoint["id"], Breakpoint>;
+  instanceIdsByStyleSourceId: ReadonlyMap<
+    StyleSource["id"],
+    ReadonlySet<Instance["id"]>
+  >;
+}) => {
+  const {
+    count,
+    styleSourceIds,
+    props: referencingProps,
+  } = collectGlobalKeyframeReferences({
+    name,
+    styles,
+    props,
+    styleSources,
+    breakpoints,
+  });
+  const instanceIds = new Set<Instance["id"]>();
+  for (const styleSourceId of styleSourceIds) {
+    for (const instanceId of instanceIdsByStyleSourceId.get(styleSourceId) ??
+      []) {
+      instanceIds.add(instanceId);
+    }
+  }
+  for (const prop of referencingProps) {
+    instanceIds.add(prop.instanceId);
+  }
+  return { name, count, styleSourceIds, instanceIds };
+};
+
+export const hasFallbackGlobalKeyframeDefinition = ({
+  property,
+  breakpoint,
+  excludedKeys,
+  styles,
+  rootLocalStyleSourceIds,
+  breakpoints,
+}: {
+  property: KeyframesProperty;
+  breakpoint: Breakpoint["id"];
+  excludedKeys: ReadonlySet<string>;
+  styles: Iterable<StyleDecl>;
+  rootLocalStyleSourceIds: ReadonlySet<StyleSource["id"]>;
+  breakpoints: ReadonlyMap<Breakpoint["id"], Breakpoint>;
+}) => {
+  for (const styleDecl of styles) {
+    if (
+      excludedKeys.has(getStyleDeclKey(styleDecl)) === false &&
+      isGlobalRootKeyframeDefinition(
+        styleDecl,
+        rootLocalStyleSourceIds,
+        breakpoints
+      ) &&
+      styleDecl.property === property &&
+      styleDecl.value.hidden !== true &&
+      doesBreakpointApplyTo(styleDecl.breakpointId, breakpoint, breakpoints)
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+export const collectGlobalKeyframeReferences = ({
+  name,
+  styles,
+  props,
+  styleSources,
+  breakpoints,
+}: {
+  name: string;
+  styles: Iterable<StyleDecl>;
+  props?: Iterable<Prop>;
+  styleSources: ReadonlyMap<StyleSource["id"], StyleSource>;
+  breakpoints: ReadonlyMap<Breakpoint["id"], Breakpoint>;
+}) => {
+  const styleSourceIds = new Set<StyleSource["id"]>();
+  const declarations: StyleDecl[] = [];
+  for (const styleDecl of styles) {
+    if (
+      breakpoints.has(styleDecl.breakpointId) === false ||
+      styleSources.has(styleDecl.styleSourceId) === false ||
+      getAnimationRewritableProperty(styleDecl.property) === undefined ||
+      collectAnimationNamesInStyleValue(
+        styleDecl.property,
+        styleDecl.value
+      ).has(name) === false
+    ) {
+      continue;
+    }
+    styleSourceIds.add(styleDecl.styleSourceId);
+    declarations.push(styleDecl);
+  }
+  const referencingProps: Extract<Prop, { type: "animationAction" }>[] = [];
+  let propReferenceCount = 0;
+  if (props !== undefined) {
+    for (const prop of props) {
+      if (prop.type !== "animationAction") {
+        continue;
+      }
+      const refCount = countKeyframeReferencesInAnimationAction(
+        prop.value,
+        name
+      );
+      if (refCount > 0) {
+        referencingProps.push(prop);
+        propReferenceCount += refCount;
+      }
+    }
+  }
+  return {
+    name,
+    count: declarations.length + propReferenceCount,
+    styleSourceIds,
+    declarations,
+    props: referencingProps,
+  };
+};
+
+type GlobalRootKeyframeDefinition = StyleDecl & {
+  property: KeyframesProperty;
+  value: KeyframesValue;
+};
+
+const isGlobalRootKeyframeDefinition = (
+  styleDecl: StyleDecl,
+  rootLocalStyleSourceIds: ReadonlySet<StyleSource["id"]>,
+  breakpoints: ReadonlyMap<Breakpoint["id"], Breakpoint>
+): styleDecl is GlobalRootKeyframeDefinition =>
+  rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
+  breakpoints.has(styleDecl.breakpointId) &&
+  isKeyframesDecl(styleDecl);
+
+const getGlobalKeyframeState = (
+  state: Pick<
+    BuilderState,
+    "breakpoints" | "styles" | "styleSources" | "styleSourceSelections"
+  >,
+  breakpoint?: Breakpoint["id"]
+) => {
+  const styleState = getRequiredStyleState(state);
+  if (state.breakpoints === undefined) {
+    return throwBuilderRuntimeError(
+      "BAD_REQUEST",
+      "Breakpoints namespace is missing"
+    );
+  }
+  const breakpoints = state.breakpoints;
+  if (breakpoint !== undefined && breakpoints.has(breakpoint) === false) {
+    return throwBuilderRuntimeError("NOT_FOUND", "Breakpoint not found");
+  }
+  const rootLocalStyleSourceOrder = getRootLocalStyleSourceIds(styleState);
+  const rootLocalStyleSourceIds = new Set(rootLocalStyleSourceOrder);
+  const styleList = Array.from(styleState.styles.values());
+  const rootDefinitions = styleList.filter((styleDecl) =>
+    isGlobalRootKeyframeDefinition(
+      styleDecl,
+      rootLocalStyleSourceIds,
+      breakpoints
+    )
+  );
+  return {
+    ...styleState,
+    breakpoints,
+    rootLocalStyleSourceOrder,
+    rootLocalStyleSourceIds,
+    styleList,
+    rootDefinitions,
+  };
+};
+
+const hasNestedHiddenStyleValue = (value: StyleValue): boolean => {
+  let hidden = false;
+  traverseStyleValue(value, (item) => {
+    if (item !== value && item.hidden === true) {
+      hidden = true;
+    }
+  });
+  return hidden;
+};
+
+const hasHiddenStyleValue = (value: StyleValue): boolean =>
+  value.hidden === true || hasNestedHiddenStyleValue(value);
+
+const stripHiddenFromStyleValue = (value: StyleValue): StyleValue => {
+  const copy = structuredClone(value);
+  traverseStyleValue(copy, (item) => {
+    if (item.hidden === true) {
+      delete item.hidden;
+    }
+  });
+  return copy;
+};
+
+const applyOuterHiddenToStyleValue = (value: StyleValue): StyleValue =>
+  value.type === "layers"
+    ? {
+        ...value,
+        hidden: true,
+        value: value.value.map((item) => ({ ...item, hidden: true })),
+      }
+    : { ...value, hidden: true };
+
 export const serializeCssVariables = ({
   styles,
   props,
@@ -1436,17 +1854,36 @@ export const validateStyleSourceName = ({
   }
 };
 
+const assertNotKeyframesValue = (value: unknown) => {
+  if (isKeyframesStyleValue(value)) {
+    return throwBuilderRuntimeError(
+      "BAD_REQUEST",
+      KEYFRAMES_VALUE_REQUIRES_AT_KEYFRAMES_ERROR
+    );
+  }
+};
+
 export const createDesignTokenStyleInputs = (input: {
   styles?: Record<string, z.infer<typeof designTokenStyleValueInput>>;
   declarations?: DesignTokenStyleInput[];
 }): Array<Omit<DesignTokenStyleInput, "value"> & { value: StyleValue }> => {
-  const parseInput = ({ value, ...declaration }: DesignTokenStyleInput) => ({
-    ...declaration,
-    value:
+  const parseInput = ({ value, ...declaration }: DesignTokenStyleInput) => {
+    if (isKeyframesProperty(declaration.property)) {
+      return throwBuilderRuntimeError(
+        "BAD_REQUEST",
+        "Global keyframes can only be defined on Global Root"
+      );
+    }
+    const parsedValue =
       typeof value === "string"
         ? parseCssValue(hyphenateProperty(declaration.property), value)
-        : styleValue.parse(value),
-  });
+        : styleValue.parse(value);
+    assertNotKeyframesValue(parsedValue);
+    return {
+      ...declaration,
+      value: parsedValue,
+    };
+  };
   return [
     ...Object.entries(input.styles ?? {}).map(([property, value]) =>
       parseInput({ property, value })
@@ -1462,7 +1899,7 @@ export const getLocalStyleSourceId = ({
   styleSources: Pick<StyleSources, "get">;
   styleSourceSelection: StyleSourceSelection | undefined;
 }) =>
-  styleSourceSelection?.values.find(
+  styleSourceSelection?.values.findLast(
     (styleSourceId) => styleSources.get(styleSourceId)?.type === "local"
   );
 
@@ -1543,16 +1980,21 @@ export const createStyleSourceSelectionAddPlan = ({
       selection: { instanceId, values: [styleSourceId] },
     };
   }
-  if (styleSourceSelection.values.includes(styleSourceId)) {
+  const index = getStyleSourceAdditionIndex(
+    styleSourceSelection.values,
+    styleSourceId,
+    getStyleSourceInsertionIndex({
+      styleSourceIds: styleSourceSelection.values,
+      styleSources,
+      position,
+    })
+  );
+  if (index === undefined) {
     return { type: "exists" };
   }
   return {
     type: "insert",
-    index: getStyleSourceInsertionIndex({
-      styleSourceIds: styleSourceSelection.values,
-      styleSources,
-      position,
-    }),
+    index,
   };
 };
 
@@ -1653,7 +2095,9 @@ export const addStyleSourceToInstanceMutable = ({
     styleSourceSelections.set(instanceId, plan.selection);
     return;
   }
-  styleSourceSelection?.values.splice(plan.index, 0, styleSourceId);
+  if (styleSourceSelection !== undefined) {
+    addStyleSourceId(styleSourceSelection.values, styleSourceId, plan.index);
+  }
 };
 
 export const removeStyleSourceFromInstanceMutable = ({
@@ -1707,7 +2151,7 @@ export const createStyleSourceSelectionAttachPayload = ({
       selection,
     ])
   );
-  const patches = instanceIds.flatMap((instanceId) => {
+  const patches = [...new Set(instanceIds)].flatMap((instanceId) => {
     const patch = createStyleSourceSelectionAddPatch({
       styleSourceSelection: selectionByInstanceId.get(instanceId),
       styleSources,
@@ -1735,7 +2179,7 @@ export const createStyleSourceSelectionDetachPayload = ({
       selection,
     ])
   );
-  const patches = instanceIds.flatMap((instanceId) => {
+  const patches = [...new Set(instanceIds)].flatMap((instanceId) => {
     const patch = createStyleSourceSelectionRemovePatch({
       styleSourceSelection: selectionByInstanceId.get(instanceId),
       instanceId,
@@ -1786,6 +2230,15 @@ export const createLocalStyleSourcePlan = ({
   }
 
   const styleSourceId = createId();
+  if (
+    styleSources.get(styleSourceId) !== undefined ||
+    getStyleSourceAdditionIndex(
+      styleSourceSelection?.values ?? [],
+      styleSourceId
+    ) === undefined
+  ) {
+    return throwBuilderRuntimeError("CONFLICT", "Invalid style source data");
+  }
   const styleSource: StyleSource = { type: "local", id: styleSourceId };
   if (styleSourceSelection === undefined) {
     return {
@@ -1915,11 +2368,13 @@ export const getOrCreateLocalStyleSourceIdMutable = ({
   if (plan.selection !== undefined) {
     styleSourceSelections.set(instanceId, plan.selection);
   } else if (plan.selectionValueIndex !== undefined) {
-    styleSourceSelection?.values.splice(
-      plan.selectionValueIndex,
-      0,
-      plan.styleSourceId
-    );
+    if (styleSourceSelection !== undefined) {
+      addStyleSourceId(
+        styleSourceSelection.values,
+        plan.styleSourceId,
+        plan.selectionValueIndex
+      );
+    }
   }
   return plan.styleSourceId;
 };
@@ -1938,15 +2393,19 @@ export const createStyleDecl = ({
   value: unknown;
   state?: StyleDecl["state"];
   listed?: StyleDecl["listed"];
-}) =>
-  styleDeclSchema.parse({
+}) => {
+  const normalizedProperty = normalizeStyleProperty(property);
+  return styleDeclSchema.parse({
     styleSourceId,
     breakpointId,
     state,
-    property: normalizeStyleProperty(property),
-    value,
+    property: normalizedProperty,
+    value: isKeyframesProperty(normalizedProperty)
+      ? normalizeKeyframesValue(value)
+      : value,
     listed,
   });
+};
 
 export const createStyleDeclsFromInput = ({
   styleSourceId,
@@ -1973,12 +2432,14 @@ export const createStyleDeclsFromInput = ({
       listed,
     });
   const normalizedProperty = normalizeStyleProperty(property);
-  const cssProperty = hyphenateProperty(String(normalizedProperty));
   if (
-    shorthandProperties.includes(
-      cssProperty as (typeof shorthandProperties)[number]
-    ) === false
+    typeof normalizedProperty !== "string" ||
+    isKeyframesProperty(normalizedProperty)
   ) {
+    return [createStyleDeclWithInput(property, value)];
+  }
+  const cssProperty = hyphenateProperty(normalizedProperty);
+  if (shorthandPropertySet.has(cssProperty) === false) {
     return [createStyleDeclWithInput(property, value)];
   }
 
@@ -1986,28 +2447,94 @@ export const createStyleDeclsFromInput = ({
   if (parsedValue.success === false) {
     return [createStyleDeclWithInput(property, value)];
   }
-  const parsed = parseCss(
-    `.styles{${cssProperty}:${toValue(parsedValue.data)}}`,
-    new Map()
-  );
-  const unresolvedVariableWasExpanded = parsed.styles.every(
-    ({ value: parsedStyleValue }) => parsedStyleValue.type === "var"
-  );
-  if (
-    (parsed.errors.length > 0 && unresolvedVariableWasExpanded === false) ||
-    parsed.styles.length === 0 ||
-    parsed.styles.some(({ value: parsedStyleValue }) =>
-      ["invalid", "guaranteedInvalid"].includes(parsedStyleValue.type)
-    )
-  ) {
+  const parseShorthandCss = (shorthandValue: StyleValue) => {
+    const serialized = toValue(shorthandValue);
+    if (isValidDeclaration(cssProperty, serialized) === false) {
+      return undefined;
+    }
+    const parsed = parseCss(
+      `.styles{${cssProperty}:${serialized}}`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    const unresolvedVariableWasExpanded = parsed.styles.every(
+      ({ value: parsedStyleValue }) => parsedStyleValue.type === "var"
+    );
+    if (
+      (parsed.errors.length > 0 && unresolvedVariableWasExpanded === false) ||
+      parsed.styles.length === 0 ||
+      parsed.styles.some(({ value: parsedStyleValue }) =>
+        ["invalid", "guaranteedInvalid"].includes(parsedStyleValue.type)
+      )
+    ) {
+      return undefined;
+    }
+    return parsed.styles;
+  };
+  const hasHidden = hasHiddenStyleValue(parsedValue.data);
+  const unhiddenValue = hasHidden
+    ? stripHiddenFromStyleValue(parsedValue.data)
+    : parsedValue.data;
+  const parsedStyles = parseShorthandCss(unhiddenValue);
+  if (parsedStyles === undefined) {
     return throwBuilderRuntimeError(
       "BAD_REQUEST",
       `Invalid value for shorthand CSS property "${cssProperty}"`
     );
   }
-  return parsed.styles.map((style) =>
-    createStyleDeclWithInput(style.property, style.value)
-  );
+  if (hasHidden === false) {
+    return parsedStyles.map((style) =>
+      createStyleDeclWithInput(style.property, style.value)
+    );
+  }
+  const outerHidden = parsedValue.data.hidden === true;
+  if (parsedValue.data.type === "layers") {
+    const inputLayers = parsedValue.data.value;
+    if (
+      inputLayers.length > 0 &&
+      inputLayers.every(
+        (layer) => hasNestedHiddenStyleValue(layer) === false
+      ) &&
+      parsedStyles.every(
+        (style) =>
+          style.value.type === "layers" &&
+          style.value.value.length === inputLayers.length
+      )
+    ) {
+      return parsedStyles.map((style) => {
+        if (style.value.type !== "layers") {
+          return createStyleDeclWithInput(style.property, style.value);
+        }
+        return createStyleDeclWithInput(style.property, {
+          type: "layers",
+          ...(outerHidden ? { hidden: true } : {}),
+          value: style.value.value.map((item, index) =>
+            outerHidden || inputLayers[index]?.hidden === true
+              ? { ...item, hidden: true }
+              : item
+          ),
+        });
+      });
+    }
+    return [
+      createStyleDeclWithInput(
+        property,
+        outerHidden
+          ? applyOuterHiddenToStyleValue(parsedValue.data)
+          : parsedValue.data
+      ),
+    ];
+  }
+  if (hasNestedHiddenStyleValue(parsedValue.data) === false) {
+    return parsedStyles.map((style) =>
+      createStyleDeclWithInput(
+        style.property,
+        outerHidden ? applyOuterHiddenToStyleValue(style.value) : style.value
+      )
+    );
+  }
+  return [createStyleDeclWithInput(property, parsedValue.data)];
 };
 
 export const getStyleDeclKeyFromInput = ({
@@ -2037,7 +2564,7 @@ const getExistingStyleDeletionKeys = <
 }: {
   deletions: readonly Deletion[];
   styles: Iterable<StyleDecl>;
-  getStyleKey: (deletion: Deletion) => string | undefined;
+  getStyleKey: (deletion: Deletion) => string | readonly string[] | undefined;
 }) => {
   const existingStyleKeys = new Set(
     Array.from(styles, (styleDecl) => getStyleDeclKey(styleDecl))
@@ -2045,9 +2572,17 @@ const getExistingStyleDeletionKeys = <
   const matchedStyleKeys = new Set<string>();
 
   for (const deletion of deletions) {
-    const styleKey = getStyleKey(deletion);
-    const exists =
-      styleKey !== undefined && existingStyleKeys.has(styleKey) === true;
+    const resolved = getStyleKey(deletion);
+    const candidateKeys =
+      resolved === undefined
+        ? []
+        : typeof resolved === "string"
+          ? [resolved]
+          : resolved;
+    const existingKeys = candidateKeys.filter((styleKey) =>
+      existingStyleKeys.has(styleKey)
+    );
+    const exists = existingKeys.length > 0;
     if (
       deletion.state !== undefined &&
       validateSelector(deletion.state).success === false &&
@@ -2058,7 +2593,7 @@ const getExistingStyleDeletionKeys = <
         "An invalid state selector can only delete an existing declaration. Use the exact target, state selector, breakpoint, and property reported by the style audit."
       );
     }
-    if (exists) {
+    for (const styleKey of existingKeys) {
       matchedStyleKeys.add(styleKey);
     }
   }
@@ -2072,15 +2607,22 @@ export const updateStyleDecl = (
     property?: unknown;
     value?: unknown;
   }
-) =>
-  styleDeclSchema.parse({
+) => {
+  const normalizedProperty =
+    values.property === undefined
+      ? declaration.property
+      : normalizeStyleProperty(values.property);
+  const nextValue =
+    values.value === undefined ? declaration.value : values.value;
+  return styleDeclSchema.parse({
     ...declaration,
     ...values,
-    property:
-      values.property === undefined
-        ? declaration.property
-        : normalizeStyleProperty(values.property),
+    property: normalizedProperty,
+    value: isKeyframesProperty(normalizedProperty)
+      ? normalizeKeyframesValue(nextValue)
+      : nextValue,
   });
+};
 
 export const setStyleDeclMutable = ({
   styles,
@@ -2440,14 +2982,16 @@ export const reorderStyleSources = (
       "Style source selection not found"
     );
   }
-  const existingIds = new Set(styleSourceSelection.values);
+  const remainingIds = [...styleSourceSelection.values];
   for (const styleSourceId of input.styleSourceIds) {
-    if (existingIds.has(styleSourceId) === false) {
+    const index = remainingIds.indexOf(styleSourceId);
+    if (index === -1) {
       return throwBuilderRuntimeError(
         "BAD_REQUEST",
         "Style source is not attached"
       );
     }
+    remainingIds.splice(index, 1);
   }
   if (input.styleSourceIds.length !== styleSourceSelection.values.length) {
     return throwBuilderRuntimeError(
@@ -2538,20 +3082,21 @@ export const duplicateStyleSource = (
     id: tokenId,
     name: `${styleSource.name} (copy)`,
   });
-  const stylePatches = [];
-  for (const styleDecl of styleState.styles.values()) {
-    if (styleDecl.styleSourceId !== input.styleSourceId) {
-      continue;
-    }
+  const sourceStyles = Array.from(styleState.styles.values()).filter(
+    (styleDecl) =>
+      styleDecl.styleSourceId === input.styleSourceId &&
+      isKeyframesProperty(styleDecl.property) === false
+  );
+  const stylePatches = sourceStyles.map((styleDecl) => {
     const nextStyleDecl = updateStyleDecl(styleDecl, {
       styleSourceId: tokenId,
     });
-    stylePatches.push({
+    return {
       op: "add" as const,
       path: [getStyleDeclKey(nextStyleDecl)],
       value: nextStyleDecl,
-    });
-  }
+    };
+  });
   const payload: BuilderPatchChange[] = [
     {
       namespace: "styleSources",
@@ -2584,20 +3129,43 @@ export const duplicateStyleSource = (
   });
 };
 
+export const createAppendStyleSourceSelectionPatch = (
+  instanceId: Instance["id"],
+  values: StyleSourceSelection["values"] | undefined,
+  styleSourceId: StyleSource["id"]
+): BuilderPatch =>
+  values === undefined
+    ? {
+        op: "add",
+        path: [instanceId],
+        value: { instanceId, values: [styleSourceId] },
+      }
+    : {
+        op: "add",
+        path: [instanceId, "values", values.length],
+        value: styleSourceId,
+      };
+
 export const convertLocalStyleSourceToToken = (
   state: Pick<
     BuilderState,
-    "instances" | "styleSources" | "styleSourceSelections"
+    "instances" | "styles" | "styleSources" | "styleSourceSelections"
   >,
   input: z.infer<typeof styleSourceConvertLocalToTokenInput>,
   context: { createId: () => string }
 ) => {
+  const existingStyleSource = state.styleSources?.get(input.styleSourceId);
+  if (existingStyleSource !== undefined && state.styles === undefined) {
+    return throwBuilderRuntimeError(
+      "BAD_REQUEST",
+      "Style namespaces are missing"
+    );
+  }
   const styleState = getRequiredStyleMutationState({
     ...state,
-    styles: new Map(),
+    styles: state.styles ?? new Map(),
   });
   assertStyleInstances(styleState.instances, [input.instanceId]);
-  const existingStyleSource = styleState.styleSources.get(input.styleSourceId);
   const styleSourceId =
     existingStyleSource === undefined
       ? context.createId()
@@ -2612,8 +3180,57 @@ export const convertLocalStyleSourceToToken = (
     id: styleSourceId,
     name: input.name ?? "Local (Copy)",
   });
-  const selection = styleState.styleSourceSelections.get(input.instanceId);
-  const selectionValues = selection?.values ?? [];
+  const sourceKeyframeDecls =
+    existingStyleSource !== undefined
+      ? Array.from(styleState.styles.values()).filter(
+          (styleDecl) =>
+            styleDecl.styleSourceId === styleSourceId &&
+            isKeyframesProperty(styleDecl.property)
+        )
+      : [];
+
+  const selectionValues = styleState.styleSourceSelections.get(
+    input.instanceId
+  )?.values;
+  const rootSelectionValues =
+    styleState.styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? [];
+  const sourceRootIndex = rootSelectionValues.lastIndexOf(styleSourceId);
+  const preserveKeyframes =
+    sourceRootIndex !== -1 && sourceKeyframeDecls.length > 0;
+
+  const declarationAt = (decl: StyleDecl, id: string) =>
+    styleState.styles.get(getStyleDeclKey({ ...decl, styleSourceId: id }));
+  let mergeableRootLocalIds: StyleSource["id"][] = [];
+  if (preserveKeyframes) {
+    const exclusiveRootLocalIds = getFragmentExclusiveRootLocalStyleSourceIds({
+      styleSources: styleState.styleSources.values(),
+      styleSourceSelections: styleState.styleSourceSelections.values(),
+    });
+    const candidates = rootSelectionValues.filter(
+      (id) => id !== styleSourceId && exclusiveRootLocalIds.has(id)
+    );
+    // Hidden rules do not participate in the CSS cascade. Combining them
+    // with visible rules at the same key would discard one of the two.
+    const needsSeparateSource = sourceKeyframeDecls.some((decl) =>
+      candidates.some((id) => {
+        const other = declarationAt(decl, id);
+        return (
+          other !== undefined &&
+          (decl.value.hidden === true) !== (other.value.hidden === true)
+        );
+      })
+    );
+    if (!needsSeparateSource) {
+      mergeableRootLocalIds = candidates;
+    }
+  }
+  const existingRemainingRootLocalId = mergeableRootLocalIds.at(-1);
+  const createdPreservedLocalId =
+    preserveKeyframes && existingRemainingRootLocalId === undefined
+      ? context.createId()
+      : undefined;
+  const preservedLocalStyleSourceId =
+    existingRemainingRootLocalId ?? createdPreservedLocalId;
   const payload: BuilderPatchChange[] = [
     {
       namespace: "styleSources",
@@ -2623,31 +3240,85 @@ export const convertLocalStyleSourceToToken = (
           path: [styleSourceId],
           value: nextStyleSource,
         },
+        ...(createdPreservedLocalId === undefined
+          ? []
+          : [
+              {
+                op: "add" as const,
+                path: [createdPreservedLocalId],
+                value: {
+                  type: "local" as const,
+                  id: createdPreservedLocalId,
+                },
+              },
+            ]),
       ],
     },
   ];
-  if (selectionValues.includes(styleSourceId) === false) {
+
+  const selectionPatches: BuilderPatch[] = [];
+  if (!selectionValues?.includes(styleSourceId)) {
+    selectionPatches.push(
+      createAppendStyleSourceSelectionPatch(
+        input.instanceId,
+        selectionValues,
+        styleSourceId
+      )
+    );
+  }
+  // Only an already attached root source can need a replacement local.
+  if (createdPreservedLocalId !== undefined) {
+    selectionPatches.push({
+      op: "add",
+      path: [ROOT_INSTANCE_ID, "values", sourceRootIndex + 1],
+      value: createdPreservedLocalId,
+    });
+  }
+  payload.push(...createStyleSourceSelectionPayload(selectionPatches));
+  if (sourceKeyframeDecls.length > 0) {
+    const migrationPatches: BuilderPatch[] = [];
+    if (preservedLocalStyleSourceId !== undefined) {
+      const laterRemainingRootLocalIds = mergeableRootLocalIds.filter(
+        (id) => rootSelectionValues.lastIndexOf(id) > sourceRootIndex
+      );
+      for (const styleDecl of sourceKeyframeDecls) {
+        const hasLaterRootDeclaration = laterRemainingRootLocalIds.some(
+          (id) => declarationAt(styleDecl, id) !== undefined
+        );
+        if (hasLaterRootDeclaration) {
+          continue;
+        }
+        const nextStyleDecl = updateStyleDecl(styleDecl, {
+          styleSourceId: preservedLocalStyleSourceId,
+        });
+        const nextKey = getStyleDeclKey(nextStyleDecl);
+        migrationPatches.push({
+          op: styleState.styles.has(nextKey)
+            ? ("replace" as const)
+            : ("add" as const),
+          path: [nextKey],
+          value: nextStyleDecl,
+        });
+      }
+    }
     payload.push({
-      namespace: "styleSourceSelections",
+      namespace: "styles",
       patches: [
-        selection === undefined
-          ? {
-              op: "add",
-              path: [input.instanceId],
-              value: { instanceId: input.instanceId, values: [styleSourceId] },
-            }
-          : {
-              op: "add",
-              path: [input.instanceId, "values", selectionValues.length],
-              value: styleSourceId,
-            },
+        ...sourceKeyframeDecls.map((styleDecl) => ({
+          op: "remove" as const,
+          path: [getStyleDeclKey(styleDecl)],
+        })),
+        ...migrationPatches,
       ],
     });
   }
   return createRuntimeMutation({
     payload,
     result: { styleSourceId },
-    invalidatesNamespaces: ["styleSources", "styleSourceSelections"],
+    invalidatesNamespaces:
+      sourceKeyframeDecls.length === 0
+        ? ["styleSources", "styleSourceSelections"]
+        : ["styles", "styleSources", "styleSourceSelections"],
   });
 };
 
@@ -2947,17 +3618,22 @@ export const createDesignTokenExtractionPayload = ({
   }
   const properties =
     removeLocalProps === undefined ? undefined : new Set(removeLocalProps);
-  const tokenStylePatches = [];
-  const localStyleRemovePatches = [];
-  const coveredKeys = new Set<string>();
+  const matchedDeclarations: StyleDecl[] = [];
   for (const declaration of styles) {
     if (
       selectedLocalSourceIds.has(declaration.styleSourceId) === false ||
+      isKeyframesProperty(declaration.property) ||
       (properties !== undefined &&
         properties.has(declaration.property) === false)
     ) {
       continue;
     }
+    matchedDeclarations.push(declaration);
+  }
+  const tokenStylePatches = [];
+  const localStyleRemovePatches = [];
+  const coveredKeys = new Set<string>();
+  for (const declaration of matchedDeclarations) {
     const tokenDeclaration = updateStyleDecl(declaration, {
       styleSourceId: tokenId,
     });
@@ -2977,14 +3653,11 @@ export const createDesignTokenExtractionPayload = ({
       });
     }
   }
-  const selectionPatches = instanceIds.flatMap((instanceId) => {
-    const patch = createStyleSourceSelectionAddPatch({
-      styleSourceSelection: selectionByInstanceId.get(instanceId),
-      styleSources,
-      instanceId,
-      styleSourceId: tokenId,
-    });
-    return patch === undefined ? [] : [patch];
+  const selectionPayload = createStyleSourceSelectionAttachPayload({
+    instanceIds,
+    styleSourceSelections: selectionByInstanceId.values(),
+    styleSources,
+    styleSourceId: tokenId,
   });
 
   return {
@@ -3007,14 +3680,7 @@ export const createDesignTokenExtractionPayload = ({
               patches: [...tokenStylePatches, ...localStyleRemovePatches],
             },
           ]),
-      ...(selectionPatches.length === 0
-        ? []
-        : [
-            {
-              namespace: "styleSourceSelections" as const,
-              patches: selectionPatches,
-            },
-          ]),
+      ...selectionPayload,
     ],
     styleKeys: tokenStylePatches.map((patch) => String(patch.path[0])),
   };
@@ -3118,27 +3784,31 @@ export const createStyleDeclarationDeletePayload = ({
       selection,
     ])
   );
+  const styleList = Array.from(styles);
   const removedStyleKeys = getExistingStyleDeletionKeys({
     deletions,
-    styles,
+    styles: styleList,
     getStyleKey: (deletion) => {
-      const styleSourceId = getLocalStyleSourceIdWithCreated({
-        createdLocalSourceIds: new Map(),
-        instanceId: deletion.instanceId,
-        styleSources,
-        styleSourceSelection: styleSourceSelectionByInstanceId.get(
-          deletion.instanceId
-        ),
-      });
-      if (styleSourceId === undefined) {
+      const selection = styleSourceSelectionByInstanceId.get(
+        deletion.instanceId
+      );
+      if (selection === undefined) {
         return;
       }
-      return getStyleDeclKeyFromInput({
-        styleSourceId,
-        breakpoint: deletion.breakpoint,
-        state: deletion.state,
-        property: deletion.property,
-      });
+      const localStyleSourceIds = selection.values.filter(
+        (styleSourceId) => styleSources.get(styleSourceId)?.type === "local"
+      );
+      if (localStyleSourceIds.length === 0) {
+        return;
+      }
+      return localStyleSourceIds.map((styleSourceId) =>
+        getStyleDeclKeyFromInput({
+          styleSourceId,
+          breakpoint: deletion.breakpoint,
+          state: deletion.state,
+          property: deletion.property,
+        })
+      );
     },
   });
   return {
@@ -3171,59 +3841,47 @@ export const createSelectedStyleDeclarationUpdatePayload = ({
     Array.from(styles, (styleDecl) => getStyleDeclKey(styleDecl))
   );
   const nextStyleSourceIds = new Set<string>();
-  const styleSourceSelectionByInstanceId = new Map(
+
+  const nextSelectionValuesByInstanceId = new Map(
     Array.from(styleSourceSelections, (selection) => [
       selection.instanceId,
-      selection,
+      selection.values,
     ])
   );
-  const nextSelectionValuesByInstanceId = new Map(
-    Array.from(styleSourceSelectionByInstanceId, ([instanceId, selection]) => [
-      instanceId,
-      [...selection.values],
-    ])
-  );
-
   for (const update of updates) {
     if (nextStyleSourceIds.has(update.styleSource.id) === false) {
-      const styleSourceExists =
-        styleSources.get(update.styleSource.id) !== undefined;
-      styleSourcePatches.push({
-        op: styleSourceExists ? ("replace" as const) : ("add" as const),
-        path: [update.styleSource.id],
-        value: update.styleSource,
-      });
+      const existingStyleSource = styleSources.get(update.styleSource.id);
+      if (existingStyleSource === undefined) {
+        styleSourcePatches.push({
+          op: "add" as const,
+          path: [update.styleSource.id],
+          value: update.styleSource,
+        });
+      } else if (deepEqual(existingStyleSource, update.styleSource) === false) {
+        styleSourcePatches.push({
+          op: "replace" as const,
+          path: [update.styleSource.id],
+          value: update.styleSource,
+        });
+      }
       nextStyleSourceIds.add(update.styleSource.id);
     }
 
     // Tag styles render globally and never enter instance selections.
     if (update.styleSource.type !== "tag") {
-      const selection = styleSourceSelectionByInstanceId.get(update.instanceId);
-      const hasPendingSelection =
-        selection === undefined &&
-        nextSelectionValuesByInstanceId.has(update.instanceId);
-      const selectionValues =
-        nextSelectionValuesByInstanceId.get(update.instanceId) ?? [];
-      if (selectionValues.includes(update.styleSourceId) === false) {
+      const { instanceId, styleSourceId } = update;
+      const selectionValues = nextSelectionValuesByInstanceId.get(instanceId);
+      if (!selectionValues?.includes(styleSourceId)) {
         styleSelectionPatches.push(
-          selection === undefined && hasPendingSelection === false
-            ? {
-                op: "add" as const,
-                path: [update.instanceId],
-                value: {
-                  instanceId: update.instanceId,
-                  values: [update.styleSourceId],
-                },
-              }
-            : {
-                op: "add" as const,
-                path: [update.instanceId, "values", selectionValues.length],
-                value: update.styleSourceId,
-              }
+          createAppendStyleSourceSelectionPatch(
+            instanceId,
+            selectionValues,
+            styleSourceId
+          )
         );
-        nextSelectionValuesByInstanceId.set(update.instanceId, [
-          ...selectionValues,
-          update.styleSourceId,
+        nextSelectionValuesByInstanceId.set(instanceId, [
+          ...(selectionValues ?? []),
+          styleSourceId,
         ]);
       }
     }
@@ -3254,12 +3912,7 @@ export const createSelectedStyleDeclarationUpdatePayload = ({
       patches: styleSourcePatches,
     });
   }
-  if (styleSelectionPatches.length > 0) {
-    payload.push({
-      namespace: "styleSourceSelections" as const,
-      patches: styleSelectionPatches,
-    });
-  }
+  payload.push(...createStyleSourceSelectionPayload(styleSelectionPatches));
   if (stylePatches.length > 0) {
     payload.push({ namespace: "styles" as const, patches: stylePatches });
   }
@@ -3316,18 +3969,32 @@ export const createStyleValueReplacementPayload = ({
   toValue: unknown;
 }) => {
   const normalizedProperty = normalizeStyleProperty(property);
+  const styleSourceList = Array.from(styleSources);
+  const styleSourceSelectionList = Array.from(styleSourceSelections);
   const styleSourceById = new Map(
-    Array.from(styleSources, (styleSource) => [styleSource.id, styleSource])
+    styleSourceList.map((styleSource) => [styleSource.id, styleSource])
   );
+  const isKeyframes = isKeyframesProperty(normalizedProperty);
+  const exclusiveRootLocalIds = isKeyframes
+    ? getFragmentExclusiveRootLocalStyleSourceIds({
+        styleSources: styleSourceList,
+        styleSourceSelections: styleSourceSelectionList,
+      })
+    : undefined;
   const selectedLocalSources = new Set(
-    Array.from(styleSourceSelections)
+    styleSourceSelectionList
       .filter(
         (selection) =>
-          instanceIds === undefined || instanceIds.has(selection.instanceId)
+          (isKeyframes === false ||
+            selection.instanceId === ROOT_INSTANCE_ID) &&
+          (instanceIds === undefined || instanceIds.has(selection.instanceId))
       )
       .flatMap((selection) => selection.values)
       .filter(
-        (styleSourceId) => styleSourceById.get(styleSourceId)?.type === "local"
+        (styleSourceId) =>
+          styleSourceById.get(styleSourceId)?.type === "local" &&
+          (exclusiveRootLocalIds === undefined ||
+            exclusiveRootLocalIds.has(styleSourceId))
       )
   );
   const patches = Array.from(styles).flatMap((declaration) => {
@@ -3388,6 +4055,208 @@ const assertStyleInstances = (
   }
 };
 
+const assertValidKeyframesUpdate = ({
+  property,
+  value,
+  state,
+  isRootTarget,
+}: {
+  property: string;
+  value: unknown;
+  state?: string;
+  isRootTarget: boolean;
+}) => {
+  if (isKeyframesProperty(property) === false) {
+    assertNotKeyframesValue(value);
+    return;
+  }
+  if (isRootTarget === false) {
+    return throwBuilderRuntimeError(
+      "BAD_REQUEST",
+      "Global keyframes can only be defined on Global Root"
+    );
+  }
+  const normalizedValue = styleValue.safeParse(normalizeKeyframesValue(value));
+  if (normalizedValue.success === false) {
+    return throwBuilderRuntimeError(
+      "BAD_REQUEST",
+      "Expected keyframes style value"
+    );
+  }
+  const parsed = parseGeneratedStyleDeclaration({
+    property,
+    value: normalizedValue.data,
+    state,
+  });
+  if (parsed.errors.length > 0) {
+    return throwBuilderRuntimeError("BAD_REQUEST", parsed.errors[0]);
+  }
+};
+
+const prepareDesignTokenStyleInputs = (
+  input: Parameters<typeof createDesignTokenStyleInputs>[0],
+  breakpoints: Breakpoints | undefined
+) =>
+  createDesignTokenStyleInputs(input).map((declaration) =>
+    withValidatedBreakpoint(declaration, breakpoints)
+  );
+
+const resolveCssMediaBreakpointId = (
+  mediaQuery: string,
+  breakpoints: Breakpoints | undefined
+): string => {
+  const targetMedia = parseMediaQueryToBreakpointOptions(mediaQuery);
+  if (targetMedia === undefined) {
+    return throwBuilderRuntimeError(
+      "BAD_REQUEST",
+      `Unsupported @media rule "${mediaQuery}"`
+    );
+  }
+  const matched = Array.from(breakpoints?.values() ?? []).find((breakpoint) =>
+    equalNormalizedMedia(breakpoint, targetMedia)
+  );
+  if (matched === undefined) {
+    return throwBuilderRuntimeError(
+      "NOT_FOUND",
+      `Breakpoint matching "@media ${mediaQuery}" not found`
+    );
+  }
+  return matched.id;
+};
+
+type ParsedCssStyleDecl = {
+  breakpoint?: string;
+  state?: string;
+  property: CssProperty;
+  value: StyleValue;
+};
+
+const parseCssStyleUpdate = (
+  update: z.infer<typeof cssStyleUpdateInput>
+): ParsedCssStyleDecl[] => {
+  if (update.css.trim().length === 0) {
+    return throwBuilderRuntimeError(
+      "BAD_REQUEST",
+      "CSS input must not be empty"
+    );
+  }
+  const wrappedCss = `.styles{ ${update.css} }`;
+  const { ast, error: syntaxError } = parseValidatedCssStylesheet(wrappedCss);
+  if (syntaxError !== undefined || ast === undefined) {
+    return throwBuilderRuntimeError(
+      "BAD_REQUEST",
+      `Invalid CSS syntax: ${syntaxError?.message ?? "Unexpected input"}`
+    );
+  }
+  if (hasUnsupportedCssTemplateRules(update.css, ast)) {
+    return throwBuilderRuntimeError(
+      "BAD_REQUEST",
+      "CSS input supports declarations, @media rules, and @keyframes rules only"
+    );
+  }
+  let hasMediaAtrule = false;
+  let mediaDepth = 0;
+  csstree.walk(ast, {
+    enter(node) {
+      if (node.type !== "Atrule") {
+        return;
+      }
+      if (node.name.toLowerCase() === "media") {
+        if (mediaDepth > 0) {
+          throwBuilderRuntimeError(
+            "BAD_REQUEST",
+            "Nested @media rules are not supported"
+          );
+        }
+        mediaDepth += 1;
+        hasMediaAtrule = true;
+        if (normalizeSupportedMediaPrelude(node.prelude).valid === false) {
+          const prelude = node.prelude
+            ? csstree.generate(node.prelude).trim()
+            : "";
+          throwBuilderRuntimeError(
+            "BAD_REQUEST",
+            `Unsupported @media rule "${prelude}"`
+          );
+        }
+      }
+    },
+    leave(node) {
+      if (node.type === "Atrule" && node.name.toLowerCase() === "media") {
+        mediaDepth -= 1;
+      }
+    },
+  });
+  if (hasMediaAtrule && update.breakpoint !== undefined) {
+    return throwBuilderRuntimeError(
+      "BAD_REQUEST",
+      "Cannot combine @media rules in css with an explicit breakpoint id"
+    );
+  }
+  const parsedCss = parseCss(wrappedCss, new Map(), ast, {
+    preserveShorthandVariables: true,
+  });
+  if (parsedCss.errors.length > 0) {
+    return throwBuilderRuntimeError("BAD_REQUEST", parsedCss.errors[0]);
+  }
+  for (const decl of parsedCss.styles) {
+    if (
+      decl.value.type === "invalid" ||
+      decl.value.type === "guaranteedInvalid"
+    ) {
+      return throwBuilderRuntimeError(
+        "BAD_REQUEST",
+        `Invalid CSS value for property "${decl.property}"`
+      );
+    }
+  }
+  const {
+    keyframes,
+    unextractableNames,
+    errors: keyframeErrors,
+  } = analyzeCssKeyframes(
+    wrappedCss,
+    new Map(),
+    { includeNestedRules: true, preserveShorthandVariables: true },
+    ast
+  );
+  if (keyframeErrors.length > 0) {
+    return throwBuilderRuntimeError("BAD_REQUEST", keyframeErrors[0]);
+  }
+  if (unextractableNames.size > 0) {
+    return throwBuilderRuntimeError(
+      "BAD_REQUEST",
+      `Unsupported @keyframes rule "${Array.from(unextractableNames)[0]}"`
+    );
+  }
+  if (update.state !== undefined && keyframes.length > 0) {
+    return throwBuilderRuntimeError(
+      "BAD_REQUEST",
+      "Keyframes declarations cannot have a state selector"
+    );
+  }
+  const declarations: ParsedCssStyleDecl[] = [
+    ...parsedCss.styles.map(({ breakpoint, state, property, value }) => ({
+      breakpoint,
+      state,
+      property,
+      value,
+    })),
+    ...keyframes.map(({ breakpoint, name, value }) => ({
+      breakpoint,
+      property: toKeyframesProperty(name),
+      value,
+    })),
+  ];
+  if (declarations.length === 0) {
+    return throwBuilderRuntimeError(
+      "BAD_REQUEST",
+      "CSS input did not contain any valid declarations or @keyframes rules"
+    );
+  }
+  return declarations;
+};
+
 export const updateStyleDeclarations = (
   state: Pick<
     BuilderState,
@@ -3405,14 +4274,100 @@ export const updateStyleDeclarations = (
     styleState.instances,
     input.updates.map((update) => update.instanceId)
   );
+  const createdLocalSourceIds = new Map<Instance["id"], StyleSource["id"]>();
+  const styleSourceSelectionByInstanceId = new Map(
+    Array.from(styleState.styleSourceSelections.values(), (selection) => [
+      selection.instanceId,
+      selection,
+    ])
+  );
+  const exclusiveRootLocalIds = getFragmentExclusiveRootLocalStyleSourceIds({
+    styleSources: Array.from(styleState.styleSources.values()),
+    styleSourceSelections: Array.from(
+      styleState.styleSourceSelections.values()
+    ),
+  });
+  const preCreatedSourcePayload: BuilderPatchChange[] = [];
+  const normalizedUpdates: Array<z.infer<typeof styleUpdateInput>> = [];
+
+  // Resolve target local style sources in strict update order so
+  // createLocalIfMissing: false behaves identically across mixed updates.
+  for (const update of input.updates) {
+    const declarations =
+      "css" in update ? parseCssStyleUpdate(update) : undefined;
+    const sourcePlan = createLocalStyleSourcePatchPlan({
+      createdLocalSourceIds,
+      instanceId: update.instanceId,
+      styleSources: styleState.styleSources,
+      styleSourceSelection: styleSourceSelectionByInstanceId.get(
+        update.instanceId
+      ),
+      shouldCreate: update.createLocalIfMissing ?? true,
+      createId: context.createId,
+    });
+    if (sourcePlan === undefined) {
+      return throwBuilderRuntimeError(
+        "NOT_FOUND",
+        "Local style source not found for instance"
+      );
+    }
+    const isRootTarget =
+      update.instanceId === ROOT_INSTANCE_ID &&
+      (createdLocalSourceIds.get(ROOT_INSTANCE_ID) ===
+        sourcePlan.styleSourceId ||
+        exclusiveRootLocalIds.has(sourcePlan.styleSourceId));
+    if ("css" in update === false) {
+      assertValidKeyframesUpdate({
+        property: update.property,
+        value: update.value,
+        state: update.state,
+        isRootTarget,
+      });
+      preCreatedSourcePayload.push(...sourcePlan.payload);
+      normalizedUpdates.push(
+        withValidatedBreakpoint(update, state.breakpoints)
+      );
+      continue;
+    }
+    preCreatedSourcePayload.push(...sourcePlan.payload);
+    for (const decl of declarations ?? []) {
+      const breakpoint =
+        decl.breakpoint !== undefined
+          ? resolveCssMediaBreakpointId(decl.breakpoint, state.breakpoints)
+          : withValidatedBreakpoint(
+              { breakpoint: update.breakpoint },
+              state.breakpoints
+            ).breakpoint;
+      const declState = isKeyframesProperty(decl.property)
+        ? undefined
+        : (decl.state ?? update.state);
+      assertValidKeyframesUpdate({
+        property: decl.property,
+        value: decl.value,
+        state: declState,
+        isRootTarget,
+      });
+      normalizedUpdates.push({
+        instanceId: update.instanceId,
+        property: decl.property,
+        value: decl.value,
+        breakpoint,
+        ...(declState !== undefined ? { state: declState } : {}),
+        ...(update.listed !== undefined ? { listed: update.listed } : {}),
+        ...(update.createLocalIfMissing !== undefined
+          ? { createLocalIfMissing: update.createLocalIfMissing }
+          : {}),
+      });
+    }
+  }
+
   const { payload, styleKeys, missingLocalStyleSourceInstanceIds } =
     createStyleDeclarationUpdatePayload({
-      updates: input.updates.map((update) =>
-        withValidatedBreakpoint(update, state.breakpoints)
-      ),
+      updates: normalizedUpdates,
       styleSources: styleState.styleSources,
       styleSourceSelections: styleState.styleSourceSelections.values(),
       styles: styleState.styles.values(),
+      createdLocalSourceIds,
       createId: context.createId,
     });
   if (missingLocalStyleSourceInstanceIds.length > 0) {
@@ -3422,7 +4377,7 @@ export const updateStyleDeclarations = (
     );
   }
   return createRuntimeMutation({
-    payload,
+    payload: [...preCreatedSourcePayload, ...payload],
     result: { styleKeys },
     invalidatesNamespaces: ["styles", "styleSources", "styleSourceSelections"],
   });
@@ -3475,22 +4430,60 @@ export const updateSelectedStyleDeclarations = (
     styleState.instances,
     input.updates.map((update) => update.instanceId)
   );
+  const exclusiveRootLocalIds = getFragmentExclusiveRootLocalStyleSourceIds({
+    styleSources: styleState.styleSources.values(),
+    styleSourceSelections: styleState.styleSourceSelections.values(),
+  });
+  const localSourceOwners = getStyleSourceUsages(
+    styleState.styleSourceSelections.values()
+  );
   const updates = input.updates.map((update) => {
     const existingSource = styleState.styleSources.get(update.styleSourceId);
     const tag = getTagFromStyleId(update.styleSourceId);
-    if (existingSource === undefined && tag === undefined) {
-      return throwBuilderRuntimeError("NOT_FOUND", "Style source not found");
-    }
     if (existingSource && tag && existingSource.type !== "tag") {
       return throwBuilderRuntimeError("CONFLICT", "Tag style id is in use");
     }
-    const styleSource: StyleSource = existingSource ?? {
-      type: "tag",
-      id: update.styleSourceId,
-      tag: tag!,
-    };
+    const styleSource: StyleSource =
+      existingSource !== undefined
+        ? existingSource
+        : tag !== undefined
+          ? {
+              type: "tag",
+              id: update.styleSourceId,
+              tag,
+            }
+          : throwBuilderRuntimeError("NOT_FOUND", "Style source not found");
     if (isStyleSourceLocked(styleSource)) {
       return throwBuilderRuntimeError("BAD_REQUEST", "Style source is locked");
+    }
+    assertValidKeyframesUpdate({
+      property: update.property,
+      value: update.value,
+      state: update.state,
+      isRootTarget:
+        update.instanceId === ROOT_INSTANCE_ID &&
+        styleSource.type === "local" &&
+        exclusiveRootLocalIds.has(update.styleSourceId),
+    });
+    if (styleSource.type === "local") {
+      const owners = localSourceOwners.get(update.styleSourceId);
+      if (
+        owners !== undefined &&
+        Array.from(owners).some((ownerId) => ownerId !== update.instanceId)
+      ) {
+        return throwBuilderRuntimeError(
+          "BAD_REQUEST",
+          "Local style source belongs to another instance"
+        );
+      }
+      if (owners === undefined) {
+        localSourceOwners.set(
+          update.styleSourceId,
+          new Set([update.instanceId])
+        );
+      } else {
+        owners.add(update.instanceId);
+      }
     }
     return {
       ...withValidatedBreakpoint(update, state.breakpoints),
@@ -3528,10 +4521,11 @@ export const deleteSelectedStyleDeclarations = (
   );
   for (const deletion of input.deletions) {
     const styleSource = styleState.styleSources.get(deletion.styleSourceId);
-    if (styleSource === undefined) {
+    const tag = getTagFromStyleId(deletion.styleSourceId);
+    if (styleSource === undefined && tag === undefined) {
       return throwBuilderRuntimeError("NOT_FOUND", "Style source not found");
     }
-    if (isStyleSourceLocked(styleSource)) {
+    if (styleSource && isStyleSourceLocked(styleSource)) {
       return throwBuilderRuntimeError("BAD_REQUEST", "Style source is locked");
     }
   }
@@ -3556,6 +4550,11 @@ export const replaceStyleValues = (
   input: z.infer<typeof styleReplaceInput>
 ) => {
   const styleState = getRequiredStyleMutationState(state);
+  assertValidKeyframesUpdate({
+    property: input.property,
+    value: input.toValue,
+    isRootTarget: true,
+  });
   const hasPageFilter =
     input.pageId !== undefined || input.pagePath !== undefined;
   const pages = hasPageFilter ? getSerializedPages(state) : undefined;
@@ -3601,6 +4600,13 @@ const assertCssVariableName = (name: string) => {
   const error = validateCssVariableNameWithStyles({ name, styles: [] });
   if (error !== undefined) {
     return throwBuilderRuntimeError("BAD_REQUEST", error.message);
+  }
+};
+
+const assertKeyframesName = (name: string) => {
+  const validation = validateKeyframesName(name);
+  if (validation.success === false) {
+    return throwBuilderRuntimeError("BAD_REQUEST", validation.error);
   }
 };
 
@@ -3653,8 +4659,9 @@ export const defineCssVariables = (
   context: { createId: () => string }
 ) => {
   const target = getCssVariableRootTarget(state, input.breakpoint);
-  for (const [property] of Object.entries(input.vars)) {
+  for (const [property, value] of Object.entries(input.vars)) {
     assertCssVariableName(property);
+    assertNotKeyframesValue(value);
   }
   const styleState = getRequiredStyleState(state);
   const resultPayload = createCssVariableRootDefinePayload({
@@ -3719,6 +4726,396 @@ export const deleteCssVariables = (
   return createRuntimeMutation({
     payload,
     result: { names: input.names, styleKeys },
+    invalidatesNamespaces: ["styles"],
+  });
+};
+
+export const listGlobalKeyframes = (
+  state: Pick<
+    BuilderState,
+    | "breakpoints"
+    | "instances"
+    | "props"
+    | "styles"
+    | "styleSources"
+    | "styleSourceSelections"
+  >,
+  input: z.infer<typeof keyframesListInput> = {}
+) => {
+  const {
+    styleSources,
+    styleSourceSelections,
+    breakpoints,
+    rootLocalStyleSourceOrder,
+    styleList,
+    rootDefinitions,
+  } = getGlobalKeyframeState(state, input.breakpoint);
+  const rootLocalStyleSourceRank = new Map(
+    rootLocalStyleSourceOrder.map((id, index) => [id, index] as const)
+  );
+  const sortedBreakpoints = Array.from(breakpoints.values()).sort(compareMedia);
+  const breakpointRank = new Map(
+    sortedBreakpoints.map((breakpoint, index) => [breakpoint.id, index])
+  );
+  const allRootDefinitions = rootDefinitions.filter(
+    (styleDecl) =>
+      (input.includeHidden !== false || styleDecl.value.hidden !== true) &&
+      (input.name === undefined ||
+        getKeyframesName(styleDecl.property) === input.name)
+  );
+  const compareRootDecls = (left: StyleDecl, right: StyleDecl) => {
+    const bpDiff =
+      (breakpointRank.get(left.breakpointId) ?? -1) -
+      (breakpointRank.get(right.breakpointId) ?? -1);
+    if (bpDiff !== 0) {
+      return bpDiff;
+    }
+    return (
+      (rootLocalStyleSourceRank.get(left.styleSourceId) ?? -1) -
+      (rootLocalStyleSourceRank.get(right.styleSourceId) ?? -1)
+    );
+  };
+  let selectedDecls: GlobalRootKeyframeDefinition[];
+  if (input.breakpoint !== undefined) {
+    const applicableBreakpointIds = new Set(
+      getApplicableBreakpointIds(breakpoints, input.breakpoint)
+    );
+    const winners = new Map<string, GlobalRootKeyframeDefinition>();
+    for (const decl of allRootDefinitions) {
+      if (applicableBreakpointIds.has(decl.breakpointId) === false) {
+        continue;
+      }
+      const name = getKeyframesName(decl.property);
+      const current = winners.get(name);
+      if (current === undefined || compareRootDecls(decl, current) >= 0) {
+        winners.set(name, decl);
+      }
+    }
+    selectedDecls = Array.from(winners.values()).sort((left, right) =>
+      getKeyframesName(left.property).localeCompare(
+        getKeyframesName(right.property)
+      )
+    );
+  } else {
+    selectedDecls = [...allRootDefinitions].sort((left, right) => {
+      const nameDiff = getKeyframesName(left.property).localeCompare(
+        getKeyframesName(right.property)
+      );
+      return nameDiff !== 0 ? nameDiff : compareRootDecls(left, right);
+    });
+  }
+  const instanceIdsByStyleSourceId =
+    input.withUsage === true
+      ? collectInstanceIdsByStyleSourceId({
+          instances: state.instances ?? new Map(),
+          props: state.props ?? new Map(),
+          styleSources,
+          styleSourceSelections,
+        })
+      : undefined;
+  const usageCache = new Map<
+    string,
+    { count: number; styleSourceIds: string[]; instanceIds: string[] }
+  >();
+  const getUsage = (name: string) => {
+    const cached = usageCache.get(name);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const { count, styleSourceIds, instanceIds } = collectGlobalKeyframeUsage({
+      name,
+      styles: styleList,
+      props: state.props?.values(),
+      styleSources,
+      breakpoints,
+      instanceIdsByStyleSourceId: instanceIdsByStyleSourceId ?? new Map(),
+    });
+    const usage = {
+      count,
+      styleSourceIds: Array.from(styleSourceIds),
+      instanceIds: Array.from(instanceIds),
+    };
+    usageCache.set(name, usage);
+    return usage;
+  };
+  const keyframes = selectedDecls.map((decl) => {
+    const name = getKeyframesName(decl.property);
+    return projectOutput({
+      input,
+      compact: {
+        name,
+        property: decl.property,
+        breakpoint: decl.breakpointId,
+        styleSourceId: decl.styleSourceId,
+        hidden: decl.value.hidden === true,
+        stopCount: decl.value.value.length,
+        ...(input.withUsage === true ? { usage: getUsage(name) } : {}),
+      },
+      expanded: () => ({ value: decl.value }),
+    });
+  });
+  const { items, ...pagination } = paginateOutput({
+    items: keyframes,
+    cursor: input.cursor,
+    limit: input.limit,
+    filters: {
+      name: input.name,
+      breakpoint: input.breakpoint,
+      includeHidden: input.includeHidden,
+      withUsage: input.withUsage,
+    },
+    verbose: input.verbose,
+    invalidCursorMessage: "Invalid keyframes cursor",
+  });
+  return { keyframes: items, ...pagination };
+};
+
+export const renameGlobalKeyframes = (
+  state: Pick<
+    BuilderState,
+    "breakpoints" | "styles" | "styleSources" | "styleSourceSelections"
+  > &
+    Partial<Pick<BuilderState, "props">>,
+  input: z.infer<typeof keyframesRenameInput>
+) => {
+  assertKeyframesName(input.newName);
+  const {
+    styles,
+    styleSources,
+    breakpoints,
+    rootLocalStyleSourceIds,
+    styleList,
+    rootDefinitions,
+  } = getGlobalKeyframeState(state);
+  const { oldName, newName } = input;
+  const oldProperty = toKeyframesProperty(oldName);
+  const newProperty = toKeyframesProperty(newName);
+  const definitions = rootDefinitions.filter(
+    (styleDecl) => styleDecl.property === oldProperty
+  );
+  if (definitions.length === 0) {
+    return throwBuilderRuntimeError(
+      "NOT_FOUND",
+      `No Global Root @keyframes named “${oldName}” were found.`
+    );
+  }
+  if (
+    oldName !== newName &&
+    styleList.some(
+      (styleDecl) =>
+        rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
+        breakpoints.has(styleDecl.breakpointId) &&
+        styleDecl.property === newProperty
+    )
+  ) {
+    return throwBuilderRuntimeError(
+      "CONFLICT",
+      "A global keyframe with this name already exists."
+    );
+  }
+  if (oldName === newName) {
+    return createRuntimeMutation({
+      payload: [],
+      result: {
+        oldName,
+        newName,
+        styleKeys: [],
+        referenceCount: 0,
+      },
+      invalidatesNamespaces: ["styles"],
+    });
+  }
+  const references = collectGlobalKeyframeReferences({
+    name: oldName,
+    styles: styleList,
+    props: state.props?.values(),
+    styleSources,
+    breakpoints,
+  });
+  const stylePatches: BuilderPatchChange["patches"] = [];
+  const propPatches: BuilderPatchChange["patches"] = [];
+  const styleKeys = new Set<string>();
+  const propIds: string[] = [];
+  const renameMap = new Map([[oldName, newName]]);
+  for (const declaration of definitions) {
+    const oldKey = getStyleDeclKey(declaration);
+    const renamed = updateStyleDecl(declaration, { property: newProperty });
+    stylePatches.push(
+      { op: "remove", path: [oldKey] },
+      { op: "add", path: [getStyleDeclKey(renamed)], value: renamed }
+    );
+    styleKeys.add(oldKey);
+    styleKeys.add(getStyleDeclKey(renamed));
+  }
+  for (const declaration of references.declarations) {
+    const value = renameAnimationNamesInStyleValue(
+      declaration.property,
+      declaration.value,
+      renameMap
+    );
+    if (value === declaration.value) {
+      continue;
+    }
+    const source = styleSources.get(declaration.styleSourceId);
+    if (isStyleSourceLocked(source)) {
+      return throwBuilderRuntimeError(
+        "CONFLICT",
+        "Cannot rename keyframes referenced by a locked style source."
+      );
+    }
+    const key = getStyleDeclKey(declaration);
+    if (
+      getAnimationRewritableProperty(declaration.property) === "animation" &&
+      hasHiddenStyleValue(value) === false
+    ) {
+      const expanded = createStyleDeclsFromInput({
+        styleSourceId: declaration.styleSourceId,
+        breakpoint: declaration.breakpointId,
+        state: declaration.state,
+        property: declaration.property,
+        value,
+        listed: declaration.listed,
+      });
+      // Expanding a shorthand must not overwrite independently authored longhands.
+      if (expanded.every((decl) => !styles.has(getStyleDeclKey(decl)))) {
+        stylePatches.push({ op: "remove", path: [key] });
+        styleKeys.add(key);
+        for (const renamed of expanded) {
+          const renamedKey = getStyleDeclKey(renamed);
+          stylePatches.push({
+            op: "add",
+            path: [renamedKey],
+            value: renamed,
+          });
+          styleKeys.add(renamedKey);
+        }
+        continue;
+      }
+    }
+    stylePatches.push({
+      op: "replace",
+      path: [key],
+      value: updateStyleDecl(declaration, { value }),
+    });
+    styleKeys.add(key);
+  }
+  for (const prop of references.props) {
+    const nextValue = renameKeyframeNamesInAnimationAction(
+      prop.value,
+      renameMap
+    );
+    if (nextValue === prop.value) {
+      continue;
+    }
+    propPatches.push({
+      op: "replace",
+      path: [prop.id],
+      value: { ...prop, value: nextValue },
+    });
+    propIds.push(prop.id);
+  }
+  const payload: BuilderPatchChange[] = [];
+  if (stylePatches.length > 0) {
+    payload.push({ namespace: "styles" as const, patches: stylePatches });
+  }
+  if (propPatches.length > 0) {
+    payload.push({ namespace: "props" as const, patches: propPatches });
+  }
+  return createRuntimeMutation({
+    payload,
+    result: {
+      oldName,
+      newName,
+      styleKeys: Array.from(styleKeys),
+      ...(propIds.length > 0 ? { propIds } : {}),
+      referenceCount: references.count,
+    },
+    invalidatesNamespaces:
+      propIds.length > 0 ? ["styles", "props"] : ["styles"],
+  });
+};
+
+export const deleteGlobalKeyframes = (
+  state: Pick<
+    BuilderState,
+    "breakpoints" | "styles" | "styleSources" | "styleSourceSelections"
+  > &
+    Partial<Pick<BuilderState, "props">>,
+  input: z.infer<typeof keyframesDeleteInput>
+) => {
+  const {
+    styleSources,
+    breakpoints,
+    rootLocalStyleSourceIds,
+    styleList,
+    rootDefinitions,
+  } = getGlobalKeyframeState(state, input.breakpoint);
+  const uniqueNames = Array.from(new Set(input.names));
+  const scopedDefinitions =
+    input.breakpoint === undefined
+      ? rootDefinitions
+      : rootDefinitions.filter(
+          (styleDecl) => styleDecl.breakpointId === input.breakpoint
+        );
+  const definedProperties = new Set(
+    scopedDefinitions.map(({ property }) => property)
+  );
+  const missingName = uniqueNames.find(
+    (name) => definedProperties.has(toKeyframesProperty(name)) === false
+  );
+  if (missingName !== undefined) {
+    return throwBuilderRuntimeError(
+      "NOT_FOUND",
+      input.breakpoint === undefined
+        ? `No Global Root @keyframes named “${missingName}” were found.`
+        : `No Global Root @keyframes named “${missingName}” were found on breakpoint “${input.breakpoint}”.`
+    );
+  }
+  const namesToDelete = new Set<string>(uniqueNames.map(toKeyframesProperty));
+  const styleKeys = scopedDefinitions.flatMap((styleDecl) =>
+    namesToDelete.has(styleDecl.property) ? [getStyleDeclKey(styleDecl)] : []
+  );
+  const deletedKeySet = new Set(styleKeys);
+  const references = uniqueNames.flatMap((name) => {
+    if (
+      input.breakpoint !== undefined &&
+      hasFallbackGlobalKeyframeDefinition({
+        property: toKeyframesProperty(name),
+        breakpoint: input.breakpoint,
+        excludedKeys: deletedKeySet,
+        styles: rootDefinitions,
+        rootLocalStyleSourceIds,
+        breakpoints,
+      })
+    ) {
+      return [];
+    }
+    const { count } = collectGlobalKeyframeReferences({
+      name,
+      styles: styleList,
+      props: state.props?.values(),
+      styleSources,
+      breakpoints,
+    });
+    return count === 0 ? [] : [{ name, count }];
+  });
+  const referenceCount = references.reduce(
+    (count, reference) => count + reference.count,
+    0
+  );
+  if (referenceCount > 0 && input.force !== true) {
+    return throwBuilderRuntimeError(
+      "CONFLICT",
+      `Global keyframes are still referenced by ${referenceCount} animation styles. Set force to true to delete them.`
+    );
+  }
+  return createRuntimeMutation({
+    payload: createStyleRemovePayload(styleKeys),
+    result: {
+      names: uniqueNames,
+      styleKeys,
+      references,
+    },
     invalidatesNamespaces: ["styles"],
   });
 };
@@ -3821,9 +5218,7 @@ export const createDesignTokens = (
     tokens: input.tokens.map((token) => ({
       ...token,
       styles: undefined,
-      declarations: createDesignTokenStyleInputs(token).map((declaration) =>
-        withValidatedBreakpoint(declaration, state.breakpoints)
-      ),
+      declarations: prepareDesignTokenStyleInputs(token, state.breakpoints),
     })),
     styleSources: new Map(styleState.styleSources),
     createId: context.createId,
@@ -3873,9 +5268,7 @@ export const createAttachedDesignTokens = (
     tokens: input.tokens.map((token) => ({
       ...token,
       styles: undefined,
-      declarations: createDesignTokenStyleInputs(token).map((declaration) =>
-        withValidatedBreakpoint(declaration, state.breakpoints)
-      ),
+      declarations: prepareDesignTokenStyleInputs(token, state.breakpoints),
     })),
     styleSources: nextStyleSources,
     createId: context.createId,
@@ -3922,11 +5315,13 @@ export const updateDesignTokenStyles = (
 ) => {
   const styleState = getRequiredStyleState(state);
   getDesignTokenOrThrow(styleState.styleSources.values(), input.designTokenId);
+  const normalizedUpdates = prepareDesignTokenStyleInputs(
+    { declarations: input.updates },
+    state.breakpoints
+  );
   const { payload, styleKeys } = createDesignTokenStyleUpdatePayload({
     designTokenId: input.designTokenId,
-    updates: createDesignTokenStyleInputs({ declarations: input.updates }).map(
-      (update) => withValidatedBreakpoint(update, state.breakpoints)
-    ),
+    updates: normalizedUpdates,
     styles: styleState.styles.values(),
   });
   return createRuntimeMutation({

@@ -26,6 +26,7 @@ import {
 } from "downshift";
 import { matchSorter } from "match-sorter";
 import { styled, theme } from "../stitches.config";
+import { withFloatingSurface } from "./floating-surface";
 import { focusFirstCollectionItem } from "../utilities";
 import {
   menuItemCss,
@@ -174,7 +175,7 @@ export const ComboboxRoot = (props: ComponentProps<typeof Popover>) => {
   return <Popover modal {...props} />;
 };
 
-const StyledPopoverContent = styled(PopoverContent, {
+const StyledPopoverContent = styled(withFloatingSurface(PopoverContent), {
   minWidth: cssVar(popperAnchorWidth),
   '& [data-combobox-description$="separator"]': {
     display: "none",

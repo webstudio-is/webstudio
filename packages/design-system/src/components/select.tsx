@@ -11,6 +11,7 @@ import {
   useRef,
 } from "react";
 import { rawTheme, styled, theme } from "../stitches.config";
+import { withFloatingSurface } from "./floating-surface";
 import {
   menuCss,
   menuItemCss,
@@ -25,9 +26,18 @@ import { ScrollArea } from "./scroll-area";
 import { cssVar, declareCssVar } from "../css-var";
 
 const selectTriggerWidth = declareCssVar("--radix-select-trigger-width");
+const selectContentAvailableWidth = declareCssVar(
+  "--radix-select-content-available-width"
+);
 
-export const SelectContent = styled(Primitive.Content, menuCss, {
-  width: cssVar(selectTriggerWidth),
+const Surface = withFloatingSurface(Primitive.Content);
+export const SelectContent = styled(Surface, menuCss, {
+  "&[data-side]": {
+    minWidth: `min(${cssVar(selectTriggerWidth)}, ${cssVar(
+      selectContentAvailableWidth
+    )})`,
+    maxWidth: cssVar(selectContentAvailableWidth),
+  },
   '& [data-select-description$="separator"]': {
     display: "none",
   },
@@ -121,6 +131,10 @@ export const SelectItemDescription = ({
         data-select-description="content"
         css={{
           display: "grid",
+          boxSizing: "border-box",
+          width: theme.spacing[25],
+          minWidth: `calc(100% - ${theme.spacing[3]} * 2)`,
+          maxWidth: `calc(100% - ${theme.spacing[3]} * 2)`,
           "& > * > *": { maxWidth: "100%" },
         }}
         hint

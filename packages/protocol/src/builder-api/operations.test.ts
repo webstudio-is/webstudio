@@ -4,6 +4,7 @@ import * as protocol from "../index";
 import {
   getPublicApiOperation,
   getPublicApiOperationPath,
+  publicApiOperationRequiresServerSupport,
   publicApiOperations,
 } from "./operations";
 import { serverOnlyRouterOperationMetadata } from "./__generated__/server-only-router-operation-metadata";
@@ -163,18 +164,33 @@ describe("public api operation catalog", () => {
         },
       ],
     });
+    const styleUpdatesSchema =
+      getPublicApiOperation("update-styles").inputSchema?.properties?.updates;
+    expect(styleUpdatesSchema).toMatchObject({ type: "array" });
+    const updateVariants = (
+      styleUpdatesSchema as
+        | {
+            items?: {
+              anyOf?: {
+                properties?: {
+                  property?: { type?: string };
+                  css?: { type?: string };
+                };
+              }[];
+            };
+          }
+        | undefined
+    )?.items?.anyOf;
     expect(
-      getPublicApiOperation("update-styles").inputSchema?.properties?.updates
-    ).toMatchObject({
-      type: "array",
-      items: expect.objectContaining({
-        type: "object",
-        properties: expect.objectContaining({
-          instanceId: { type: "string" },
-          property: { type: "string" },
-        }),
-      }),
-    });
+      updateVariants?.some(
+        ({ properties }) => properties?.property?.type === "string"
+      )
+    ).toBe(true);
+    expect(
+      updateVariants?.some(
+        ({ properties }) => properties?.css?.type === "string"
+      )
+    ).toBe(true);
     expect(
       getPublicApiOperation("apply-patch").inputSchema?.properties?.transactions
     ).toMatchObject({
@@ -388,5 +404,19 @@ describe("public api operation catalog", () => {
     expect(projectSettingsSchema).not.toContain('"emailSubject"');
     expect(projectSettingsSchema).not.toContain('"emailBody"');
     expect(projectSettingsSchema).not.toContain('"emailConfirmationSubject"');
+  });
+
+  test("requires negotiated server support for insert-html alongside other insert mutations", () => {
+    for (const command of [
+      "insert-component",
+      "insert-collection",
+      "insert-fragment",
+      "insert-html",
+    ]) {
+      expect(
+        publicApiOperationRequiresServerSupport(getPublicApiOperation(command)),
+        command
+      ).toBe(true);
+    }
   });
 });

@@ -1,12 +1,19 @@
 import {
+  analyzeCssKeyframes,
+  combineAllMediaBreakpoints,
   extractCssCustomProperties,
+  extractKeyframesNameToken,
+  parseAllMediaPrelude,
   parseCss,
-  parseMediaQuery,
+  parseValidatedCssStylesheet,
   validateSelector,
+  type ParsedBreakpoint,
 } from "@webstudio-is/css-data";
 import {
   createRegularStyleSheet,
   FakeStyleElement,
+  isKeyframesProperty,
+  toKeyframesProperty,
   toValue,
   type TransformValue,
 } from "@webstudio-is/css-engine";
@@ -16,11 +23,13 @@ import {
   type FontFormat,
 } from "@webstudio-is/fonts";
 import {
+  addKeyframesRules,
   getAssetUrl,
   getTagStyleId,
   isTagStyleTag,
   type Asset,
   type Breakpoint,
+  type StyleDecl,
   type WebstudioFragment,
 } from "@webstudio-is/sdk";
 import * as cssTree from "css-tree";
@@ -99,7 +108,19 @@ export const serializeTokenCss = (
   }
   const tokenMixin = sheet.addMixinRule(data.tokenId);
   const rootMixin = sheet.addMixinRule(rootId);
+  const rootKeyframes: StyleDecl[] = [];
+  const rootKeyframeSourceOrder = new Set<string>();
   for (const style of fragment.styles) {
+    if (isKeyframesProperty(style.property)) {
+      if (
+        style.styleSourceId !== data.tokenId &&
+        style.value.type === "keyframes"
+      ) {
+        rootKeyframes.push(style);
+        rootKeyframeSourceOrder.add(style.styleSourceId);
+      }
+      continue;
+    }
     (style.styleSourceId === data.tokenId
       ? tokenMixin
       : rootMixin
@@ -114,6 +135,13 @@ export const serializeTokenCss = (
   sheet
     .addNestingRule(transferFormat(kind).selector)
     .applyMixins([data.tokenId]);
+  if (rootKeyframes.length > 0) {
+    addKeyframesRules({
+      sheet,
+      styles: rootKeyframes,
+      rootStyleSourceOrder: [...rootKeyframeSourceOrder],
+    });
+  }
   const fonts = fragment.assets.filter((asset) => asset.type === "font");
   for (const face of getFontFaces(fonts, {
     assetBaseUrl: sourceOrigin ? `${sourceOrigin}/cgi/asset/` : "/cgi/asset/",
@@ -209,49 +237,87 @@ const parseStyleSourceTransferData = (
     return { owned: true, valid: false };
   }
   const body = source.slice(pragma.end);
-  let syntaxError = false;
-  const ast = cssTree.parse(body, {
-    positions: true,
-    onParseError: () => {
-      syntaxError = true;
-    },
-  });
+  const { ast, error: syntaxError } = parseValidatedCssStylesheet(body);
   const fonts: Asset[] = [];
+  const mediaByPrelude = new Map<string, ParsedBreakpoint>();
+
   const visit = (
     nodes: cssTree.List<cssTree.CssNode>,
-    inMedia = false
+    scope: "sheet" | "media" | "rule" = "sheet",
+    mediaStack: readonly string[] = []
   ): boolean =>
     nodes.toArray().every((node) => {
       if (node.type === "Rule") {
-        const rootSelector =
-          node.prelude.type === "SelectorList" &&
-          node.prelude.children
-            .toArray()
-            .every(
-              (item) =>
-                item.type === "Selector" &&
-                item.children.first?.type === "PseudoClassSelector" &&
-                item.children.first.name === "root"
-            );
-        const tokenSelector =
-          node.prelude.type === "SelectorList" &&
-          node.prelude.children
-            .toArray()
-            .every(
-              (item) =>
-                item.type === "Selector" &&
-                item.children.first?.type === "ClassSelector" &&
-                item.children.first.name === format.selector.slice(1)
-            );
-        return node.block !== null && (rootSelector || tokenSelector);
+        if (
+          scope === "rule" ||
+          node.block === null ||
+          node.prelude.type !== "SelectorList"
+        ) {
+          return false;
+        }
+        const starts = node.prelude.children
+          .toArray()
+          .map((item) =>
+            item.type === "Selector" ? item.children.first : undefined
+          );
+        // Every selector in a list must address the same style source.
+        const rootSelector = starts.every(
+          (first) =>
+            first?.type === "PseudoClassSelector" && first.name === "root"
+        );
+        const tokenSelector = starts.every(
+          (first) =>
+            first?.type === "ClassSelector" &&
+            first.name === format.selector.slice(1)
+        );
+        return (
+          (rootSelector || tokenSelector) &&
+          visit(node.block.children, "rule", mediaStack)
+        );
       }
-      if (node.type !== "Atrule" || node.block === null || inMedia) {
-        return false;
+      if (node.type !== "Atrule" || node.block === null) {
+        return (
+          scope === "rule" &&
+          (node.type === "Declaration" ||
+            (node.type === "Raw" && /^[\s;]*$/.test(node.value)))
+        );
       }
-      if (node.name.toLowerCase() === "media") {
-        return visit(node.block.children, true);
+      const name = node.name.toLowerCase();
+      if (name === "keyframes") {
+        return (
+          scope !== "rule" && extractKeyframesNameToken(node) !== undefined
+        );
       }
-      if (node.name.toLowerCase() === "font-face") {
+      if (name === "media" && scope !== "media") {
+        const parsedMedia = parseAllMediaPrelude(node.prelude);
+        if (parsedMedia.valid === false) {
+          return false;
+        }
+        const nextStack =
+          parsedMedia.breakpoint === undefined
+            ? mediaStack
+            : [...mediaStack, parsedMedia.breakpoint];
+
+        const effective =
+          nextStack.length > 1
+            ? combineAllMediaBreakpoints(nextStack)
+            : parsedMedia;
+        if (!effective.valid) {
+          return false;
+        }
+        if (
+          effective.breakpoint !== undefined &&
+          effective.media !== undefined
+        ) {
+          mediaByPrelude.set(effective.breakpoint, effective.media);
+        }
+        return visit(
+          node.block.children,
+          scope === "rule" ? "rule" : "media",
+          nextStack
+        );
+      }
+      if (name === "font-face" && scope === "sheet") {
         const declarations = new Map<string, cssTree.Declaration>();
         node.block.children.forEach((child) => {
           if (child.type === "Declaration") {
@@ -313,13 +379,16 @@ const parseStyleSourceTransferData = (
       }
       return false;
     });
-  if (ast.type !== "StyleSheet") {
+  if (
+    syntaxError !== undefined ||
+    ast === undefined ||
+    ast.type !== "StyleSheet" ||
+    !visit(ast.children)
+  ) {
     return { owned: true, valid: false };
   }
-  if (syntaxError || !visit(ast.children)) {
-    return { owned: true, valid: false };
-  }
-  const parsed = parseCss(body, extractCssCustomProperties(body, ast), ast, {
+  const customProperties = extractCssCustomProperties(body, ast);
+  const parsed = parseCss(body, customProperties, ast, {
     preserveShorthandVariables: true,
     preserveNonPixelWidth: true,
     parseSelector: (selector) => {
@@ -333,8 +402,20 @@ const parseStyleSourceTransferData = (
       };
     },
   });
+  const analyzedKeyframes = analyzeCssKeyframes(
+    body,
+    customProperties,
+    {
+      preserveShorthandVariables: true,
+      preserveNonPixelWidth: true,
+      strictMedia: false,
+    },
+    ast
+  );
   if (
     parsed.errors.length > 0 ||
+    analyzedKeyframes.errors.length > 0 ||
+    analyzedKeyframes.unextractableNames.size > 0 ||
     parsed.styles.some(
       (style) =>
         (style.selector === ":root" && !style.property.startsWith("--")) ||
@@ -353,48 +434,23 @@ const parseStyleSourceTransferData = (
   );
   let sourceOrigin: string | undefined;
   let invalidBreakpoint = false;
-  const styles = mapParsedCssStyles(parsed.styles, (style) => {
-    const breakpointId = style.breakpoint ?? baseId;
+  const ensureBreakpoint = (breakpoint: string | undefined) => {
+    const breakpointId = breakpoint ?? baseId;
     if (!breakpoints.has(breakpointId)) {
-      const media =
-        parseMediaQuery(breakpointId, { preserveNonPixelWidth: true }) ??
-        (breakpointId.startsWith("(") && breakpointId.endsWith(")")
-          ? { condition: breakpointId.slice(1, -1) }
-          : undefined);
+      const media = mediaByPrelude.get(breakpointId);
       if (media === undefined) {
         invalidBreakpoint = true;
         return;
       }
-      const representedQuery =
-        media.condition === undefined
-          ? [
-              media.minWidth === undefined
-                ? undefined
-                : `(min-width:${media.minWidth}px)`,
-              media.maxWidth === undefined
-                ? undefined
-                : `(max-width:${media.maxWidth}px)`,
-            ]
-              .filter(Boolean)
-              .join(" and ")
-          : `(${media.condition})`;
       breakpoints.set(breakpointId, {
         id: breakpointId,
         label: breakpointId,
-        ...(breakpointId !== representedQuery
-          ? {
-              condition: breakpointId.startsWith("(")
-                ? breakpointId.slice(1, -1)
-                : breakpointId,
-            }
-          : media),
+        ...media,
       });
     }
-    const value = structuredClone(
-      style.value.type === "var"
-        ? { type: "unparsed" as const, value: toValue(style.value) }
-        : style.value
-    );
+    return breakpointId;
+  };
+  const collectStyleAssets = (value: StyleDecl["value"]) => {
     traverseStyleValue(value, (item) => {
       if (item.type === "image" && item.value.type === "url") {
         const asset = assetFromUrl(item.value.url, "image");
@@ -413,14 +469,41 @@ const parseStyleSourceTransferData = (
         });
       }
     });
+  };
+  const sourceId = kind === "tag" ? getTagStyleId(pragma.value) : tokenId;
+  const styles = mapParsedCssStyles(parsed.styles, (style) => {
+    const breakpointId = ensureBreakpoint(style.breakpoint);
+    if (breakpointId === undefined) {
+      return;
+    }
+    const value = structuredClone(
+      style.value.type === "var"
+        ? { type: "unparsed" as const, value: toValue(style.value) }
+        : style.value
+    );
+    collectStyleAssets(value);
     const isRoot = style.selector === ":root";
     return {
-      styleSourceId: isRoot ? rootId : tokenId,
+      styleSourceId: isRoot ? rootId : sourceId,
       breakpointId,
       value,
       state: style.state,
     };
   });
+  for (const keyframe of analyzedKeyframes.keyframes) {
+    const breakpointId = ensureBreakpoint(keyframe.breakpoint);
+    if (breakpointId === undefined) {
+      continue;
+    }
+    const value = structuredClone(keyframe.value);
+    collectStyleAssets(value);
+    styles.push({
+      styleSourceId: rootId,
+      breakpointId,
+      property: toKeyframesProperty(keyframe.name),
+      value,
+    });
+  }
   if (invalidBreakpoint) {
     return { owned: true, valid: false };
   }
@@ -433,7 +516,6 @@ const parseStyleSourceTransferData = (
       sourceOrigin = url.origin;
     }
   }
-  const tagStyleId = kind === "tag" ? getTagStyleId(pragma.value) : tokenId;
   const fragment: WebstudioFragment = {
     children: [],
     instances: [],
@@ -445,7 +527,7 @@ const parseStyleSourceTransferData = (
       kind === "token"
         ? { type: "token", id: tokenId, name: pragma.value }
         : kind === "tag"
-          ? { type: "tag", id: tagStyleId, tag: pragma.value }
+          ? { type: "tag", id: sourceId, tag: pragma.value }
           : { type: "local", id: tokenId },
     ],
     styles,
@@ -455,21 +537,7 @@ const parseStyleSourceTransferData = (
   return {
     owned: true,
     valid: true,
-    data: {
-      tokenId: tagStyleId,
-      fragment: {
-        ...fragment,
-        styles:
-          kind === "token"
-            ? fragment.styles
-            : fragment.styles.map((style) =>
-                style.styleSourceId === tokenId
-                  ? { ...style, styleSourceId: tagStyleId }
-                  : style
-              ),
-      },
-      sourceOrigin,
-    },
+    data: { tokenId: sourceId, fragment, sourceOrigin },
   };
 };
 

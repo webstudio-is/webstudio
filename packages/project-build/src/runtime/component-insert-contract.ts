@@ -15,3 +15,9 @@ export const fragmentInsertResult = componentInsertResult.extend({
 });
 
 export type FragmentInsertResult = z.infer<typeof fragmentInsertResult>;
+
+export const htmlInsertResult = fragmentInsertResult.extend({
+  skippedSelectors: z.array(z.string()).optional(),
+});
+
+export type HtmlInsertResult = z.infer<typeof htmlInsertResult>;

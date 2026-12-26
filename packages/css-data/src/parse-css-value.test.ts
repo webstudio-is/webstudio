@@ -1593,6 +1593,8 @@ describe("isValidDeclaration", () => {
       isValidDeclaration("--x", "url(https://example.com/image.png)")
     ).toBe(true);
     expect(isValidDeclaration("--x", "calc(100% - 1rem)")).toBe(true);
+    expect(isValidDeclaration("--x", "/**/")).toBe(true);
+    expect(isValidDeclaration("--x", "10px /**/")).toBe(true);
   });
 
   test("custom properties reject malformed token streams", () => {
@@ -1603,6 +1605,8 @@ describe("isValidDeclaration", () => {
       "abc[",
       "abc{",
       "abc/*",
+      "/*/",
+      "abc /*/",
       "abc\\",
       "url(foo",
       "var(--x",
@@ -1619,6 +1623,10 @@ describe("isValidDeclaration", () => {
     expect(isValidDeclaration("color", "var(--primary)")).toBe(true);
     expect(isValidDeclaration("color", "var(--primary, red)")).toBe(true);
     expect(isValidDeclaration("width", "var(--size)")).toBe(true);
+    expect(isValidDeclaration("color", "var(--primary")).toBe(false);
+    expect(isValidDeclaration("color", 'var(--primary, "unterminated)')).toBe(
+      false
+    );
   });
 
   // Critical: var() must be detected by the AST walk before reaching the
@@ -1811,5 +1819,178 @@ describe("keyword-only properties via parseCssValue", () => {
       type: "var",
       value: "style",
     });
+  });
+});
+
+describe("parseCssVar and easing function lossless parsing", () => {
+  test("rejects var() without a valid custom property identifier", () => {
+    for (const input of [
+      "var(not-a-var)",
+      "var(--)",
+      "var(not-a-var, ease)",
+      "VAR(not-a-var)",
+    ]) {
+      expect(parseCssValue("animation-timing-function", input), input).toEqual({
+        type: "invalid",
+        value: input,
+      });
+    }
+  });
+
+  test("preserves empty var() fallback comma instead of normalizing to bare var()", () => {
+    const emptyFallback = parseCssValue(
+      "animation-timing-function",
+      "var(--ease,)"
+    );
+    expect(emptyFallback).toEqual({
+      type: "var",
+      value: "ease",
+      fallback: { type: "unparsed", value: "" },
+    });
+    expect(toValue(emptyFallback)).toBe("var(--ease, )");
+
+    expect(
+      parseCssValue("animation-timing-function", "var(--ease, var(--b,))")
+    ).toEqual({
+      type: "var",
+      value: "ease",
+      fallback: { type: "unparsed", value: "var(--b,)" },
+    });
+  });
+
+  test("rejects malformed token streams on standard properties", () => {
+    for (const input of [
+      "ease /*",
+      "ease /*/",
+      "linear(0, 1) /*/",
+      "cubic-bezier(calc(var(--a) + 1), 0, 0.8, 1) /*/",
+      "cubic-bezier(0.2, 0.8, 0.2, 1",
+      'ease "unterminated',
+    ]) {
+      expect(parseCssValue("animation-timing-function", input), input).toEqual({
+        type: "invalid",
+        value: input,
+      });
+    }
+    expect(
+      parseCssValue("animation-timing-function", "linear(0, 1) /**/")
+    ).toEqual({
+      type: "unparsed",
+      value: "linear(0, 1) /**/",
+    });
+  });
+
+  test("preserves cubic-bezier() and steps() math and CSS Values 4 functions as unparsed without dropping arguments", () => {
+    const mathExpressions = [
+      "cubic-bezier(calc(var(--x) + 1), var(--y), 0.8, 1)",
+      "steps(calc(var(--n) + 1), jump-end)",
+      "cubic-bezier(sin(30deg), 0, cos(0deg), 1)",
+      "cubic-bezier(round(0.5, 0.1), 0, 0.8, 1)",
+      "cubic-bezier(pow(0.5, 2), 0, 0.8, 1)",
+      "cubic-bezier(sin(atan2(var(--a), 45deg)), 0, 0.8, 1)",
+      "steps(pow(2, 2), end)",
+      "steps(round(2.4), end)",
+      "linear(0, sin(90deg) 50%, 1)",
+      "linear(0, pow(0.5, 2) 50%, 1)",
+    ];
+    for (const input of mathExpressions) {
+      const parsed = parseCssValue("animation-timing-function", input);
+      expect(parsed, input).toEqual({
+        type: "unparsed",
+        value: input,
+      });
+      expect(toValue(parsed), input).toBe(input);
+    }
+  });
+
+  test("preserves malformed var-bearing cubic-bezier() and steps() raw text instead of fabricating or dropping tokens", () => {
+    const malformedWithVar = [
+      "cubic-bezier(0.1, , var(--x), 1)",
+      "cubic-bezier(0.1, 0.2, 0.3, var(--y), )",
+      "cubic-bezier(0.1 0.2 var(--x) 1)",
+      "steps(var(--n) jump-end)",
+      "steps(2.0, var(--pos))",
+      "cubic-bezier(0.2, 0.8, 0.2, var(not-a-var))",
+    ];
+    for (const input of malformedWithVar) {
+      const parsed = parseCssValue("animation-timing-function", input);
+      expect(parsed, input).toEqual({
+        type: "unparsed",
+        value: input,
+      });
+      expect(toValue(parsed), input).toBe(input);
+    }
+  });
+
+  test("preserves extra args on var-bearing cubic-bezier() and steps() without dropping them", () => {
+    const extraArgCases = [
+      "cubic-bezier(0.2, 0, 0.8, 1, var(--extra))",
+      "steps(4, var(--pos), extra)",
+    ];
+    for (const input of extraArgCases) {
+      const parsed = parseCssValue("animation-timing-function", input);
+      expect(toValue(parsed), input).toBe(input);
+    }
+  });
+
+  test("parses case-insensitive VAR() inside steps() and cubic-bezier()", () => {
+    expect(
+      parseCssValue("animation-timing-function", "steps(4, VAR(--pos))")
+    ).toEqual({
+      type: "function",
+      name: "steps",
+      args: {
+        type: "layers",
+        value: [
+          { type: "unit", unit: "number", value: 4 },
+          { type: "var", value: "pos" },
+        ],
+      },
+    });
+    expect(
+      parseCssValue(
+        "animation-timing-function",
+        "cubic-bezier(0.2, 0, VAR(--x), 1)"
+      )
+    ).toEqual({
+      type: "function",
+      name: "cubic-bezier",
+      args: {
+        type: "layers",
+        value: [
+          { type: "unit", unit: "number", value: 0.2 },
+          { type: "unit", unit: "number", value: 0 },
+          { type: "var", value: "x" },
+          { type: "unit", unit: "number", value: 1 },
+        ],
+      },
+    });
+  });
+
+  test("parses arbitrary unknown, vendor, and inherited Object.prototype property names without throwing", () => {
+    expect(parseCssValue("future-property", "auto")).toEqual({
+      type: "unparsed",
+      value: "auto",
+    });
+    expect(parseCssValue("-moz-transition", "opacity 200ms")).toEqual({
+      type: "tuple",
+      value: [
+        { type: "unparsed", value: "opacity" },
+        { type: "unit", unit: "ms", value: 200 },
+      ],
+    });
+    expect(parseCssValue("constructor", "auto")).toEqual({
+      type: "unparsed",
+      value: "auto",
+    });
+    expect(parseCssValue("toString", "auto foo")).toEqual({
+      type: "tuple",
+      value: [
+        { type: "unparsed", value: "auto" },
+        { type: "unparsed", value: "foo" },
+      ],
+    });
+    expect(isValidDeclaration("future-property", "auto")).toBe(true);
+    expect(isValidDeclaration("@keyframes fadeIn", "none")).toBe(false);
   });
 });

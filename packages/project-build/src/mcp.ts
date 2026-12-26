@@ -687,6 +687,12 @@ const componentCoverageInsertNextInputSchema = {
       description:
         "Optional exact missing root/template component id to insert. When omitted, the first missing root/template component is inserted.",
     },
+    rootStyleConflictResolution: {
+      type: "string",
+      enum: ["ours", "theirs", "keepBoth"],
+      description:
+        'How to resolve conflicting Global Root @keyframes when inserting a component template: "ours" keeps existing target definitions, "theirs" uses incoming definitions, "keepBoth" renames conflicting incoming @keyframes.',
+    },
   },
   required: ["parentInstanceId"],
 } as const satisfies ProjectSessionMcpInputSchema;
@@ -2546,6 +2552,18 @@ export const mcpArgumentExamples: Record<
       parentInstanceId: "parent-id",
       component: "@webstudio-is/sdk-components-react-radix:Switch",
     },
+    {
+      parentInstanceId: "parent-id",
+      component: "@webstudio-is/sdk-components-react-radix:Dialog",
+      rootStyleConflictResolution: "keepBoth",
+    },
+  ],
+  "insert-html": [
+    {
+      parentInstanceId: "parent-id",
+      html: '<style>@keyframes card-pop { from { opacity: 0; } to { opacity: 1; } } .card { animation: card-pop 300ms ease-out; }</style><div class="card">Hello</div>',
+      rootStyleConflictResolution: "keepBoth",
+    },
   ],
   "extract-slot": [
     {
@@ -2694,6 +2712,13 @@ export const mcpArgumentExamples: Record<
       names: ["--color-primary", "--color-accent", "--space-card"],
       force: true,
     },
+  ],
+  "list-keyframes": [{ breakpoint: "base", withUsage: true, verbose: true }],
+  "rename-keyframes": [{ oldName: "fade-in", newName: "fade-up" }],
+  "delete-keyframes": [
+    { names: ["fade-in"] },
+    { names: ["fade-in"], breakpoint: "mobile" },
+    { names: ["fade-in"], force: true },
   ],
   "create-variable": [
     {
@@ -2984,13 +3009,37 @@ export const mcpArgumentExamples: Record<
       limit: 20,
     },
   ],
+  "get-styles": [
+    { instanceIds: ["instance-id"], verbose: true },
+    {
+      instanceIds: [":root"],
+      propertyFilter: "@keyframes ",
+      verbose: true,
+    },
+    {
+      instanceIds: [":root"],
+      property: "@keyframes bounce",
+      verbose: true,
+    },
+  ],
   "update-styles": [
     {
       updates: [
         {
           instanceId: "instance-id",
-          property: "color",
-          value: { type: "keyword", value: "red" },
+          css: "color: red;",
+        },
+      ],
+    },
+    {
+      updates: [
+        {
+          instanceId: ":root",
+          css: "@keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-20px); } }",
+        },
+        {
+          instanceId: "instance-id",
+          css: "animation: bounce 1s ease-in-out infinite;",
         },
       ],
     },
@@ -4633,6 +4682,7 @@ const capabilityAreas = [
       "inspect-instance",
       "insert-fragment",
       "insert-fragment-verified",
+      "insert-html",
       "insert-component",
       "move-instance",
       "clone-instance",
@@ -4649,7 +4699,7 @@ const capabilityAreas = [
   },
   {
     area: "styles",
-    goal: "Read and change styles, design tokens, CSS variables, and breakpoints.",
+    goal: "Read and change styles, design tokens, CSS variables, keyframes, and breakpoints.",
     tools: [
       "get-styles",
       "list-tag-styles",
@@ -4671,6 +4721,9 @@ const capabilityAreas = [
       "define-css-variable",
       "delete-css-variable",
       "rewrite-css-variable-refs",
+      "list-keyframes",
+      "rename-keyframes",
+      "delete-keyframes",
       "list-breakpoints",
       "create-breakpoint",
       "update-breakpoint",
@@ -5232,6 +5285,25 @@ const getCoverageInsertNextInput = (input: unknown) => {
     "component",
     "components.coverage-insert-next"
   );
+  const rawRootStyleConflictResolution = getOptionalStringInput(
+    input,
+    "rootStyleConflictResolution",
+    "components.coverage-insert-next"
+  );
+  const rootStyleConflictResolution =
+    rawRootStyleConflictResolution === ""
+      ? undefined
+      : rawRootStyleConflictResolution;
+  if (
+    rootStyleConflictResolution !== undefined &&
+    rootStyleConflictResolution !== "ours" &&
+    rootStyleConflictResolution !== "theirs" &&
+    rootStyleConflictResolution !== "keepBoth"
+  ) {
+    throw new Error(
+      'components.coverage-insert-next input.rootStyleConflictResolution must be one of "ours", "theirs", or "keepBoth".'
+    );
+  }
   return {
     ...statusInput,
     parentInstanceId: getRequiredStringInput(
@@ -5240,6 +5312,7 @@ const getCoverageInsertNextInput = (input: unknown) => {
       "components.coverage-insert-next"
     ),
     component: component === "" ? undefined : component,
+    rootStyleConflictResolution,
   };
 };
 
@@ -5678,7 +5751,9 @@ const animationComponentGuidanceByComponent = new Map<string, string>([
       'Set the action prop to an animationAction. Use type:"view" for visibility-driven entry/exit animations and type:"scroll" for scroll-progress animations.',
       "For view actions, common settings are axis, subject, insetStart, insetEnd, isPinned, debug, and animations. Use subject only when another element should drive progress.",
       "For scroll actions, common settings are axis, source (nearest, root, or closest), isPinned, debug, and animations.",
-      'Each animation needs keyframes; timing is optional and defaults to {}. In keyframes[].styles, use CSS property names with raw CSS strings such as transform:"translateX(-75%)"; update-props parses them into Webstudio style data. Timing can use rangeStart/rangeEnd, fill, easing, duration, delay, and iterations. Duration makes Range End unnecessary because duration defines when the animation ends.',
+      'Each animation can either reference a Global Root @keyframes definition by setting keyframeName (resolved across matching breakpoints at runtime, matching CSS cascade) or provide inline keyframes; timing is optional and defaults to {} (in both update-props and insert-fragment JSX). In keyframes[].styles, use CSS property names with raw CSS strings such as transform:"translateX(-75%)"; they are parsed into Webstudio style data. Individual stops before the final stop may also set a valid single CSS easing in keyframes[].easing (such as "ease-out", "cubic-bezier(0.2, 0.8, 0.2, 1)", "steps(4, end)", or "var(--ease)"); final-stop easing is stripped automatically. Timing can use rangeStart/rangeEnd, fill, easing, duration, delay, iterations and smoothing. For scroll or view tracking, set timing.smoothing to a nonnegative time such as {"type":"unit","value":300,"unit":"ms"} or a time variable such as {"type":"var","value":"lag"}. Omit it or use zero for direct tracking. Fixed duration and reduced motion bypass smoothing. Duration makes Range End unnecessary because duration defines when the animation ends.',
+      "Animation Group timing supports direction, end delay, iteration start, composite and scroll smoothing. Each keyframe also can set composite and easing. The existing Global Root keyframe selector remains in the Keyframes row.",
+      "Reduced motion: Animation Group entries are off by default under prefers-reduced-motion: reduce for duration, scroll, and view timelines; do not assume automatic fade or motion-property stripping. Check and reuse existing Global Root @keyframes with list-keyframes first. For a reusable alternative, define a Global Root @keyframes variant for the same name on a prefers-reduced-motion:reduce breakpoint using standard CSS in update-styles; it replaces that definition across all widths for both CSS and Animation Group. For a one-off Animation Group alternative, use structured JSON in update-props (type: animationAction) with an entry enabled only on the reduced-motion breakpoint (enabled: [[baseBreakpointId, false], [reducedBreakpointId, true]]). An explicit false at the reduced-motion breakpoint always wins.",
       'Use fill:"backwards" for in animations from animation styles to canvas styles, and fill:"forwards" for out animations from canvas styles to animation styles.',
       "Direct child animations expose --index and --total to support staggered formulas such as calc(var(--index) * 20%).",
       "For polished pages, design the instance's normal canvas styles as the final state, then set the Animation Group keyframes to the starting or ending animated state.",
@@ -6434,8 +6509,12 @@ const getComponentCoverageInsertNext = async ({
   executeOperation: ExecuteMcpOperation;
   dryRun: boolean;
 }) => {
-  const { parentInstanceId, component, ...statusInput } =
-    getCoverageInsertNextInput(input);
+  const {
+    parentInstanceId,
+    component,
+    rootStyleConflictResolution,
+    ...statusInput
+  } = getCoverageInsertNextInput(input);
   const definedStatusInput = Object.fromEntries(
     Object.entries(statusInput).filter(([, value]) => value !== undefined)
   );
@@ -6503,6 +6582,9 @@ const getComponentCoverageInsertNext = async ({
       parentInstanceId:
         selectedRoot === undefined ? partParentInstanceId : parentInstanceId,
       component: selected.component,
+      ...(rootStyleConflictResolution === undefined
+        ? {}
+        : { rootStyleConflictResolution }),
     },
     dryRun,
   });
@@ -7322,7 +7404,7 @@ const metaGoalGuides = [
     workflow: [
       "The guide and MCP handshake already provide the required tool schemas. Do not call meta.index or meta.get-more-tools for this workflow.",
       "Interpret the supplied design before mutating: identify page sections, responsive behavior, reusable patterns, assets, typography, color, spacing, and interaction states. Ask for missing source assets rather than inventing brand-critical content.",
-      "Before the first mutation, call inspect-design-context exactly once instead of calling list-pages, list-breakpoints, list-design-tokens, list-assets, or list-variables separately. Use one list-instances call only when needed to inspect a representative existing page pattern. Do not call get-styles: the bounded design context and optional focused instance result provide the reusable design-system evidence needed here without risking an oversized style dump. Reuse exact existing values, breakpoint ids, and patterns; do not create a parallel design system from approximate screenshot colors or spacing.",
+      'Before the first mutation, call inspect-design-context exactly once instead of calling list-pages, list-breakpoints, list-design-tokens, list-assets, or list-variables separately. Use one list-instances call only when needed to inspect a representative existing page pattern. When CSS keyframe motion is needed, inspect existing Global Root @keyframes with list-keyframes (or get-styles with instanceIds: [":root"], propertyFilter: "@keyframes ") and reuse a suitable existing :root @keyframes definition before authoring a new one on ":root". Otherwise the bounded design context and optional focused instance result provide the reusable design-system evidence needed here without risking an oversized style dump. Reuse exact existing values, breakpoint ids, and patterns; do not create a parallel design system from approximate screenshot colors or spacing.',
       "Call create-page exactly once and use its returned rootInstanceId as the insertion parent. Insert the complete semantic page in one fragment when practical, and use the insertion result's instanceIds for follow-up token attachments. Do not call list-instances after the first mutation to rediscover ids already returned by mutations.",
       "After insertion, call attach-design-token at least once with an exact existing style source id returned by inspect-design-context. Attach it where the shared typography, color, or other token is intended. Reusing only the token's current raw value creates a disconnected local copy.",
       "Create semantic editable structure with insert-fragment-verified using only lowercase HTML elements and literal text. Do not include inline styles or ws:style in the fragment; apply fixed CSS with update-styles after insertion. Do not improvise component names, expression syntax, or object-valued style expressions. Use assets for real imagery and text or controls for real content; do not flatten the design into one image or absolute-position every instance.",

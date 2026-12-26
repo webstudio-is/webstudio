@@ -52,6 +52,19 @@ const getTooltipContent = (breakpoint: Breakpoint) => {
     );
   }
 
+  const { minWidth, maxWidth } = breakpoint;
+  if (minWidth !== undefined && maxWidth !== undefined) {
+    return (
+      <Text>
+        <Text variant="regularBold">
+          {minWidth}px–{maxWidth}px
+        </Text>
+        <br />
+        Styles on this breakpoint apply to viewport widths from {minWidth}px to{" "}
+        {maxWidth}px, including both widths.
+      </Text>
+    );
+  }
   if (breakpoint.maxWidth !== undefined) {
     return (
       <Text>

@@ -4,26 +4,30 @@ import { linter } from "@codemirror/lint";
 import { Decoration, EditorView, keymap, placeholder } from "@codemirror/view";
 import { StateField } from "@codemirror/state";
 import { Box, theme } from "@webstudio-is/design-system";
-import { toValue, type CssStyleMap } from "@webstudio-is/css-engine";
+import type { StyleValue } from "@webstudio-is/css-engine";
 import { EditorContent, linterTooltipTheme } from "~/shared/code-editor-base";
 import { declarationLineBreak } from "./declaration-line-break";
 import {
   blockCompletionSource,
   cssBlockLanguage,
+  diffEditedStyleBlock,
   parseBlock,
 } from "./style-block-parse";
 import { formatStyleBlock, sameStyles } from "./style-block-format";
 import { createColorSwatches } from "./style-block-colors";
 import { cssAutocomplete } from "./css-autocomplete";
-import { preserveAssetLayers } from "./preserve-asset-layers";
+import { preserveLayerMetadata } from "./preserve-layer-metadata";
+
+type LocalStyleMap = Map<string, StyleValue>;
 
 type Props = {
-  styles: CssStyleMap;
+  styles: LocalStyleMap;
   cssVars: Map<string, string>;
   availableVariables: ReadonlyArray<{ value: string }>;
   placeholderText?: string;
-  onApply: (styles: CssStyleMap) => void;
-  onPreview?: (styles?: CssStyleMap) => void;
+  readonly?: boolean;
+  onApply: (styles: LocalStyleMap) => void;
+  onPreview?: (styles?: LocalStyleMap) => void;
 };
 
 export const LocalStyleBlockEditor = ({
@@ -31,17 +35,20 @@ export const LocalStyleBlockEditor = ({
   cssVars,
   availableVariables,
   placeholderText = "Add local styles",
+  readonly = false,
   onApply,
   onPreview,
 }: Props) => {
   const [code, setCode] = useState(() => formatStyleBlock(styles, cssVars));
   const codeRef = useRef(code);
   const appliedCodeRef = useRef(code);
-  const savedStylesRef = useRef(styles);
-  const parsedSavedRef = useRef(parseBlock(code, cssVars).styleMap);
+  const savedStylesRef = useRef<LocalStyleMap>(styles);
+  const parsedSavedRef = useRef<LocalStyleMap>(
+    new Map(parseBlock(code, cssVars).styleMap)
+  );
   const onApplyRef = useRef(onApply);
   const onPreviewRef = useRef(onPreview);
-  const previewStylesRef = useRef<CssStyleMap>();
+  const previewStylesRef = useRef<LocalStyleMap>();
   onApplyRef.current = onApply;
   onPreviewRef.current = onPreview;
 
@@ -60,39 +67,27 @@ export const LocalStyleBlockEditor = ({
       const nextCode = formatStyleBlock(styles, cssVars);
       codeRef.current = nextCode;
       appliedCodeRef.current = nextCode;
-      parsedSavedRef.current = parseBlock(nextCode, cssVars).styleMap;
+      parsedSavedRef.current = new Map(parseBlock(nextCode, cssVars).styleMap);
       setCode(nextCode);
     }
   }, [styles, cssVars]);
 
   const mergeStyles = (source: string) => {
     const parsed = parseBlock(source, cssVars);
-    const result = new Map(savedStylesRef.current);
-    for (const [property] of savedStylesRef.current) {
-      if (
-        parsed.canDelete &&
-        parsedSavedRef.current.has(property) &&
-        !parsed.styleMap.has(property) &&
-        !parsed.mentionedProperties.has(property)
-      ) {
-        result.delete(property);
-      }
-    }
-    const edited = preserveAssetLayers(
+    const edited = preserveLayerMetadata(
       savedStylesRef.current,
       parsedSavedRef.current,
       parsed.styleMap
     );
-    for (const [property, value] of edited) {
-      const roundTripped = parsedSavedRef.current.get(property);
-      if (
-        roundTripped === undefined ||
-        toValue(roundTripped) !== toValue(value)
-      ) {
-        result.set(property, value);
-      }
-    }
-    return result;
+    const { nextStyles } = diffEditedStyleBlock<string>({
+      oldStyles: savedStylesRef.current,
+      initialParsedStyles: parsedSavedRef.current,
+      newStyles: edited,
+      mentionedProperties: new Set<string>(parsed.mentionedProperties),
+      canDelete: parsed.canDelete,
+      includeMissingFromOldStyles: false,
+    });
+    return { styles: nextStyles, parsed };
   };
 
   const applyChanges = () => {
@@ -100,11 +95,13 @@ export const LocalStyleBlockEditor = ({
     if (codeRef.current === appliedCodeRef.current) {
       return;
     }
-    const nextStyles = mergeStyles(codeRef.current);
+    const { styles: nextStyles, parsed } = mergeStyles(codeRef.current);
     onApplyRef.current(nextStyles);
     savedStylesRef.current = nextStyles;
     previewStylesRef.current = undefined;
-    parsedSavedRef.current = parseBlock(codeRef.current, cssVars).styleMap;
+    parsedSavedRef.current = parsed.canDelete
+      ? new Map(parsed.styleMap)
+      : new Map([...parsedSavedRef.current, ...parsed.styleMap]);
     appliedCodeRef.current = codeRef.current;
   };
   const applyRef = useRef(applyChanges);
@@ -169,13 +166,14 @@ export const LocalStyleBlockEditor = ({
     >
       <EditorContent
         ariaLabel="Styles"
+        readOnly={readonly}
         showLineNumbers={false}
         extensions={extensions}
         value={code}
         onChange={(nextCode) => {
           codeRef.current = nextCode;
           setCode(nextCode);
-          const previewStyles = mergeStyles(nextCode);
+          const { styles: previewStyles } = mergeStyles(nextCode);
           previewStylesRef.current = previewStyles;
           onPreview?.(previewStyles);
         }}

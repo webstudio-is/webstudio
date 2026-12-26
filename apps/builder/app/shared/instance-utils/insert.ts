@@ -2,7 +2,6 @@
 // should be placed. Put insert target resolution and insertion commands here,
 // while fragment cloning stays in fragment.ts and existing-instance moves stay
 // in mutation.ts.
-import { toast } from "@webstudio-is/design-system";
 import invariant from "tiny-invariant";
 import {
   type Prop,
@@ -13,8 +12,10 @@ import {
   builderRuntimeContext,
   BuilderRuntimeError,
   createComponentTemplateFragment,
+  detectComponentInsertRootKeyframeConflicts,
   getFragmentContentModelWarnings,
   type FragmentContentModelWarning,
+  type FragmentRootStyleConflictResolution,
   type ConflictResolution,
   resolveComponentInsertTarget,
   resolveFragmentInsertTarget,
@@ -30,34 +31,53 @@ import {
 } from "../nano-states";
 import { $instances, $project, $props } from "../sync/data-stores";
 import { getInstanceLabel } from "~/builder/shared/instance-label";
-import { executeRuntimeMutation, executeRuntimeMutationSequence } from "./data";
+import { builderApi } from "../builder-api";
+import { promptStableRootStyleConflicts } from "../resolve-root-style-conflicts";
+import {
+  canCommitWebstudioData,
+  executeRuntimeMutation,
+  executeRuntimeMutationSequence,
+  getWebstudioData,
+} from "./data";
 
 const getRootInstanceId = () => $selectedPage.get()?.rootInstanceId;
 
 const onMissingTarget = () => {
-  toast.error("Cannot insert: the target no longer exists.");
+  builderApi.toast.error("Cannot insert: the target no longer exists.");
 };
 
 const onRootTarget = () => {
-  toast.error(`Cannot insert into Global root`);
-};
-
-const onNoInsertMatch = (fragment: Pick<WebstudioFragment, "instances">) => {
-  return (message: string) => {
-    const component = fragment.instances[0].component;
-    const label = getInstanceLabel({ component });
-    toast.warn(message || `"${label}" has no place here`);
-  };
+  builderApi.toast.error(`Cannot insert into Global root`);
 };
 
 const onNoComponentInsertMatch = (component: string) => {
   return (message: string) => {
     const label = getInstanceLabel({ component });
-    toast.warn(message || `"${label}" has no place here`);
+    builderApi.toast.warn(message || `"${label}" has no place here`);
   };
 };
 
-const getFragmentInsertTarget = (
+const onNoInsertMatch = (fragment: Pick<WebstudioFragment, "instances">) =>
+  onNoComponentInsertMatch(fragment.instances[0].component);
+
+const selectInsertedInstance = (
+  newInstanceId: string | undefined,
+  resultParentInstanceId: string | undefined,
+  target: { parentInstanceId: string; parentSelector: InstanceSelector }
+) => {
+  if (newInstanceId === undefined) {
+    return false;
+  }
+  const parentSelector =
+    resultParentInstanceId === undefined ||
+    resultParentInstanceId === target.parentInstanceId
+      ? target.parentSelector
+      : [resultParentInstanceId, ...target.parentSelector];
+  selectInstance([newInstanceId, ...parentSelector]);
+  return true;
+};
+
+export const getFragmentInsertTarget = (
   fragment: WebstudioFragment,
   from?: Insertable,
   options?: { allowContentModelWarnings?: boolean }
@@ -96,17 +116,11 @@ export const insertWebstudioElementAt = (insertable?: Insertable) => {
       insertIndex: target.insertIndex,
     },
   });
-  const newInstanceId = result?.result.rootInstanceIds[0];
-  if (newInstanceId === undefined) {
-    return false;
-  }
-  const parentSelector =
-    result?.result.parentInstanceId === undefined ||
-    result.result.parentInstanceId === target.parentInstanceId
-      ? target.parentSelector
-      : [result.result.parentInstanceId, ...target.parentSelector];
-  selectInstance([newInstanceId, ...parentSelector]);
-  return true;
+  return selectInsertedInstance(
+    result?.result.rootInstanceIds[0],
+    result?.result.parentInstanceId,
+    target
+  );
 };
 
 const getComponentInsertTarget = (component: string, from?: Insertable) => {
@@ -130,44 +144,153 @@ const getComponentInsertTarget = (component: string, from?: Insertable) => {
   });
 };
 
-export const insertWebstudioComponentAt = (
+const isValidTargetSelectorChain = ({
+  selectorInstanceIds,
+  parentInstanceId,
+  instances,
+  selectedPageRootInstanceId,
+}: {
+  selectorInstanceIds: readonly string[];
+  parentInstanceId: string;
+  instances: ReturnType<typeof getWebstudioData>["instances"];
+  selectedPageRootInstanceId: string | undefined;
+}): boolean => {
+  if (
+    selectedPageRootInstanceId === undefined ||
+    selectorInstanceIds.length === 0 ||
+    selectorInstanceIds[0] !== parentInstanceId ||
+    selectorInstanceIds.at(-1) !== selectedPageRootInstanceId
+  ) {
+    return false;
+  }
+  for (let index = 0; index < selectorInstanceIds.length; index += 1) {
+    const instanceId = selectorInstanceIds[index];
+    const instance = instances.get(instanceId);
+    if (instance === undefined) {
+      return false;
+    }
+    if (index > 0) {
+      const childId = selectorInstanceIds[index - 1];
+      const hasChild = (instance.children ?? []).some(
+        (child) => child.type === "id" && child.value === childId
+      );
+      if (hasChild === false) {
+        return false;
+      }
+    }
+  }
+  return true;
+};
+
+const resolveComponentInsertRootKeyframeConflicts = ({
+  component,
+  target,
+  canInsert,
+}: {
+  component: string;
+  target: NonNullable<ReturnType<typeof getComponentInsertTarget>>;
+  canInsert: () => boolean;
+}) => {
+  const initialData = getWebstudioData();
+  const initialSelectorInstanceIds = target.parentSelector.filter(
+    (instanceId) => initialData.instances.has(instanceId)
+  );
+  return promptStableRootStyleConflicts({
+    initialData,
+    source: "component",
+    getLatestData: () => {
+      if (!canInsert()) {
+        return undefined;
+      }
+      const latestData = getWebstudioData();
+      if (
+        isValidTargetSelectorChain({
+          selectorInstanceIds: initialSelectorInstanceIds,
+          parentInstanceId: target.parentInstanceId,
+          instances: latestData.instances,
+          selectedPageRootInstanceId: $selectedPage.get()?.rootInstanceId,
+        }) === false
+      ) {
+        onMissingTarget();
+        return undefined;
+      }
+      return latestData;
+    },
+    detectConflicts: (targetData) =>
+      detectComponentInsertRootKeyframeConflicts(
+        targetData,
+        {
+          parentInstanceId: target.parentInstanceId,
+          component,
+          tag: target.tag,
+        },
+        builderRuntimeContext
+      ),
+  });
+};
+
+export const insertWebstudioComponentAt = async (
   component: string,
   insertable?: Insertable
-) => {
+): Promise<boolean> => {
+  if (canCommitWebstudioData() === false) {
+    return false;
+  }
   const target = getComponentInsertTarget(component, insertable);
   if (target === undefined) {
     return false;
   }
+  const initialProjectId = $project.get()?.id;
+  const initialPageId = $selectedPage.get()?.id;
+  const canInsert = () =>
+    canCommitWebstudioData() &&
+    $project.get()?.id === initialProjectId &&
+    $selectedPage.get()?.id === initialPageId;
   let result: ReturnType<
     typeof executeRuntimeMutation<"instances.insertComponent">
   >;
   try {
+    const resolved = await resolveComponentInsertRootKeyframeConflicts({
+      component,
+      target,
+      canInsert,
+    });
+    if (resolved.status === "abort" || !canInsert()) {
+      return false;
+    }
+    const currentParent = $instances.get().get(target.parentInstanceId);
+    const insertIndex =
+      target.insertIndex === undefined || currentParent === undefined
+        ? target.insertIndex
+        : Math.min(target.insertIndex, (currentParent.children ?? []).length);
     result = executeRuntimeMutation({
       id: "instances.insertComponent",
       input: {
         parentInstanceId: target.parentInstanceId,
         component,
         tag: target.tag,
-        insertIndex: target.insertIndex,
+        insertIndex,
+        ...(resolved.resolution === undefined
+          ? {}
+          : { rootStyleConflictResolution: resolved.resolution }),
       },
     });
   } catch (error) {
     if (error instanceof BuilderRuntimeError) {
-      toast.error(error.message);
+      builderApi.toast.error(error.message);
       return false;
     }
     throw error;
   }
-  const newInstanceId = result?.result.rootInstanceIds[0];
-  if (result !== undefined && newInstanceId !== undefined) {
-    const parentSelector =
-      result.result.parentInstanceId === target.parentInstanceId
-        ? target.parentSelector
-        : [result.result.parentInstanceId, ...target.parentSelector];
-    selectInstance([newInstanceId, ...parentSelector]);
+  if (result !== undefined) {
+    selectInsertedInstance(
+      result.result.rootInstanceIds[0],
+      result.result.parentInstanceId,
+      target
+    );
   }
   if (result?.result.didMergeBreakpointsDueToLimit === true) {
-    toast.info(
+    builderApi.toast.info(
       "Some breakpoints were merged because the project reached the breakpoint limit."
     );
   }
@@ -184,6 +307,7 @@ export const insertWebstudioFragmentAt = (
     onBreakpointLimitMerge?: () => void;
     allowContentModelWarnings?: boolean;
     onContentModelWarnings?: (warnings: FragmentContentModelWarning[]) => void;
+    rootStyleConflictResolution?: FragmentRootStyleConflictResolution;
   }
 ): boolean => {
   const hasChildren = fragment.children.length > 0;
@@ -191,6 +315,10 @@ export const insertWebstudioFragmentAt = (
   if (!hasChildren && !hasTokens) {
     return false;
   }
+  const rootStyleConflictResolutionOption =
+    options?.rootStyleConflictResolution === undefined
+      ? {}
+      : { rootStyleConflictResolution: options.rootStyleConflictResolution };
   // Tokens-only fragment: insert tokens/breakpoints/styles without instances
   if (!hasChildren && hasTokens) {
     const projectId = $project.get()?.id;
@@ -202,6 +330,7 @@ export const insertWebstudioFragmentAt = (
       input: {
         fragment,
         conflictResolution: conflictResolution ?? "theirs",
+        ...rootStyleConflictResolutionOption,
         contentMode: options?.contentMode,
       },
     });
@@ -220,6 +349,7 @@ export const insertWebstudioFragmentAt = (
       parentInstanceId: target.parentInstanceId,
       fragment,
       conflictResolution: conflictResolution ?? "theirs",
+      ...rootStyleConflictResolutionOption,
       contentMode: options?.contentMode,
       insertIndex: target.insertIndex,
     },
@@ -237,18 +367,14 @@ export const insertWebstudioFragmentAt = (
             input: { instanceSelector: options.replaceInstanceSelector },
           },
         ] as const)?.[0];
-  const newInstanceId = insertionResult?.rootInstanceIds[0];
-  if (insertionResult !== undefined && newInstanceId !== undefined) {
-    const resultParentInstanceId =
+  if (insertionResult !== undefined) {
+    selectInsertedInstance(
+      insertionResult.rootInstanceIds[0],
       "parentInstanceId" in insertionResult
         ? insertionResult.parentInstanceId
-        : undefined;
-    const nextParentSelector =
-      resultParentInstanceId === undefined ||
-      resultParentInstanceId === target.parentInstanceId
-        ? target.parentSelector
-        : [resultParentInstanceId, ...target.parentSelector];
-    selectInstance([newInstanceId, ...nextParentSelector]);
+        : undefined,
+      target
+    );
   }
   if (insertionResult?.didMergeBreakpointsDueToLimit === true) {
     options?.onBreakpointLimitMerge?.();
@@ -315,23 +441,7 @@ export const findClosestInsertable = (
   from?: Insertable,
   options?: { allowContentModelWarnings?: boolean }
 ): undefined | Insertable => {
-  const rootInstanceId = getRootInstanceId();
-  if (rootInstanceId === undefined) {
-    return;
-  }
-  const target = resolveFragmentInsertTarget({
-    fragment,
-    instances: $instances.get(),
-    props: $props.get(),
-    metas: $registeredComponentMetas.get(),
-    rootInstanceId,
-    selectedInstanceSelector: $selectedInstanceSelector.get(),
-    from,
-    onRootTarget,
-    onMissingTarget,
-    onNoMatch: onNoInsertMatch(fragment),
-    allowFragmentContentModelWarnings: options?.allowContentModelWarnings,
-  });
+  const target = getFragmentInsertTarget(fragment, from, options);
   if (target === undefined) {
     return;
   }

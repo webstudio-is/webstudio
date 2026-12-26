@@ -9,7 +9,4 @@ set -euo pipefail
     ':(exclude,glob)apps/builder/backend/**/*.'{test,spec}.{ts,tsx} \
     ':(exclude,glob)packages/*/'{src,scripts,evaluations,migrations-cli}'/**/*.'{test,spec}.{ts,tsx} \
     ':(exclude,glob)scripts/visual-regression/**/*.'{test,spec}.{ts,tsx}
-
-  # CI can check out a submodule branch newer than the recorded gitlink.
-  git submodule foreach --quiet --recursive 'head=$(git rev-parse HEAD) && printf "%s %s\n" "$displaypath" "$head"'
 } | sha256sum | cut -d' ' -f1

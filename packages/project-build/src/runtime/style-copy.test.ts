@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import type { StyleProperty, StyleValue } from "@webstudio-is/css-engine";
+import type {
+  KeyframesValue,
+  LayersValue,
+  StyleProperty,
+  StyleValue,
+} from "@webstudio-is/css-engine";
 import {
   getStyleDeclKey,
   ROOT_INSTANCE_ID,
@@ -13,6 +18,7 @@ import {
 } from "@webstudio-is/sdk";
 import {
   collectStyleSourcesFromInstances,
+  areKeyframeValuesEqual,
   detectRootStyleConflicts,
   detectTokenConflicts,
   findTokenWithMatchingStyles,
@@ -52,6 +58,142 @@ const local = (id: string): StyleSource => ({ type: "local", id });
 const baseBreakpoints = toMap<Breakpoint>([{ id: "base", label: "Base" }]);
 const red = { type: "keyword", value: "red" } satisfies StyleValue;
 const blue = { type: "keyword", value: "blue" } satisfies StyleValue;
+
+test("keyframe comparison retains editable offsets and hidden layers", () => {
+  const keyframes = (hiddenColor: string, offset?: number): KeyframesValue => ({
+    type: "keyframes" as const,
+    value: [
+      { offset: 0, styles: {} },
+      {
+        ...(offset === undefined ? {} : { offset }),
+        styles: {
+          backgroundImage: {
+            type: "layers" as const,
+            value: [
+              { type: "unparsed" as const, value: "none" },
+              { type: "unparsed" as const, value: hiddenColor, hidden: true },
+            ],
+          },
+        },
+      },
+      { offset: 1, styles: {} },
+    ],
+  });
+  expect(areKeyframeValuesEqual(keyframes("red"), keyframes("blue"))).toBe(
+    false
+  );
+  expect(areKeyframeValuesEqual(keyframes("red"), keyframes("red", 0.5))).toBe(
+    false
+  );
+  expect(areKeyframeValuesEqual(keyframes("red"), keyframes("red"))).toBe(true);
+  const left = { type: "keyword", value: "left" } satisfies StyleValue;
+  const top = {
+    type: "keyword",
+    value: "top",
+    hidden: true,
+  } satisfies StyleValue;
+  const right = { type: "keyword", value: "right" } satisfies StyleValue;
+  expect(
+    areKeyframeValuesEqual(
+      {
+        type: "keyframes",
+        value: [
+          {
+            styles: {
+              backgroundPosition: { type: "tuple", value: [left, top] },
+            },
+          },
+        ],
+      },
+      {
+        type: "keyframes",
+        value: [
+          {
+            styles: {
+              backgroundPosition: { type: "layers", value: [left, top] },
+            },
+          },
+        ],
+      }
+    )
+  ).toBe(false);
+  expect(
+    areKeyframeValuesEqual(
+      {
+        type: "keyframes",
+        value: [
+          {
+            styles: {
+              backgroundPosition: {
+                type: "layers",
+                value: [{ type: "tuple", value: [left, top] }, right],
+              },
+            },
+          },
+        ],
+      },
+      {
+        type: "keyframes",
+        value: [
+          {
+            styles: {
+              backgroundPosition: {
+                type: "layers",
+                value: [{ type: "tuple", value: [left] }, top, right],
+              },
+            },
+          },
+        ],
+      }
+    )
+  ).toBe(false);
+  const variable = {
+    type: "var",
+    value: "pos",
+    fallback: left,
+  } satisfies StyleValue;
+  const textVariable = {
+    type: "unparsed",
+    value: "var(--pos, left)",
+  } satisfies StyleValue;
+  const positions = (
+    first: LayersValue["value"][number],
+    values: LayersValue["value"]
+  ): KeyframesValue => ({
+    type: "keyframes",
+    value: [
+      {
+        styles: {
+          backgroundPosition: { type: "layers", value: [first, ...values] },
+        },
+      },
+    ],
+  });
+  expect(
+    areKeyframeValuesEqual(
+      positions(variable, [top, right]),
+      positions(textVariable, [right, top])
+    )
+  ).toBe(false);
+  expect(
+    areKeyframeValuesEqual(
+      positions(variable, [top, right]),
+      positions(textVariable, [top, right])
+    )
+  ).toBe(true);
+  expect(
+    areKeyframeValuesEqual(
+      {
+        type: "keyframes",
+        value: [{ styles: { "BORDER-TOP-COLOR": red, opacity: blue } }],
+      },
+      {
+        type: "keyframes",
+        value: [{ styles: { opacity: blue, "border-top-color": red } }],
+      }
+    )
+  ).toBe(true);
+});
 
 describe("root style conflict helpers", () => {
   test("detects different values after breakpoint remapping", () => {
@@ -110,9 +252,134 @@ describe("root style conflict helpers", () => {
 
     expect(conflicts).toEqual([]);
   });
+
+  test("resolves incoming non-keyframe :root declarations in cascade order across multiple :root local sources", () => {
+    const matchingConflicts = detectRootStyleConflicts({
+      fragmentStyleSources: [local("in-root-1"), local("in-root-2")],
+      fragmentStyleSourceSelections: [
+        {
+          instanceId: ROOT_INSTANCE_ID,
+          values: ["in-root-1", "in-root-2"],
+        },
+      ],
+      fragmentStyles: [
+        style("in-root-1", "base", "--brand" as StyleProperty, red),
+        style("in-root-2", "base", "--brand" as StyleProperty, blue),
+      ],
+      existingStyleSources: toMap([local("existing-root")]),
+      existingStyleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["existing-root"] },
+        ],
+      ]),
+      existingStyles: styleMap([
+        style("existing-root", "base", "--brand" as StyleProperty, blue),
+      ]),
+      mergedBreakpointIds: new Map(),
+    });
+    expect(matchingConflicts).toEqual([]);
+
+    const singleEffectiveConflict = detectRootStyleConflicts({
+      fragmentStyleSources: [local("in-root-1"), local("in-root-2")],
+      fragmentStyleSourceSelections: [
+        {
+          instanceId: ROOT_INSTANCE_ID,
+          values: ["in-root-1", "in-root-2"],
+        },
+      ],
+      fragmentStyles: [
+        style("in-root-1", "base", "--brand" as StyleProperty, red),
+        style("in-root-2", "base", "--brand" as StyleProperty, blue),
+      ],
+      existingStyleSources: toMap([local("existing-root")]),
+      existingStyleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["existing-root"] },
+        ],
+      ]),
+      existingStyles: styleMap([
+        style("existing-root", "base", "--brand" as StyleProperty, {
+          type: "keyword",
+          value: "green",
+        }),
+      ]),
+      mergedBreakpointIds: new Map(),
+    });
+    expect(singleEffectiveConflict).toEqual([
+      {
+        existingStyle: style(
+          "existing-root",
+          "base",
+          "--brand" as StyleProperty,
+          { type: "keyword", value: "green" }
+        ),
+        incomingStyle: style(
+          "in-root-2",
+          "base",
+          "--brand" as StyleProperty,
+          blue
+        ),
+      },
+    ]);
+  });
 });
 
 describe("token conflict helpers", () => {
+  test("keeps asset IDs, hidden declarations and editable animation layers distinct", () => {
+    const conflicts = (
+      property: StyleProperty,
+      incoming: StyleValue,
+      existing: StyleValue
+    ) =>
+      findTokenWithMatchingStyles({
+        tokenName: "Primary",
+        tokenStyles: [style("incoming", "base", property, incoming)],
+        existingTokens: [token("existing", "Primary")],
+        existingStyles: [style("existing", "base", property, existing)],
+        breakpoints: baseBreakpoints,
+        mergedBreakpointIds: new Map(),
+      }).hasConflict;
+    const image = (id: string): StyleValue => ({
+      type: "layers",
+      value: [{ type: "image", value: { type: "asset", value: id } }],
+    });
+    const spin = { type: "unparsed", value: "spin" } as const;
+    const visible: StyleValue = { type: "layers", value: [spin] };
+    const hidden = { ...spin, hidden: true };
+    const animation: StyleValue = { type: "layers", value: [spin, hidden] };
+    expect
+      .soft(conflicts("backgroundImage", image("a"), image("b")))
+      .toBe(true);
+    expect
+      .soft(conflicts("backgroundImage", image("a"), image("a")))
+      .toBe(false);
+    expect
+      .soft(conflicts("animationName", visible, { ...visible, hidden: true }))
+      .toBe(true);
+    expect.soft(conflicts("animationName", visible, animation)).toBe(true);
+    expect
+      .soft(
+        conflicts("animationName", animation, {
+          type: "layers",
+          value: [hidden, spin],
+        })
+      )
+      .toBe(true);
+    expect
+      .soft(
+        conflicts("animationName", animation, {
+          type: "layers",
+          value: [spin, { ...hidden, value: "fade" }],
+        })
+      )
+      .toBe(true);
+    expect(
+      conflicts("animationName", animation, structuredClone(animation))
+    ).toBe(false);
+  });
+
   test("creates stable style signatures independent of declaration order", () => {
     const first = [
       style("token", "base", "color", red),
@@ -428,6 +695,113 @@ describe("style source insertion", () => {
       property: "color",
     });
   });
+
+  test("preserves root local cascade order when root and non-root styles are interleaved", () => {
+    const styleSources: StyleSources = toMap([local("existing-root-local")]);
+    const styleSourceSelections: StyleSourceSelections = new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["existing-root-local"] },
+      ],
+    ]);
+    const styles: Styles = new Map();
+
+    insertLocalStyleSourcesWithNewIds({
+      fragmentStyleSources: [
+        local("root-first"),
+        local("root-second"),
+        local("box-local"),
+      ],
+      fragmentStyleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-first", "root-second"] },
+        { instanceId: "old-box", values: ["box-local"] },
+      ],
+      // Later root source appears before earlier root source with a non-root entry in between
+      fragmentStyles: [
+        style("root-second", "base", "--brand", blue),
+        style("box-local", "base", "color", red),
+        style("root-first", "base", "--brand", red),
+      ],
+      fragmentInstanceIds: new Set([ROOT_INSTANCE_ID, "old-box"]),
+      newInstanceIds: new Map([["old-box", "new-box"]]),
+      styleSources,
+      styleSourceSelections,
+      styles,
+      styleSourceIdMap: new Map(),
+      mergedBreakpointIds: new Map([["base", "base"]]),
+    });
+
+    expect(
+      styles.get(
+        getStyleDeclKey(style("existing-root-local", "base", "--brand", blue))
+      )?.value
+    ).toEqual(blue);
+  });
+
+  test("preserves last-wins root cascade order across multiple :root selection entries consistent with conflict detection", () => {
+    const fragmentStyleSources = [
+      local("root-first"),
+      local("root-second"),
+      local("root-third"),
+    ];
+    const fragmentStyleSourceSelections: StyleSourceSelection[] = [
+      { instanceId: ROOT_INSTANCE_ID, values: ["root-first", "root-second"] },
+      { instanceId: ROOT_INSTANCE_ID, values: ["root-third"] },
+    ];
+    const fragmentStyles = [
+      style("root-third", "base", "--brand", blue),
+      style("root-first", "base", "--brand", red),
+      style("root-second", "base", "--brand", {
+        type: "keyword",
+        value: "green",
+      }),
+    ];
+    const existingStyleSources = toMap([local("existing-root-local")]);
+    const existingStyleSourceSelections: StyleSourceSelections = new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["existing-root-local"] },
+      ],
+    ]);
+    const existingStyles = styleMap([
+      style("existing-root-local", "base", "--brand", blue),
+    ]);
+
+    // Conflict detection sees root-third (blue) as the effective incoming value,
+    // matching target (blue) with zero conflicts.
+    expect(
+      detectRootStyleConflicts({
+        fragmentStyleSources,
+        fragmentStyleSourceSelections,
+        fragmentStyles,
+        existingStyleSources,
+        existingStyleSourceSelections,
+        existingStyles,
+        mergedBreakpointIds: new Map(),
+      })
+    ).toEqual([]);
+
+    // Insertion must agree with conflict detection and apply root-third last,
+    // keeping --brand as blue rather than overwriting it with root-first/second.
+    insertLocalStyleSourcesWithNewIds({
+      fragmentStyleSources,
+      fragmentStyleSourceSelections,
+      fragmentStyles,
+      fragmentInstanceIds: new Set([ROOT_INSTANCE_ID]),
+      newInstanceIds: new Map([[ROOT_INSTANCE_ID, ROOT_INSTANCE_ID]]),
+      styleSources: existingStyleSources,
+      styleSourceSelections: existingStyleSourceSelections,
+      styles: existingStyles,
+      styleSourceIdMap: new Map(),
+      mergedBreakpointIds: new Map([["base", "base"]]),
+    });
+
+    expect(
+      existingStyles.get(
+        getStyleDeclKey(style("existing-root-local", "base", "--brand", blue))
+      )?.value
+    ).toEqual(blue);
+  });
 });
 
 test("collects selected style sources and styles from instances", () => {
@@ -463,4 +837,336 @@ test("collects selected style sources and styles from instances", () => {
       style("token", "base", "backgroundColor", blue),
     ],
   });
+});
+
+test("compares the resolved media of incoming tokens without mapping destination IDs", () => {
+  const breakpoints = toMap<Breakpoint>([
+    { id: "phone", label: "Phone", maxWidth: 767 },
+    {
+      id: "motion",
+      label: "Motion",
+      condition: "prefers-reduced-motion:reduce",
+    },
+    { id: "desktop", label: "Desktop", minWidth: 1024 },
+  ]);
+  const conflict = (
+    incoming: string,
+    existing: string,
+    mergedBreakpointIds = new Map<string, string>()
+  ) =>
+    findTokenWithMatchingStyles({
+      tokenName: "Spin",
+      tokenStyles: [
+        style("incoming", incoming, "animationName", {
+          type: "unparsed",
+          value: "spin",
+        }),
+      ],
+      existingTokens: [token("existing", "Spin")],
+      existingStyles: [
+        style("existing", existing, "animationName", {
+          type: "unparsed",
+          value: "spin",
+        }),
+      ],
+      breakpoints,
+      mergedBreakpointIds,
+    }).hasConflict;
+  expect.soft(conflict("motion", "phone")).toBe(true);
+  expect
+    .soft(conflict("phone", "phone", new Map([["phone", "desktop"]])))
+    .toBe(true);
+  expect(
+    conflict(
+      "other",
+      "phone",
+      new Map([
+        ["other", "phone"],
+        ["phone", "desktop"],
+      ])
+    )
+  ).toBe(false);
+});
+
+test("root style conflicts respect the last occurrence in a legacy selection", () => {
+  const conflicts = detectRootStyleConflicts({
+    fragmentStyleSources: [local("a"), local("b")],
+    fragmentStyleSourceSelections: [
+      { instanceId: ROOT_INSTANCE_ID, values: ["a", "b", "a"] },
+    ],
+    fragmentStyles: [
+      style("a", "base", "color", red),
+      style("b", "base", "color", blue),
+    ],
+    existingStyleSources: toMap([local("target")]),
+    existingStyleSourceSelections: new Map([
+      [ROOT_INSTANCE_ID, { instanceId: ROOT_INSTANCE_ID, values: ["target"] }],
+    ]),
+    existingStyles: styleMap([style("target", "base", "color", red)]),
+    mergedBreakpointIds: new Map([["base", "base"]]),
+  });
+  expect(conflicts).toEqual([]);
+});
+
+test("portal token remapping does not attach a source twice", () => {
+  const selections: StyleSourceSelections = new Map();
+  insertPortalLocalStyleSources({
+    fragmentStyleSources: [token("a", "A"), token("b", "B"), token("c", "C")],
+    fragmentStyleSourceSelections: [
+      { instanceId: "portal", values: ["a", "c", "b"] },
+    ],
+    fragmentStyles: [],
+    instanceIds: new Set(["portal"]),
+    styleSources: new Map(),
+    styleSourceSelections: selections,
+    styles: new Map(),
+    styleSourceIdMap: new Map([
+      ["a", "shared"],
+      ["b", "shared"],
+      ["c", "other"],
+    ]),
+    mergedBreakpointIds: new Map(),
+  });
+  expect(selections.get("portal")?.values).toEqual(["other", "shared"]);
+});
+
+test("copying sources preserves existing root duplicates and does not add mapped duplicates", () => {
+  const selections: StyleSourceSelections = new Map([
+    [
+      ROOT_INSTANCE_ID,
+      { instanceId: ROOT_INSTANCE_ID, values: ["a", "b", "a"] },
+    ],
+  ]);
+  insertLocalStyleSourcesWithNewIds({
+    fragmentStyleSources: [token("incoming-a", "A"), token("incoming-b", "B")],
+    fragmentStyleSourceSelections: [
+      { instanceId: ROOT_INSTANCE_ID, values: ["incoming-a", "incoming-b"] },
+      { instanceId: "old", values: ["incoming-a", "incoming-b"] },
+    ],
+    fragmentStyles: [],
+    fragmentInstanceIds: new Set([ROOT_INSTANCE_ID, "old"]),
+    newInstanceIds: new Map([
+      [ROOT_INSTANCE_ID, ROOT_INSTANCE_ID],
+      ["old", "new"],
+    ]),
+    styleSources: toMap([
+      token("a", "A"),
+      token("b", "B"),
+      token("shared", "Shared"),
+    ]),
+    styleSourceSelections: selections,
+    styles: new Map(),
+    styleSourceIdMap: new Map([
+      ["incoming-a", "shared"],
+      ["incoming-b", "shared"],
+    ]),
+    mergedBreakpointIds: new Map(),
+  });
+  expect(selections.get(ROOT_INSTANCE_ID)?.values).toEqual([
+    "a",
+    "b",
+    "a",
+    "shared",
+  ]);
+  expect(selections.get("new")?.values).toEqual(["shared"]);
+});
+
+test("copying legacy repeated root sources preserves the winning style", () => {
+  const styles = styleMap([style("target", "base", "color", red)]);
+  insertLocalStyleSourcesWithNewIds({
+    fragmentStyleSources: [local("a"), local("b")],
+    fragmentStyleSourceSelections: [
+      { instanceId: ROOT_INSTANCE_ID, values: ["a", "b", "a"] },
+    ],
+    fragmentStyles: [
+      style("a", "base", "color", red),
+      style("b", "base", "color", blue),
+    ],
+    fragmentInstanceIds: new Set([ROOT_INSTANCE_ID]),
+    newInstanceIds: new Map([[ROOT_INSTANCE_ID, ROOT_INSTANCE_ID]]),
+    styleSources: toMap([local("target")]),
+    styleSourceSelections: new Map([
+      [ROOT_INSTANCE_ID, { instanceId: ROOT_INSTANCE_ID, values: ["target"] }],
+    ]),
+    styles,
+    styleSourceIdMap: new Map(),
+    mergedBreakpointIds: new Map([["base", "base"]]),
+  });
+  expect(
+    styles.get(getStyleDeclKey(style("target", "base", "color", red)))?.value
+  ).toEqual(red);
+});
+
+test("root conflicts compare both visible and hidden keyframe variants", () => {
+  const keyframe = (
+    styleSourceId: string,
+    opacity: number,
+    hidden = false
+  ): StyleDecl => ({
+    styleSourceId,
+    breakpointId: "base",
+    property: "@keyframes fade",
+    value: {
+      type: "keyframes",
+      ...(hidden ? { hidden: true } : {}),
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: opacity } },
+        },
+      ],
+    },
+  });
+  const existingVisible = keyframe("existing-visible", 0.1);
+  const existingHidden = keyframe("existing-hidden", 0.9, true);
+  const findConflicts = (incomingOpacity: number) =>
+    detectRootStyleConflicts({
+      fragmentStyleSources: [
+        local("incoming-visible"),
+        local("incoming-hidden"),
+      ],
+      fragmentStyleSourceSelections: [
+        {
+          instanceId: ROOT_INSTANCE_ID,
+          values: ["incoming-visible", "incoming-hidden"],
+        },
+      ],
+      fragmentStyles: [
+        keyframe("incoming-visible", incomingOpacity),
+        keyframe("incoming-hidden", 0.9, true),
+      ],
+      existingStyleSources: toMap([
+        local("existing-visible"),
+        local("existing-hidden"),
+      ]),
+      existingStyleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            values: ["existing-visible", "existing-hidden"],
+          },
+        ],
+      ]),
+      existingStyles: styleMap([existingVisible, existingHidden]),
+      mergedBreakpointIds: new Map(),
+    });
+  expect(findConflicts(0.1)).toEqual([]);
+  expect(findConflicts(0.8)).toHaveLength(1);
+});
+
+test("root conflicts detect an earlier hidden definition missing from the incoming family", () => {
+  const keyframe = (
+    styleSourceId: string,
+    opacity: number,
+    hidden = false
+  ): StyleDecl => ({
+    styleSourceId,
+    breakpointId: "base",
+    property: "@keyframes fade",
+    value: {
+      type: "keyframes",
+      ...(hidden ? { hidden: true } : {}),
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: opacity } },
+        },
+      ],
+    },
+  });
+  const conflicts = detectRootStyleConflicts({
+    fragmentStyleSources: [local("incoming-visible"), local("incoming-hidden")],
+    fragmentStyleSourceSelections: [
+      {
+        instanceId: ROOT_INSTANCE_ID,
+        values: ["incoming-visible", "incoming-hidden"],
+      },
+    ],
+    fragmentStyles: [
+      keyframe("incoming-visible", 0.1),
+      keyframe("incoming-hidden", 0.3, true),
+    ],
+    existingStyleSources: toMap([
+      local("visible"),
+      local("hidden-one"),
+      local("hidden-two"),
+    ]),
+    existingStyleSourceSelections: new Map([
+      [
+        ROOT_INSTANCE_ID,
+        {
+          instanceId: ROOT_INSTANCE_ID,
+          values: ["visible", "hidden-one", "hidden-two"],
+        },
+      ],
+    ]),
+    existingStyles: styleMap([
+      keyframe("visible", 0.1),
+      keyframe("hidden-one", 0.2, true),
+      keyframe("hidden-two", 0.3, true),
+    ]),
+    mergedBreakpointIds: new Map(),
+  });
+  expect(conflicts.length).toBeGreaterThan(0);
+});
+
+test("copy retains keyframes when incoming breakpoints map to one target breakpoint", () => {
+  const keyframe = (
+    breakpointId: string,
+    value: number,
+    hidden: boolean
+  ): StyleDecl => ({
+    styleSourceId: "incoming",
+    breakpointId,
+    property: "@keyframes fade",
+    value: {
+      type: "keyframes",
+      ...(hidden ? { hidden: true } : {}),
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value } },
+        },
+      ],
+    },
+  });
+  const styleSources = toMap([local("target")]);
+  const styleSourceSelections: StyleSourceSelections = new Map([
+    [ROOT_INSTANCE_ID, { instanceId: ROOT_INSTANCE_ID, values: ["target"] }],
+  ]);
+  const styles: Styles = new Map();
+  let id = 0;
+  const input = {
+    fragmentStyleSources: [local("incoming")],
+    fragmentStyleSourceSelections: [
+      { instanceId: ROOT_INSTANCE_ID, values: ["incoming"] },
+    ],
+    fragmentStyles: [
+      keyframe("one", 0.1, true),
+      keyframe("two", 0.2, false),
+      keyframe("three", 0.3, true),
+    ],
+    fragmentInstanceIds: new Set([ROOT_INSTANCE_ID]),
+    newInstanceIds: new Map([[ROOT_INSTANCE_ID, ROOT_INSTANCE_ID]]),
+    styleSources,
+    styleSourceSelections,
+    styles,
+    styleSourceIdMap: new Map<string, string>(),
+    mergedBreakpointIds: new Map([
+      ["one", "base"],
+      ["two", "base"],
+      ["three", "base"],
+    ]),
+    createId: () => `slot-${id++}`,
+  };
+  insertLocalStyleSourcesWithNewIds(input);
+  expect(
+    [...styles.values()].filter((decl) => decl.property === "@keyframes fade")
+  ).toHaveLength(3);
+  const count = styleSourceSelections.get(ROOT_INSTANCE_ID)?.values.length;
+  insertLocalStyleSourcesWithNewIds(input);
+  expect(styleSourceSelections.get(ROOT_INSTANCE_ID)?.values.length).toBe(
+    count
+  );
 });

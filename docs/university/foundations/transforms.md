@@ -29,10 +29,9 @@ Move an element horizontally (X) or vertically (Y) without affecting the documen
 
 ### Rotate
 
-Spin an element around its center point:
+Choose **Rotate** and enter an angle like `45deg`. To rotate around a specific axis, enter `x 30deg`, `y 45deg`, or `z 90deg`. You can also use a CSS variable, such as `x var(--angle)`.
 
-- **rotate**: 2D rotation (e.g., `45deg` rotates 45 degrees clockwise)
-- **rotateX/Y/Z**: 3D rotation around specific axes
+New rotations use the CSS `rotate` property. If you see three separate X, Y and Z fields, the rotation was saved as a list of `transform` functions. You can keep editing those fields without converting the rotation.
 
 ### Scale
 
@@ -57,7 +56,7 @@ Set the point around which transforms occur (default is center):
 
 ## Combining Multiple Transforms
 
-You can stack multiple transforms on a single element. Each transform is applied in order, which affects the final result.
+CSS combines the individual properties in the order `translate`, `rotate`, `scale`, followed by the `transform` functions. The order you add them in the Style Panel doesn't change this. With unequal X and Y scales, a new rotation can look different from one saved in `transform`.
 
 ## Common Use Cases
 
@@ -69,10 +68,10 @@ Create an interactive card that lifts on hover:
 2. Add a subtle `box-shadow`
 3. Select the **Hover** state from the States dropdown
 4. Add transforms:
-   - `translateY: -8px` (lift the card)
+   - `translate: 0 -8px` (lift the card)
    - `rotate: 2deg` (slight tilt)
 5. Switch back to the default state
-6. Add a `transition` property: `transform 0.3s ease`
+6. Add `transition: translate 0.3s ease, rotate 0.3s ease`
 
 ### Button Scale Effect
 
@@ -80,7 +79,7 @@ Make buttons feel tactile:
 
 1. Select your button
 2. In the Hover state, add `scale: 1.05`
-3. Add `transition: transform 0.2s ease` on the default state
+3. Add `transition: scale 0.2s ease` on the default state
 
 ### Rotating Icons
 
@@ -93,9 +92,9 @@ Create spinning icons for loading states:
 
 Transforms are most effective when combined with [CSS Transitions](animations.md#css-transitions) for smooth animations:
 
-1. Apply the **transform** on the target state (hover, focus, etc.)
+1. Apply the transform on the target state (hover, focus, etc.)
 2. Apply the **transition** on the default state
-3. The transition property should include `transform` (e.g., `transition: transform 0.3s ease`)
+3. Choose the property you changed. Use `rotate` for a new rotation and `transform` for the separate X, Y and Z fields or skew.
 
 {% hint style="info" %}
 **Tip:** For hover effects, always add the transition on the default state, not the hover state. This ensures smooth animation both on hover and when the cursor leaves.

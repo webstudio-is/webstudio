@@ -15,6 +15,7 @@ import {
 } from "react";
 import * as Primitive from "@radix-ui/react-dialog";
 import { css, theme, type CSS } from "../stitches.config";
+import { floatingBackground, withFloatingSurface } from "./floating-surface";
 import { PanelTitle } from "./panel-title";
 import { Flex } from "./flex";
 import { useDisableCanvasPointerEvents, useResize } from "../utilities";
@@ -46,7 +47,7 @@ if (placeholderImage) {
 const panelStyle = css({
   boxSizing: "border-box",
   boxShadow: theme.shadows.panelSectionDropShadow,
-  background: cssVar("--background-floating"),
+  background: floatingBackground,
   border: `1px solid ${cssVar("--border-default")}`,
   borderRadius: theme.borderRadius[7],
   display: "flex",
@@ -585,6 +586,8 @@ const useSetPointerEvents = (elementRef: RefObject<HTMLElement | null>) => {
   );
 };
 
+const Surface = withFloatingSurface(Primitive.Content, 1);
+
 const ContentContainer = forwardRef(
   (
     {
@@ -624,7 +627,7 @@ const ContentContainer = forwardRef(
     });
 
     return (
-      <Primitive.Content
+      <Surface
         className={contentStyle({ className, css, resize })}
         onDragStartCapture={setPointerEvents("none")}
         onDragEndCapture={setPointerEvents("auto")}
@@ -668,7 +671,7 @@ const ContentContainer = forwardRef(
         ref={mergeRefs(forwardedRef, ref, setElement)}
       >
         {children}
-      </Primitive.Content>
+      </Surface>
     );
   }
 );

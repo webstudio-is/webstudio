@@ -1,24 +1,5 @@
 import { forwardRef, type ElementRef } from "react";
-
-const easings = {
-  linear: true,
-  easeIn: true,
-  easeInCubic: true,
-  easeInQuart: true,
-  easeOut: true,
-  easeOutCubic: true,
-  easeOutQuart: true,
-  ease: true,
-  easeInOutCubic: true,
-  easeInOutQuart: true,
-};
-
-const split = {
-  char: true,
-  space: true,
-  'symbol "#"': true,
-  'symbol "~"': true,
-};
+import type { EasingOption, TextSplitOption } from "./shared/animation-options";
 
 type AnimateChildrenProps = {
   /**
@@ -31,7 +12,7 @@ type AnimateChildrenProps = {
   /**
    * Easing follows each item's progress from hidden to visible; reversing the animation reverses the timing.
    */
-  easing?: keyof typeof easings;
+  easing?: EasingOption;
   /**
    * Text content to animate.
    */
@@ -39,7 +20,7 @@ type AnimateChildrenProps = {
   /**
    * Defines how the text is split for animation (e.g., by character, space, or symbol).
    */
-  splitBy?: keyof typeof split;
+  splitBy?: TextSplitOption;
 } & {
   /** Classes to which the element belongs */
   className?: string;

@@ -2987,3 +2987,38 @@ describe("api instance queries", () => {
     });
   });
 });
+
+test("raw patch API rejects repeated style sources before committing", async () => {
+  const build = createEditableContentBuild();
+  build.styleSourceSelections = [{ instanceId: "root", values: ["a", "b"] }];
+  vi.spyOn(authDb, "getTokenInfo").mockResolvedValue(createToken());
+  vi.spyOn(authorizeProject, "hasProjectPermit").mockResolvedValue(true);
+  vi.spyOn(projectBuild, "loadDevBuildByProjectId").mockResolvedValue(build);
+  const commit = vi
+    .spyOn(projectApi, "patchBuild")
+    .mockResolvedValue({ status: "ok", version: 4 });
+  await expect(
+    createCaller(createContext(true)).build.patch({
+      projectId: "project-1",
+      baseVersion: build.version,
+      transactions: [
+        {
+          id: "tx",
+          payload: [
+            {
+              namespace: "styleSourceSelections",
+              patches: [
+                {
+                  op: "replace",
+                  path: ["root", "values"],
+                  value: ["a", "b", "a"],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  expect(commit).not.toHaveBeenCalled();
+});

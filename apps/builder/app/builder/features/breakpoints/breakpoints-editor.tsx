@@ -25,7 +25,7 @@ import {
   breakpointLimitWarning,
   groupBreakpoints,
   hasReachedBreakpointLimit,
-  isBaseBreakpoint,
+  isBaseWidthBreakpoint,
 } from "@webstudio-is/project-build/runtime";
 import { ConditionInput } from "./condition-input";
 import { CssValueInput } from "~/builder/features/style-panel/shared/css-value-input";
@@ -51,9 +51,12 @@ const BreakpointEditorItem = ({
       label: breakpoint.label,
       condition: breakpoint.condition ?? "",
       width: breakpoint.minWidth ?? breakpoint.maxWidth ?? 0,
-      type: (breakpoint.maxWidth !== undefined ? "maxWidth" : "minWidth") as
-        | "minWidth"
-        | "maxWidth",
+      upperWidth:
+        breakpoint.minWidth === undefined ? undefined : breakpoint.maxWidth,
+      type: (breakpoint.minWidth === undefined &&
+      breakpoint.maxWidth !== undefined
+        ? "maxWidth"
+        : "minWidth") as "minWidth" | "maxWidth",
     }),
     [
       breakpoint.label,
@@ -66,24 +69,17 @@ const BreakpointEditorItem = ({
   const localValue = useDraftValue(
     initialValue,
     (value) => {
-      const newBreakpoint = buildBreakpointFromEditorState(
-        breakpoint.id,
-        value.label,
-        value.condition,
-        value.type,
-        value.width,
-        breakpoint
-      );
-
-      if (newBreakpoint !== undefined) {
-        onChangeComplete(newBreakpoint);
+      const next = buildBreakpointFromEditorState(breakpoint, value);
+      if (next) {
+        onChangeComplete(next);
       }
     },
     { autoSave: false }
   );
 
   const hasCondition = localValue.value.condition.trim() !== "";
-  const hasName = localValue.value.label.trim() !== "";
+  const draft = buildBreakpointFromEditorState(breakpoint, localValue.value);
+  const invalid = localValue.value.label.trim() !== "" && !draft;
 
   return (
     <Flex
@@ -113,101 +109,109 @@ const BreakpointEditorItem = ({
         <IconButton
           aria-label={`Delete breakpoint ${localValue.value.label}`}
           data-breakpoint-delete
-          disabled={hasName === false}
+          disabled={!draft}
           css={{ visibility: "hidden" }}
           onClick={() => {
-            const breakpointToDelete = buildBreakpointFromEditorState(
-              breakpoint.id,
-              localValue.value.label,
-              localValue.value.condition,
-              localValue.value.type,
-              localValue.value.width,
-              breakpoint
-            );
-            if (breakpointToDelete === undefined) {
-              return;
+            if (draft) {
+              onDelete(draft);
             }
-            onDelete(breakpointToDelete);
           }}
         >
           <TrashIcon />
         </IconButton>
       </Flex>
       <Flex direction="column" gap="1">
-        <Flex gap="2" css={{ width: theme.spacing[26] }}>
-          <Select
-            css={{ width: theme.spacing[28] }}
-            options={["maxWidth", "minWidth"]}
-            getLabel={(option) =>
-              option === "maxWidth" ? "Max width" : "Min width"
-            }
-            value={localValue.value.type}
-            onChange={(value) => {
-              localValue.set({
-                ...localValue.value,
-                type: value as "minWidth" | "maxWidth",
-              });
-              localValue.save();
-            }}
-            disabled={hasCondition}
-          />
-          <Box css={{ flexShrink: 1 }}>
-            <CssValueInput
-              aria-label="Breakpoint width"
-              styleSource="local"
-              property="width"
-              value={{
-                type: "unit",
-                value: localValue.value.width,
-                unit: "px",
-              }}
-              intermediateValue={{
-                type: "unit",
-                value: localValue.value.width,
-                unit: "px",
-              }}
-              disabled={hasCondition}
-              getOptions={() => []}
-              onChange={(value) => {
-                if (value?.type === "unit") {
-                  localValue.set({
-                    ...localValue.value,
-                    width: Math.max(0, value.value),
-                  });
-                } else if (value?.type === "intermediate") {
-                  const parsed = parseFloat(value.value);
-                  if (!isNaN(parsed)) {
-                    localValue.set({
-                      ...localValue.value,
-                      width: Math.max(0, parsed),
-                    });
-                  }
+        {(["width", "upperWidth"] as const).map((field) => {
+          const width = localValue.value[field];
+          if (width === undefined) {
+            return null;
+          }
+          return (
+            <Flex key={field} gap="2" css={{ width: theme.spacing[26] }}>
+              <Select
+                css={{ width: theme.spacing[28] }}
+                options={["maxWidth", "minWidth"]}
+                getLabel={(option) =>
+                  option === "maxWidth" ? "Max width" : "Min width"
                 }
-              }}
-              onChangeComplete={(event) => {
-                if (event.value.type === "unit") {
+                value={
+                  field === "upperWidth" ? "maxWidth" : localValue.value.type
+                }
+                onChange={(value) => {
                   localValue.set({
                     ...localValue.value,
-                    width: Math.max(0, event.value.value),
+                    type: value as "minWidth" | "maxWidth",
                   });
                   localValue.save();
+                }}
+                disabled={
+                  hasCondition || localValue.value.upperWidth !== undefined
                 }
-              }}
-              onHighlight={() => {}}
-              onAbort={() => {
-                localValue.set({
-                  ...localValue.value,
-                  width: breakpoint.minWidth ?? breakpoint.maxWidth ?? 0,
-                });
-              }}
-              onReset={() => {
-                localValue.set({ ...localValue.value, width: 0 });
-                localValue.save();
-              }}
-            />
-          </Box>
-        </Flex>
+              />
+              <Box css={{ flexShrink: 1 }}>
+                <CssValueInput
+                  aria-label="Breakpoint width"
+                  styleSource="local"
+                  property="width"
+                  value={{
+                    type: "unit",
+                    value: width,
+                    unit: "px",
+                  }}
+                  intermediateValue={
+                    !hasCondition && invalid
+                      ? { type: "invalid", value: String(width) }
+                      : {
+                          type: "unit",
+                          value: width,
+                          unit: "px",
+                        }
+                  }
+                  disabled={hasCondition}
+                  getOptions={() => []}
+                  onChange={(value) => {
+                    if (value?.type === "unit") {
+                      localValue.set({
+                        ...localValue.value,
+                        [field]: Math.max(0, value.value),
+                      });
+                    } else if (value?.type === "intermediate") {
+                      const parsed = parseFloat(value.value);
+                      if (!isNaN(parsed)) {
+                        localValue.set({
+                          ...localValue.value,
+                          [field]: Math.max(0, parsed),
+                        });
+                      }
+                    }
+                  }}
+                  onChangeComplete={(event) => {
+                    if (event.value.type === "unit") {
+                      localValue.set({
+                        ...localValue.value,
+                        [field]: Math.max(0, event.value.value),
+                      });
+                      localValue.save();
+                    }
+                  }}
+                  onHighlight={() => {}}
+                  onAbort={() => {
+                    localValue.set({
+                      ...localValue.value,
+                      [field]: initialValue[field],
+                    });
+                  }}
+                  onReset={() => {
+                    localValue.set({ ...localValue.value, [field]: 0 });
+                    localValue.save();
+                  }}
+                />
+              </Box>
+            </Flex>
+          );
+        })}
         <ConditionInput
+          invalid={hasCondition && invalid}
           value={localValue.value.condition}
           onChange={(value) => {
             localValue.set({ ...localValue.value, condition: value });
@@ -232,25 +236,40 @@ export const BreakpointsEditor = ({
   open,
   onOpenChange,
 }: BreakpointsEditorProps) => {
-  const breakpoints = useStore($breakpoints);
-  const [addedBreakpoints, setAddedBreakpoints] = useState<Breakpoint[]>([]);
-
-  // Use current breakpoints from store, not stale cached version
-  const grouped = groupBreakpoints(Array.from(breakpoints.values()));
-  const currentBreakpointsFlat = [...grouped.widthBased, ...grouped.custom];
-
-  const allBreakpoints = [
-    ...addedBreakpoints,
-    ...currentBreakpointsFlat.filter(
-      (breakpoint) =>
-        addedBreakpoints.find((added) => added.id === breakpoint.id) ===
-        undefined
-    ),
-  ].filter(
-    (breakpoint) =>
-      breakpoint.condition !== undefined ||
-      isBaseBreakpoint(breakpoint) === false
+  return (
+    <Popover open={open} onOpenChange={onOpenChange} modal>
+      <PopoverTrigger asChild>{children}</PopoverTrigger>
+      <PopoverContent>
+        <EditorContent onDelete={onDelete} />
+      </PopoverContent>
+    </Popover>
   );
+};
+
+const EditorContent = ({
+  onDelete,
+}: Pick<BreakpointsEditorProps, "onDelete">) => {
+  const breakpoints = useStore($breakpoints);
+  const grouped = groupBreakpoints(Array.from(breakpoints.values()));
+  const current = [...grouped.widthBased, ...grouped.custom].filter(
+    (bp) => !isBaseWidthBreakpoint(bp)
+  );
+  // Keep the row order and React keys stable for this popover session.
+  const [rows, setRows] = useState<{ key: string; id?: string }[]>(() =>
+    current.map(({ id }) => ({ key: id, id }))
+  );
+  const allBreakpoints = rows.flatMap(({ key, id }) => {
+    const breakpoint =
+      id === undefined
+        ? { id: key, label: "", minWidth: 0 }
+        : breakpoints.get(id);
+    return breakpoint ? [{ key, breakpoint }] : [];
+  });
+  for (const breakpoint of current) {
+    if (!rows.some((row) => row.id === breakpoint.id)) {
+      allBreakpoints.push({ key: breakpoint.id, breakpoint });
+    }
+  }
 
   const handleChangeComplete = (breakpoint: Breakpoint) => {
     if (breakpoints.has(breakpoint.id)) {
@@ -269,7 +288,7 @@ export const BreakpointsEditor = ({
       return;
     }
 
-    executeRuntimeMutation({
+    const created = executeRuntimeMutation({
       id: "breakpoints.create",
       input: {
         label: breakpoint.label,
@@ -278,75 +297,63 @@ export const BreakpointsEditor = ({
         maxWidth: breakpoint.maxWidth,
       },
     });
-    setAddedBreakpoints((breakpoints) =>
-      breakpoints.filter((item) => item.id !== breakpoint.id)
-    );
-  };
-
-  const handleOpenChange = (newOpen: boolean) => {
-    if (newOpen === false) {
-      setAddedBreakpoints([]);
+    if (created) {
+      setRows((rows) =>
+        rows.map((row) =>
+          row.key === breakpoint.id
+            ? { ...row, id: created.result.breakpointId }
+            : row
+        )
+      );
     }
-    onOpenChange?.(newOpen);
   };
 
   return (
-    <Popover open={open} onOpenChange={handleOpenChange} modal>
-      <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent>
-        <Flex direction="column">
-          <PanelTitle
-            css={{ paddingInline: theme.panel.paddingInline }}
-            suffix={
-              <IconButton
-                aria-label="Add breakpoint"
-                onClick={() => {
-                  if (hasReachedBreakpointLimit(allBreakpoints.length)) {
-                    toast.warn(breakpointLimitWarning);
-                    return;
-                  }
-                  const newBreakpoint: Breakpoint = {
-                    id: createId("nano"),
-                    label: "",
-                    minWidth: 0,
-                  };
-                  setAddedBreakpoints([newBreakpoint, ...addedBreakpoints]);
-                }}
-              >
-                <PlusIcon />
-              </IconButton>
-            }
+    <Flex direction="column">
+      <PanelTitle
+        css={{ paddingInline: theme.panel.paddingInline }}
+        suffix={
+          <IconButton
+            aria-label="Add breakpoint"
+            onClick={() => {
+              if (hasReachedBreakpointLimit(allBreakpoints.length)) {
+                toast.warn(breakpointLimitWarning);
+                return;
+              }
+              const key = createId("nano");
+              setRows((rows) => [{ key }, ...rows]);
+            }}
           >
-            {"Breakpoints"}
-          </PanelTitle>
-          <Separator />
-          <ScrollAreaNative css={{ maxHeight: "80vh" }}>
-            <Fragment>
-              {allBreakpoints.map((breakpoint, index, all) => {
-                return (
-                  <Fragment key={breakpoint.id}>
-                    <PanelContent as={Box}>
-                      <BreakpointEditorItem
-                        breakpoint={breakpoint}
-                        onChangeComplete={handleChangeComplete}
-                        onDelete={onDelete}
-                        autoFocus={index === 0}
-                      />
-                    </PanelContent>
-                    {index < all.length - 1 && <PopoverSeparator />}
-                  </Fragment>
-                );
-              })}
-            </Fragment>
-            {allBreakpoints.length === 0 && (
-              <Text css={{ margin: theme.spacing[10] }}>
-                No breakpoints found
-              </Text>
-            )}
-          </ScrollAreaNative>
-        </Flex>
-      </PopoverContent>
-    </Popover>
+            <PlusIcon />
+          </IconButton>
+        }
+      >
+        {"Breakpoints"}
+      </PanelTitle>
+      <Separator />
+      <ScrollAreaNative css={{ maxHeight: "80vh" }}>
+        <Fragment>
+          {allBreakpoints.map(({ key, breakpoint }, index, all) => {
+            return (
+              <Fragment key={key}>
+                <PanelContent as={Box}>
+                  <BreakpointEditorItem
+                    breakpoint={breakpoint}
+                    onChangeComplete={handleChangeComplete}
+                    onDelete={onDelete}
+                    autoFocus={index === 0}
+                  />
+                </PanelContent>
+                {index < all.length - 1 && <PopoverSeparator />}
+              </Fragment>
+            );
+          })}
+        </Fragment>
+        {allBreakpoints.length === 0 && (
+          <Text css={{ margin: theme.spacing[10] }}>No breakpoints found</Text>
+        )}
+      </ScrollAreaNative>
+    </Flex>
   );
 };
 

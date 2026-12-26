@@ -1,25 +1,11 @@
 import { defineConfig } from "vitest/config";
-import { existsSync } from "node:fs";
-import path from "node:path";
-import fg from "fast-glob";
+import { createBrowserTestConfig } from "../../scripts/vitest-browser-workspace";
 
-const rootDir = ["..", "../..", "../../.."]
-  .map((dir) => path.join(__dirname, dir))
-  .find((dir) => existsSync(path.join(dir, ".git")));
-
-const hasPrivateFolders =
-  fg.sync([path.join(rootDir ?? "", "packages/*/private-src/*")], {
-    ignore: ["**/node_modules/**"],
-  }).length > 0;
-
-const conditions = hasPrivateFolders
-  ? ["webstudio-private", "webstudio"]
-  : ["webstudio"];
+const baseConfig = createBrowserTestConfig();
+const conditions = ["webstudio-private", "webstudio"];
 
 export default defineConfig({
-  optimizeDeps: {
-    include: ["react/jsx-dev-runtime"],
-  },
+  ...baseConfig,
   resolve: {
     conditions,
   },
@@ -30,32 +16,21 @@ export default defineConfig({
   },
   test: {
     passWithNoTests: true,
-    workspace: [
-      {
-        extends: "./vitest.config.ts",
-        test: {
-          include: ["**/*.browser.{test,spec}.ts"],
-          name: "browser",
-          browser: {
-            provider: "playwright", // or 'webdriverio'
-            enabled: true,
-            headless: true,
-            screenshotFailures: false,
-            instances: [{ browser: "chromium" }, { browser: "firefox" }],
-            fileParallelism: false,
-          },
-        },
-      },
-      {
-        extends: "./vitest.config.ts",
-        test: {
-          include: ["!**/*.browser.{test,spec}.ts", "**/*.{test,spec}.ts"],
-
-          name: "unit",
-          environment: "node",
-        },
-      },
-    ],
+    workspace: baseConfig.test.workspace.map((project) =>
+      project.test.name === "browser"
+        ? {
+            ...project,
+            test: {
+              ...project.test,
+              browser: {
+                ...project.test.browser,
+                instances: [{ browser: "chromium" }, { browser: "firefox" }],
+                fileParallelism: false,
+              },
+            },
+          }
+        : project
+    ),
   },
   server: {
     watch: {

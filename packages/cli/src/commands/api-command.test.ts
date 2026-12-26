@@ -1538,6 +1538,7 @@ test("inserts component with registered template", async () => {
       component: "@webstudio-is/sdk-components-react-radix:Switch",
       mode: "prepend",
       insertIndex: 1,
+      rootStyleConflictResolution: "keepBoth",
     },
     call: apiCalls.insertComponent,
     connection: {
@@ -1545,6 +1546,7 @@ test("inserts component with registered template", async () => {
       component: "@webstudio-is/sdk-components-react-radix:Switch",
       mode: "prepend",
       insertIndex: 1,
+      rootStyleConflictResolution: "keepBoth",
     },
   });
 });

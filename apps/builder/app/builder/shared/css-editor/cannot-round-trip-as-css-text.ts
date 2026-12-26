@@ -4,7 +4,7 @@ export const cannotRoundTripAsCssText = (
   value: StyleValue,
   allowAssets = false
 ): boolean => {
-  if (value.hidden === true) {
+  if (value.hidden === true || value.type === "keyframes") {
     return true;
   }
   if (value.type === "image") {

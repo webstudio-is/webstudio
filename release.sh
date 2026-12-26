@@ -5,26 +5,23 @@
 # -----------------------------
 #
 # DESCRIPTION:
-#   This script automates the process of creating release branches in a Git repository
-#   with submodules. It creates a release branch with the current date in the format
-#   'release-DD-MM-YYYY.staging' in both the main repository and all its submodules.
+#   This script automates the process of creating a release branch with the current date
+#   in the format 'release-DD-MM-YYYY.staging'.
 #
 # FEATURES:
 #   - Verifies you're on main/master branch before proceeding
-#   - Checks for uncommitted changes in main repo and submodules
+#   - Checks for uncommitted changes
 #   - Creates a release branch with today's date
-#   - Creates an empty commit in the main repo with message "build: Release DD-MM-YYYY"
-#   - Creates matching branches in all submodules
-#   - Pushes submodule branches to their remotes
+#   - Creates an empty commit with message "build: Release DD-MM-YYYY"
 #   - Provides a dry run mode (-d flag) to preview actions without making changes
 #
 # USAGE:
-#   ./release-branch-script.sh         # Create and push release branches
-#   ./release-branch-script.sh -d      # Dry run (show what would happen without making changes)
+#   ./release.sh         # Create release branch
+#   ./release.sh -d      # Dry run (show what would happen without making changes)
 #
 # REQUIREMENTS:
-#   - All repositories (main and submodules) must be on main/master branch
-#   - No uncommitted changes anywhere
+#   - Repository must be on main/master branch
+#   - No uncommitted changes
 #   - Git must be installed and properly configured
 #
 
@@ -75,54 +72,18 @@ fi
 today=$(date +"%d-%m-%Y")
 release_branch="release-${today}.staging"
 
-# 4. Check all submodules before making any changes
-echo "Verifying all submodules are ready..."
-
-git submodule foreach --recursive '
-    # Check if submodule is on main or master branch
-    submodule_branch=$(git branch --show-current)
-    if [ "$submodule_branch" != "main" ] && [ "$submodule_branch" != "master" ]; then
-        echo "ERROR: Submodule $name is not on main or master branch. Current branch: $submodule_branch" >&2
-        exit 1
-    fi
-
-    # Check for uncommitted changes in submodule
-    if [ -n "$(git status --porcelain)" ]; then
-        echo "ERROR: Uncommitted changes in submodule $name." >&2
-        exit 1
-    fi
-
-    echo "Submodule $name verification passed."
-' || error_exit "Submodule verification failed."
-
-# 5. If we've reached here, all checks passed, now make the changes
-echo "All checks passed. Creating release branches..."
+# 4. If we've reached here, all checks passed, now make the changes
+echo "All checks passed. Creating release branch..."
 
 # Create the branch in main repo
-echo "Creating release branch in main repository: $release_branch"
+echo "Creating release branch: $release_branch"
 run_cmd "git checkout -b \"$release_branch\""
 
 # Create an empty commit with release message
 commit_date=$(date +"%d-%m-%Y")
 run_cmd "git commit --allow-empty -m \"build: Release ${commit_date}\""
 
-# 6. Create branches in all submodules and push them
-echo "Creating and pushing branches in submodules..."
-
-# Instead of using a function, directly execute commands in each submodule
-if [ "$DRY_RUN" = true ]; then
-    git submodule foreach --recursive "echo \"DRY RUN: Would execute in submodule \$name: git checkout -b $release_branch\""
-    git submodule foreach --recursive "echo \"DRY RUN: Would execute in submodule \$name: git push -u origin $release_branch\""
-    git submodule foreach --recursive "echo \"DRY RUN: Would have created and pushed branch for submodule \$name\""
-else
-    git submodule foreach --recursive "
-        git checkout -b \"$release_branch\" || { echo \"ERROR: Failed to create branch in submodule \$name.\" >&2; exit 1; }
-        git push -u origin \"$release_branch\" || { echo \"ERROR: Failed to push branch for submodule \$name.\" >&2; exit 1; }
-        echo \"Successfully created and pushed branch for submodule \$name\"
-    " || error_exit "Failed to create or push branches in one or more submodules."
-fi
-
-# 7. Success message
+# 5. Success message
 echo ""
 if [ "$DRY_RUN" = true ]; then
     echo "DRY RUN COMPLETE. No changes were made."

@@ -33,6 +33,7 @@ import {
 } from "./runtime/fragment";
 import {
   blockComponent,
+  ROOT_INSTANCE_ID,
   blockTemplateComponent,
   collectionComponent,
   contentBlockSourceProp,
@@ -139,7 +140,8 @@ export const prepareConnectedContentBlockFragment = ({
             child.type === "id"
               ? [extractWebstudioFragment(data, child.value)]
               : []
-          )
+          ),
+          data.styleSourceSelections.get(ROOT_INSTANCE_ID)?.values
         );
   const assetIds = new Set(prepared.assets.map(({ id }) => id));
   for (const assetId of staticSourceAssetIds) {

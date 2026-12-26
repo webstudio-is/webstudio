@@ -36,6 +36,56 @@ const replacedHtmlElements = ["iframe", "video", "embed", "img"];
 // https://developer.mozilla.org/en-US/docs/Glossary/Void_element
 const skipElementsSet = new Set([...voidHtmlTags, ...replacedHtmlElements]);
 
+const isClosedStateElement = (element: Element): boolean =>
+  element.getAttribute("data-state") === "closed";
+
+const isGridDisplay = (display: string): boolean =>
+  display === "grid" || display === "inline-grid";
+
+const areAllTracksCollapsed = (
+  tracks: ReturnType<typeof parseGridTemplateTrackList>
+): boolean =>
+  tracks.length > 0 && tracks.every((track) => track.value === "0px");
+
+const hasRunningGridRowAnimation = (element: Element): boolean => {
+  if (
+    typeof element.getAnimations !== "function" ||
+    typeof KeyframeEffect !== "function"
+  ) {
+    return false;
+  }
+  return element
+    .getAnimations()
+    .some(
+      (animation) =>
+        animation.playState === "running" &&
+        animation.effect instanceof KeyframeEffect &&
+        animation.effect
+          .getKeyframes()
+          .some((keyframe) => keyframe.gridTemplateRows !== undefined)
+    );
+};
+
+// Skip height inflation on direct children of a closed 0fr grid panel or a
+// grid panel currently running a grid-template-rows animation from 0fr
+// (e.g. Accordion/Collapsible expand-down), without affecting visible triggers
+// inside a closed AccordionItem whose parent is not a collapsed grid.
+const isInCollapsedOrOpeningGridRow = (element: Element): boolean => {
+  const parent = element.parentElement;
+  if (parent === null) {
+    return false;
+  }
+  const style = window.getComputedStyle(parent);
+  if (isGridDisplay(style.display) === false) {
+    return false;
+  }
+  const rows = parseGridTemplateTrackList(style.gridTemplateRows);
+  return (
+    areAllTracksCollapsed(rows) &&
+    (isClosedStateElement(parent) || hasRunningGridRowAnimation(parent))
+  );
+};
+
 const isSelectorSupported = (selector: string) => {
   try {
     return Boolean(document.querySelector(selector));
@@ -277,10 +327,7 @@ const applyInflation = () => {
     // Collect grid containers for per-track inflation (step 5).
     // Runs regardless of child count — even grids with children need
     // their tracks wrapped to prevent empty cells from collapsing.
-    if (
-      elementStyle.display === "grid" ||
-      elementStyle.display === "inline-grid"
-    ) {
+    if (isGridDisplay(elementStyle.display)) {
       gridContainers.add(element);
     }
 
@@ -412,24 +459,27 @@ const applyInflation = () => {
     let { offsetWidth, offsetHeight } = element;
     const elementComputedStyle = window.getComputedStyle(element);
     if (
-      (elementComputedStyle.display === "grid" ||
-        elementComputedStyle.display === "inline-grid") &&
+      isGridDisplay(elementComputedStyle.display) &&
       element.childElementCount === 0
     ) {
-      const rows = parseGridTemplateTrackList(
-        elementComputedStyle.gridTemplateRows
-      );
-      const cols = parseGridTemplateTrackList(
-        elementComputedStyle.gridTemplateColumns
-      );
-      if (rows.length > 0 && rows.every((t) => t.value === "0px")) {
+      if (
+        areAllTracksCollapsed(
+          parseGridTemplateTrackList(elementComputedStyle.gridTemplateRows)
+        )
+      ) {
         offsetHeight = 0;
       }
-      if (cols.length > 0 && cols.every((t) => t.value === "0px")) {
+      if (
+        areAllTracksCollapsed(
+          parseGridTemplateTrackList(elementComputedStyle.gridTemplateColumns)
+        )
+      ) {
         offsetWidth = 0;
       }
     }
 
+    const needsHeightInflationCheck =
+      offsetHeight === 0 && elementSize.height === undefined;
     const state = getInflationState({
       offsetWidth,
       offsetHeight,
@@ -437,7 +487,10 @@ const applyInflation = () => {
       explicitHeight: elementSize.height,
       // Closed Radix-style states intentionally collapse content height
       // while keeping it mounted for animation/SEO, so avoid inflating it.
-      skipHeightInflation: element.getAttribute("data-state") === "closed",
+      skipHeightInflation:
+        needsHeightInflationCheck &&
+        (isClosedStateElement(element) ||
+          isInCollapsedOrOpeningGridRow(element)),
     });
 
     if (state) {
@@ -455,6 +508,7 @@ const applyInflation = () => {
   // Skip inflation on axes that use auto-fit — the browser intentionally
   // collapses unused auto-fit tracks to 0px and they should stay hidden.
   for (const element of gridContainers) {
+    const isClosed = isClosedStateElement(element);
     const instanceId = element.getAttribute(idAttribute);
     const instanceStyles = instanceId
       ? stylesByInstanceId.get(instanceId)
@@ -469,34 +523,40 @@ const applyInflation = () => {
       ) ?? false;
 
     const computedStyle = window.getComputedStyle(element);
-
-    const cols = parseGridTemplateTrackList(computedStyle.gridTemplateColumns);
-    if (
-      !hasAutoFit("gridTemplateColumns") &&
-      cols.length > 0 &&
-      cols.some((t) => t.value === "0px")
-    ) {
-      element.style.gridTemplateColumns = cols
+    const inflateAxis = (
+      property: "gridTemplateColumns" | "gridTemplateRows",
+      canInflate = () => true
+    ) => {
+      if (hasAutoFit(property)) {
+        return false;
+      }
+      const tracks = parseGridTemplateTrackList(computedStyle[property]);
+      if (
+        tracks.length === 0 ||
+        tracks.some((t) => t.value === "0px") === false ||
+        canInflate() === false
+      ) {
+        return false;
+      }
+      element.style[property] = tracks
         .map((t) =>
           t.value === "0px" ? `minmax(${INFLATE_PADDING}px, 0px)` : t.value
         )
         .join(" ");
-    }
+      return true;
+    };
 
-    const rows = parseGridTemplateTrackList(computedStyle.gridTemplateRows);
-    if (
-      !hasAutoFit("gridTemplateRows") &&
-      rows.length > 0 &&
-      rows.some((t) => t.value === "0px")
-    ) {
-      element.style.gridTemplateRows = rows
-        .map((t) =>
-          t.value === "0px" ? `minmax(${INFLATE_PADDING}px, 0px)` : t.value
-        )
-        .join(" ");
-    }
+    const didInflateCols = inflateAxis("gridTemplateColumns");
+    const didInflateRows =
+      isClosed === false &&
+      inflateAxis(
+        "gridTemplateRows",
+        () => hasRunningGridRowAnimation(element) === false
+      );
 
-    element.setAttribute(gridInflatedAttribute, "");
+    if (didInflateCols || didInflateRows) {
+      element.setAttribute(gridInflatedAttribute, "");
+    }
   }
 
   inflatorElement.setAttribute("hidden", "true");

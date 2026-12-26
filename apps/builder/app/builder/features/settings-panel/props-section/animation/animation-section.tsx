@@ -2,6 +2,7 @@ import isEqual from "fast-deep-equal";
 import { forwardRef, useState, type ComponentProps } from "react";
 import {
   PanelContent,
+  nestedSelectButtonUnitless,
   Grid,
   theme,
   Select,
@@ -19,23 +20,41 @@ import {
 import {
   type AnimationAction,
   type AnimationActionScroll,
+  type Breakpoint,
   createAnimationActionInput,
   type InsetUnitValue,
   insetUnitValue,
-  RANGE_UNITS,
 } from "@webstudio-is/sdk";
-import { parseCssValue } from "@webstudio-is/css-data";
+import {
+  createAnimationBreakpointMatcher,
+  isRangeUnit,
+} from "@webstudio-is/sdk/runtime";
+import {
+  parseAuthoredMediaCondition,
+  parseCssValue,
+} from "@webstudio-is/css-data";
+import * as csstree from "css-tree";
 import {
   ArrowDownIcon,
   ArrowRightIcon,
   EllipsesIcon,
 } from "@webstudio-is/icons";
-import { toValue, type StyleValue } from "@webstudio-is/css-engine";
+import {
+  compareMedia,
+  matchMedia,
+  isReducedMotionMediaCondition,
+  toValue,
+  type StyleValue,
+} from "@webstudio-is/css-engine";
+import {
+  getApplicableBreakpointIds,
+  isBaseWidthBreakpoint,
+} from "@webstudio-is/project-build/runtime";
 import {
   CssValueInput,
   type IntermediateStyleValue,
 } from "~/builder/features/style-panel/shared/css-value-input";
-import { humanizeString } from "~/shared/string-utils";
+import { buildOptions } from "~/builder/features/style-panel/shared/css-value-input/unit-select-options";
 import { FieldLabel } from "../../property-label";
 import type { PropAndMeta } from "../use-props-logic";
 import { AnimationsSelect } from "./animations-select";
@@ -117,12 +136,6 @@ const animationSourceDescriptions: Record<
   closest: "Selects the nearest ancestor element that is scrollable.",
 };
 
-const unitOptions = RANGE_UNITS.map((unit) => ({
-  id: unit,
-  label: unit,
-  type: "unit" as const,
-}));
-
 const InsetValueInput = ({
   value,
   onChange,
@@ -157,7 +170,12 @@ const InsetValueInput = ({
       value={value}
       /* marginLeft to allow negative values  */
       property="margin-left"
-      unitOptions={unitOptions}
+      defaultUnit="%"
+      unitOptions={buildOptions(
+        "margin-left",
+        value,
+        nestedSelectButtonUnitless
+      ).filter((option) => isRangeUnit(option.id))}
       intermediateValue={intermediateValue}
       onChange={(styleValue) => {
         setIntermediateValue(styleValue);
@@ -221,7 +239,6 @@ const AnimationConfig = ({
         </FieldLabel>
         <Select
           options={animationTypes}
-          getLabel={humanizeString}
           value={value.type}
           getDescription={(animationType) => (
             <Box css={{ width: theme.spacing[28] }}>
@@ -235,7 +252,14 @@ const AnimationConfig = ({
       </Grid>
 
       <Grid gap={1} align="center" columns={2}>
-        <FieldLabel description="Axis determines whether an animation progresses based on an element’s visibility along the horizontal or vertical direction.">
+        <FieldLabel
+          description="Axis determines whether an animation progresses based on an element’s visibility along the horizontal or vertical direction."
+          resettable={value.axis !== undefined}
+          onReset={() => {
+            const { axis: _removed, ...rest } = value;
+            onChange(rest, false);
+          }}
+        >
           Axis
         </FieldLabel>
         <ToggleGroup
@@ -267,12 +291,18 @@ const AnimationConfig = ({
 
       {value.type === "scroll" && (
         <Grid gap={1} align="center" columns={2}>
-          <FieldLabel description="The scroll source is the element whose scrolling behavior drives the animation's progress.">
-            Scroll Source
+          <FieldLabel
+            description="The scroll source is the element whose scrolling behavior drives the animation's progress."
+            resettable={value.source !== undefined}
+            onReset={() => {
+              const { source: _removed, ...rest } = value;
+              onChange(rest, false);
+            }}
+          >
+            Scroll source
           </FieldLabel>
           <Select
             options={animationSources}
-            getLabel={humanizeString}
             value={value.source ?? "nearest"}
             getDescription={(animationSource) => (
               <Box css={{ width: theme.spacing[28] }}>
@@ -286,7 +316,14 @@ const AnimationConfig = ({
 
       {value.type === "view" && (
         <Grid gap={1} align="center" columns={2}>
-          <FieldLabel description="The subject is the element whose visibility determines the animation’s progress.">
+          <FieldLabel
+            description="The subject is the element whose visibility determines the animation’s progress."
+            resettable={value.subject !== undefined}
+            onReset={() => {
+              const { subject: _removed, ...rest } = value;
+              onChange(rest, false);
+            }}
+          >
             Subject
           </FieldLabel>
           <SubjectSelect value={value} onChange={onChange} />
@@ -295,12 +332,26 @@ const AnimationConfig = ({
 
       {value.type === "view" && (
         <Grid gap={1} align={"center"} css={{ gridTemplateColumns: "1fr 1fr" }}>
-          <FieldLabel description={insetDescription}>
+          <FieldLabel
+            description={insetDescription}
+            resettable={value.insetStart !== undefined}
+            onReset={() => {
+              const { insetStart: _removed, ...rest } = value;
+              onChange(rest, false);
+            }}
+          >
             {value.axis === "inline" || value.axis === "x"
               ? "Left inset"
               : "Top inset"}
           </FieldLabel>
-          <FieldLabel description={insetDescription}>
+          <FieldLabel
+            description={insetDescription}
+            resettable={value.insetEnd !== undefined}
+            onReset={() => {
+              const { insetEnd: _removed, ...rest } = value;
+              onChange(rest, false);
+            }}
+          >
             {value.axis === "inline" || value.axis === "x"
               ? "Right inset"
               : "Bottom inset"}
@@ -344,6 +395,7 @@ const AnimationConfigButton = forwardRef<
   return (
     <Tooltip content="Advanced transform options">
       <IconButton
+        aria-label="Advanced transform options"
         {...props}
         ref={ref}
         variant={isEqual(defaultValue, newValue) ? "default" : "local"}
@@ -361,19 +413,173 @@ const AnimationConfigButton = forwardRef<
   );
 });
 
+// Only inherit widths guaranteed by the selected condition. Strict comparisons
+// use the same bounds since a viewport may have a fractional CSS pixel width.
+const getAnimationWidthBounds = (condition: string) => {
+  const ast = parseAuthoredMediaCondition(condition);
+  if (ast?.children.size !== 1) {
+    return;
+  }
+  let minWidth = 0;
+  let maxWidth = Number.MAX_SAFE_INTEGER;
+  let hasWidth = false;
+  let conjunction = true;
+  const include = (
+    node: csstree.CssNode | null,
+    comparison: string,
+    reversed = false
+  ) => {
+    if (node?.type !== "Dimension" || node.unit.toLowerCase() !== "px") {
+      return;
+    }
+    const width = Number(node.value);
+    hasWidth = true;
+    if (comparison === "=" || comparison.startsWith(">") !== reversed) {
+      minWidth = Math.max(minWidth, width);
+    }
+    if (comparison === "=" || comparison.startsWith("<") !== reversed) {
+      maxWidth = Math.min(maxWidth, width);
+    }
+  };
+  csstree.walk(ast, (node) => {
+    if (
+      (node.type === "MediaQuery" && node.modifier?.toLowerCase() === "not") ||
+      (node.type === "Condition" &&
+        node.children
+          .toArray()
+          .some(
+            (child) =>
+              child.type === "Identifier" && child.name.toLowerCase() !== "and"
+          ))
+    ) {
+      conjunction = false;
+    }
+    if (node.type === "Feature") {
+      switch (node.name.toLowerCase()) {
+        case "min-width":
+          include(node.value, ">=");
+          break;
+        case "max-width":
+          include(node.value, "<=");
+          break;
+        case "width":
+          include(node.value, "=");
+          break;
+      }
+    }
+    if (node.type === "FeatureRange") {
+      if (
+        node.left.type === "Identifier" &&
+        node.left.name.toLowerCase() === "width"
+      ) {
+        include(node.middle, node.leftComparison);
+      } else if (
+        node.middle.type === "Identifier" &&
+        node.middle.name.toLowerCase() === "width"
+      ) {
+        include(node.left, node.leftComparison, true);
+        if (node.rightComparison) {
+          include(node.right, node.rightComparison);
+        }
+      }
+    }
+  });
+  if (conjunction && hasWidth && minWidth <= maxWidth) {
+    return { minWidth, maxWidth };
+  }
+};
+
+export const createAnimationBreakpointState = ({
+  breakpoints,
+  selectedBreakpointId,
+  reducedMotionKeyframeNames,
+}: {
+  breakpoints: ReadonlyMap<string, Breakpoint>;
+  selectedBreakpointId: string | undefined;
+  reducedMotionKeyframeNames?: ReadonlySet<string>;
+}) => {
+  const reducedMotionBreakpointIds = new Set<string>();
+  let baseBreakpointId: string | undefined;
+  for (const breakpoint of breakpoints.values()) {
+    if (isBaseWidthBreakpoint(breakpoint)) {
+      baseBreakpointId ??= breakpoint.id;
+    } else if (isReducedMotionMediaCondition(breakpoint.condition)) {
+      reducedMotionBreakpointIds.add(breakpoint.id);
+    }
+  }
+  const isReducedMotionBreakpoint =
+    selectedBreakpointId !== undefined &&
+    reducedMotionBreakpointIds.has(selectedBreakpointId);
+  const applicableBreakpointIds =
+    selectedBreakpointId === undefined
+      ? []
+      : getApplicableBreakpointIds(breakpoints, selectedBreakpointId);
+
+  if (isReducedMotionBreakpoint) {
+    const condition = breakpoints.get(selectedBreakpointId)?.condition;
+    const range = condition && getAnimationWidthBounds(condition);
+    if (range) {
+      // Only inherit widths that cover the entire selected condition.
+      const widths = Array.from(breakpoints.values())
+        .filter(
+          (bp) =>
+            bp.id !== baseBreakpointId &&
+            matchMedia(bp, range.minWidth) &&
+            matchMedia(bp, range.maxWidth)
+        )
+        .sort(compareMedia);
+      applicableBreakpointIds.splice(
+        baseBreakpointId === undefined ? 0 : 1,
+        0,
+        ...widths.map((bp) => bp.id)
+      );
+    }
+  }
+
+  const { isEnabled } = createAnimationBreakpointMatcher({
+    matchingBreakpointIds: applicableBreakpointIds,
+    reducedMotionBreakpointIds,
+    prefersReducedMotion: isReducedMotionBreakpoint,
+  });
+
+  const isAnimationEnabled = (
+    enabled: [breakpointId: string, enabled: boolean][] | undefined,
+    keyframeName?: string
+  ): boolean | undefined =>
+    isEnabled(
+      enabled,
+      keyframeName !== undefined &&
+        reducedMotionKeyframeNames?.has(keyframeName) === true
+    );
+
+  return {
+    baseBreakpointId,
+    isReducedMotionBreakpoint,
+    reducedMotionBreakpointIds,
+    isAnimationEnabled,
+  };
+};
+
 export const AnimationSection = ({
   animationAction: animationActionProp,
   onChange,
   isAnimationEnabled,
   selectedBreakpointId,
+  baseBreakpointId,
+  isReducedMotionBreakpoint = false,
+  reducedMotionBreakpointIds,
 }: {
   animationAction: PropAndMeta;
   onChange: ((value: undefined, isEphemeral: true) => void) &
     ((value: AnimationAction, isEphemeral: boolean) => void);
   isAnimationEnabled: (
-    enabled: [breakpointId: string, enabled: boolean][] | undefined
+    enabled: [breakpointId: string, enabled: boolean][] | undefined,
+    keyframeName?: string
   ) => boolean | undefined;
   selectedBreakpointId: string;
+  baseBreakpointId?: string;
+  isReducedMotionBreakpoint?: boolean;
+  reducedMotionBreakpointIds?: ReadonlySet<string>;
 }) => {
   const { prop } = animationActionProp;
 
@@ -395,32 +601,58 @@ export const AnimationSection = ({
     toast.error("Invalid animation schema.");
   };
 
+  const resetIsPinned = () => {
+    const { isPinned: _removed, ...rest } = value;
+    handleChange(rest, false);
+  };
+
+  const resetDebug = () => {
+    const { debug: _removed, ...rest } = value;
+    handleChange(rest, false);
+  };
+
   return (
     <Grid css={{ paddingBottom: theme.panel.paddingBlock }}>
       <Grid gap={2} css={{ padding: theme.panel.paddingInline }}>
         <Grid gap={2} align="center" css={{ gridTemplateColumns: "1fr auto" }}>
-          <FieldLabel description="Even if its off, you can preview the animation by selecting the item in the navigator.">
+          <FieldLabel
+            description="Even if its off, you can preview the animation by selecting the item in the navigator."
+            resettable={value.isPinned !== undefined}
+            onReset={resetIsPinned}
+          >
             Run on canvas
           </FieldLabel>
           <Tooltip content={value.isPinned ? "Off" : "On"}>
             <Switch
               checked={value.isPinned ?? false}
               onCheckedChange={(isPinned) => {
-                handleChange({ ...value, isPinned }, false);
+                if (isPinned) {
+                  handleChange({ ...value, isPinned }, false);
+                } else {
+                  resetIsPinned();
+                }
               }}
             />
           </Tooltip>
         </Grid>
 
         <Grid gap={2} align="center" css={{ gridTemplateColumns: "1fr auto" }}>
-          <FieldLabel description="Debug mode shows animation progress on canvas in design mode only.">
+          <FieldLabel
+            description="Debug mode shows animation progress on canvas in design mode only."
+            resettable={value.debug !== undefined}
+            onReset={resetDebug}
+          >
             Debug
           </FieldLabel>
           <Switch
             css={{ justifySelf: "end" }}
             checked={value.debug ?? false}
             onCheckedChange={(debug) => {
-              handleChange({ ...value, debug }, false);
+              if (debug) {
+                handleChange({ ...value, debug }, false);
+              } else {
+                resetDebug();
+              }
             }}
           />
         </Grid>
@@ -445,6 +677,9 @@ export const AnimationSection = ({
           onChange={handleChange}
           isAnimationEnabled={isAnimationEnabled}
           selectedBreakpointId={selectedBreakpointId}
+          baseBreakpointId={baseBreakpointId}
+          isReducedMotionBreakpoint={isReducedMotionBreakpoint}
+          reducedMotionBreakpointIds={reducedMotionBreakpointIds}
         />
       </Grid>
     </Grid>

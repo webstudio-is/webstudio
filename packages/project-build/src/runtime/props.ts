@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { parseCssValue } from "@webstudio-is/css-data";
+import {
+  isValidSingleEasingValue,
+  parseCssValue,
+} from "@webstudio-is/css-data";
 import { getExpressionValueKind } from "@webstudio-is/expression";
 import {
   acceptToMimePatterns,
@@ -10,6 +13,7 @@ import {
   findWritableContentBlockDocumentBindings,
   getExpressionBindingError,
   expressionBindingMode,
+  type AnimationAction,
   type Asset,
   prop as propSchema,
   type Instance,
@@ -17,9 +21,16 @@ import {
   type PropMeta,
 } from "@webstudio-is/sdk";
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
-import { validateJsonLd } from "@webstudio-is/sdk/runtime";
+import {
+  resolveAnimationIterations,
+  validateJsonLd,
+} from "@webstudio-is/sdk/runtime";
 import type { BuilderState } from "../state/builder-state";
-import { throwBuilderRuntimeError } from "./errors";
+import {
+  throwBuilderRuntimeError,
+  throwBuilderValidationError,
+  type SemanticValidationIssue,
+} from "./errors";
 import { replaceTextValue } from "./text-replacement";
 import {
   addExpressionValidationIssues,
@@ -188,7 +199,11 @@ const propValueBaseInput = {
   required: z.boolean().optional(),
 };
 
-const animationActionInput = createAnimationActionInput({ parseCssValue });
+const animationActionInput = createAnimationActionInput({
+  parseCssValue,
+  // Updates compare against the stored action so legacy values can move with their rows.
+  deferIterationValidation: true,
+});
 
 const propValueInputVariants = [
   z.object({
@@ -953,6 +968,151 @@ const getJsonLdCodeErrors = (instance: Instance, update: PropValueInput) => {
     .map(({ path, message }) => `JSON-LD ${path}: ${message}`);
 };
 
+const getAnimationActionIssues = ({
+  next,
+  existing,
+  updateIndex,
+}: {
+  next: AnimationAction;
+  existing: AnimationAction | undefined;
+  updateIndex: number;
+}): SemanticValidationIssue[] => {
+  const collectChanges = <T extends number | string>() => {
+    const displaced = new Map<T, number>();
+    const changed: Array<{ value: T; path: string[] }> = [];
+    return {
+      record({
+        oldValue,
+        value,
+        path,
+        transferOld = true,
+      }: {
+        oldValue: T | undefined;
+        value: T | undefined;
+        path: string[];
+        transferOld?: boolean;
+      }) {
+        if (oldValue === value) {
+          return;
+        }
+        if (transferOld && oldValue !== undefined) {
+          displaced.set(oldValue, (displaced.get(oldValue) ?? 0) + 1);
+        }
+        if (value !== undefined) {
+          changed.push({ value, path });
+        }
+      },
+      added() {
+        return changed.filter(({ value }) => {
+          const count = displaced.get(value) ?? 0;
+          if (!count) {
+            return true;
+          }
+          displaced.set(value, count - 1);
+          return false;
+        });
+      },
+    };
+  };
+
+  const timingCollector = collectChanges<string>();
+  const stopCollector = collectChanges<string>();
+  const iterationsCollector = collectChanges<number | "infinite">();
+  // Reserve existing fixed-duration loops before matching legacy timeline values.
+  // Removing Duration can retain a loop, adding a fixed loop cannot consume a legacy one.
+  let fixedLoops = next.animations.filter(
+    ({ timing }) =>
+      timing.iterations === "infinite" && timing.duration !== undefined
+  ).length;
+  const existingAnimations = existing?.animations ?? [];
+  const animationCount = Math.max(
+    existingAnimations.length,
+    next.animations.length
+  );
+
+  for (
+    let animationIndex = 0;
+    animationIndex < animationCount;
+    animationIndex += 1
+  ) {
+    const prevAnimation = existingAnimations[animationIndex];
+    const nextAnimation = next.animations[animationIndex];
+    const timingPath = [String(animationIndex), "timing"];
+    timingCollector.record({
+      oldValue: prevAnimation?.timing.easing?.trim(),
+      value: nextAnimation?.timing.easing,
+      path: [...timingPath, "easing"],
+    });
+    const timing = nextAnimation?.timing;
+    const previous = prevAnimation?.timing;
+    let oldValue = previous?.iterations;
+    if (
+      oldValue === "infinite" &&
+      previous?.duration !== undefined &&
+      fixedLoops > 0
+    ) {
+      fixedLoops--;
+      oldValue = undefined;
+    }
+    iterationsCollector.record({
+      oldValue,
+      value:
+        resolveAnimationIterations(
+          timing?.iterations,
+          timing?.duration !== undefined
+        ) === undefined
+          ? timing?.iterations
+          : undefined,
+      path: [...timingPath, "iterations"],
+    });
+    const prevKeyframes = prevAnimation?.keyframes ?? [];
+    const nextKeyframes = nextAnimation?.keyframes ?? [];
+    const prevLastIndex = prevKeyframes.length - 1;
+    const nextLastIndex = nextKeyframes.length - 1;
+    const stopCount = Math.max(prevLastIndex, nextLastIndex);
+    for (let keyframeIndex = 0; keyframeIndex < stopCount; keyframeIndex += 1) {
+      stopCollector.record({
+        oldValue: prevKeyframes[keyframeIndex]?.easing?.trim(),
+        value:
+          keyframeIndex < nextLastIndex
+            ? nextKeyframes[keyframeIndex]?.easing
+            : undefined,
+        path: [
+          String(animationIndex),
+          "keyframes",
+          String(keyframeIndex),
+          "easing",
+        ],
+        transferOld: keyframeIndex < prevLastIndex,
+      });
+    }
+  }
+  const prefix = ["updates", String(updateIndex), "value", "animations"];
+  const issues: SemanticValidationIssue[] = [];
+  for (const { value, path } of [
+    ...timingCollector.added(),
+    ...stopCollector.added(),
+  ]) {
+    if (!isValidSingleEasingValue(value)) {
+      issues.push({
+        code: "INVALID_EASING",
+        path: [...prefix, ...path],
+        message: `Invalid CSS easing value "${value}"`,
+        constraint: "valid_css_easing",
+      });
+    }
+  }
+  for (const { path } of iterationsCollector.added()) {
+    issues.push({
+      code: "INVALID_ITERATIONS",
+      path: [...prefix, ...path],
+      message: "Operation input is invalid.",
+      constraint: "valid_animation_iterations",
+    });
+  }
+  return issues;
+};
+
 export const updateProps = (
   state: Pick<BuilderState, "instances" | "props" | "assets">,
   input: z.infer<typeof propUpdatesInput>,
@@ -966,7 +1126,7 @@ export const updateProps = (
     updatesByProp.set(key, update);
   }
   const updates = [...updatesByProp.values()];
-  const nextProps = updates.map((update) => {
+  const nextProps = updates.map((update, updateIndex) => {
     assertRuntimeInstance(instances, update.instanceId);
     const instance = instances.get(update.instanceId)!;
     assertGenericPropMutationAllowed(instance, update.name);
@@ -988,6 +1148,20 @@ export const updateProps = (
       return throwPropErrors(codeErrors);
     }
     const existing = findProp(props.values(), update.instanceId, update.name);
+    if (update.type === "animationAction") {
+      const animationIssues = getAnimationActionIssues({
+        next: update.value,
+        existing:
+          existing?.type === "animationAction" ? existing.value : undefined,
+        updateIndex,
+      });
+      if (animationIssues.length > 0) {
+        return throwBuilderValidationError(
+          animationIssues[0].message,
+          animationIssues
+        );
+      }
+    }
     const nextProp = createValidatedPropValueFromInput(
       { ...update, propId: update.propId ?? existing?.id },
       context.createId

@@ -1,15 +1,11 @@
 import { parseCssValue } from "@webstudio-is/css-data";
 import {
-  type FunctionValue,
+  type CssProperty,
+  type LayersValue,
   type StyleValue,
   toValue,
-  type TupleValue,
 } from "@webstudio-is/css-engine";
-import {
-  deleteProperty,
-  setProperty,
-  type StyleUpdateOptions,
-} from "../../shared/use-style-data";
+import type { StyleUpdate } from "../../shared/use-style-data";
 import {
   extractRotatePropertiesFromTransform,
   extractSkewPropertiesFromTransform,
@@ -18,17 +14,45 @@ import type { ComputedStyleDecl } from "~/shared/style-object-model";
 
 export const transformPanels = [
   "translate",
-  "scale",
   "rotate",
+  "scale",
   "skew",
 ] as const;
+type NewPanel = (typeof transformPanels)[number];
+// Saved X/Y/Z functions represent three independent angles, not one CSS axis-angle.
+export type TransformPanel = NewPanel | "legacyRotate";
 
-export type TransformPanel = (typeof transformPanels)[number];
+export const getTransformProperty = (panel: TransformPanel) =>
+  panel === "legacyRotate" || panel === "skew" ? "transform" : panel;
 
-const defaultTranslate = "0px 0px 0px";
-const defaultScale = "100% 100% 100%";
-const defaultRotate = "rotateX(0deg) rotateY(0deg) rotateZ(0deg)";
-const defaultSkew = "skewX(0deg) skewY(0deg)";
+const defaults = {
+  translate: "0px 0px 0px",
+  rotate: "0deg",
+  scale: "100% 100% 100%",
+  skew: "skewX(0deg) skewY(0deg)",
+};
+
+export const getTransformDefault = (
+  panel: NewPanel,
+  transform?: StyleValue
+): { property: CssProperty; value: StyleValue } => {
+  const property = getTransformProperty(panel);
+  const value = parseCssValue(property, defaults[panel]);
+  if (
+    panel === "skew" &&
+    transform?.type === "tuple" &&
+    value.type === "tuple"
+  ) {
+    const remaining = transform.value.filter(
+      (item) => !matchesFunction(panel, item)
+    );
+    return {
+      property,
+      value: { ...transform, value: [...value.value, ...remaining] },
+    };
+  }
+  return { property, value };
+};
 
 export const getHumanizedTextFromTransformLayer = (
   panel: TransformPanel,
@@ -36,28 +60,24 @@ export const getHumanizedTextFromTransformLayer = (
 ): { label: string; value: StyleValue } | undefined => {
   switch (panel) {
     case "translate":
+    case "rotate":
+    case "scale": {
+      const label = {
+        translate: "Translate",
+        rotate: "Rotate",
+        scale: "Scale",
+      }[panel];
       return {
-        label: `Translate: ${toValue({ ...value, hidden: false })}`,
+        label: `${label}: ${toValue({ ...value, hidden: false })}`,
         value,
       };
-
-    case "scale":
-      return {
-        label: `Scale: ${toValue({ ...value, hidden: false })}`,
-        value,
-      };
-
-    case "rotate": {
-      const rotate = extractRotatePropertiesFromTransform(value);
-      const { rotateX, rotateY, rotateZ } = rotate;
-      if (
-        rotateX === undefined ||
-        rotateY === undefined ||
-        rotateZ === undefined
-      ) {
+    }
+    case "legacyRotate": {
+      const { rotateX, rotateY, rotateZ } =
+        extractRotatePropertiesFromTransform(value);
+      if (!rotateX || !rotateY || !rotateZ) {
         return;
       }
-
       return {
         label: `Rotate: ${toValue(rotateX.args)} ${toValue(rotateY.args)} ${toValue(rotateZ.args)}`,
         value: {
@@ -67,15 +87,11 @@ export const getHumanizedTextFromTransformLayer = (
         },
       };
     }
-
     case "skew": {
-      const skew = extractSkewPropertiesFromTransform(value);
-      const { skewX, skewY } = skew;
-
-      if (skewX === undefined || skewY === undefined) {
+      const { skewX, skewY } = extractSkewPropertiesFromTransform(value);
+      if (!skewX || !skewY) {
         return;
       }
-
       return {
         label: `Skew: ${toValue(skewX.args)} ${toValue(skewY.args)}`,
         value: {
@@ -88,278 +104,109 @@ export const getHumanizedTextFromTransformLayer = (
   }
 };
 
-export const addDefaultsForTransormSection = (props: {
-  panel: (typeof transformPanels)[number];
-  styles: ComputedStyleDecl[];
-}) => {
-  const { panel, styles } = props;
-
-  switch (panel) {
-    case "translate": {
-      const translate = parseCssValue("translate", defaultTranslate);
-      return setProperty("translate")(translate);
-    }
-
-    case "scale": {
-      const scale = parseCssValue("scale", defaultScale);
-      return setProperty("scale")(scale);
-    }
-
-    case "skew":
-    case "rotate": {
-      const parsedValue = parseCssValue(
-        "transform",
-        panel === "rotate" ? defaultRotate : defaultSkew
-      );
-      const transform = styles.find(
-        (styleDecl) => styleDecl.property === "transform"
-      )?.cascadedValue;
-
-      // rotate and skew are maintained using tuple
-      // If the existing value is anything other than tuple.
-      // We need to update the property to use tuples
-      if (transform === undefined || transform.type !== "tuple") {
-        return setProperty("transform")(parsedValue);
-      }
-
-      if (parsedValue.type === "tuple" && transform.type === "tuple") {
-        const filteredValues = removeRotateOrSkewValues(panel, transform);
-
-        return setProperty("transform")({
-          ...transform,
-          value: [...parsedValue.value, ...filteredValues],
-        });
-      }
-    }
-  }
-};
-
 export const isTransformPanelPropertyUsed = ({
   panel,
   styles,
 }: {
-  panel: (typeof transformPanels)[number];
+  panel: TransformPanel;
   styles: ComputedStyleDecl[];
-}): boolean => {
-  switch (panel) {
-    case "translate":
-    case "scale": {
-      const styleDecl = styles.find(
-        (styleDecl) => styleDecl.property === panel
-      );
-      return styleDecl?.cascadedValue.type === "tuple";
-    }
-    case "rotate": {
-      const styleDecl = styles.find(
-        (styleDecl) => styleDecl.property === "transform"
-      );
-      return (
-        styleDecl?.cascadedValue.type === "tuple" &&
-        extractRotatePropertiesFromTransform(styleDecl.cascadedValue)
-          .rotateX !== undefined
-      );
-    }
-    case "skew": {
-      const styleDecl = styles.find(
-        (styleDecl) => styleDecl.property === "transform"
-      );
-      return (
-        styleDecl?.cascadedValue.type === "tuple" &&
-        extractSkewPropertiesFromTransform(styleDecl.cascadedValue).skewX !==
-          undefined
-      );
-    }
-    default:
-      return false;
-  }
-};
-
-export const removeRotateOrSkewValues = (
-  panel: TransformPanel,
-  value: TupleValue
-) => {
-  const propKeys =
-    panel === "rotate" ? ["rotateX", "rotateY", "rotateZ"] : ["skewX", "skewY"];
-  return value.value.filter(
-    (item) => item.type === "function" && propKeys.includes(item.name) === false
+}) => {
+  const style = styles.find(
+    (style) => style.property === getTransformProperty(panel)
   );
+  if (!style) {
+    return false;
+  }
+  if (panel === "rotate") {
+    return style.source.name !== "default";
+  }
+  if (panel === "legacyRotate" || panel === "skew") {
+    return (
+      getHumanizedTextFromTransformLayer(panel, style.cascadedValue) !==
+      undefined
+    );
+  }
+  return style.cascadedValue.type === "tuple";
 };
 
-export const handleDeleteTransformProperty = ({
-  panel,
-  value,
-}: {
-  panel: TransformPanel;
-  value: StyleValue;
-}) => {
-  switch (panel) {
-    case "scale":
-    case "translate":
-      deleteProperty(panel);
-      break;
+const matchesFunction = (panel: TransformPanel, item: StyleValue) =>
+  item.type === "function" &&
+  (panel === "legacyRotate"
+    ? ["rotateX", "rotateY", "rotateZ"].includes(item.name)
+    : ["skewX", "skewY"].includes(item.name));
 
-    case "rotate": {
-      if (value.type !== "tuple") {
-        return;
-      }
-      const filteredValues = removeRotateOrSkewValues("rotate", value);
-      if (filteredValues.length === 0) {
-        deleteProperty("transform");
-        return;
-      }
-      setProperty("transform")({
-        ...value,
-        value: filteredValues,
-      });
-      break;
-    }
-
-    case "skew": {
-      if (value.type !== "tuple") {
-        return;
-      }
-      const filteredValues = removeRotateOrSkewValues("skew", value);
-      if (filteredValues.length === 0) {
-        deleteProperty("transform");
-        return;
-      }
-      setProperty("transform")({
-        ...value,
-        value: filteredValues,
-      });
+export const getTransformRemoval = (
+  panel: TransformPanel,
+  value: StyleValue
+): StyleUpdate => {
+  const property = getTransformProperty(panel);
+  if (property === "transform" && value.type === "tuple") {
+    const remaining = value.value.filter(
+      (item) => !matchesFunction(panel, item)
+    );
+    if (remaining.length > 0) {
+      return {
+        operation: "set",
+        property,
+        value: { ...value, value: remaining },
+      };
     }
   }
+  return { operation: "delete", property };
 };
 
-export const handleHideTransformProperty = ({
-  panel,
-  value,
-}: {
-  panel: TransformPanel;
-  value: StyleValue;
-}) => {
-  switch (panel) {
-    case "scale":
-    case "translate": {
-      if (value.type !== "tuple") {
-        return;
-      }
-      setProperty(panel)({
-        ...value,
-        hidden: value.hidden ? false : true,
-      });
-      break;
-    }
-
-    case "rotate": {
-      if (value.type !== "tuple") {
-        return;
-      }
-      const newValue: TupleValue = {
-        ...value,
-        value: [...removeRotateOrSkewValues("rotate", value)],
-      };
-      const rotate = extractRotatePropertiesFromTransform(value);
-      const { rotateX, rotateY, rotateZ } = rotate;
-
-      if (rotateX) {
-        newValue.value.unshift({
-          ...rotateX,
-          hidden: rotateX.hidden ? false : true,
-        });
-      }
-
-      if (rotateY) {
-        newValue.value.unshift({
-          ...rotateY,
-          hidden: rotateY.hidden ? false : true,
-        });
-      }
-
-      if (rotateZ) {
-        newValue.value.unshift({
-          ...rotateZ,
-          hidden: rotateZ.hidden ? false : true,
-        });
-      }
-
-      setProperty("transform")(newValue);
-      break;
-    }
-
-    case "skew": {
-      if (value.type !== "tuple") {
-        return;
-      }
-      const newValue: TupleValue = {
-        ...value,
-        value: [...removeRotateOrSkewValues("skew", value)],
-      };
-      const skew = extractSkewPropertiesFromTransform(value);
-      const { skewX, skewY } = skew;
-
-      if (skewX) {
-        newValue.value.push({
-          ...skewX,
-          hidden: skewX.hidden ? false : true,
-        });
-      }
-
-      if (skewY) {
-        newValue.value.push({
-          ...skewY,
-          hidden: skewY.hidden ? false : true,
-        });
-      }
-
-      setProperty("transform")(newValue);
-      break;
-    }
+export const getTransformVisibilityUpdate = (
+  panel: TransformPanel,
+  value: StyleValue
+): { property: CssProperty; value: StyleValue } => {
+  const property = getTransformProperty(panel);
+  // Scrubbing can return a bare angle. CSS serialization respects visibility
+  // on the rotation tuple, not on the number inside it.
+  if (panel === "rotate" && value.type === "unit") {
+    const { hidden, ...angle } = value;
+    return {
+      property,
+      value: { type: "tuple", value: [angle], hidden: !hidden },
+    };
   }
+  if (property === "transform" && value.type === "tuple") {
+    const hidden = !value.value.some(
+      (item) => matchesFunction(panel, item) && item.hidden
+    );
+    return {
+      property,
+      value: {
+        ...value,
+        value: value.value.map((item) =>
+          matchesFunction(panel, item) ? { ...item, hidden } : item
+        ),
+      },
+    };
+  }
+  return { property, value: { ...value, hidden: !value.hidden } };
 };
-
-const transformFunctions = ["rotateX", "rotateY", "rotateZ", "skewX", "skewY"];
 
 export const updateTransformFunction = (
-  styleDecl: ComputedStyleDecl,
+  transform: StyleValue,
   name: string,
-  newValue: StyleValue,
-  options?: StyleUpdateOptions
-) => {
-  const tuple =
-    styleDecl.cascadedValue.type === "tuple"
-      ? styleDecl.cascadedValue
-      : undefined;
-  if (tuple === undefined) {
-    return;
+  newValue: StyleValue
+): StyleValue => {
+  if (transform.type !== "tuple") {
+    return transform;
   }
-
-  if (newValue.type === "tuple") {
-    [newValue] = newValue.value;
-  }
-  if (newValue.type !== "unit" && newValue.type !== "var") {
-    newValue = { type: "unit", value: 0, unit: "deg" };
-  }
-
-  const matched = new Map<string, FunctionValue>();
-  for (const item of tuple.value) {
-    if (item.type === "function") {
-      matched.set(item.name, item);
-    }
-  }
-  matched.set(name, {
-    type: "function",
-    name,
-    args: { type: "layers", value: [newValue] },
-  });
-  const newTuple = structuredClone(tuple);
-  // recreate tuple with strictly ordered functions
-  newTuple.value = [];
-  for (const name of transformFunctions) {
-    const functionValue = matched.get(name);
-    if (functionValue) {
-      newTuple.value.push(functionValue);
-    }
-  }
-  setProperty("transform")(newTuple, options);
+  const angle = newValue.type === "tuple" ? newValue.value[0] : newValue;
+  const args: LayersValue = {
+    type: "layers",
+    value: [
+      angle?.type === "unit" || angle?.type === "var"
+        ? angle
+        : { type: "unit", value: 0, unit: "deg" },
+    ],
+  };
+  return {
+    ...transform,
+    value: transform.value.map((item) =>
+      item.type === "function" && item.name === name ? { ...item, args } : item
+    ),
+  };
 };

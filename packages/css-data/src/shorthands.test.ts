@@ -255,6 +255,27 @@ test("expand outline with css-wide keywords", () => {
   ]);
 });
 
+test("do not silently discard duplicate or extra tokens in border and outline shorthands", () => {
+  expect(expandShorthands([["border-top", "1px 2px solid red"]])).toEqual([
+    ["border-top", "1px 2px solid red"],
+  ]);
+  expect(expandShorthands([["border-top", "1px solid dashed red"]])).toEqual([
+    ["border-top", "1px solid dashed red"],
+  ]);
+  expect(expandShorthands([["border-top", "1px solid red blue"]])).toEqual([
+    ["border-top", "1px solid red blue"],
+  ]);
+  expect(expandShorthands([["outline", "1px 2px solid red"]])).toEqual([
+    ["outline", "1px 2px solid red"],
+  ]);
+  expect(expandShorthands([["border", "1px 2px solid red"]])).toEqual([
+    ["border", "1px 2px solid red"],
+  ]);
+  expect(expandShorthands([["border-right", "1px 2px"]])).toEqual([
+    ["border-right", "1px 2px"],
+  ]);
+});
+
 test("expand margin/padding", () => {
   expect(expandShorthands([["margin", "5px"]])).toEqual([
     ["margin-top", "5px"],

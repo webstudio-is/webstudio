@@ -22,6 +22,7 @@ import {
   type DefaultTreeAdapterMap,
 } from "parse5";
 import { build } from "esbuild";
+import { toValue } from "@webstudio-is/css-engine";
 import { loadConfigFromFile } from "vite";
 import { bundleVersion } from "@webstudio-is/protocol";
 import { isProtectedResourceReentry } from "@webstudio-is/sdk/protected-resource-fetch";
@@ -88,11 +89,13 @@ const rootFolderId = "root";
 const elementComponent = "ws:element";
 const slowPrebuildTestTimeout = 15_000;
 
-const loadGeneratedIndexAction = async () => {
+const loadGeneratedIndex = async (
+  contents = 'export { action } from "./app/routes/_index"'
+) => {
   await symlink(join(originalCwd, "node_modules"), "node_modules", "dir");
   await build({
     stdin: {
-      contents: 'export { action } from "./app/routes/_index"',
+      contents,
       resolveDir: tempDir,
     },
     outfile: join(tempDir, "action.mjs"),
@@ -4845,7 +4848,7 @@ export const createManagedFormResourceFetch = ({ request }) => createProtectedRe
 });
 `
       );
-      const { action } = await loadGeneratedIndexAction();
+      const { action } = await loadGeneratedIndex();
       const received: Array<{ method: string; body: unknown }> = [];
       vi.stubGlobal(
         "__testManagedFormFetch",
@@ -4942,7 +4945,7 @@ export const createManagedFormResourceFetch = ({ request }) => createProtectedRe
         ),
         "export const createManagedFormEmailSender = () => globalThis.__testSendEmail;\nexport const validateManagedFormEmail = (...args) => globalThis.__testValidateEmail(...args);\nexport const createManagedFormResourceFetch = () => Object.assign(fetch, { validateDestination: () => undefined });\n"
       );
-      const { action } = await loadGeneratedIndexAction();
+      const { action } = await loadGeneratedIndex();
       const validateEmail = vi.fn();
       vi.stubGlobal("__testValidateEmail", validateEmail);
       const messages: ResourceRequest[] = [];
@@ -5100,7 +5103,7 @@ export const createManagedFormResourceFetch = ({ request }) => createProtectedRe
         ),
         "export const createManagedFormEmailSender = () => undefined;\nexport const validateManagedFormEmail = () => undefined;\nexport const createManagedFormResourceFetch = () => Object.assign(fetch, { validateDestination: () => undefined });\n"
       );
-      const { action } = await loadGeneratedIndexAction();
+      const { action } = await loadGeneratedIndex();
       const cached = new Map<string, Response>();
       vi.stubGlobal("caches", {
         open: async () => ({
@@ -9296,5 +9299,209 @@ export const createManagedFormResourceFetch = () => {
         ]),
       });
     }
+  });
+
+  test("keeps the empty keyframe export unchanged for sites without Global Root definitions", async () => {
+    await prebuild({ assets: false, template: ["defaults"] });
+    await expect(
+      readFile("app/__generated__/_index.tsx", "utf8")
+    ).resolves.toContain("export const keyframes = {};");
+  });
+
+  test("exports breakpoint conditions and Global Root keyframes across breakpoints for Animation Group runtime", async () => {
+    const baseData = createSiteData();
+    const data = {
+      ...baseData,
+      build: {
+        ...baseData.build,
+        breakpoints: [
+          ...baseData.build.breakpoints,
+          ["base", { id: "base", label: "Base" }],
+          [
+            "bare-hover",
+            { id: "bare-hover", label: "Hover", condition: "hover:hover" },
+          ],
+          [
+            "coarse-bp",
+            {
+              id: "coarse-bp",
+              label: "Coarse",
+              condition: "(pointer: coarse)",
+            },
+          ],
+          ["mobile-bp", { id: "mobile-bp", label: "Mobile", maxWidth: 767 }],
+        ],
+        styleSources: [
+          ...baseData.build.styleSources,
+          ["root-local-kf", { id: "root-local-kf", type: "local" as const }],
+        ],
+        styleSourceSelections: [
+          ...baseData.build.styleSourceSelections,
+          [":root", { instanceId: ":root", values: ["root-local-kf"] }],
+        ],
+        styles: [
+          ...baseData.build.styles,
+          ...["__proto__", "constructor", "toString"].map((name) => [
+            `root-local-kf:base:@keyframes ${name}:`,
+            {
+              styleSourceId: "root-local-kf",
+              breakpointId: "base",
+              property: `@keyframes ${name}`,
+              value: {
+                type: "keyframes",
+                value: [
+                  {
+                    offset: 0,
+                    styles: {
+                      backgroundImage: {
+                        type: "layers",
+                        value: [
+                          {
+                            type: "image",
+                            value: { type: "asset", value: "asset-image" },
+                          },
+                        ],
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ]),
+          [
+            "root-local-kf:base:@keyframes fadeIn:",
+            {
+              styleSourceId: "root-local-kf",
+              breakpointId: "base",
+              property: "@keyframes fadeIn",
+              value: {
+                type: "keyframes" as const,
+                value: [
+                  {
+                    offset: 0,
+                    styles: {
+                      opacity: {
+                        type: "unit" as const,
+                        unit: "number" as const,
+                        value: 0,
+                      },
+                      "animation-timing-function": {
+                        type: "keyword" as const,
+                        value: "ease-in",
+                      },
+                    },
+                  },
+                  {
+                    offset: 1,
+                    styles: {
+                      opacity: {
+                        type: "unit" as const,
+                        unit: "number" as const,
+                        value: 1,
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+          [
+            "root-local-kf:coarse-bp:@keyframes fadeIn:",
+            {
+              styleSourceId: "root-local-kf",
+              breakpointId: "coarse-bp",
+              property: "@keyframes fadeIn",
+              value: {
+                type: "keyframes" as const,
+                value: [
+                  {
+                    offset: 0,
+                    styles: {
+                      opacity: {
+                        type: "unit" as const,
+                        unit: "number" as const,
+                        value: 0.4,
+                      },
+                    },
+                  },
+                  {
+                    offset: 1,
+                    styles: {
+                      opacity: {
+                        type: "unit" as const,
+                        unit: "number" as const,
+                        value: 1,
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+          [
+            "root-local-kf:mobile-bp:@keyframes fadeIn:",
+            {
+              styleSourceId: "root-local-kf",
+              breakpointId: "mobile-bp",
+              property: "@keyframes fadeIn",
+              value: {
+                type: "keyframes" as const,
+                hidden: true,
+                value: [
+                  {
+                    offset: 0,
+                    styles: {
+                      opacity: {
+                        type: "unit" as const,
+                        unit: "number" as const,
+                        value: 0.9,
+                      },
+                    },
+                  },
+                  {
+                    offset: 1,
+                    styles: {
+                      opacity: {
+                        type: "unit" as const,
+                        unit: "number" as const,
+                        value: 1,
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        ],
+      },
+    };
+
+    await writeFile(".webstudio/data.json", JSON.stringify(data));
+    await prebuild({ assets: false, template: ["defaults"] });
+
+    const generatedClient = await readFile(
+      "app/__generated__/_index.tsx",
+      "utf8"
+    );
+    expect(generatedClient).toContain('"condition":"all and (hover:hover)"');
+    expect(generatedClient).toContain('"condition":"(pointer: coarse)"');
+    expect(generatedClient).toContain("export const keyframes = ");
+    const { keyframes } = await loadGeneratedIndex(
+      'export { keyframes } from "./app/__generated__/_index"'
+    );
+    for (const name of ["__proto__", "constructor", "toString"]) {
+      expect(Object.hasOwn(keyframes, name)).toBe(true);
+      expect(toValue(keyframes[name][0][1][0].styles["background-image"])).toBe(
+        'url("/assets/image.png")'
+      );
+    }
+    expect(generatedClient).toContain('"fadeIn"');
+    expect(generatedClient).toContain('"easing":"ease-in"');
+    expect(generatedClient).toContain('"coarse-bp"');
+    // Hidden mobile override is omitted from exported keyframes
+    expect(generatedClient).not.toContain('"value":0.9');
+
+    const routeTemplate = await readFile("app/routes/_index.tsx", "utf8");
+    expect(routeTemplate).toContain("keyframes");
   });
 });

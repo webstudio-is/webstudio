@@ -55,6 +55,7 @@ export * from "./link-utils";
 export * from "./json-ld";
 export * from "./id";
 export * from "./css";
+export * from "./reduced-motion";
 export * from "./__generated__/tags";
 export {
   getInputJsonSchemaAdditionalProperties,
@@ -72,8 +73,9 @@ export type {
   AnimationActionScroll,
   AnimationActionView,
   AnimationKeyframe,
+  AnimationKeyframesByBreakpoint,
+  GlobalKeyframesMap,
   KeyframeStyles,
-  RangeUnit,
   RangeUnitValue,
   ScrollNamedRange,
   ScrollRangeValue,
@@ -84,19 +86,29 @@ export type {
   InsetUnitValue,
   DurationUnitValue,
   IterationsUnitValue,
+  AnimationDirection,
+  CompositeOperation,
+  KeyframeCompositeOperation,
   TimeUnit,
 } from "./schema/animation-schema";
 
 export {
   animationAction,
+  animationDirection,
+  compositeOperation,
+  keyframeCompositeOperation,
   createAnimationActionInput,
+  collectKeyframeNamesInAnimationAction,
+  countKeyframeReferencesInAnimationAction,
+  renameKeyframeNamesInAnimationAction,
   scrollAnimation,
   viewAnimation,
   rangeUnitValue,
   animationKeyframe,
   insetUnitValue,
   durationUnitValue,
-  RANGE_UNITS,
 } from "./schema/animation-schema";
+
+export { RANGE_UNITS, type RangeUnit } from "./runtime";
 
 export * from "./managed-form-error-slot";

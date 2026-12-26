@@ -16,7 +16,7 @@ import {
   isDashboard,
 } from "~/shared/router-utils";
 import { returnToCookie } from "~/services/cookie.server";
-import { ClientOnly } from "~/shared/client-only";
+import { ClientOnly } from "@webstudio-is/react-sdk/runtime";
 import { lazy } from "react";
 import loginStyles from "~/auth/login.css?url";
 import { preventCrossOriginCookie } from "~/services/no-cross-origin-cookie";

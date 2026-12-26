@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { parseError } from "~/shared/error/error-parse";
-import { computed } from "nanostores";
+import { atom, computed } from "nanostores";
 import { useStore } from "@nanostores/react";
 import { matchSorter } from "match-sorter";
 import {
   createId,
+  getRootLocalStyleSourceIds,
+  type AnimationAction,
   type Instance,
   type Prop,
   type Props,
@@ -40,8 +42,12 @@ import {
 import {
   $assetFolders,
   $assets,
+  $breakpoints,
   $instances,
   $props,
+  $styleSourceSelections,
+  $styleSources,
+  $styles,
 } from "~/shared/sync/data-stores";
 import { CollapsibleSectionWithAddButton } from "~/builder/shared/collapsible-section";
 import {
@@ -53,9 +59,11 @@ import {
 import { renderControl } from "../controls/combined";
 import { FormActionControl } from "../controls/form-action";
 import { usePropsLogic, type PropAndMeta } from "./use-props-logic";
-import { AnimationSection } from "./animation/animation-section";
-import { $matchingBreakpoints } from "../../style-panel/shared/model";
-import { matchMediaBreakpoints } from "./match-media-breakpoints";
+import { isReducedMotionMediaCondition } from "@webstudio-is/css-engine";
+import {
+  AnimationSection,
+  createAnimationBreakpointState,
+} from "./animation/animation-section";
 import {
   $selectedInstanceInitialPropNames,
   $selectedInstancePropsMetas,
@@ -75,6 +83,8 @@ import {
 import {
   createMdxAssetReferenceValues,
   findProp,
+  getApplicableBreakpointIds,
+  getRootKeyframeNames,
 } from "@webstudio-is/project-build/runtime";
 import { resolveAssetValueReferences } from "@webstudio-is/content-engine";
 import type { PropValue } from "../shared";
@@ -367,16 +377,74 @@ type PropsSectionProps = {
   selectedInstanceKey: string;
 };
 
+type ConnectedAnimationSectionProps = {
+  animationAction: PropAndMeta;
+  selectedBreakpointId: string;
+  onChange: ((value: undefined, isEphemeral: true) => void) &
+    ((value: AnimationAction, isEphemeral: boolean) => void);
+};
+
+const $rootKeyframeStyleData = computed(
+  [$styles, $styleSources, $styleSourceSelections],
+  (styles, styleSources, styleSourceSelections) => ({
+    styles,
+    rootLocalStyleSourceIds: new Set(
+      getRootLocalStyleSourceIds({ styleSources, styleSourceSelections })
+    ),
+  })
+);
+const $emptyRootKeyframeStyleData = atom<
+  ReturnType<typeof $rootKeyframeStyleData.get> | undefined
+>(undefined);
+
+const ConnectedAnimationSection = (props: ConnectedAnimationSectionProps) => {
+  const breakpoints = useStore($breakpoints);
+  const isSelectedReducedMotion = isReducedMotionMediaCondition(
+    breakpoints.get(props.selectedBreakpointId)?.condition
+  );
+  const rootKeyframeStyleData = useStore(
+    isSelectedReducedMotion
+      ? $rootKeyframeStyleData
+      : $emptyRootKeyframeStyleData
+  );
+
+  const breakpointState = useMemo(() => {
+    const reducedMotionKeyframeNames =
+      rootKeyframeStyleData === undefined
+        ? undefined
+        : getRootKeyframeNames(
+            rootKeyframeStyleData.styles,
+            rootKeyframeStyleData.rootLocalStyleSourceIds,
+            new Set(
+              getApplicableBreakpointIds(
+                breakpoints,
+                props.selectedBreakpointId
+              ).filter((breakpointId) =>
+                isReducedMotionMediaCondition(
+                  breakpoints.get(breakpointId)?.condition
+                )
+              )
+            ),
+            { includeHidden: false }
+          );
+
+    return createAnimationBreakpointState({
+      breakpoints,
+      selectedBreakpointId: props.selectedBreakpointId,
+      reducedMotionKeyframeNames,
+    });
+  }, [breakpoints, props.selectedBreakpointId, rootKeyframeStyleData]);
+
+  return <AnimationSection {...props} {...breakpointState} />;
+};
+
 // A UI componet with minimum logic that can be demoed in Storybook etc.
 export const PropsSection = (props: PropsSectionProps) => {
   const { propsLogic: logic } = props;
   const [addingProp, setAddingProp] = useState(false);
   const isDesignMode = useStore($isDesignMode);
   const isContentMode = useStore($isContentMode);
-  const matchingBreakpoints = useStore($matchingBreakpoints);
   const selectedBreakpoint = useStore($selectedBreakpoint);
-
-  const matchMediaValue = matchMediaBreakpoints(matchingBreakpoints);
 
   const addedProps = logic.addedProps;
   const initialProps = logic.initialProps;
@@ -397,10 +465,9 @@ export const PropsSection = (props: PropsSectionProps) => {
 
   return hasAnimation && selectedBreakpoint?.id !== undefined ? (
     <>
-      <AnimationSection
+      <ConnectedAnimationSection
         animationAction={animationAction}
-        isAnimationEnabled={matchMediaValue}
-        selectedBreakpointId={selectedBreakpoint?.id}
+        selectedBreakpointId={selectedBreakpoint.id}
         onChange={(value, isEphemeral) => {
           const memoryProps = new Map($memoryProps.get());
           const memoryInstanceProp: Props = new Map(

@@ -126,6 +126,7 @@ type ConditionInputProps = {
   value: string;
   onChange: (value: string) => void;
   onBlur?: () => void;
+  invalid?: boolean;
   placeholder?: string;
 };
 
@@ -134,6 +135,7 @@ export const ConditionInput = ({
   value,
   onChange,
   onBlur,
+  invalid,
   placeholder = "e.g., orientation:portrait",
 }: ConditionInputProps) => {
   // Find the matching condition item or create a custom one
@@ -151,6 +153,7 @@ export const ConditionInput = ({
 
   return (
     <Combobox<Condition>
+      color={invalid ? "error" : undefined}
       value={selectedItem}
       itemToString={(item) => item?.value ?? ""}
       getItems={() => PREDEFINED_CONDITIONS}

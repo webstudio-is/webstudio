@@ -1,10 +1,4 @@
 import { defineConfig } from "vite";
-import { existsSync } from "node:fs";
-import path from "node:path";
-
-const hasPrivateFolders = existsSync(
-  path.join(process.cwd(), "private-src", "README.md")
-);
 
 const isBareImport = (id: string) =>
   id.startsWith("@") || id.includes(".") === false;
@@ -12,11 +6,7 @@ const isBareImport = (id: string) =>
 export default defineConfig({
   build: {
     lib: {
-      entry: [
-        hasPrivateFolders ? "private-src/components.ts" : "src/components.ts",
-        "src/metas.ts",
-        "src/templates.ts",
-      ],
+      entry: ["src/runtime/components.ts", "src/metas.ts", "src/templates.ts"],
       formats: ["es"],
     },
     rollupOptions: {

@@ -1,4 +1,4 @@
-import { useState, useMemo, type JSX } from "react";
+import { useEffect, useState, useMemo, type JSX } from "react";
 import * as SelectPrimitive from "@radix-ui/react-select";
 import type { CssProperty, Unit } from "@webstudio-is/css-engine";
 import {
@@ -42,6 +42,12 @@ export const useUnitSelect = ({
   options: unitOptions,
 }: UseUnitSelectType): [boolean, JSX.Element | undefined] => {
   const [isOpen, setIsOpen] = useState(false);
+
+  useEffect(() => {
+    if (disabled && isOpen) {
+      setIsOpen(false);
+    }
+  }, [disabled, isOpen]);
 
   const options = useMemo(
     () =>

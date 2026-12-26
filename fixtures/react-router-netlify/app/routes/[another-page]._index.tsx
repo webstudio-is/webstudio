@@ -49,6 +49,7 @@ import {
   pageFontAssets,
   pageBackgroundImageAssets,
   breakpoints,
+  keyframes,
 } from "../__generated__/[another-page]._index";
 import {
   getResources,
@@ -403,6 +404,7 @@ const Outlet = () => {
       assetUrlsByPath,
       resources,
       breakpoints,
+      keyframes,
       onError: console.error,
     }),
     [resources]

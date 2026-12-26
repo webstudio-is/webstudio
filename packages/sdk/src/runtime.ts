@@ -37,3 +37,183 @@ export const getIndexWithinAncestorFromProps = (
 
 export const animationCanPlayOnCanvasProperty =
   "data-ws-animation-can-play-on-canvas";
+
+export const resolveAnimationIterations = (
+  iterations: number | "infinite" | undefined,
+  hasDuration: boolean
+) => {
+  if (iterations === "infinite") {
+    return hasDuration ? Infinity : undefined;
+  }
+  if (
+    iterations !== undefined &&
+    Number.isFinite(iterations) &&
+    iterations >= 0
+  ) {
+    return iterations;
+  }
+};
+
+export type RuntimeBreakpointReducedMotion = "unconditional" | "conditional";
+
+export type RuntimeBreakpoint = {
+  id: string;
+  minWidth?: number;
+  maxWidth?: number;
+  condition?: string;
+  reducedMotion?: RuntimeBreakpointReducedMotion;
+};
+
+export const RANGE_UNITS = [
+  "%",
+  "px",
+  "cm",
+  "mm",
+  "q",
+  "in",
+  "pt",
+  "pc",
+  "em",
+  "rem",
+  "ex",
+  "rex",
+  "cap",
+  "rcap",
+  "ch",
+  "rch",
+  "lh",
+  "rlh",
+  "vw",
+  "svw",
+  "lvw",
+  "dvw",
+  "vh",
+  "svh",
+  "lvh",
+  "dvh",
+  "vi",
+  "svi",
+  "lvi",
+  "dvi",
+  "vb",
+  "svb",
+  "lvb",
+  "dvb",
+  "vmin",
+  "svmin",
+  "lvmin",
+  "dvmin",
+  "vmax",
+  "svmax",
+  "lvmax",
+  "dvmax",
+] as const;
+
+export type RangeUnit = (typeof RANGE_UNITS)[number];
+
+export const isRangeUnit = (value: unknown): value is RangeUnit =>
+  typeof value === "string" &&
+  (RANGE_UNITS as readonly string[]).includes(value);
+
+/**
+ * Given an array of [breakpointId, value] tuples and an ordered list of breakpoint IDs,
+ * returns the value associated with the last matching breakpoint found.
+ * If none of the breakpoint IDs are present, returns undefined.
+ */
+export const matchMediaBreakpoints =
+  (matchingBreakpointIds: readonly string[]) =>
+  <Value>(
+    values:
+      | ReadonlyArray<readonly [breakpointId: string, value: Value]>
+      | undefined
+  ): Value | undefined => {
+    if (values === undefined) {
+      return undefined;
+    }
+
+    const valuesMap = new Map<string, Value>(values);
+    let lastValue: Value | undefined = undefined;
+
+    for (const matchingBreakpointId of matchingBreakpointIds) {
+      if (valuesMap.has(matchingBreakpointId)) {
+        lastValue = valuesMap.get(matchingBreakpointId);
+      }
+    }
+
+    return lastValue;
+  };
+
+export const createAnimationBreakpointMatcher = ({
+  matchingBreakpointIds,
+  reducedMotionBreakpointIds,
+  prefersReducedMotion,
+}: {
+  matchingBreakpointIds: readonly string[];
+  reducedMotionBreakpointIds: ReadonlySet<string>;
+  prefersReducedMotion: boolean;
+}) => {
+  const selectByBreakpoint = matchMediaBreakpoints(matchingBreakpointIds);
+  const selectByReducedMotion = matchMediaBreakpoints(
+    matchingBreakpointIds.filter((breakpointId) =>
+      reducedMotionBreakpointIds.has(breakpointId)
+    )
+  );
+
+  const isEnabled = (
+    enabled:
+      | ReadonlyArray<readonly [breakpointId: string, enabled: boolean]>
+      | undefined,
+    hasReducedMotionKeyframes = false
+  ): boolean | undefined => {
+    const resolved = selectByBreakpoint(enabled);
+    if (resolved === false) {
+      return false;
+    }
+    if (prefersReducedMotion) {
+      return (
+        selectByReducedMotion(enabled) === true || hasReducedMotionKeyframes
+      );
+    }
+    return resolved;
+  };
+
+  const resolveKeyframes = <Keyframe>(
+    animation: {
+      enabled?: ReadonlyArray<
+        readonly [breakpointId: string, enabled: boolean]
+      >;
+      keyframeName?: string;
+      keyframes: Keyframe[];
+    },
+    globalKeyframes?: Readonly<
+      Record<
+        string,
+        ReadonlyArray<readonly [breakpointId: string, keyframes: Keyframe[]]>
+      >
+    >
+  ): Keyframe[] | undefined => {
+    const variants =
+      animation.keyframeName !== undefined &&
+      globalKeyframes !== undefined &&
+      Object.hasOwn(globalKeyframes, animation.keyframeName)
+        ? globalKeyframes[animation.keyframeName]
+        : undefined;
+    const reducedMotionKeyframes = prefersReducedMotion
+      ? selectByReducedMotion(variants)
+      : undefined;
+    if (
+      isEnabled(animation.enabled, reducedMotionKeyframes !== undefined) ===
+      false
+    ) {
+      return undefined;
+    }
+    if (reducedMotionKeyframes !== undefined) {
+      return reducedMotionKeyframes;
+    }
+    return animation.keyframeName !== undefined
+      ? selectByBreakpoint(variants)
+      : animation.keyframes;
+  };
+
+  return { isEnabled, resolveKeyframes };
+};

@@ -1,17 +1,5 @@
 import { forwardRef, type ElementRef } from "react";
-
-const easings = {
-  linear: true,
-  easeIn: true,
-  easeInCubic: true,
-  easeInQuart: true,
-  easeOut: true,
-  easeOutCubic: true,
-  easeOutQuart: true,
-  ease: true,
-  easeInOutCubic: true,
-  easeInOutQuart: true,
-};
+import type { EasingOption } from "./shared/animation-options";
 
 type StaggerAnimationProps = {
   /**
@@ -24,7 +12,7 @@ type StaggerAnimationProps = {
   /**
    * Easing follows each item's progress from hidden to visible; reversing the animation reverses the timing.
    */
-  easing?: keyof typeof easings;
+  easing?: EasingOption;
   /**
    * Text content to animate.
    */
@@ -38,7 +26,7 @@ export const StaggerAnimation = forwardRef<
   ElementRef<"div">,
   StaggerAnimationProps
 >(({ slidingWindow = 1, easing = "linear", ...props }, ref) => {
-  // Implementation is located in private-src
+  // Implementation is located in src/runtime
   return <div ref={ref} {...props} />;
 });
 

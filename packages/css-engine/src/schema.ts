@@ -8,9 +8,17 @@ import { toValue, type TransformValue } from "./core/to-value";
 
 export type CustomProperty = `--${string}`;
 
-export type StyleProperty = CamelCasedProperty | CustomProperty;
+export type KeyframesProperty = `@keyframes ${string}`;
 
-export type CssProperty = HyphenatedProperty | CustomProperty;
+export type StyleProperty =
+  | CamelCasedProperty
+  | CustomProperty
+  | KeyframesProperty;
+
+export type CssProperty =
+  | HyphenatedProperty
+  | CustomProperty
+  | KeyframesProperty;
 
 export type CssStyleMap = Map<CssProperty, StyleValue>;
 
@@ -252,6 +260,7 @@ const layerValueItem = z.union([
 ]);
 
 export type LayerValueItem = z.infer<typeof layerValueItem>;
+
 // To support background layers https://developer.mozilla.org/en-US/docs/Web/CSS/background
 // and similar comma separated css properties
 // InvalidValue used in case of asset not found
@@ -262,6 +271,31 @@ export const layersValue = z.object({
 });
 
 export type LayersValue = z.infer<typeof layersValue>;
+
+export type KeyframeItem = {
+  offset?: number;
+  styles: Record<string, StyleValue>;
+};
+
+export const keyframeItem: z.ZodType<KeyframeItem> = z.object({
+  offset: z.number().optional(),
+  styles: z.record(
+    z.string(),
+    z.lazy(() => styleValue)
+  ),
+});
+
+export type KeyframesValue = {
+  type: "keyframes";
+  value: KeyframeItem[];
+  hidden?: boolean;
+};
+
+export const keyframesValue: z.ZodType<KeyframesValue> = z.object({
+  type: z.literal("keyframes"),
+  value: z.array(keyframeItem),
+  hidden: z.boolean().optional(),
+});
 
 export const styleValue = z.union([
   imageValue,
@@ -279,6 +313,39 @@ export const styleValue = z.union([
   unsetValue,
   varValue,
   shadowValue,
+  keyframesValue,
 ]);
 
 export type StyleValue = z.infer<typeof styleValue>;
+
+// Classify by discriminant without parsing nested values during substitution.
+const itemContainers = {
+  unit: "both",
+  keyword: "both",
+  unparsed: "both",
+  image: "both",
+  color: "both",
+  rgb: "both",
+  function: "both",
+  var: "both",
+  tuple: "layer",
+  shadow: "layer",
+  invalid: "layer",
+  layers: "neither",
+  fontFamily: "neither",
+  guaranteedInvalid: "neither",
+  unset: "neither",
+  keyframes: "neither",
+} satisfies Record<TupleValueItem["type"], "both"> &
+  Record<Exclude<LayerValueItem, TupleValueItem>["type"], "layer"> &
+  Record<Exclude<StyleValue, LayerValueItem>["type"], "neither">;
+
+export const isTupleValueItem = (value: StyleValue): value is TupleValueItem =>
+  itemContainers[value.type] === "both";
+
+export const isLayerValueItem = (
+  value: StyleValue
+): value is LayerValueItem => {
+  const containers = itemContainers[value.type];
+  return containers === "both" || containers === "layer";
+};

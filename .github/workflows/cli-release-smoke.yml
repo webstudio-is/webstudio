@@ -26,10 +26,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: ./.github/actions/submodules-checkout
-        with:
-          submodules-ssh-key: ${{ secrets.PRIVATE_GITHUB_DEPLOY_TOKEN }}
-
       - uses: ./.github/actions/ci-setup
 
       - name: Run packaged CLI and agent onboarding smoke

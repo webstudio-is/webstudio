@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { createBuildPatchUpdate } from "@webstudio-is/project/build-patch-core.server";
 
 const patchLoadedBuild = vi.hoisted(() => vi.fn());
 const authorizePatchEntries = vi.hoisted(() => vi.fn());
@@ -159,6 +160,154 @@ describe("applyPatchRequest", () => {
       expect(patchLoadedBuild).toHaveBeenCalledTimes(1);
     }
   );
+
+  test.each(["styles", "styleSources", "styleSourceSelections"])(
+    "loads the style, styleSource, and styleSourceSelection data needed to validate %s saves",
+    async (namespace) => {
+      const entry = {
+        ...patch.entries[0],
+        transaction: transaction("keyframes-validation", namespace) as never,
+      };
+      authorizePatchEntries.mockResolvedValue({
+        authorized: [{ entry, context: { writer: 1 } }],
+        rejected: [],
+      });
+      patchLoadedBuild.mockImplementation(async ({ build }) => {
+        expect(JSON.parse(build.styles)).toEqual([]);
+        expect(JSON.parse(build.styleSources)).toEqual([]);
+        expect(JSON.parse(build.styleSourceSelections)).toEqual([]);
+        return { status: "ok", version: 4, build: { ...build, version: 4 } };
+      });
+      const context = createContext();
+      await expect(
+        applyPatchRequest(context, { ...patch, entries: [entry] })
+      ).resolves.toMatchObject({ status: "ok" });
+      const columns = context.selectedColumns.at(-1)?.split(", ");
+      expect(columns).toEqual(
+        expect.arrayContaining([
+          "styles",
+          "styleSources",
+          "styleSourceSelections",
+        ])
+      );
+      expect(columns).not.toContain("resources");
+      expect(columns).not.toContain("instances");
+      expect(patchLoadedBuild).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  test("applies a real styles-only patch through createBuildPatchUpdate using the selected partial Build row", async () => {
+    const initialRow = {
+      ...buildRow,
+      styleSources: JSON.stringify([
+        { id: "root-local", type: "local" },
+        { id: "box-local", type: "local" },
+      ]),
+      styleSourceSelections: JSON.stringify([
+        { instanceId: ":root", values: ["root-local"] },
+        { instanceId: "box-1", values: ["box-local"] },
+      ]),
+      styles: JSON.stringify([
+        {
+          styleSourceId: "box-local",
+          breakpointId: "base",
+          property: "--brand",
+          value: { type: "unparsed", value: "#126bca" },
+        },
+      ]),
+    };
+
+    const runRealStylesOnlyPatch = async (
+      stylesPatches: Array<{ op: string; path: string[]; value?: unknown }>
+    ) => {
+      const entry = {
+        ...patch.entries[0],
+        transaction: {
+          id: "styles-only-tx",
+          payload: [{ namespace: "styles", patches: stylesPatches }],
+        } as never,
+      };
+      authorizePatchEntries.mockResolvedValue({
+        authorized: [{ entry, context: { writer: 1 } }],
+        rejected: [],
+      });
+      patchLoadedBuild.mockImplementation(
+        async ({ build, clientVersion, transactions }) => {
+          const result = await createBuildPatchUpdate({
+            build,
+            clientVersion,
+            transactions,
+            loadAssets: async () => ({
+              assets: [],
+              changedAssetIds: new Set<string>(),
+            }),
+          });
+          if (result.status !== "ok") {
+            return result;
+          }
+          return {
+            status: "ok",
+            version: result.nextVersion,
+            build: { ...build, ...result.update, version: result.nextVersion },
+          };
+        }
+      );
+      const context = createContext(initialRow);
+      return applyPatchRequest(context, { ...patch, entries: [entry] });
+    };
+
+    // Valid styles-only CSS variable rename succeeds without SyntaxError on unselected columns.
+    const validResult = await runRealStylesOnlyPatch([
+      { op: "remove", path: ["box-local:base:--brand:"] },
+      {
+        op: "add",
+        path: ["box-local:base:--brand-renamed:"],
+        value: {
+          styleSourceId: "box-local",
+          breakpointId: "base",
+          property: "--brand-renamed",
+          value: { type: "unparsed", value: "#126bca" },
+        },
+      },
+    ]);
+    expect(validResult).toMatchObject({ status: "ok", version: 4 });
+
+    // Non-root @keyframes in a styles-only patch is still rejected using the loaded styleSources/styleSourceSelections.
+    const invalidResult = await runRealStylesOnlyPatch([
+      {
+        op: "add",
+        path: ["box-local:base:@keyframes spin:"],
+        value: {
+          styleSourceId: "box-local",
+          breakpointId: "base",
+          property: "@keyframes spin",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+              },
+              {
+                offset: 1,
+                styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+              },
+            ],
+          },
+        },
+      },
+    ]);
+    expect(invalidResult).toMatchObject({
+      status: "partial",
+      entries: [
+        {
+          transactionId: "styles-only-tx",
+          status: "failed",
+          errors: "Global keyframes can only be defined on Global Root",
+        },
+      ],
+    });
+  });
 
   test("forwards a combined resource and asset patch", async () => {
     const combinedEntry = {

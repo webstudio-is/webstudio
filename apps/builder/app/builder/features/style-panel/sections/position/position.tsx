@@ -6,7 +6,7 @@ import { SelectControl, TextControl } from "../../controls";
 import { PropertyLabel } from "../../property-label";
 import {
   useComputedStyleDecl,
-  useParentComputedStyleDecl,
+  useParentComputedValue,
 } from "../../shared/model";
 import { InsetControl } from "./inset-control";
 
@@ -28,8 +28,7 @@ export const Section = () => {
     positionValue === "fixed" ||
     positionValue === "sticky";
 
-  const parentDisplay = useParentComputedStyleDecl("display");
-  const parentDisplayValue = toValue(parentDisplay.computedValue);
+  const parentDisplayValue = useParentComputedValue("display");
   const showZindexControl =
     showInsetControl ||
     parentDisplayValue === "flex" ||

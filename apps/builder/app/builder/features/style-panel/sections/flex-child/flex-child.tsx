@@ -28,7 +28,7 @@ import {
 import { propertyDescriptions } from "@webstudio-is/css-data";
 import { useState } from "react";
 import { useStore } from "@nanostores/react";
-import { useComputedStyles } from "../../shared/model";
+import { useComputedStyles, useParentComputedValue } from "../../shared/model";
 import { createBatchUpdate } from "../../shared/use-style-data";
 import { useReadonly } from "../../shared/readonly";
 import { AlignSelfControl } from "../shared/align-self";
@@ -44,7 +44,7 @@ export const properties = [
   "order",
 ] satisfies [CssProperty, ...CssProperty[]];
 
-export const Section = () => {
+export const FlexChildSection = () => {
   const instancePath = useStore($selectedInstancePath);
   // Get the parent instance (second item in the path, index 1)
   const parentInstance = instancePath?.[1];
@@ -77,6 +77,15 @@ export const Section = () => {
       </Flex>
     </StyleSection>
   );
+};
+
+export const Section = () => {
+  const parentDisplay = useParentComputedValue("display");
+  // show flex child UI only when parent is flex or inline-flex
+  if (parentDisplay.includes("flex") === false) {
+    return null;
+  }
+  return <FlexChildSection />;
 };
 
 const FlexChildSectionAlign = () => {

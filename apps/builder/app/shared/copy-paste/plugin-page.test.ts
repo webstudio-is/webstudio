@@ -9,14 +9,17 @@ import {
 } from "@webstudio-is/protocol/asset-resource-api";
 import {
   pageCopyError,
+  pageTransferDataVersion,
   parsePageTransferData,
 } from "@webstudio-is/project-build/transfer";
+import { createPageCopyData } from "@webstudio-is/project-build/runtime";
 import {
   blockComponent,
   blockTemplateComponent,
   createDefaultStructuredAssetQueryResourceConfiguration,
   createStructuredAssetQueryResourceBody,
   encodeDataSourceVariable,
+  getStyleDeclKey,
   parseStructuredAssetQueryResourceBody,
   ROOT_FOLDER_ID,
   ROOT_INSTANCE_ID,
@@ -24,7 +27,9 @@ import {
   type AssetFolder,
   type DataSource,
   type Instance,
+  type StyleDecl,
 } from "@webstudio-is/sdk";
+import { getWebstudioData } from "../instance-utils/data";
 import type { Project } from "@webstudio-is/project";
 import { registerContainers, serverSyncStore } from "../sync/sync-stores";
 import { reportTransactionCompletion } from "../sync/project-queue";
@@ -1696,15 +1701,26 @@ test("checks current root styles after resolving token conflicts", async () => {
     color: "red",
   });
   addRootTokenStyle({ styleSourceId: "target-token", value: "blue" });
-  vi.spyOn(builderApiTesting.api, "showTokenConflictDialog").mockImplementation(
-    async () => {
+  const tokenDialog = vi
+    .spyOn(builderApiTesting.api, "showTokenConflictDialog")
+    .mockImplementation(async () => {
       updateRootLocalStyle("blue");
       return "ours";
-    }
-  );
+    });
   const rootConflictDialog = vi
     .spyOn(builderApiTesting.api, "showRootStyleConflictDialog")
     .mockResolvedValue("ours");
+
+  tokenDialog.mockImplementationOnce(async () => {
+    $project.set({ id: "other-project" } as Project);
+    updateRootLocalStyle("blue");
+    return "ours";
+  });
+  await handlePastePage(clipboardData ?? "", ROOT_FOLDER_ID);
+  expect(tokenDialog).toHaveBeenCalledOnce();
+  expect(rootConflictDialog).not.toHaveBeenCalled();
+  $project.set({ id: "target-project" } as Project);
+  updateRootLocalStyle("red");
 
   await handlePastePage(clipboardData ?? "", ROOT_FOLDER_ID);
 
@@ -6128,5 +6144,113 @@ test("copyPageData queries builderApi.hasPageCopyAuthToken so assetless share-li
   } finally {
     hasAuthSpy.mockRestore();
     grantSpy.mockRestore();
+  }
+});
+
+test("cross-project page paste revalidates root style conflicts after async asset transfer remaps asset IDs", async () => {
+  const sharedAssetId = "shared-bg-asset";
+  const makeAsset = (projectId: string, id: string): Asset => ({
+    id,
+    projectId,
+    name: "bg.png",
+    type: "image",
+    format: "png",
+    size: 64,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    meta: { width: 100, height: 100 },
+  });
+  const bgKf = (assetId: string): StyleDecl["value"] => ({
+    type: "keyframes",
+    value: [
+      {
+        offset: 0,
+        styles: {
+          "background-image": {
+            type: "image",
+            value: { type: "asset", value: assetId },
+          },
+        },
+      },
+    ],
+  });
+
+  // Set up source project with :root @keyframes bgSwap using sharedAssetId
+  setupProjectWithRootStyle({
+    projectId: "source-project",
+    pageId: "source-page",
+    rootInstanceId: "source-body",
+    styleSourceId: "source-root-local",
+    color: "black",
+  });
+  $assets.set(
+    new Map([[sharedAssetId, makeAsset("source-project", sharedAssetId)]])
+  );
+  const sourceKf: StyleDecl = {
+    styleSourceId: "source-root-local",
+    breakpointId: "base",
+    property: "@keyframes bgSwap",
+    value: bgKf(sharedAssetId),
+  };
+  $styles.set(new Map([[getStyleDeclKey(sourceKf), sourceKf]]));
+
+  // Build clipboard payload from another origin so the client asset-transfer path runs
+  const sourceCopy = createPageCopyData({
+    data: getWebstudioData(),
+    page: $pages.get()!.pages.get("source-page")!,
+  });
+  expect(sourceCopy).toBeDefined();
+  const clipboard = JSON.stringify({
+    [pageTransferDataVersion]: {
+      type: "page",
+      ...sourceCopy!,
+      sourceOrigin: "https://other.example.com",
+      sourceProjectId: "source-project",
+    },
+  });
+
+  // Set up target project with identical initial :root @keyframes bgSwap (same asset ID)
+  setupProjectWithRootStyle({
+    projectId: "target-project",
+    pageId: "target-home",
+    rootInstanceId: "target-body",
+    styleSourceId: "target-root-local",
+    color: "black",
+  });
+  $assets.set(
+    new Map([[sharedAssetId, makeAsset("target-project", sharedAssetId)]])
+  );
+  const targetKf: StyleDecl = {
+    styleSourceId: "target-root-local",
+    breakpointId: "base",
+    property: "@keyframes bgSwap",
+    value: bgKf(sharedAssetId),
+  };
+  $styles.set(new Map([[getStyleDeclKey(targetKf), targetKf]]));
+
+  const importedAsset = makeAsset("target-project", "remapped-bg-asset");
+  const importAssetsSpy = vi
+    .spyOn(builderApiTesting.api, "importAssets")
+    .mockResolvedValue(new Map([[sharedAssetId, importedAsset]]));
+  const rewriteDocsSpy = vi
+    .spyOn(builderApiTesting.api, "rewriteTransferredDocumentAssetReferences")
+    .mockResolvedValue({ skippedInvalidAssetIds: [] });
+  const conflictDialogSpy = vi
+    .spyOn(builderApiTesting.api, "showRootStyleConflictDialog")
+    .mockResolvedValue("ours");
+
+  try {
+    await expect(handlePastePage(clipboard, ROOT_FOLDER_ID)).resolves.toEqual(
+      pasteHandled
+    );
+    // Must prompt after asset ID remap introduces a conflict and complete the paste
+    expect(conflictDialogSpy).toHaveBeenCalledTimes(1);
+    expect($pages.get()?.pages.size).toBe(2);
+    expect($styles.get().get(getStyleDeclKey(targetKf))?.value).toEqual(
+      bgKf(sharedAssetId)
+    );
+  } finally {
+    importAssetsSpy.mockRestore();
+    rewriteDocsSpy.mockRestore();
+    conflictDialogSpy.mockRestore();
   }
 });

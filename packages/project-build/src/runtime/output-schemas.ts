@@ -32,6 +32,7 @@ import { insertCollectionResult } from "./collection";
 import {
   componentInsertResult,
   fragmentInsertResult,
+  htmlInsertResult,
 } from "./component-insert-contract";
 import { expressionWarningSchema } from "./expression-validation";
 import { designTokenImportPlanEntrySchema } from "./design-token-import";
@@ -168,6 +169,8 @@ const declaration = looseObject({
 });
 const declarationSummary = declaration.omit({ value: true }).extend({
   valueType: z.string(),
+  hidden: z.boolean().optional(),
+  hasHiddenLayers: z.boolean().optional(),
   value: styleValue.optional(),
 });
 const token = looseObject({
@@ -592,6 +595,7 @@ export const runtimeOutputSchemas = {
     warnings: expressionWarnings.optional(),
   }),
   "instances.insertFragment": fragmentInsertResult,
+  "instances.insertHtml": htmlInsertResult,
   "instances.insertMdxText": mdxPasteResult,
   "slots.attach": looseObject({ slotId: id, fragmentId: id }),
   "slots.extract": looseObject({ slotId: id, fragmentId: id, instanceId: id }),
@@ -741,6 +745,38 @@ export const runtimeOutputSchemas = {
     newName: z.string(),
     styleKeys: stringArray,
     propIds: stringArray,
+  }),
+  "keyframes.list": looseObject({
+    keyframes: z.array(
+      looseObject({
+        name: z.string(),
+        property: z.string(),
+        breakpoint: id,
+        styleSourceId: id,
+        hidden: z.boolean(),
+        stopCount: z.number().int().nonnegative(),
+        value: styleValue.optional(),
+        usage: looseObject({
+          count: z.number().int().nonnegative(),
+          styleSourceIds: stringArray,
+          instanceIds: stringArray,
+        }).optional(),
+      })
+    ),
+    ...outputPage,
+  }),
+  "keyframes.rename": looseObject({
+    oldName: z.string(),
+    newName: z.string(),
+    styleKeys: stringArray,
+    referenceCount: z.number().int().nonnegative(),
+  }),
+  "keyframes.delete": looseObject({
+    names: stringArray,
+    styleKeys: stringArray,
+    references: z.array(
+      looseObject({ name: z.string(), count: z.number().int().positive() })
+    ),
   }),
   "variables.list": looseObject({
     variables: z.array(variable),

@@ -9,7 +9,7 @@ test("detects private story sources relative to the repository root", async () =
   const root = await mkdtemp(path.join(tmpdir(), "visual-private-sources-"));
   const privateSources = path.join(
     root,
-    "packages/sdk-components-animation/private-src"
+    "packages/sdk-components-animation/src/runtime"
   );
   try {
     assert.equal(hasPrivateStorySources(root), false);

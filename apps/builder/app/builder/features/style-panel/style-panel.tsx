@@ -1,4 +1,3 @@
-import { computed } from "nanostores";
 import { useStore } from "@nanostores/react";
 import {
   PanelContent,
@@ -19,7 +18,6 @@ import {
   Kbd,
   Flex,
 } from "@webstudio-is/design-system";
-import { toValue } from "@webstudio-is/css-engine";
 import { EllipsesIcon } from "@webstudio-is/icons";
 import {
   $selectedInstanceRenderState,
@@ -27,7 +25,6 @@ import {
 } from "~/shared/nano-states";
 import { isStyleSourceLocked } from "@webstudio-is/project-build/runtime";
 import { ReadonlyProvider } from "./shared/readonly";
-import { $selectedInstance } from "~/shared/nano-states";
 import { CollapsibleProvider } from "~/builder/shared/collapsible-section";
 import {
   $settings,
@@ -36,17 +33,6 @@ import {
 } from "~/builder/shared/client-settings";
 import { sections } from "./sections";
 import { StyleSourcesSection } from "./style-source-section";
-import { $instanceTags, useParentComputedStyleDecl } from "./shared/model";
-
-const $selectedInstanceTag = computed(
-  [$selectedInstance, $instanceTags],
-  (selectedInstance, instanceTags) => {
-    if (selectedInstance === undefined) {
-      return;
-    }
-    return instanceTags.get(selectedInstance.id);
-  }
-);
 
 export const ModeMenu = () => {
   const { stylePanelMode } = useStore($settings);
@@ -93,10 +79,6 @@ export const StylePanel = () => {
   const { stylePanelMode } = useStore($settings);
   const selectedInstanceRenderState = useStore($selectedInstanceRenderState);
   const readonly = isStyleSourceLocked(useStore($selectedStyleSource));
-  const tag = useStore($selectedInstanceTag);
-  const parentDisplay = toValue(
-    useParentComputedStyleDecl("display").computedValue
-  );
 
   // If selected instance is not rendered on the canvas,
   // style panel will not work, because it needs the element in DOM in order to work.
@@ -116,23 +98,6 @@ export const StylePanel = () => {
   for (const [category, { Section }] of sections.entries()) {
     // In advanced mode we only need to show advanced panel
     if (stylePanelMode === "advanced" && category !== "advanced") {
-      continue;
-    }
-    // show flex child UI only when parent is flex or inline-flex
-    if (category === "flexChild" && parentDisplay.includes("flex") === false) {
-      continue;
-    }
-    // show grid child UI only when parent is grid or inline-grid
-    if (category === "gridChild" && parentDisplay.includes("grid") === false) {
-      continue;
-    }
-    // allow customizing list item type only for list and list item
-    if (
-      category === "listItem" &&
-      tag !== "ul" &&
-      tag !== "ol" &&
-      tag !== "li"
-    ) {
       continue;
     }
     all.push(<Section key={category} />);

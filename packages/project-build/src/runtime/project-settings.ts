@@ -1,3 +1,4 @@
+import { parseAuthoredMediaCondition } from "@webstudio-is/css-data";
 import type { Breakpoint, PageRedirect } from "@webstudio-is/sdk";
 import {
   breakpoint,
@@ -21,6 +22,7 @@ import {
   validateProjectAuth,
 } from "../contracts/project-settings";
 import type { BuilderState } from "../state/builder-state";
+import { mapAnimationBreakpoints } from "./animation-breakpoints";
 import {
   hasReachedBreakpointLimit,
   isBaseBreakpoint,
@@ -656,19 +658,26 @@ export const listBreakpoints = (
   return { breakpoints: items, ...pagination };
 };
 
+const breakpointConditionDescription =
+  'Optional CSS media condition mutually exclusive with minWidth/maxWidth, for example "prefers-reduced-motion:reduce" or "hover:hover".';
+
 export const breakpointFieldsInput = z.object({
   id: runtimeGeneratedIdInput,
   label: z.string(),
   minWidth: z.number().nonnegative().optional(),
   maxWidth: z.number().nonnegative().optional(),
-  condition: z.string().optional(),
+  condition: z.string().optional().describe(breakpointConditionDescription),
 });
 
 export const breakpointUpdateFieldsInput = z.object({
   label: z.string().optional(),
   minWidth: z.number().nonnegative().nullable().optional(),
   maxWidth: z.number().nonnegative().nullable().optional(),
-  condition: z.string().nullable().optional(),
+  condition: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(breakpointConditionDescription),
 });
 
 export const breakpointCreateInput = breakpointFieldsInput;
@@ -682,8 +691,16 @@ export const breakpointDeleteInput = z.object({
   breakpointId: z.string(),
 });
 
-const parseBreakpoint = (input: Breakpoint) => {
-  const result = breakpoint.safeParse(input);
+const parseBreakpoint = (input: Breakpoint, previous?: Breakpoint) => {
+  const result = breakpoint
+    .refine(
+      ({ condition }) =>
+        condition === undefined ||
+        condition === previous?.condition ||
+        parseAuthoredMediaCondition(condition) !== undefined,
+      { path: ["condition"] }
+    )
+    .safeParse(input);
   if (result.success === false) {
     return throwBuilderRuntimeError("BAD_REQUEST", result.error.message);
   }
@@ -756,7 +773,7 @@ export const updateBreakpoint = (
       nextBreakpoint[name] = value;
     }
   }
-  const value = parseBreakpoint(nextBreakpoint as Breakpoint);
+  const value = parseBreakpoint(nextBreakpoint as Breakpoint, current);
   if (isBaseWidthBreakpoint(value)) {
     return throwBuilderRuntimeError(
       "BAD_REQUEST",
@@ -776,7 +793,7 @@ export const updateBreakpoint = (
 };
 
 export const deleteBreakpoint = (
-  state: Pick<BuilderState, "breakpoints" | "styles">,
+  state: Pick<BuilderState, "breakpoints" | "styles" | "props">,
   input: z.infer<typeof breakpointDeleteInput>
 ) => {
   const breakpoints = getRequiredBreakpoints(state);
@@ -796,6 +813,15 @@ export const deleteBreakpoint = (
       "Base breakpoint cannot be deleted"
     );
   }
+  const propPatches: BuilderPatchChange["patches"] = [];
+  for (const prop of state.props?.values() ?? []) {
+    const value = mapAnimationBreakpoints(prop, (id) =>
+      id === input.breakpointId ? undefined : id
+    );
+    if (value !== prop) {
+      propPatches.push({ op: "replace", path: [prop.id], value });
+    }
+  }
   const stylePatches: BuilderPatchChange["patches"] = [];
   for (const [key, style] of state.styles) {
     if (style.breakpointId === input.breakpointId) {
@@ -809,8 +835,11 @@ export const deleteBreakpoint = (
         patches: [{ op: "remove", path: [input.breakpointId] }],
       },
       { namespace: "styles", patches: stylePatches },
+      { namespace: "props", patches: propPatches },
     ]),
     result: { breakpointId: input.breakpointId },
-    invalidatesNamespaces: ["breakpoints", "styles"],
+    invalidatesNamespaces: propPatches.length
+      ? ["breakpoints", "styles", "props"]
+      : ["breakpoints", "styles"],
   });
 };

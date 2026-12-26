@@ -1745,6 +1745,8 @@ export const convertLocalStyleSourceToToken = runtimeProjectMutation(
 
 export const renameCssVariable = runtimeProjectMutation("rename-css-variable");
 
+export const renameGlobalKeyframes = runtimeProjectMutation("rename-keyframes");
+
 export const deleteUnusedVariables = runtimeProjectMutation(
   "delete-unused-variables"
 );
@@ -2015,6 +2017,7 @@ export const insertComponent = projectMutationInput<
     component: string;
     mode?: "append" | "prepend" | "replace";
     insertIndex?: number;
+    rootStyleConflictResolution?: "ours" | "theirs" | "keepBoth";
   }
 >("insert-component");
 
@@ -2032,6 +2035,8 @@ export const insertFragment = projectMutationInput<
     insertIndex?: number;
   }
 >("insert-fragment");
+
+export const insertHtml = runtimeProjectMutation("insert-html");
 
 export const moveInstance = projectMutationInput<
   AuthProjectParams & {
@@ -2342,6 +2347,24 @@ export const deleteCssVariables = projectConfirmedMutationInput<
     force?: boolean;
   }
 >("delete-css-variable");
+
+export const listGlobalKeyframes = projectQueryInput<
+  AuthProjectParams &
+    PaginatedQueryInput & {
+      name?: string;
+      breakpoint?: string;
+      includeHidden?: boolean;
+      withUsage?: boolean;
+    }
+>("list-keyframes");
+
+export const deleteGlobalKeyframes = projectConfirmedMutationInput<
+  AuthProjectParams & {
+    names: string[];
+    breakpoint?: string;
+    force?: boolean;
+  }
+>("delete-keyframes");
 
 export const rewriteCssVariableRefs = projectMutationInput<
   AuthProjectParams & {

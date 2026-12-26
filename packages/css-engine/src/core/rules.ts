@@ -1,8 +1,10 @@
-import type { StyleValue } from "../schema";
+import type { KeyframesValue, StyleValue } from "../schema";
 import { toValue, type TransformValue } from "./to-value";
 import { hyphenateProperty } from "./to-property";
 import { prefixStyles } from "./prefixer";
 import { mergeStyles } from "./merger";
+import { isValidKeyframesName, resolveKeyframeStops } from "./keyframes";
+import { formatMediaRuleQuery } from "./media-query";
 
 const mapGroupBy = <Item, Key>(
   array: Item[] | Iterable<Item>,
@@ -308,6 +310,11 @@ export type MediaRuleOptions = {
   minWidth?: number;
   maxWidth?: number;
   condition?: string;
+  /**
+   * Original breakpoint condition preserved for cascade ordering when Canvas
+   * simplifies a condition during simulation. Never emitted in generated CSS.
+   */
+  sortCondition?: string;
   mediaType?: "all" | "not all" | "screen" | "print";
 };
 
@@ -332,17 +339,32 @@ export class MediaRule {
   }
   generateRule({
     nestingRules,
+    keyframesRules = [],
     transformValue,
   }: {
     nestingRules: NestingRule[];
+    keyframesRules?: KeyframesRule[];
     transformValue?: TransformValue;
   }) {
-    if (this.rules.size === 0 && nestingRules.length === 0) {
+    if (
+      this.rules.size === 0 &&
+      nestingRules.length === 0 &&
+      keyframesRules.length === 0
+    ) {
       return "";
     }
     const rules = [];
     for (const rule of this.rules.values()) {
       rules.push(rule.toString());
+    }
+    for (const rule of keyframesRules) {
+      const generatedRule = rule.toString({
+        indent: 2,
+        transformValue,
+      });
+      if (generatedRule !== "") {
+        rules.push(generatedRule);
+      }
     }
     for (const rule of nestingRules) {
       const generatedRule = rule.toString({
@@ -364,11 +386,7 @@ export class MediaRule {
     // condition and minWidth/maxWidth are mutually exclusive
     // If condition is set, use it exclusively (minWidth/maxWidth must be undefined)
     if (condition !== undefined) {
-      query =
-        mediaType === "all" &&
-        (condition.trimStart().startsWith("(") || condition.startsWith("not ("))
-          ? condition
-          : `${mediaType} and (${condition})`;
+      query = formatMediaRuleQuery(condition, mediaType);
     } else {
       // Otherwise use width-based conditions (condition must be undefined)
       query = mediaType;
@@ -430,5 +448,47 @@ export class FontFaceRule {
     decls.push(`src: ${src}`);
     this.#cached = `@font-face {\n  ${decls.join("; ")};\n}`;
     return this.#cached;
+  }
+}
+
+export class KeyframesRule {
+  #name: string;
+  #value: KeyframesValue;
+  constructor(name: string, value: KeyframesValue) {
+    this.#name = name;
+    this.#value = value;
+  }
+  toString({
+    indent = 0,
+    transformValue,
+  }: {
+    indent?: number;
+    transformValue?: TransformValue;
+  } = {}) {
+    if (
+      this.#value.hidden === true ||
+      isValidKeyframesName(this.#name) === false
+    ) {
+      return "";
+    }
+    const spaces = " ".repeat(indent);
+    const stopSpaces = " ".repeat(indent + 2);
+    const stops = resolveKeyframeStops(this.#value.value).map(
+      ({ offsetLabel, declarations }) => {
+        const styleMap: StyleMap = new Map(declarations);
+        const content = generateStyleMap(prefixStyles(mergeStyles(styleMap)), {
+          indent: indent + 4,
+          transformValue,
+        });
+        if (content === "") {
+          return `${stopSpaces}${offsetLabel} {}`;
+        }
+        return `${stopSpaces}${offsetLabel} {\n${content}\n${stopSpaces}}`;
+      }
+    );
+    if (stops.length === 0) {
+      return `${spaces}@keyframes ${this.#name} {}`;
+    }
+    return `${spaces}@keyframes ${this.#name} {\n${stops.join("\n")}\n${spaces}}`;
   }
 }

@@ -6,7 +6,12 @@ declare module "__CONSTANTS__" {
 }
 
 declare module "__CLIENT__" {
-  import type { ResourceRequest, System } from "@webstudio-is/sdk";
+  import type {
+    GlobalKeyframesMap,
+    ResourceRequest,
+    System,
+  } from "@webstudio-is/sdk";
+  import type { RuntimeBreakpoint } from "@webstudio-is/sdk/runtime";
 
   export const projectId: string;
 
@@ -18,11 +23,9 @@ declare module "__CLIENT__" {
 
   export const favIconAsset: string | undefined;
 
-  export const breakpoints: {
-    id: string;
-    minWidth?: number;
-    maxWidth?: number;
-  }[];
+  export const breakpoints: RuntimeBreakpoint[];
+
+  export const keyframes: GlobalKeyframesMap;
 
   // Font assets on current page (can be preloaded)
   export const pageFontAssets: string[];

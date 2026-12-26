@@ -14,6 +14,7 @@ import {
   ambiguousFormClipboardMessage,
   hasAmbiguousFormInstance,
 } from "../fragment-identity";
+import { getFragmentKeyframesValidationIssues } from "../fragment-validation";
 
 export type PageCopyData = {
   page: Page;
@@ -55,19 +56,31 @@ export const collectPageTransferItems = (
   return item.children.flatMap(collectPageTransferItems);
 };
 
+const webstudioTransferFragment = webstudioFragment.superRefine(
+  (fragment, context) => {
+    for (const issue of getFragmentKeyframesValidationIssues(fragment)) {
+      context.addIssue({
+        code: "custom",
+        message: issue.message,
+        path: issue.path,
+      });
+    }
+  }
+);
+
 export const pageTransferPageInput: z.ZodType<PageTransferData> = z.object({
   type: z.literal("page"),
   page,
-  rootFragment: webstudioFragment,
-  bodyFragment: webstudioFragment,
+  rootFragment: webstudioTransferFragment,
+  bodyFragment: webstudioTransferFragment,
 });
 
 export const pageTransferTemplateInput: z.ZodType<TemplateTransferData> =
   z.object({
     type: z.literal("template"),
     template: pageTemplate,
-    rootFragment: webstudioFragment,
-    bodyFragment: webstudioFragment,
+    rootFragment: webstudioTransferFragment,
+    bodyFragment: webstudioTransferFragment,
   });
 
 export const pageTransferFolderInput: z.ZodType<FolderTransferData> = z.lazy(

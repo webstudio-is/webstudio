@@ -29,6 +29,7 @@
   * [🎨 Custom classes & attributes](university/foundations/custom-classes-and-attributes.md)
   * [🔄 Transforms](university/foundations/transforms.md)
   * [🎬 Animations](university/foundations/animations.md)
+  * [🎞️ CSS keyframes](university/foundations/css-keyframes.md)
   * [💾 CMS](university/foundations/cms.md)
   * [♻️ Reusability & maintainability](university/foundations/reusability.md)
   * [↔️ Copy-Paste](university/foundations/copy-paste/README.md)
