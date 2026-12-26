@@ -198,7 +198,7 @@ Apply reusable CSS [`@keyframes`](css-keyframes.md) animations defined on **Glob
 - **Direction** (`animation-direction`)
 - **Fill mode** (`animation-fill-mode`)
 - **Composition** (`animation-composition`)
-- **Name** (`animation-name`) — select an existing Global Root keyframe or jump to **Global Root** to define one
+- **Keyframes** (`animation-name`) — select an existing Global Root keyframe or jump to **Global Root** to define one
 
 ### Keyframes
 

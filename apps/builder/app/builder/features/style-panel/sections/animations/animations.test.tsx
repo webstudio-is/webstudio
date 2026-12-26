@@ -417,7 +417,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     );
     expect(panel.querySelector("a")).toBeNull();
 
-    // Playback controls come first and animation-name ("Name") is the last item in the section
+    // Playback controls come first and animation-name ("Keyframes") is the last item in the section
     const propertyInputs = Array.from(
       panel.querySelectorAll<HTMLInputElement>("input[name]")
     ).map((input) => input.name);
@@ -1506,7 +1506,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     });
     const nameLabelButton = Array.from(
       panel.querySelectorAll<HTMLButtonElement>("button")
-    ).find((button) => button.textContent === "Name");
+    ).find((button) => button.textContent === "Keyframes");
     expect(nameLabelButton).toBeDefined();
 
     // Alt+click resets animation-name for entry 1 only
@@ -3005,10 +3005,10 @@ describe("Animations and Global Keyframes style panel sections", () => {
     });
     expect(row!.textContent).toBe("fadeIn: 500ms ease 150ms");
 
-    // Resetting Name on this single entry deletes animation-name while keeping the row and panel open
+    // Resetting Keyframes on this single entry deletes animation-name while keeping the row and panel open
     const nameLabelButton = Array.from(
       panel.querySelectorAll<HTMLButtonElement>("button")
-    ).find((button) => button.textContent === "Name")!;
+    ).find((button) => button.textContent === "Keyframes")!;
     act(() => {
       nameLabelButton.dispatchEvent(
         new MouseEvent("click", { bubbles: true, altKey: true })
@@ -3216,7 +3216,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     )!;
     const nameLabelButton = Array.from(
       panel.querySelectorAll<HTMLButtonElement>("button")
-    ).find((button) => button.textContent === "Name")!;
+    ).find((button) => button.textContent === "Keyframes")!;
     expect(nameInput.value).toBe("fadeIn");
 
     // 1. Cascaded base -> mobile (no local mobile declaration yet):

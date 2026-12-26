@@ -171,7 +171,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
             );
           })}
           <PropertyLabel
-            label="Name"
+            label="Keyframes"
             description={propertyDescriptions.animationName}
             properties={["animation-name"]}
             onReset={() => resetAnimationEntryName(animationName, index)}

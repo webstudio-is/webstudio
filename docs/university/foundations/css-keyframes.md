@@ -52,10 +52,10 @@ Any element can reference Global Root keyframes in the Style Panel's **Animation
    - **Direction** (`animation-direction`)
    - **Fill mode** (`animation-fill-mode`)
    - **Composition** (`animation-composition`)
-   - **Name** (`animation-name`) — choose an existing Global Root keyframe or `none`.
+   - **Keyframes** (`animation-name`) — choose an existing Global Root keyframe or `none`.
 4. Drag entries to reorder stacked CSS animation layers, toggle the eye button to hide or show an entry, or remove an entry.
 
-You can configure playback settings before choosing a keyframe name. In the **Name** dropdown, select **Global Root** to jump directly to the Global Root **Keyframes** editor (or open the matching definition when one is selected).
+You can configure playback settings before choosing a keyframe name. In the **Keyframes** dropdown, select **Global Root** to jump directly to the Global Root **Keyframes** editor (or open the matching definition when one is selected).
 
 {% hint style="info" %}
 `animation-play-state` is omitted from the visual **Animations** controls and remains editable in **Advanced** styles.
