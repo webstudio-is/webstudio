@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { gzipSync } from "node:zlib";
 import { build } from "vite";
 import { expect, test } from "vitest";
 
@@ -13,6 +14,12 @@ test.each(["Box", "Lottie"])(
     );
     const encoded = wasm.toString("base64");
     const playerFiles: string[] = [];
+    let lightweightSize = 0;
+    let archiveSize = 0;
+    let fullFile = "";
+    let archiveFile = "";
+    let lightweightImports: string[] = [];
+    let lightweightDynamicImports: string[] = [];
     await build({
       configFile: false,
       logLevel: "silent",
@@ -47,8 +54,30 @@ test.each(["Box", "Lottie"])(
                 if (file.fileName.endsWith(".wasm")) {
                   playerFiles.push("asset");
                 }
-              } else if (file.code.includes(encoded)) {
-                playerFiles.push(file.isDynamicEntry ? "lazy" : "initial");
+              } else {
+                if (file.code.includes(encoded)) {
+                  playerFiles.push(file.isDynamicEntry ? "lazy" : "initial");
+                  fullFile = file.fileName;
+                }
+                if (
+                  Object.keys(file.modules).some((id) =>
+                    id.endsWith("/lottie-light-player.ts")
+                  )
+                ) {
+                  expect(file.isDynamicEntry).toBe(true);
+                  lightweightSize = gzipSync(file.code).length;
+                  lightweightImports = file.imports;
+                  lightweightDynamicImports = file.dynamicImports;
+                }
+                if (
+                  Object.keys(file.modules).some((id) =>
+                    id.includes("/dotlottie-js/dist/index.browser.js")
+                  )
+                ) {
+                  expect(file.isDynamicEntry).toBe(true);
+                  archiveSize = gzipSync(file.code).length;
+                  archiveFile = file.fileName;
+                }
               }
             }
           },
@@ -56,5 +85,18 @@ test.each(["Box", "Lottie"])(
       ],
     });
     expect(playerFiles).toEqual(component === "Box" ? [] : ["lazy"]);
+    if (component === "Lottie") {
+      expect(lightweightSize).toBeGreaterThan(0);
+      expect(archiveSize).toBeGreaterThan(0);
+      expect(lightweightSize + archiveSize).toBeLessThan(100 * 1024);
+      expect(lightweightImports).not.toContain(archiveFile);
+      expect(lightweightDynamicImports).toContain(archiveFile);
+      expect([
+        ...lightweightImports,
+        ...lightweightDynamicImports,
+      ]).not.toContain(fullFile);
+    } else {
+      expect(lightweightSize + archiveSize).toBe(0);
+    }
   }
 );

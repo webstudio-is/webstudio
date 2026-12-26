@@ -41,6 +41,13 @@ export const props: Record<string, PropMeta> = {
     defaultValue: true,
     description: "Whether to loop the media resource",
   },
+  player: {
+    required: false,
+    control: "radio",
+    type: "string",
+    defaultValue: "Full",
+    options: ["Lightweight", "Full"],
+  },
   speed: {
     required: false,
     control: "number",

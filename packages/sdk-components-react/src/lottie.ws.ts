@@ -16,6 +16,7 @@ export const meta: WsComponentMeta = {
     "animation",
     "timeline",
     "src",
+    "player",
     "animationId",
     "alt",
     "autoplay",
@@ -30,6 +31,7 @@ export const meta: WsComponentMeta = {
     ...props,
     ...playerProps,
     group: { ...playerProps.group, label: "Group" },
+    player: { ...props.player, label: "Player" },
     alt: {
       ...props.alt,
       description: undefined,

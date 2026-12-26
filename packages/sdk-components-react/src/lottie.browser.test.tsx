@@ -148,6 +148,316 @@ test("loads the default archive animation, switches IDs, and falls back on a sta
   await waitFor(() => expect(pixel()).toEqual(red));
 });
 
+test("the lightweight player seeks, changes fit, and switches archive animations", async () => {
+  const src = source(archive());
+  const { rerender } = render(
+    <Lottie
+      player="Lightweight"
+      src={src}
+      autoplay={false}
+      style={{ width: 200, height: 100 }}
+    />
+  );
+  await waitFor(() => expect(pixel()).toEqual(red));
+  expect(pixel(0, 0.1)[3]).toBe(0);
+  rerender(
+    <Lottie
+      player="Lightweight"
+      src={src}
+      autoplay={false}
+      fit="cover"
+      style={{ width: 200, height: 100 }}
+    />
+  );
+  await waitFor(() => expect(pixel(0, 0.1)).toEqual(red));
+  rerender(
+    <Lottie
+      player="Lightweight"
+      src={src}
+      autoplay={false}
+      fit="fit-height"
+      style={{ width: 200, height: 100 }}
+    />
+  );
+  await waitFor(() => expect(pixel(0, 0.1)[3]).toBe(0));
+  rerender(
+    <Lottie
+      player="Lightweight"
+      src={src}
+      autoplay={false}
+      fit="fit-width"
+      style={{ width: 200, height: 100 }}
+    />
+  );
+  await waitFor(() => expect(pixel(0, 0.1)).toEqual(red));
+  rerender(
+    <Lottie
+      player="Lightweight"
+      src={src}
+      autoplay={false}
+      fit="none"
+      style={{ width: 200, height: 100 }}
+    />
+  );
+  await waitFor(() => expect(document.querySelector("canvas")?.width).toBe(32));
+  expect(getComputedStyle(document.querySelector("canvas")!).objectFit).toBe(
+    "none"
+  );
+  rerender(
+    <Lottie player="Lightweight" src={src} autoplay={false} animationId="two" />
+  );
+  await waitFor(() => expect(pixel()).toEqual(blue));
+  rerender(
+    <Lottie
+      player="Lightweight"
+      src={src}
+      autoplay={false}
+      animationId="missing"
+    />
+  );
+  await waitFor(() => expect(pixel()).toEqual(red));
+});
+
+test("the lightweight player follows Animation Group progress and releases its subscription", async () => {
+  const progress = atom<number | undefined>(0.1);
+  const src = source(json);
+  const { unmount } = render(
+    <AnimationGroupContext.Provider
+      value={{ connect: () => ({ $progress: progress, $visible: atom(true) }) }}
+    >
+      <Lottie
+        player="Lightweight"
+        src={src}
+        group="nearest"
+        timeline
+        startFrame={12}
+        endFrame={20}
+      />
+    </AnimationGroupContext.Provider>
+  );
+  await waitFor(() => expect(pixel()).toEqual(red));
+  progress.set(1);
+  await waitFor(() => expect(pixel()).toEqual(blue));
+  unmount();
+  expect(progress.lc).toBe(0);
+});
+
+test.each([
+  {
+    player: "Full",
+    version: "2",
+    folder: "a",
+    initial: { initial: { animation: "two" } },
+  },
+  {
+    player: "Lightweight",
+    version: "2",
+    folder: "a",
+    initial: { initial: { animation: "two" } },
+  },
+  {
+    player: "Full",
+    version: "1.0",
+    folder: "animations",
+    initial: { activeAnimationId: "two" },
+  },
+  {
+    player: "Lightweight",
+    version: "1.0",
+    folder: "animations",
+    initial: { activeAnimationId: "two" },
+  },
+] as const)(
+  "$player matches the archive selection default in version $version",
+  async ({ player, version, folder, initial }) => {
+    const src = source(
+      zipSync({
+        "manifest.json": strToU8(
+          JSON.stringify({
+            version,
+            ...initial,
+            animations: [{ id: "one" }, { id: "two" }],
+          })
+        ),
+        [`${folder}/one.json`]: strToU8(json),
+        [`${folder}/two.json`]: strToU8(animation("#0000ff", "#ff0000")),
+      })
+    );
+    render(<Lottie player={player} src={src} autoplay={false} />);
+    await waitFor(() => expect(pixel()).toEqual(version === "2" ? blue : red));
+  }
+);
+
+test.each(["Full", "Lightweight"] as const)(
+  "%s falls back to the initial animation when the selected ID is missing",
+  async (player) => {
+    const src = source(
+      zipSync({
+        "manifest.json": strToU8(
+          JSON.stringify({
+            version: "2",
+            initial: { animation: "two" },
+            animations: [{ id: "one" }, { id: "two" }],
+          })
+        ),
+        "a/one.json": strToU8(json),
+        "a/two.json": strToU8(animation("#0000ff", "#ff0000")),
+      })
+    );
+    render(
+      <Lottie
+        player={player}
+        src={src}
+        animationId="missing"
+        autoplay={false}
+      />
+    );
+    await waitFor(() => expect(pixel()).toEqual(blue));
+  }
+);
+
+test("the lightweight player applies frame ranges and reverse playback", async () => {
+  const src = source(json);
+  const { rerender } = render(
+    <Lottie player="Lightweight" src={src} autoplay={false} startFrame={16} />
+  );
+  await waitFor(() => expect(pixel()).toEqual(blue));
+  rerender(
+    <Lottie player="Lightweight" src={src} autoplay={false} endFrame={10} />
+  );
+  await waitFor(() => expect(pixel()).toEqual(red));
+  rerender(
+    <Lottie
+      player="Lightweight"
+      src={src}
+      autoplay={false}
+      direction="reverse"
+    />
+  );
+  await waitFor(() => expect(pixel()).toEqual(blue));
+});
+
+test("the lightweight player does not execute embedded expressions", async () => {
+  const layer = solid("#ff0000", 0, 30);
+  const data = {
+    v: "5.7.4",
+    fr: 30,
+    ip: 0,
+    op: 30,
+    w: 32,
+    h: 32,
+    assets: [],
+    layers: [
+      { ...layer, ks: { ...layer.ks, o: { k: 100, x: "var $bm_rt = 0;" } } },
+    ],
+  };
+  render(
+    <Lottie
+      player="Lightweight"
+      src={source(JSON.stringify(data))}
+      autoplay={false}
+    />
+  );
+  await waitFor(() => expect(pixel()).toEqual(red));
+});
+
+test("the lightweight player loops while a non-looping player stops", async () => {
+  const src = source(json);
+  render(
+    <>
+      <Lottie player="Lightweight" src={src} loop={false} speed={2} />
+      <Lottie player="Lightweight" src={src} speed={2} />
+      <Lottie player="Lightweight" src={src} />
+    </>
+  );
+  await waitFor(() =>
+    expect([pixel(0), pixel(1), pixel(2)]).toEqual([blue, blue, red])
+  );
+  await waitFor(() => expect([pixel(1), pixel(2)]).toEqual([red, blue]));
+  expect(pixel(0)).toEqual(blue);
+});
+
+test.each([
+  { version: "1.0", animationFolder: "animations", imageFolder: "images" },
+  { version: "2", animationFolder: "a", imageFolder: "i" },
+])(
+  "the lightweight player renders a packaged image from a dotLottie $version archive",
+  async ({ version, animationFolder, imageFolder }) => {
+    const image = document.createElement("canvas");
+    image.width = image.height = 32;
+    const context = image.getContext("2d")!;
+    context.fillStyle = "red";
+    context.fillRect(0, 0, 32, 32);
+    const binary = atob(image.toDataURL("image/png").split(",")[1]);
+    const png = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    const data = {
+      v: "5.7.4",
+      fr: 30,
+      ip: 0,
+      op: 30,
+      w: 32,
+      h: 32,
+      assets: [{ id: "image_0", w: 32, h: 32, u: "", p: "red.png", e: 0 }],
+      layers: [{ ...solid("#000000", 0, 30), ty: 2, refId: "image_0" }],
+    };
+    const src = source(
+      zipSync({
+        "manifest.json": strToU8(
+          JSON.stringify({ version, animations: [{ id: "image" }] })
+        ),
+        [`${animationFolder}/image.json`]: strToU8(JSON.stringify(data)),
+        [`${imageFolder}/red.png`]: png,
+      })
+    );
+    render(<Lottie player="Lightweight" src={src} autoplay={false} />);
+    await waitFor(() => expect(pixel()).toEqual(red));
+  }
+);
+
+test("the lightweight player handles source failures and player changes", async () => {
+  const view = (src: string, player: "Lightweight" | "Full") => (
+    <ReactSdkContext.Provider
+      value={{ ...defaultReactSdkContext, renderer: "canvas" }}
+    >
+      <Lottie player={player} src={src} autoplay={false} />
+    </ReactSdkContext.Provider>
+  );
+  const { rerender, findByText } = render(
+    view(source(archive().slice(0, 40)), "Lightweight")
+  );
+  await findByText("Could not load this Lottie animation.");
+  const src = source(json);
+  rerender(view(src, "Lightweight"));
+  await waitFor(() => expect(pixel()).toEqual(red));
+  rerender(view(source('{"w":32,"h":32}'), "Lightweight"));
+  await findByText("Could not load this Lottie animation.");
+  rerender(view(src, "Lightweight"));
+  await waitFor(() => expect(pixel()).toEqual(red));
+  rerender(view(source(animation("#0000ff", "#ff0000")), "Full"));
+  await waitFor(() => expect(pixel()).toEqual(blue));
+  rerender(view(src, "Lightweight"));
+  await waitFor(() => expect(pixel()).toEqual(red));
+});
+
+test("the lightweight player cancels an in-flight source request on removal", async () => {
+  const src = source(json);
+  const originalFetch = window.fetch;
+  let signal: AbortSignal | undefined;
+  vi.spyOn(window, "fetch").mockImplementation((input, init) => {
+    if (input !== src) {
+      return originalFetch(input, init);
+    }
+    signal = init?.signal ?? undefined;
+    return new Promise((_resolve, reject) =>
+      signal?.addEventListener("abort", () => reject(signal?.reason))
+    );
+  });
+  const { unmount } = render(<Lottie player="Lightweight" src={src} />);
+  await waitFor(() => expect(signal?.aborted).toBe(false));
+  unmount();
+  expect(signal?.aborted).toBe(true);
+});
+
 test("shows source failures only in the Builder and recovers on replacement", async () => {
   const canvas = (src?: string) => (
     <ReactSdkContext.Provider
@@ -169,35 +479,43 @@ test("shows source failures only in the Builder and recovers on replacement", as
   expect(queryByText("Choose a Lottie file in Settings.")).toBeNull();
 });
 
-test("exposes only the loaded archive's choices in the canvas and clears them on cleanup", async () => {
-  const setPropOptions = vi.fn();
-  const src = source(archive());
-  const view = (src: string) => (
-    <ReactSdkContext.Provider
-      value={{ ...defaultReactSdkContext, renderer: "canvas", setPropOptions }}
-    >
-      <Lottie
-        data-ws-selector="item,parent"
-        src={src}
-        animationId="two"
-        autoplay={false}
-      />
-    </ReactSdkContext.Provider>
-  );
-  const { rerender, unmount } = render(view(src));
-  await waitFor(() =>
-    expect(setPropOptions).toHaveBeenCalledWith("item,parent", {
-      animationId: { options: ["one", "two"], value: "two" },
-    })
-  );
-  rerender(view(source(json)));
-  await waitFor(() => expect(pixel()).toEqual(red));
-  expect(setPropOptions).toHaveBeenLastCalledWith("item,parent", undefined);
-  rerender(view(src));
-  await waitFor(() => expect(pixel()).toEqual(blue));
-  unmount();
-  expect(setPropOptions).toHaveBeenLastCalledWith("item,parent", undefined);
-});
+test.each(["Full", "Lightweight"] as const)(
+  "%s exposes only the loaded archive's choices in the canvas and clears them on cleanup",
+  async (player) => {
+    const setPropOptions = vi.fn();
+    const src = source(archive());
+    const view = (src: string) => (
+      <ReactSdkContext.Provider
+        value={{
+          ...defaultReactSdkContext,
+          renderer: "canvas",
+          setPropOptions,
+        }}
+      >
+        <Lottie
+          data-ws-selector="item,parent"
+          player={player}
+          src={src}
+          animationId="two"
+          autoplay={false}
+        />
+      </ReactSdkContext.Provider>
+    );
+    const { rerender, unmount } = render(view(src));
+    await waitFor(() =>
+      expect(setPropOptions).toHaveBeenCalledWith("item,parent", {
+        animationId: { options: ["one", "two"], value: "two" },
+      })
+    );
+    rerender(view(source(json)));
+    await waitFor(() => expect(pixel()).toEqual(red));
+    expect(setPropOptions).toHaveBeenLastCalledWith("item,parent", undefined);
+    rerender(view(src));
+    await waitFor(() => expect(pixel()).toEqual(blue));
+    unmount();
+    expect(setPropOptions).toHaveBeenLastCalledWith("item,parent", undefined);
+  }
+);
 
 test("labels meaningful animations and hides decorative playback from assistive technology", () => {
   const src = source(json);

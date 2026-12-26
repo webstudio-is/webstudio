@@ -7,10 +7,11 @@ import {
   useState,
   type ComponentProps,
 } from "react";
-import type { DotLottie, Fit } from "@lottiefiles/dotlottie-web";
+import type { Fit } from "@lottiefiles/dotlottie-web";
 import { selectorIdAttribute } from "@webstudio-is/react-sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
-import { getLottieOptions } from "./lottie-options";
+import { getLottieOptions, loadLottieData } from "./lottie-options";
+import type { LottiePlayer } from "./lottie-player-types";
 
 import {
   type PlayerSettings,
@@ -21,6 +22,7 @@ import {
 } from "./player-progress";
 
 type Playback = PlayerSettings & {
+  player: "Lightweight" | "Full";
   src: string;
   autoplay: boolean;
   loop: boolean;
@@ -41,6 +43,7 @@ type Props = Omit<ComponentProps<"div">, "children"> &
   };
 
 const Player = ({
+  player: playerType,
   src,
   autoplay,
   loop,
@@ -56,8 +59,9 @@ const Player = ({
   selector,
 }: Playback & { selector?: string }) => {
   const controller = resolveGroup(useContext(AnimationGroupContext), group);
+  const useLightweight = playerType === "Lightweight";
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [player, setPlayer] = useState<DotLottie | "error">();
+  const [player, setPlayer] = useState<LottiePlayer | "error">();
   const { renderer, setPropOptions } = useContext(ReactSdkContext);
 
   useEffect(() => {
@@ -67,28 +71,47 @@ const Player = ({
     }
     const controller = new AbortController();
     const { signal } = controller;
-    let instance: DotLottie | undefined;
-    import("./lottie-player")
-      .then(async ({ createPlayer, loadPlayer }) => {
-        signal.throwIfAborted();
-        instance = createPlayer(canvas);
-        await loadPlayer({ player: instance, src, animationId, signal });
-        if (!signal.aborted) {
-          setPlayer(instance);
+    let instance: LottiePlayer | undefined;
+    const fetchSource = () =>
+      fetch(src, { signal }).then((response) => {
+        if (!response.ok) {
+          throw new Error();
         }
-      })
-      .catch(() => {
-        if (!signal.aborted) {
-          setPlayer("error");
-          instance?.destroy();
-          instance = undefined;
-        }
+        return response.arrayBuffer();
       });
+    const load = async () => {
+      if (useLightweight) {
+        const [{ LightweightPlayer }, source] = await Promise.all([
+          import("./lottie-light-player"),
+          fetchSource(),
+        ]);
+        signal.throwIfAborted();
+        const lightweight = new LightweightPlayer(canvas);
+        instance = lightweight;
+        await lightweight.load(source, signal, animationId);
+      } else {
+        const { createPlayer } = await import("./lottie-player");
+        signal.throwIfAborted();
+        const full = createPlayer(canvas);
+        instance = full;
+        await loadLottieData(full, fetchSource(), animationId);
+      }
+      if (!signal.aborted) {
+        setPlayer(instance);
+      }
+    };
+    load().catch(() => {
+      if (!signal.aborted) {
+        setPlayer("error");
+        instance?.destroy();
+        instance = undefined;
+      }
+    });
     return () => {
       controller.abort();
       instance?.destroy();
     };
-  }, [src, animationId]);
+  }, [src, animationId, useLightweight]);
 
   useEffect(() => {
     if (!player || player === "error" || !selector || !setPropOptions) {
@@ -186,6 +209,7 @@ export const Lottie = forwardRef<HTMLDivElement, Props>(
   (
     {
       src,
+      player = "Full",
       alt,
       autoplay = true,
       loop = true,
@@ -216,8 +240,9 @@ export const Lottie = forwardRef<HTMLDivElement, Props>(
       >
         {src ? (
           <Player
-            key={JSON.stringify([src, animationId])}
+            key={JSON.stringify([src, animationId, player])}
             src={src}
+            player={player}
             autoplay={autoplay}
             loop={loop}
             speed={speed}

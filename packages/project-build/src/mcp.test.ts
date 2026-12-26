@@ -12141,6 +12141,11 @@ test("inserts Lottie and round-trips its source and playback settings through MC
       direction: { defaultValue: "forward" },
       fit: { defaultValue: "contain" },
       animationId: { control: "select" },
+      player: {
+        label: "Player",
+        type: "string",
+        options: ["Lightweight", "Full"],
+      },
       group: {
         control: "select",
         defaultValue: "none",
@@ -12179,6 +12184,7 @@ test("inserts Lottie and round-trips its source and playback settings through MC
     "Choose an Animation Group above the player without crossing a Slot."
   );
   const settings = {
+    player: "Lightweight",
     animationId: "logo",
     group: "anim-group",
     animation: "Intro",
@@ -12257,6 +12263,17 @@ test("inserts Lottie and round-trips its source and playback settings through MC
       });
     }
   }
+  await adapter.callTool({
+    name: "update-props",
+    input: {
+      updates: [{ instanceId, name: "player", type: "string", value: "Full" }],
+    },
+  });
+  expect(await inspect()).toMatchObject({
+    props: expect.arrayContaining([
+      expect.objectContaining({ name: "player", value: "Full" }),
+    ]),
+  });
   await setAnimations(["Hold", "Reveal"], {
     oldName: "Intro",
     newName: "Reveal",

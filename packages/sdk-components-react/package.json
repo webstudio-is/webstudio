@@ -82,6 +82,7 @@
     "react-dom": "18.3.0-canary-14898b6a9-20240318"
   },
   "dependencies": {
+    "@dotlottie/dotlottie-js": "1.10.0",
     "@lottiefiles/dotlottie-web": "0.85.0",
     "@react-aria/utils": "^3.27.0",
     "@shikijs/langs": "4.4.1",
@@ -97,6 +98,7 @@
     "github-slugger": "2.0.0",
     "hast-util-to-html": "9.0.5",
     "hast-util-to-jsx-runtime": "^2.3.6",
+    "lottie-web": "5.13.0",
     "mdast-util-from-markdown": "2.0.3",
     "mdast-util-frontmatter": "2.0.1",
     "mdast-util-gfm": "3.1.0",
