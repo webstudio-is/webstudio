@@ -399,7 +399,7 @@ test("multiple players share one target progress read per frame", async () => {
       return getTiming.call(this);
     }
   );
-  const { scrollport, root, dispose } = createScrollport();
+  const { root, dispose } = createScrollport();
   try {
     await act(async () => {
       root.render(
