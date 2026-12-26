@@ -228,6 +228,24 @@ const animationSources = Object.keys(
   animationSourceDescriptions
 ) as NonNullable<AnimationActionScroll["source"]>[];
 
+const changeAnimationType = <T extends AnimationAction["type"]>(
+  value: AnimationAction,
+  type: T
+) => {
+  const { axis, isPinned, debug } = value;
+  const animations = value.animations.map(({ timing, ...animation }) => {
+    const { rangeStart: _start, rangeEnd: _end, ...sharedTiming } = timing;
+    return { ...animation, timing: sharedTiming };
+  });
+  return {
+    type,
+    ...(axis === undefined ? {} : { axis }),
+    ...(isPinned === undefined ? {} : { isPinned }),
+    ...(debug === undefined ? {} : { debug }),
+    animations,
+  };
+};
+
 const AnimationConfig = ({
   value,
   onChange,
@@ -239,7 +257,11 @@ const AnimationConfig = ({
   return (
     <PanelContent as={Grid} gap={2}>
       <Grid gap={1} align="center" columns={2}>
-        <FieldLabel description="Type of the timeline defines how the animation is triggered.">
+        <FieldLabel
+          description="Type of the timeline defines how the animation is triggered."
+          resettable={value.type !== "view"}
+          onReset={() => onChange(changeAnimationType(value, "view"), false)}
+        >
           Type
         </FieldLabel>
         <Select
@@ -250,9 +272,11 @@ const AnimationConfig = ({
               {animationTypeDescription[animationType]}
             </Box>
           )}
-          onChange={(typeValue) =>
-            onChange({ ...value, type: typeValue, animations: [] }, false)
-          }
+          onChange={(typeValue) => {
+            if (typeValue !== value.type) {
+              onChange(changeAnimationType(value, typeValue), false);
+            }
+          }}
         />
       </Grid>
 
@@ -406,7 +430,16 @@ const AnimationConfigButton = forwardRef<
         variant={isEqual(defaultValue, newValue) ? "default" : "local"}
         onClick={(event) => {
           if (event.altKey) {
-            onChange(defaultActionValue, false);
+            onChange(
+              {
+                type: "view",
+                animations:
+                  value.type === "view"
+                    ? value.animations
+                    : changeAnimationType(value, "view").animations,
+              },
+              false
+            );
             return;
           }
           props.onClick?.(event);

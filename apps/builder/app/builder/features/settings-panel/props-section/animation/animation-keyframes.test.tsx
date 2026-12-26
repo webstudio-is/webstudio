@@ -2182,7 +2182,10 @@ describe("Animation Group keyframe easing UI", () => {
       animations: [
         {
           name: "Scroll fade",
-          timing: { fill: "both" },
+          timing: {
+            fill: "both",
+            rangeStart: ["start", { type: "unit", value: 20, unit: "%" }],
+          },
           keyframes: [{ offset: 0, styles: {} }],
         },
       ],
@@ -2210,7 +2213,7 @@ describe("Animation Group keyframe easing UI", () => {
     expect(Object.hasOwn(actionChanges.at(-1)!, "debug")).toBe(false);
     expect(isSet(findLabel(container, "Debug"))).toBe(false);
 
-    // Open Advanced animation popover: Type is required (not set), Axis & Scroll source are set
+    // Open Advanced animation popover: the scroll type, Axis and Scroll source are set.
     act(() => {
       container
         .querySelector<HTMLButtonElement>(
@@ -2224,7 +2227,7 @@ describe("Animation Group keyframe easing UI", () => {
         document.querySelectorAll<HTMLElement>('[role="dialog"]')
       ).find((dialog) => dialog.textContent?.includes("Advanced animation"))!;
 
-    expect(isSet(findLabel(getConfigDialog(), "Type"))).toBe(false);
+    expect(isSet(findLabel(getConfigDialog(), "Type"))).toBe(true);
     expect(isSet(findLabel(getConfigDialog(), "Axis"))).toBe(true);
     expect(isSet(findLabel(getConfigDialog(), "Scroll source"))).toBe(true);
 
@@ -2241,6 +2244,20 @@ describe("Animation Group keyframe easing UI", () => {
     });
     expect(Object.hasOwn(actionChanges.at(-1)!, "source")).toBe(false);
 
+    // Resetting Type preserves animations and common settings, but clears scroll ranges.
+    resetLabel(findLabel(getConfigDialog(), "Type"));
+    expect(actionChanges.at(-1)).toEqual({
+      type: "view",
+      axis: "x",
+      animations: [
+        {
+          ...scrollAction.animations[0],
+          timing: { fill: "both" },
+        },
+      ],
+    });
+    expect(isSet(findLabel(getConfigDialog(), "Type"))).toBe(false);
+
     // View mode: insetStart set, Subject/insetEnd omitted; legacy explicit false remains resettable
     act(() => {
       root.render(
@@ -2252,7 +2269,16 @@ describe("Animation Group keyframe easing UI", () => {
             insetStart: { type: "unit", value: 10, unit: "px" },
             isPinned: false,
             debug: false,
-            animations: [],
+            animations: [
+              {
+                name: "View fade",
+                timing: {
+                  fill: "both",
+                  rangeEnd: ["exit", { type: "unit", value: 80, unit: "%" }],
+                },
+                keyframes: [{ offset: 0, styles: {} }],
+              },
+            ],
           }}
         />
       );
@@ -2279,6 +2305,81 @@ describe("Animation Group keyframe easing UI", () => {
     resetLabel(findLabel(getConfigDialog(), "Left inset"));
     expect(Object.hasOwn(actionChanges.at(-1)!, "insetStart")).toBe(false);
     expect(actionChanges.at(-1)!.axis).toBe("x");
+
+    const typeSelect = Array.from(
+      getConfigDialog().querySelectorAll<HTMLButtonElement>(
+        'button[role="combobox"]'
+      )
+    ).find((button) => button.textContent?.trim() === "view");
+    expect(typeSelect).toBeDefined();
+    await act(async () => userEvent.click(typeSelect!));
+    const scrollOption = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="option"]')
+    ).find((option) => option.textContent?.trim() === "scroll");
+    expect(scrollOption).toBeDefined();
+    await act(async () => userEvent.click(scrollOption!));
+    expect(actionChanges.at(-1)).toMatchObject({
+      type: "scroll",
+      axis: "x",
+      debug: false,
+      animations: [
+        {
+          name: "View fade",
+          timing: { fill: "both" },
+          keyframes: [{ offset: 0, styles: {} }],
+        },
+      ],
+    });
+    expect(actionChanges.at(-1)!.animations[0].timing).not.toHaveProperty(
+      "rangeEnd"
+    );
+
+    act(() => {
+      root.render(
+        <ControlledSection key="scroll-reset" initial={scrollAction} />
+      );
+    });
+    resetLabel(
+      container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Advanced transform options"]'
+      )!
+    );
+    expect(actionChanges.at(-1)).toEqual({
+      type: "view",
+      animations: [
+        {
+          name: "Scroll fade",
+          timing: { fill: "both" },
+          keyframes: [{ offset: 0, styles: {} }],
+        },
+      ],
+    });
+
+    const viewAction: AnimationAction = {
+      type: "view",
+      subject: "h2",
+      animations: [
+        {
+          name: "View fade",
+          timing: {
+            rangeEnd: ["exit", { type: "unit", value: 80, unit: "%" }],
+          },
+          keyframes: [],
+        },
+      ],
+    };
+    act(() => {
+      root.render(<ControlledSection key="view-reset" initial={viewAction} />);
+    });
+    resetLabel(
+      container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Advanced transform options"]'
+      )!
+    );
+    expect(actionChanges.at(-1)).toEqual({
+      type: "view",
+      animations: viewAction.animations,
+    });
 
     // 2. Per-animation AnimationPanelContent + AnimationSettingsPopover (Name required, range reset)
     const committed: (ScrollAnimation | ViewAnimation)[] = [];

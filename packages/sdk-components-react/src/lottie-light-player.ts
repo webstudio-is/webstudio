@@ -1,3 +1,4 @@
+/// <reference path="./lottie-web.d.ts" />
 import lottie from "lottie-web/build/player/lottie_light_canvas";
 import type { AnimationItem } from "lottie-web";
 import type { Fit, Layout, Manifest } from "@lottiefiles/dotlottie-web";
@@ -33,8 +34,9 @@ export class LightweightPlayer implements LottiePlayer {
         new TextDecoder("utf-8", { fatal: true }).decode(source)
       );
     } catch {
+      // SSR bundlers otherwise resolve the Node entry and try to bundle native sharp.
       const { getManifest, getAnimations, getImage } =
-        await import("@dotlottie/dotlottie-js");
+        await import("@dotlottie/dotlottie-js/index.browser");
       const archive = new Uint8Array(source);
       const manifest = await getManifest(archive);
       if (!manifest || !Array.isArray(manifest.animations)) {

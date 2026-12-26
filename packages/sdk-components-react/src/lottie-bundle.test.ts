@@ -100,3 +100,12 @@ test.each(["Box", "Lottie"])(
     }
   }
 );
+
+test("bundles the lightweight player for SSR without native image libraries", async () => {
+  await build({
+    configFile: false,
+    logLevel: "silent",
+    ssr: { noExternal: true },
+    build: { ssr: "src/lottie-light-player.ts", write: false },
+  });
+});
