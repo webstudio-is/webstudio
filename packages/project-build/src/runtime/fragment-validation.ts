@@ -1,42 +1,14 @@
 import { isKeyframesProperty } from "@webstudio-is/css-engine";
 import {
-  ROOT_INSTANCE_ID,
   type StyleDecl,
   type StyleSource,
   type StyleSourceSelection,
 } from "@webstudio-is/sdk";
-import { getFragmentRootLocalStyleSourceIds } from "./style-copy";
+import { getFragmentExclusiveRootLocalStyleSourceIds } from "./style-copy";
 import {
   isKeyframesStyleValue,
   parseGeneratedStyleDeclaration,
 } from "./style-utils";
-
-export const getFragmentExclusiveRootLocalStyleSourceIds = ({
-  styleSources,
-  styleSourceSelections,
-}: {
-  styleSources: Iterable<StyleSource>;
-  styleSourceSelections: Iterable<StyleSourceSelection>;
-}) => {
-  const selections = Array.isArray(styleSourceSelections)
-    ? styleSourceSelections
-    : Array.from(styleSourceSelections);
-  const rootLocalIds = getFragmentRootLocalStyleSourceIds({
-    styleSources,
-    styleSourceSelections: selections,
-  });
-  if (rootLocalIds.size === 0) {
-    return rootLocalIds;
-  }
-  for (const selection of selections) {
-    if (selection.instanceId !== ROOT_INSTANCE_ID) {
-      for (const id of selection.values) {
-        rootLocalIds.delete(id);
-      }
-    }
-  }
-  return rootLocalIds;
-};
 
 export const getFragmentKeyframesValidationIssues = ({
   styleSources,

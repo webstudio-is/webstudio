@@ -87,8 +87,11 @@ import {
   traverseStyleValue,
 } from "./style-utils";
 import { createPropValue } from "./props";
-import { getFragmentExclusiveRootLocalStyleSourceIds } from "./fragment-validation";
-import { getStyleSourceStylesSignature, isKeyframesDecl } from "./style-copy";
+import {
+  getFragmentExclusiveRootLocalStyleSourceIds,
+  getStyleSourceStylesSignature,
+  isKeyframesDecl,
+} from "./style-copy";
 
 const createNanoId = () => createId("nano");
 const shorthandPropertySet: ReadonlySet<string> = new Set(shorthandProperties);
@@ -2176,7 +2179,7 @@ export const createStyleSourceSelectionDetachPayload = ({
       selection,
     ])
   );
-  const patches = instanceIds.flatMap((instanceId) => {
+  const patches = [...new Set(instanceIds)].flatMap((instanceId) => {
     const patch = createStyleSourceSelectionRemovePatch({
       styleSourceSelection: selectionByInstanceId.get(instanceId),
       instanceId,
@@ -3650,14 +3653,11 @@ export const createDesignTokenExtractionPayload = ({
       });
     }
   }
-  const selectionPatches = instanceIds.flatMap((instanceId) => {
-    const patch = createStyleSourceSelectionAddPatch({
-      styleSourceSelection: selectionByInstanceId.get(instanceId),
-      styleSources,
-      instanceId,
-      styleSourceId: tokenId,
-    });
-    return patch === undefined ? [] : [patch];
+  const selectionPayload = createStyleSourceSelectionAttachPayload({
+    instanceIds,
+    styleSourceSelections: selectionByInstanceId.values(),
+    styleSources,
+    styleSourceId: tokenId,
   });
 
   return {
@@ -3680,14 +3680,7 @@ export const createDesignTokenExtractionPayload = ({
               patches: [...tokenStylePatches, ...localStyleRemovePatches],
             },
           ]),
-      ...(selectionPatches.length === 0
-        ? []
-        : [
-            {
-              namespace: "styleSourceSelections" as const,
-              patches: selectionPatches,
-            },
-          ]),
+      ...selectionPayload,
     ],
     styleKeys: tokenStylePatches.map((patch) => String(patch.path[0])),
   };

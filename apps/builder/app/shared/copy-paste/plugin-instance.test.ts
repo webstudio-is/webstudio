@@ -3304,3 +3304,115 @@ test("re-suffixes keepBoth keyframes before re-prompting on mixed concurrent roo
     )
   ).toBe(true);
 });
+
+test("multi-copy keeps the original root source order for different animation dependencies", async () => {
+  const previous = {
+    instances: $instances.get(),
+    styles: $styles.get(),
+    styleSources: $styleSources.get(),
+    selections: $styleSourceSelections.get(),
+    breakpoints: $breakpoints.get(),
+  };
+  try {
+    $instances.set(
+      toMap([
+        createInstance("body0", "Body", [
+          { type: "id", value: "box1" },
+          { type: "id", value: "box2" },
+        ]),
+        createInstance("box1", "Box", []),
+        createInstance("box2", "Box", []),
+      ])
+    );
+    $breakpoints.set(toMap([{ id: "base", label: "Base" }]));
+    $styleSources.set(
+      toMap(
+        ["a", "b", "local-one", "local-two"].map((id) => ({
+          id,
+          type: "local" as const,
+        }))
+      )
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["a", "b"] },
+        ],
+        ["box1", { instanceId: "box1", values: ["local-one"] }],
+        ["box2", { instanceId: "box2", values: ["local-two"] }],
+      ])
+    );
+    const keyframe = (
+      styleSourceId: string,
+      name: string,
+      opacity: number
+    ): StyleDecl => ({
+      styleSourceId,
+      breakpointId: "base",
+      property: `@keyframes ${name}`,
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: {
+              opacity: { type: "unit", unit: "number", value: opacity },
+            },
+          },
+        ],
+      },
+    });
+    const decls: StyleDecl[] = [
+      keyframe("a", "fade", 0.1),
+      keyframe("b", "fade", 0.9),
+      keyframe("b", "pulse", 0.5),
+      {
+        styleSourceId: "local-one",
+        breakpointId: "base",
+        property: "animationName",
+        value: { type: "unparsed", value: "pulse" },
+      },
+      {
+        styleSourceId: "local-two",
+        breakpointId: "base",
+        property: "animationName",
+        value: { type: "unparsed", value: "fade" },
+      },
+    ];
+    $styles.set(new Map(decls.map((decl) => [getStyleDeclKey(decl), decl])));
+    for (const ids of [
+      ["box1", "box2"],
+      ["box2", "box1"],
+    ]) {
+      selectInstances(ids.map((id) => [id, "body0"]));
+      const clipboardData = await instanceText.onCopy?.();
+      const fragment = JSON.parse(clipboardData ?? "")[
+        "@webstudio/instances/v0.1"
+      ].fragment;
+      expect(
+        fragment.styleSourceSelections.find(
+          (selection: { instanceId: string }) =>
+            selection.instanceId === ROOT_INSTANCE_ID
+        )?.values
+      ).toEqual(["a", "b"]);
+    }
+  } finally {
+    $instances.set(previous.instances);
+    $styles.set(previous.styles);
+    $styleSources.set(previous.styleSources);
+    $styleSourceSelections.set(previous.selections);
+    $breakpoints.set(previous.breakpoints);
+  }
+});
+
+test("copying the root is a no-op while project pages are loading", async () => {
+  const previous = $pages.get();
+  selectInstance(["body0"]);
+  try {
+    $pages.set(undefined);
+    await expect(instanceText.onCopy?.()).resolves.toBeUndefined();
+  } finally {
+    $pages.set(previous);
+  }
+});

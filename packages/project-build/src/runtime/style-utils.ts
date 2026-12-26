@@ -263,46 +263,50 @@ export const mapCssValueVariables = (
 
 export const traverseStyleValue = (
   value: StyleValue,
-  callback: (value: StyleValue) => void
+  callback: (value: StyleValue, path?: (string | number)[]) => void,
+  path?: (string | number)[]
 ) => {
-  callback(value);
+  callback(value, path);
+  const visit = (child: StyleValue, ...segments: (string | number)[]) => {
+    traverseStyleValue(child, callback, path && [...path, ...segments]);
+  };
   switch (value.type) {
     case "var":
       if (value.fallback) {
-        traverseStyleValue(value.fallback, callback);
+        visit(value.fallback, "fallback");
       }
       return;
     case "function":
-      traverseStyleValue(value.args, callback);
+      visit(value.args, "args");
       return;
     case "tuple":
     case "layers":
-      for (const item of value.value) {
-        traverseStyleValue(item, callback);
+      for (const [index, item] of value.value.entries()) {
+        visit(item, value.type, index);
       }
       return;
     case "shadow":
-      traverseStyleValue(value.offsetX, callback);
-      traverseStyleValue(value.offsetY, callback);
+      visit(value.offsetX, "offsetX");
+      visit(value.offsetY, "offsetY");
       if (value.blur) {
-        traverseStyleValue(value.blur, callback);
+        visit(value.blur, "blur");
       }
       if (value.spread) {
-        traverseStyleValue(value.spread, callback);
+        visit(value.spread, "spread");
       }
       if (value.color) {
-        traverseStyleValue(value.color, callback);
+        visit(value.color, "color");
       }
       return;
     case "color":
       if (typeof value.alpha === "object") {
-        traverseStyleValue(value.alpha, callback);
+        visit(value.alpha, "alpha");
       }
       return;
     case "keyframes":
-      for (const keyframe of value.value) {
-        for (const stopValue of Object.values(keyframe.styles)) {
-          traverseStyleValue(stopValue, callback);
+      for (const [index, keyframe] of value.value.entries()) {
+        for (const [property, stopValue] of Object.entries(keyframe.styles)) {
+          visit(stopValue, "value", index, "styles", property);
         }
       }
       return;

@@ -23,6 +23,7 @@ import {
 } from "@webstudio-is/css-engine";
 import { produce } from "immer";
 import {
+  addStyleSourceId,
   collectKeyframeNamesInAnimationAction,
   createId,
   renameKeyframeNamesInAnimationAction,
@@ -47,6 +48,7 @@ import {
   getStyleDeclKey,
   getAssetUrl,
   getHomePage,
+  uniqueStyleSourceIds,
   isFormSubmission,
   portalComponent,
   webstudioFragment,
@@ -406,7 +408,8 @@ export const createWebstudioDataFromFragment = (
 });
 
 const mergeStyleSourceSelections = (
-  selections: WebstudioFragment["styleSourceSelections"]
+  selections: WebstudioFragment["styleSourceSelections"],
+  rootStyleSourceOrder: readonly string[] = []
 ): WebstudioFragment["styleSourceSelections"] => {
   const byInstanceId = new Map<Instance["id"], string[]>();
   for (const selection of selections) {
@@ -414,15 +417,24 @@ const mergeStyleSourceSelections = (
     if (existing === undefined) {
       byInstanceId.set(
         selection.instanceId,
-        Array.from(new Set(selection.values))
+        uniqueStyleSourceIds(selection.values)
       );
     } else {
-      for (const id of selection.values) {
-        if (existing.includes(id) === false) {
-          existing.push(id);
-        }
+      for (const id of uniqueStyleSourceIds(selection.values)) {
+        addStyleSourceId(existing, id);
       }
     }
+  }
+  const rootValues = byInstanceId.get(ROOT_INSTANCE_ID);
+  if (rootValues !== undefined && rootStyleSourceOrder.length > 0) {
+    const included = new Set(rootValues);
+    const ordered = uniqueStyleSourceIds(rootStyleSourceOrder).filter((id) =>
+      included.has(id)
+    );
+    for (const id of rootValues) {
+      addStyleSourceId(ordered, id);
+    }
+    byInstanceId.set(ROOT_INSTANCE_ID, ordered);
   }
   return Array.from(byInstanceId, ([instanceId, values]) => ({
     instanceId,
@@ -432,7 +444,8 @@ const mergeStyleSourceSelections = (
 
 export const mergeWebstudioFragments = (
   rootInstanceIds: Instance["id"][],
-  fragments: WebstudioFragment[]
+  fragments: WebstudioFragment[],
+  rootStyleSourceOrder?: readonly string[]
 ): WebstudioFragment => ({
   children: rootInstanceIds.map((instanceId) => ({
     type: "id" as const,
@@ -440,7 +453,8 @@ export const mergeWebstudioFragments = (
   })),
   instances: mergeById(fragments.flatMap((fragment) => fragment.instances)),
   styleSourceSelections: mergeStyleSourceSelections(
-    fragments.flatMap((fragment) => fragment.styleSourceSelections)
+    fragments.flatMap((fragment) => fragment.styleSourceSelections),
+    rootStyleSourceOrder
   ),
   styleSources: mergeById(
     fragments.flatMap((fragment) => fragment.styleSources)

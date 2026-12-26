@@ -7,6 +7,7 @@ import {
 } from "@webstudio-is/project-build/runtime";
 import {
   blockTemplateComponent,
+  ROOT_INSTANCE_ID,
   type WebstudioData,
   type WebstudioFragment,
 } from "@webstudio-is/sdk";
@@ -121,7 +122,8 @@ export const getExternalContentOwnershipFromState = ({
   );
   const fragment = mergeWebstudioFragments(
     rootIds,
-    rootIds.map((id) => extractWebstudioFragment(state, id))
+    rootIds.map((id) => extractWebstudioFragment(state, id)),
+    state.styleSourceSelections.get(ROOT_INSTANCE_ID)?.values
   );
   const selectedOwnership = getExternalContentFragmentOwnership(fragment);
   if (rootKeys === undefined) {

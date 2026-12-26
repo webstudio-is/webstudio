@@ -13,6 +13,7 @@ import {
 } from "@webstudio-is/css-engine";
 import { createDefaultPages } from "@webstudio-is/project-build";
 import {
+  collectGlobalRootAnimationKeyframes,
   encodeDataVariableId,
   getStyleDeclKey,
   ROOT_INSTANCE_ID,
@@ -3559,4 +3560,254 @@ test("keeps duplicate reduced-motion IDs separate from the destination width wit
       },
     })
   );
+});
+
+test("merging copied fragments preserves the last occurrence in a root selection", () => {
+  const first = renderTemplate(<Box ws:id="box" />);
+  first.styleSourceSelections.push({
+    instanceId: ROOT_INSTANCE_ID,
+    values: ["a", "b", "a"],
+  });
+  const second = renderTemplate(<Box ws:id="other" />);
+  second.styleSourceSelections.push({
+    instanceId: ROOT_INSTANCE_ID,
+    values: ["a", "b", "a"],
+  });
+  const merged = mergeWebstudioFragments(["box", "other"], [first, second]);
+  expect(
+    merged.styleSourceSelections.find(
+      (selection) => selection.instanceId === ROOT_INSTANCE_ID
+    )?.values
+  ).toEqual(["b", "a"]);
+});
+
+const createMultiCopyKeyframeSource = (hideLast = false) => {
+  const source = renderData(
+    <Body ws:id="sourceBody">
+      <Box ws:id="one" />
+      <Box ws:id="two" />
+    </Body>
+  );
+  const breakpointId = "base";
+  source.breakpoints.set(breakpointId, { id: breakpointId, label: "Base" });
+  for (const id of ["a", "b", "local-one", "local-two"]) {
+    source.styleSources.set(id, { type: "local", id });
+  }
+  source.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+    instanceId: ROOT_INSTANCE_ID,
+    values: ["a", "b"],
+  });
+  source.styleSourceSelections.set("one", {
+    instanceId: "one",
+    values: ["local-one"],
+  });
+  source.styleSourceSelections.set("two", {
+    instanceId: "two",
+    values: ["local-two"],
+  });
+  const keyframe = (
+    styleSourceId: string,
+    name: string,
+    opacity: number,
+    hidden = false
+  ): StyleDecl => ({
+    styleSourceId,
+    breakpointId,
+    property: `@keyframes ${name}`,
+    value: {
+      type: "keyframes",
+      ...(hidden ? { hidden: true } : {}),
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: opacity } },
+        },
+      ],
+    },
+  });
+  const decls: StyleDecl[] = [
+    keyframe("a", "fade", 0.1),
+    keyframe("b", "fade", 0.9, hideLast),
+    keyframe("b", "pulse", 0.5),
+    {
+      styleSourceId: "local-one",
+      breakpointId,
+      property: "animationName",
+      value: { type: "unparsed", value: "pulse" },
+    },
+    {
+      styleSourceId: "local-two",
+      breakpointId,
+      property: "animationName",
+      value: { type: "unparsed", value: "fade" },
+    },
+  ];
+  for (const decl of decls) {
+    source.styles.set(getStyleDeclKey(decl), decl);
+  }
+  return source;
+};
+
+const getCopiedFade = (
+  source: ReturnType<typeof renderData>,
+  ids: string[]
+) => {
+  const fragments = ids.map((id) => extractWebstudioFragment(source, id));
+  const fragment =
+    ids.length === 1
+      ? fragments[0]
+      : mergeWebstudioFragments(
+          ids,
+          fragments,
+          source.styleSourceSelections.get(ROOT_INSTANCE_ID)?.values
+        );
+  const target = renderData(<Body ws:id="targetBody" />);
+  target.breakpoints.set("base", { id: "base", label: "Base" });
+  insertWebstudioFragmentCopy({
+    data: target,
+    fragment,
+    availableVariables: [],
+    projectId: "target",
+  });
+  const keyframes = collectGlobalRootAnimationKeyframes({
+    ...target,
+    styles: target.styles.values(),
+  });
+  return { target, opacity: keyframes.fade?.[0]?.[1]?.[0]?.styles.opacity };
+};
+
+test("multi-selection copy preserves root order regardless of selected element order", () => {
+  const source = createMultiCopyKeyframeSource();
+  for (const ids of [
+    ["one", "two"],
+    ["two", "one"],
+  ]) {
+    expect(getCopiedFade(source, ids).opacity).toEqual({
+      type: "unit",
+      unit: "number",
+      value: 0.9,
+    });
+  }
+  const pulse = source.styles.get("b:base:@keyframes pulse:")!;
+  source.styles.delete(getStyleDeclKey(pulse));
+  const movedPulse = { ...pulse, styleSourceId: "a" };
+  source.styles.set(getStyleDeclKey(movedPulse), movedPulse);
+  for (const ids of [
+    ["one", "two"],
+    ["two", "one"],
+  ]) {
+    expect(getCopiedFade(source, ids).opacity).toEqual({
+      type: "unit",
+      unit: "number",
+      value: 0.9,
+    });
+  }
+});
+
+test("copying an element retains visible and hidden keyframe definitions", () => {
+  const source = createMultiCopyKeyframeSource(true);
+  const { target, opacity } = getCopiedFade(source, ["two"]);
+  expect(opacity).toEqual({ type: "unit", unit: "number", value: 0.1 });
+  const definitions = Array.from(target.styles.values()).filter(
+    (style) => style.property === "@keyframes fade"
+  );
+  expect(definitions).toHaveLength(2);
+  expect(
+    definitions.map((style) => style.value.hidden === true).sort()
+  ).toEqual([false, true]);
+});
+
+test("copy preserves multiple hidden definitions without growing root sources on repeat", () => {
+  const source = createMultiCopyKeyframeSource();
+  const visible = source.styles.get("b:base:@keyframes fade:")!;
+  const firstHidden = source.styles.get("a:base:@keyframes fade:")!;
+  firstHidden.value.hidden = true;
+  source.styleSources.set("c", { id: "c", type: "local" });
+  source.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+    instanceId: ROOT_INSTANCE_ID,
+    values: ["a", "b", "c"],
+  });
+  const lastHidden: StyleDecl = {
+    ...visible,
+    styleSourceId: "c",
+    value: { ...visible.value, hidden: true },
+  };
+  source.styles.set(getStyleDeclKey(lastHidden), lastHidden);
+  const fragment = extractWebstudioFragment(source, "two");
+  const target = renderData(<Body ws:id="targetBody" />);
+  target.breakpoints.set("base", { id: "base", label: "Base" });
+  insertWebstudioFragmentCopy({
+    data: target,
+    fragment,
+    availableVariables: [],
+    projectId: "target",
+  });
+  const getDefinitions = () =>
+    [...target.styles.values()].filter(
+      (style) => style.property === "@keyframes fade"
+    );
+  expect(getDefinitions()).toHaveLength(3);
+  const firstSourceCount =
+    target.styleSourceSelections.get(ROOT_INSTANCE_ID)?.values.length;
+  const firstMap = collectGlobalRootAnimationKeyframes({
+    ...target,
+    styles: target.styles.values(),
+  });
+  expect(firstMap.fade?.[0]?.[1]?.[0]?.styles.opacity).toEqual({
+    type: "unit",
+    unit: "number",
+    value: 0.9,
+  });
+  insertWebstudioFragmentCopy({
+    data: target,
+    fragment,
+    availableVariables: [],
+    projectId: "target",
+  });
+  expect(getDefinitions()).toHaveLength(3);
+  expect(
+    target.styleSourceSelections.get(ROOT_INSTANCE_ID)?.values.length
+  ).toBe(firstSourceCount);
+});
+
+test("repeating an identical keyframe-family copy reuses root sources", () => {
+  const source = createMultiCopyKeyframeSource(true);
+  source.styleSources.set("c", { id: "c", type: "local" });
+  source.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+    instanceId: ROOT_INSTANCE_ID,
+    values: ["a", "b", "c"],
+  });
+  const hidden = source.styles.get("b:base:@keyframes fade:")!;
+  const anotherHidden: StyleDecl = { ...hidden, styleSourceId: "c" };
+  source.styles.set(getStyleDeclKey(anotherHidden), anotherHidden);
+  const fragment = extractWebstudioFragment(source, "two");
+  const target = renderData(<Body ws:id="targetBody" />);
+  target.breakpoints.set("base", { id: "base", label: "Base" });
+  insertWebstudioFragmentCopy({
+    data: target,
+    fragment,
+    availableVariables: [],
+    projectId: "target",
+  });
+  const count =
+    target.styleSourceSelections.get(ROOT_INSTANCE_ID)?.values.length;
+  expect(
+    [...target.styles.values()].filter(
+      (style) => style.property === "@keyframes fade"
+    )
+  ).toHaveLength(3);
+  insertWebstudioFragmentCopy({
+    data: target,
+    fragment,
+    availableVariables: [],
+    projectId: "target",
+  });
+  expect(
+    target.styleSourceSelections.get(ROOT_INSTANCE_ID)?.values.length
+  ).toBe(count);
+  expect(
+    [...target.styles.values()].filter(
+      (style) => style.property === "@keyframes fade"
+    )
+  ).toHaveLength(3);
 });

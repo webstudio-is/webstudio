@@ -9151,3 +9151,43 @@ test("local style creation cannot add an already attached source ID", () => {
     })
   ).toThrow();
 });
+
+test("repeated instances in token extraction attach the token once", () => {
+  const selections: StyleSourceSelections = new Map([
+    ["box", { instanceId: "box", values: ["old-token", "local"] }],
+  ]);
+  const styleSources = sources([token("old-token", "Old"), local("local")]);
+  const extraction = createDesignTokenExtractionPayload({
+    tokenId: "new-token",
+    tokenName: "New",
+    instanceIds: ["box", "box"],
+    styleSources,
+    styleSourceSelections: selections.values(),
+    styles: [],
+  });
+  const afterExtraction = applyBuilderPatchTransactions(
+    { styleSources, styleSourceSelections: selections },
+    [{ id: "extract", payload: extraction.payload }]
+  ).state;
+  expect(afterExtraction.styleSourceSelections?.get("box")?.values).toEqual([
+    "old-token",
+    "new-token",
+    "local",
+  ]);
+});
+
+test("repeated instances in token detachment do not remove another source", () => {
+  const selections: StyleSourceSelections = new Map([
+    ["box", { instanceId: "box", values: ["token", "local"] }],
+  ]);
+  const payload = createStyleSourceSelectionDetachPayload({
+    instanceIds: ["box", "box"],
+    styleSourceSelections: selections.values(),
+    styleSourceId: "token",
+  });
+  const result = applyBuilderPatchTransactions(
+    { styleSourceSelections: selections },
+    [{ id: "detach", payload }]
+  ).state;
+  expect(result.styleSourceSelections?.get("box")?.values).toEqual(["local"]);
+});

@@ -32,6 +32,7 @@ import {
   getContentBlockSource,
   isMdxFileAsset,
   portalComponent,
+  ROOT_INSTANCE_ID,
   type Instance,
   type Instances,
   type WebstudioFragment,
@@ -42,6 +43,7 @@ import {
   $assets,
   $instances,
   $project,
+  $styleSourceSelections,
   readBuilderStateStores,
 } from "~/shared/sync/data-stores";
 import { deleteInstanceBySelector } from "../instance-utils/mutation";
@@ -332,7 +334,10 @@ const stringifyMultiRoot = (data: InstancesTransferData) => {
   return JSON.stringify({ [instancesTransferDataVersion]: data });
 };
 
-const stringifyMultiRootSelection = (selectedData: InstanceTransferData[]) => {
+const stringifyMultiRootSelection = (
+  selectedData: InstanceTransferData[],
+  rootStyleSourceOrder: readonly string[] | undefined
+) => {
   const firstData = selectedData[0];
   if (firstData === undefined) {
     return;
@@ -345,7 +350,11 @@ const stringifyMultiRootSelection = (selectedData: InstanceTransferData[]) => {
       ...selectedData.map(({ assetPaths }) => assetPaths ?? {})
     ),
     rootInstanceIds,
-    fragment: mergeWebstudioFragments(rootInstanceIds, selectedData),
+    fragment: mergeWebstudioFragments(
+      rootInstanceIds,
+      selectedData,
+      rootStyleSourceOrder
+    ),
   });
 };
 
@@ -693,6 +702,10 @@ const handleCopyInstanceAsync = async () => {
     return stringify(data);
   }
 
+  const rootStyleSourceOrder = $styleSourceSelections
+    .get()
+    .get(ROOT_INSTANCE_ID)?.values;
+
   const selectedData = (
     await Promise.all(
       selectedInstanceSelectors.map((instanceSelector) =>
@@ -706,7 +719,7 @@ const handleCopyInstanceAsync = async () => {
   if (selectedData.length < selectedInstanceSelectors.length) {
     reportSkippedSelectedInstances("copied");
   }
-  return stringifyMultiRootSelection(selectedData);
+  return stringifyMultiRootSelection(selectedData, rootStyleSourceOrder);
 };
 
 const handleCutInstanceAsync = async (
@@ -762,7 +775,10 @@ const handleCutInstanceAsync = async (
     if (selectedPathData.length < selectedInstanceSelectors.length) {
       reportSkippedSelectedInstances("cut");
     }
-    const clipboardData = stringifyMultiRootSelection(selectedPathData);
+    const clipboardData = stringifyMultiRootSelection(
+      selectedPathData,
+      sourceData.styleSourceSelections.get(ROOT_INSTANCE_ID)?.values
+    );
     if (
       clipboardData === undefined ||
       (await writeClipboard(clipboardData)) === false ||
