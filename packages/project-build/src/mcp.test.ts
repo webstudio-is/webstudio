@@ -41,6 +41,10 @@ import {
   type ProjectSessionScreenshotInput,
 } from "./mcp";
 import { getComponentTemplates } from "./runtime/component-templates";
+import {
+  flattenBuilderComponentPanelItems,
+  listBuilderComponentPanelItems,
+} from "./runtime/component-catalog";
 import { insertFragmentInput } from "./runtime/components";
 import { createEmptyWebstudioFragment } from "./runtime/component-template";
 import {
@@ -12106,6 +12110,13 @@ test("MCP rejects duplicate animation names inside a Group without blocking unna
 });
 
 test("inserts Lottie and round-trips its source and playback settings through MCP", async () => {
+  const panelItems = flattenBuilderComponentPanelItems(
+    listBuilderComponentPanelItems({
+      metas: componentMetas,
+      templates: getComponentTemplates(),
+    })
+  );
+  expect(panelItems.filter(({ name }) => name === "Lottie")).toHaveLength(1);
   const adapter = createAnimationMcp(
     new Map(
       ["lottie", "json", "pdf"].map((format) => [
@@ -12171,6 +12182,11 @@ test("inserts Lottie and round-trips its source and playback settings through MC
         input: { instanceId, include: ["props"] },
       })
     ).structuredContent.data;
+  expect(await inspect()).toMatchObject({
+    props: expect.arrayContaining([
+      expect.objectContaining({ name: "player", value: "Lightweight" }),
+    ]),
+  });
   await expect(
     adapter.callTool({
       name: "update-props",

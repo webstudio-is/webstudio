@@ -23,6 +23,8 @@ Choose between two animation trigger types:
 - **View-based** – Triggers when an element enters or exits the viewport. Ideal for entrance and exit animations that respond to element visibility.
 - **Scroll-based** – Progresses based on scroll position, perfect for scroll indicators.
 
+Switching Type keeps your animations and resets their Range start and Range end to the new type’s defaults.
+
 ### Axis
 
 Defines which scroll direction controls the animation:

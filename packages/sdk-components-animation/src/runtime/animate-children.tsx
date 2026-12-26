@@ -573,6 +573,9 @@ const Animate = ({
 
     let index = 0;
 
+    const resolvedKeyframes = action.animations.map((animation) =>
+      resolveKeyframes(animation, globalKeyframes)
+    );
     const proxySubjects = new Map<string, HTMLElement>();
     const eventTargets = new Map<Element, Animation[]>();
     const groupElement = document.querySelector(createSelector(id));
@@ -603,14 +606,21 @@ const Animate = ({
         eventTargets.set(target, animations);
       }
       const proxyProgress = subject !== undefined;
+      // Preserve styled sample order. With no styles, a progress-only wrapper
+      // needs a stable first entry even if the polyfill drops a finished effect.
+      const timingSampleIndex =
+        proxySample &&
+        element.hasAttribute("data-ws-progress-only") &&
+        !resolvedKeyframes.some((frames) => frames?.length)
+          ? resolvedKeyframes.findIndex((frames) => frames !== undefined)
+          : -1;
       for (const [entryIndex, animation] of action.animations.entries()) {
-        const activeKeyframes = resolveKeyframes(animation, globalKeyframes);
-
-        // Timing-only entries drive connected players. Keep them out of
-        // the sample list so existing proxy consumers keep their ordering.
+        const activeKeyframes = resolvedKeyframes[entryIndex];
         if (
           activeKeyframes === undefined ||
-          (activeKeyframes.length === 0 && proxySample)
+          (activeKeyframes.length === 0 &&
+            proxySample &&
+            entryIndex !== timingSampleIndex)
         ) {
           continue;
         }

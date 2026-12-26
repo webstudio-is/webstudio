@@ -15,6 +15,7 @@ import { atom, type Atom } from "nanostores";
 import { isDurationEventAnimation } from "./is-duration-fix";
 
 type AnimateProxyProps = {
+  progressOnly?: boolean;
   children: (
     $progress: Atom<Progress>,
     $visible: Atom<boolean>,
@@ -28,7 +29,7 @@ type AnimateProxyProps = {
 const css = String.raw;
 
 export const AnimateProxy = forwardRef<HTMLDivElement, AnimateProxyProps>(
-  ({ children, ...subjectProps }, ref) => {
+  ({ children, progressOnly, ...subjectProps }, ref) => {
     const animProgressRef = useRef<HTMLDivElement>(null);
     const animSampleRef = useRef<HTMLDivElement>(null);
     const nakedId = useId();
@@ -209,6 +210,7 @@ export const AnimateProxy = forwardRef<HTMLDivElement, AnimateProxyProps>(
         */}
         <div
           id={idSampleAnim}
+          data-ws-progress-only={progressOnly ? "" : undefined}
           ref={animSampleRef}
           inert={"true" as unknown as true}
           {...noInitialAnimationProps}

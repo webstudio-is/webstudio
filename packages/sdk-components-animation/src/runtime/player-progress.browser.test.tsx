@@ -1,3 +1,4 @@
+import type { ViewAnimation } from "@webstudio-is/sdk";
 import {
   ReactSdkContext,
   defaultReactSdkContext,
@@ -10,6 +11,7 @@ import {
   Fragment,
   Video,
 } from "@webstudio-is/sdk-components-react/components";
+import { VideoAnimation } from "./video-animation";
 import { StaggerAnimation } from "./stagger-animation";
 import { AnimateChildren } from "./animate-children";
 
@@ -122,6 +124,95 @@ test("a player inside a Section follows the selected Group's timing without CSS 
     scrollport.remove();
   }
 });
+
+const timingOnly: ViewAnimation = { name: "Video", timing: {}, keyframes: [] };
+const reversed: ViewAnimation = {
+  name: "Reverse",
+  timing: { direction: "reverse", fill: "both" },
+  keyframes: [],
+};
+
+test.each([
+  {
+    mode: "without style keyframes",
+    animations: [timingOnly],
+    first: 0.25,
+    next: 0.75,
+  },
+  {
+    mode: "with mixed entries",
+    animations: [
+      timingOnly,
+      {
+        ...reversed,
+        keyframes: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+          },
+        ],
+      },
+    ],
+    first: 0.75,
+    next: 0.25,
+  },
+  {
+    mode: "with two timing-only entries",
+    animations: [
+      {
+        ...timingOnly,
+        timing: { rangeEnd: ["cover", { type: "unit", value: 50, unit: "%" }] },
+      },
+      reversed,
+    ],
+    first: 0.5,
+    // Once the first entry leaves its range it must not switch to the next one.
+    next: 0,
+  },
+] satisfies {
+  mode: string;
+  animations: ViewAnimation[];
+  first: number;
+  next: number;
+}[])(
+  "legacy Video Animation follows a view timeline $mode",
+  async ({ animations, first, next }) => {
+    mockVideo();
+    const scrollport = document.createElement("div");
+    scrollport.style.cssText = "position:relative;height:200px;overflow:auto";
+    document.body.append(scrollport);
+    const root = createRoot(scrollport);
+    try {
+      await act(async () =>
+        root.render(
+          <>
+            <div style={{ height: 400 }} />
+            <AnimateChildren
+              action={{
+                type: "view",
+                animations,
+              }}
+            >
+              <VideoAnimation timeline>
+                <Video height={200} style={{ display: "block" }} />
+              </VideoAnimation>
+            </AnimateChildren>
+            <div style={{ height: 400 }} />
+          </>
+        )
+      );
+      const video = scrollport.querySelector("video")!;
+      scrollport.scrollTop = 300;
+      await vi.waitFor(() => expect(video.currentTime).toBeCloseTo(first, 2));
+      scrollport.scrollTop = 500;
+      await vi.waitFor(() => expect(video.currentTime).toBeCloseTo(next, 2));
+    } finally {
+      await act(async () => root.unmount());
+      scrollport.remove();
+      vi.restoreAllMocks();
+    }
+  }
+);
 
 test("duration playback follows the running effect after the scroll trigger", async () => {
   mockVideo();
