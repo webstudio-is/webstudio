@@ -1,4 +1,3 @@
-/// <reference types="vite/client" />
 import {
   forwardRef,
   useContext,
@@ -59,22 +58,12 @@ const Player = ({
         setPlayer("error");
       }
     };
-    Promise.all([
-      import("@lottiefiles/dotlottie-web"),
-      import("@lottiefiles/dotlottie-web/dotlottie-player.wasm?url"),
-    ])
-      .then(([{ DotLottie }, { default: wasmUrl }]) => {
+    import("./lottie-player")
+      .then(({ createPlayer }) => {
         if (disposed) {
           return;
         }
-        DotLottie.setWasmUrl(wasmUrl);
-        instance = new DotLottie({
-          canvas,
-          src,
-          animationId,
-          autoplay: false,
-          volume: 0,
-        });
+        instance = createPlayer({ canvas, src, animationId });
         instance.addEventListener("loadError", onError);
         instance.addEventListener("load", () => {
           if (!disposed) {
