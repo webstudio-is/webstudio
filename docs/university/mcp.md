@@ -474,6 +474,7 @@ terms, agents can:
 - Update plain text and expression text.
 - Update structured rich text.
 - Add, update, delete, and bind instance props (including Animation Group `animationAction` props). Animation Group timing supports direction, end delay, iteration start, composite and scroll smoothing. Each keyframe also can set composite and easing. The existing Global Root keyframe selector remains in the Keyframes row.
+- Name the Animation Group in the Navigator and name an animation in its settings. Place an HTML Embed inside the group. Listen for `ws:animation` on `document` and use `event.detail.group`, `animation`, `progress`, and `active` to control your animation. The event starts at the animated element and bubbles to its parents. After adding your listener, dispatch `ws:animation:request` on `document` to receive the current state. Group names can repeat; use `event.detail.groupElement` to distinguish them. Progress is undefined when the animation is unavailable. Scripts run on canvas only when Run scripts on canvas is enabled.
 - Bind props to expressions, resources, actions, and runtime system values.
 - Read, add, update, delete, and replace local styles (including `hidden` declarations and per-layer `hidden` flags on `animation*` longhands).
 - Update selected style-source styles.

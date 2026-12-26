@@ -13,6 +13,7 @@ import {
   AlertCircleIcon,
   PageIcon,
   TextCapitalizeIcon,
+  LottieIcon,
 } from "@webstudio-is/icons";
 import { wsVideoLoader } from "@webstudio-is/image";
 import { UploadingAnimation } from "./uploading-animation";
@@ -116,7 +117,7 @@ const GenericFilePreview = ({
   return (
     <Box css={{ position: "relative" }}>
       <Icon size={48} strokeWidth={0.5} />
-      {isCollectionFile ? (
+      {isCollectionFile || format.toLowerCase() === "lottie" ? (
         <Box
           css={{
             position: "absolute",
@@ -125,7 +126,11 @@ const GenericFilePreview = ({
             placeItems: "center",
           }}
         >
-          <ListViewIcon size={16} aria-label="Collection file" />
+          {isCollectionFile ? (
+            <ListViewIcon size={16} aria-label="Collection file" />
+          ) : (
+            <LottieIcon size={16} aria-hidden />
+          )}
         </Box>
       ) : (
         showExtension && (

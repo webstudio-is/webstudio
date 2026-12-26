@@ -41,13 +41,18 @@ export const getAnimationProgress = (anim: Animation | undefined) => {
   return progress ?? undefined;
 };
 
-export const observeProgress = (wrapper: Element, animation: () => void) => {
+export const observeProgress = (
+  wrapper: Element,
+  animation: () => void,
+  onVisibilityChange?: (visible: boolean) => void
+) => {
   animation();
 
   let disposeRafInterval = () => {};
 
   const unobserve = observe(
     (visible) => {
+      onVisibilityChange?.(visible);
       disposeRafInterval();
 
       if (visible) {

@@ -1,4 +1,4 @@
-import { idAttribute } from "@webstudio-is/react-sdk";
+import { idAttribute, instanceLabelAttribute } from "@webstudio-is/react-sdk";
 import { AnimationGroupContext } from "@webstudio-is/sdk-components-react/player-progress";
 import {
   getAnimationProgress,
@@ -520,9 +520,9 @@ const Animate = ({
   globalKeyframes,
   isCanvas,
   onError,
-  targets,
+  samples,
 }: AnimationProps & {
-  targets: WeakMap<Element, Animation[]>;
+  samples: WeakMap<Element, (force?: boolean) => void>;
   isCanvas: boolean;
   onError: (err: unknown) => void;
 }) => {
@@ -574,6 +574,8 @@ const Animate = ({
     let index = 0;
 
     const proxySubjects = new Map<string, HTMLElement>();
+    const eventTargets = new Map<Element, Animation[]>();
+    const groupElement = document.querySelector(createSelector(id));
 
     for (const element of elements) {
       if (!(element instanceof HTMLElement)) {
@@ -597,8 +599,9 @@ const Animate = ({
       const proxySample = isProxySample(element);
       const subject = proxySample ? undefined : proxySubjects.get(element.id);
       const target = subject ?? element;
-      targets.set(target, animations);
-      disposables.push(() => targets.delete(target));
+      if (!proxySample) {
+        eventTargets.set(target, animations);
+      }
       const proxyProgress = subject !== undefined;
       for (const [entryIndex, animation] of action.animations.entries()) {
         const activeKeyframes = resolveKeyframes(animation, globalKeyframes);
@@ -1033,6 +1036,79 @@ const Animate = ({
       }
     }
 
+    if (groupElement) {
+      const sampleTargets: Array<(force?: boolean) => void> = [];
+      for (const [target, animations] of eventTargets) {
+        const previous: Array<number | undefined | null> = [];
+        let lastFrame: number | null = null;
+        const emit = (entryIndex: number, progress: number | undefined) => {
+          target.dispatchEvent(
+            new CustomEvent("ws:animation", {
+              bubbles: true,
+              detail: {
+                group:
+                  groupElement.getAttribute(instanceLabelAttribute) ??
+                  undefined,
+                groupElement,
+                animation: action.animations[entryIndex]?.name,
+                index: entryIndex,
+                progress,
+                active: progress !== undefined && progress > 0 && progress < 1,
+              },
+            })
+          );
+        };
+        const sample = (force = false) => {
+          const frame = document.timeline?.currentTime;
+          if (!force && typeof frame === "number" && frame === lastFrame) {
+            return;
+          }
+          lastFrame = typeof frame === "number" ? frame : null;
+          for (const [entryIndex] of action.animations.entries()) {
+            const progress = getAnimationProgress(animations[entryIndex]);
+            if (!force && previous[entryIndex] === progress) {
+              continue;
+            }
+            previous[entryIndex] = progress;
+            emit(entryIndex, progress);
+          }
+        };
+        // The first sample must include unavailable progress too.
+        previous.length = action.animations.length;
+        previous.fill(null);
+        sampleTargets.push(sample);
+        samples.set(target, sample);
+        disposables.push(() => samples.delete(target));
+        if (animations.length === 0) {
+          sample();
+        } else {
+          // HTML Embed and animation wrappers may have no box of their own.
+          let visibleTarget = target;
+          while (
+            getComputedStyle(visibleTarget).display === "contents" &&
+            visibleTarget.parentElement
+          ) {
+            visibleTarget = visibleTarget.parentElement;
+          }
+          disposables.push(observeProgress(visibleTarget, sample));
+        }
+        disposables.push(() => {
+          for (const [entryIndex] of action.animations.entries()) {
+            emit(entryIndex, undefined);
+          }
+        });
+      }
+      const requestState = () => {
+        for (const sample of sampleTargets) {
+          sample(true);
+        }
+      };
+      document.addEventListener("ws:animation:request", requestState);
+      disposables.push(() =>
+        document.removeEventListener("ws:animation:request", requestState)
+      );
+    }
+
     return () => {
       disposables.forEach((dispose) => dispose());
     };
@@ -1043,7 +1119,7 @@ const Animate = ({
     isCanvas,
     onError,
     resolveKeyframes,
-    targets,
+    samples,
     prefersReducedMotion,
   ]);
 
@@ -1716,7 +1792,9 @@ export const AnimateChildren = forwardRef<
     const nakedId = useId();
     const id = escapeCssSpecifier(nakedId);
     const parent = useContext(AnimationGroupContext);
-    const [targets] = useState(() => new WeakMap<Element, Animation[]>());
+    const [samples] = useState(
+      () => new WeakMap<Element, (force?: boolean) => void>()
+    );
     const group = useMemo(
       () => ({
         parent,
@@ -1733,16 +1811,62 @@ export const AnimateChildren = forwardRef<
             $progress: {
               subscribe(listener: (progress: number | undefined) => void) {
                 let previous: number | null | undefined = null;
-                return observeProgress(element, () => {
-                  const animation = target
-                    ? targets.get(target)?.[entryIndex]
-                    : undefined;
-                  const progress = getAnimationProgress(animation);
-                  if (progress !== previous) {
-                    previous = progress;
-                    listener(progress);
+                let nearViewport = false;
+                let initial = true;
+                const groupElement = document.querySelector(createSelector(id));
+                const requestState = (force = false) => {
+                  if (target) {
+                    samples.get(target)?.(force);
                   }
-                });
+                };
+                const onAnimation = (event: Event) => {
+                  if (!(event instanceof CustomEvent)) {
+                    return;
+                  }
+                  const detail: unknown = event.detail;
+                  if (
+                    !detail ||
+                    typeof detail !== "object" ||
+                    !("groupElement" in detail) ||
+                    !("index" in detail) ||
+                    !("progress" in detail) ||
+                    (detail.progress !== undefined &&
+                      typeof detail.progress !== "number")
+                  ) {
+                    return;
+                  }
+                  if (
+                    event.target !== target ||
+                    detail.groupElement !== groupElement ||
+                    detail.index !== entryIndex ||
+                    (!initial && !nearViewport) ||
+                    detail.progress === previous
+                  ) {
+                    return;
+                  }
+                  previous = detail.progress;
+                  listener(detail.progress);
+                };
+                target?.addEventListener("ws:animation", onAnimation);
+                requestState(true);
+                if (previous === null) {
+                  listener(undefined);
+                }
+                const unobserve = observeProgress(
+                  element,
+                  () => requestState(),
+                  (visible) => {
+                    nearViewport = visible;
+                    if (visible) {
+                      requestState(true);
+                    }
+                  }
+                );
+                initial = false;
+                return () => {
+                  unobserve();
+                  target?.removeEventListener("ws:animation", onAnimation);
+                };
               },
             },
             $visible: {
@@ -1752,7 +1876,7 @@ export const AnimateChildren = forwardRef<
           };
         },
       }),
-      [id, parent, targets, instanceId, action]
+      [id, parent, samples, instanceId, action]
     );
     const [updateKey, setUpdateKey] = useState(0);
     const [hardResetKey, setHardResetKey] = useState(0);
@@ -1982,7 +2106,7 @@ export const AnimateChildren = forwardRef<
               <Animate
                 key={`${updateKey}`}
                 {...animation}
-                targets={targets}
+                samples={samples}
                 isCanvas={isCanvas}
                 onError={onError}
               />

@@ -2228,7 +2228,12 @@ describe("Animation Group keyframe easing UI", () => {
     expect(isSet(findLabel(getConfigDialog(), "Axis"))).toBe(true);
     expect(isSet(findLabel(getConfigDialog(), "Scroll source"))).toBe(true);
 
-    resetLabel(findLabel(getConfigDialog(), "Scroll source"));
+    await userEvent.click(findLabel(getConfigDialog(), "Scroll source"));
+    const resetSource = Array.from(
+      document.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent?.includes("Reset value"));
+    expect(resetSource).toBeDefined();
+    await userEvent.click(resetSource!);
     expect(actionChanges.at(-1)).toEqual({
       type: "scroll",
       axis: "x",

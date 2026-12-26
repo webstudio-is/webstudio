@@ -9,11 +9,14 @@ import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 import {
   $authPermit,
   $registeredComponentMetas,
+  $selectedPageId,
+  getInstanceKey,
   selectInstance,
 } from "~/shared/nano-states";
-import { $instances, $props, $pages } from "~/shared/sync/data-stores";
+import { $assets, $instances, $props, $pages } from "~/shared/sync/data-stores";
 import { BooleanControl } from "../../controls/boolean";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
+import { PropsSectionContainer } from "../props-section";
 import { PlayerControl } from "./player-control";
 
 (
@@ -30,10 +33,33 @@ test("connects a nested Lottie to a named ancestor, chooses an entry by name and
   const instances = $instances.get();
   const props = $props.get();
   const pages = $pages.get();
+  const assets = $assets.get();
+  const selectedPageId = $selectedPageId.get();
   const metas = $registeredComponentMetas.get();
   const permit = $authPermit.get();
   try {
-    $pages.set(createDefaultPages({ rootInstanceId: "outer" }));
+    $pages.set(
+      createDefaultPages({ rootInstanceId: "outer", homePageId: "home" })
+    );
+    $selectedPageId.set("home");
+    $assets.set(
+      new Map([
+        [
+          "asset",
+          {
+            id: "asset",
+            projectId: "project",
+            type: "file",
+            name: "star.lottie",
+            format: "lottie",
+            size: 100,
+            meta: {},
+            createdAt: "",
+            description: "A spinning star",
+          },
+        ],
+      ])
+    );
     $instances.set(
       new Map([
         [
@@ -125,7 +151,7 @@ test("connects a nested Lottie to a named ancestor, chooses an entry by name and
           </TooltipProvider>
         )
       );
-      const field = name === "group" ? "Animation group" : "Animation";
+      const field = name === "group" ? "Group" : "Animation";
       expect(
         [...container.querySelectorAll("button")].some(
           (button) => button.textContent === field
@@ -147,6 +173,59 @@ test("connects a nested Lottie to a named ancestor, chooses an entry by name and
     await choose("group", "Cards");
     expect(settings().get("group")).toBe("outer");
     expect(settings().get("animation")).toBe("Fade");
+    act(() => {
+      executeRuntimeMutation({
+        id: "instances.updateProps",
+        input: {
+          updates: [
+            {
+              instanceId: "player",
+              name: "src",
+              type: "asset",
+              value: "asset",
+            },
+          ],
+        },
+      });
+    });
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <PropsSectionContainer
+            selectedInstance={$instances.get().get("player")!}
+            selectedInstanceKey={getInstanceKey([
+              "player",
+              "inner",
+              "section",
+              "outer",
+            ])}
+          />
+        </TooltipProvider>
+      );
+    });
+    await expect.poll(() => container.textContent).toContain("Source");
+    const labels = Array.from(container.querySelectorAll("button, label"));
+    const findLabel = (name: string) =>
+      labels.find((label) => label.textContent?.trim() === name);
+    const source = findLabel("Source");
+    expect(source).toBeDefined();
+    expect(findLabel("Alt")).toBeDefined();
+    for (const name of ["Group", "Animation", "Timeline"]) {
+      const label = findLabel(name);
+      expect(label).toBeDefined();
+      expect(
+        label!.compareDocumentPosition(source!) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).not.toBe(0);
+    }
+    await expect
+      .poll(() =>
+        Array.from(
+          container.querySelectorAll("textarea"),
+          (input) => input.value
+        )
+      )
+      .toContain("A spinning star");
     const timeline = async (id: string) => {
       const component = $instances.get().get(id)!.component;
       const meta = componentMetas.get(component)?.props?.timeline;
@@ -223,7 +302,8 @@ test("connects a nested Lottie to a named ancestor, chooses an entry by name and
         action.value.animations.map((entry) => entry.name)
     ).toEqual(["Fade", "Rotate", "3", "Legacy", "Legacy 2"]);
     await choose("group", "None");
-    expect(settings().size).toBe(0);
+    expect(settings().has("group")).toBe(false);
+    expect(settings().has("animation")).toBe(false);
     const tree = new Map($instances.get());
     tree.set("section", {
       type: "instance",
@@ -267,7 +347,8 @@ test("connects a nested Lottie to a named ancestor, chooses an entry by name and
       ]);
     });
     await choose("group", "None");
-    expect(settings().size).toBe(0);
+    expect(settings().has("group")).toBe(false);
+    expect(settings().has("animation")).toBe(false);
     act(() =>
       root.render(
         <PlayerControl
@@ -290,5 +371,7 @@ test("connects a nested Lottie to a named ancestor, chooses an entry by name and
     $props.set(props);
     $instances.set(instances);
     $pages.set(pages);
+    $selectedPageId.set(selectedPageId);
+    $assets.set(assets);
   }
 });

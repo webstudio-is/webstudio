@@ -56,6 +56,46 @@ const rootFolder = {
   children: [],
 };
 
+test.each(["canvas", "prebuild"] as const)(
+  "resolves a Lottie asset's description for alt on %s",
+  (source) => {
+    const alt: Prop = {
+      id: "alt",
+      instanceId: "player",
+      name: "alt",
+      type: "asset",
+      value: "asset",
+    };
+    const assets = new Map([
+      [
+        "asset",
+        {
+          id: "asset",
+          type: "file" as const,
+          name: "star.lottie",
+          format: "lottie",
+          meta: {},
+          projectId: "project",
+          size: 100,
+          description: "A spinning star",
+          createdAt: "",
+        },
+      ],
+    ]);
+    const normalized = normalizeProps({
+      props: [alt],
+      assetBaseUrl: "/assets/",
+      assets,
+      uploadingImageAssets: [],
+      pages: pagesBase,
+      source,
+    });
+    expect(normalized).toEqual([
+      { ...alt, type: "string", value: "A spinning star", required: undefined },
+    ]);
+  }
+);
+
 test("normalize asset prop into string", () => {
   expect(
     normalizeProps({

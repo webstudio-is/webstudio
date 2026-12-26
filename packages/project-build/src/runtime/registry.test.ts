@@ -245,6 +245,69 @@ test("property writes load assets and reject an incompatible Image source", () =
   ).toThrow(expect.objectContaining({ code: "BAD_REQUEST" }));
 });
 
+test.each(["Image", "Lottie"])(
+  "public mutations clear the old %s Alt when changing or removing the source",
+  (component) => {
+    const media = {
+      type: "instance" as const,
+      id: "media",
+      component,
+      children: [],
+    };
+    const src = {
+      id: "src",
+      instanceId: media.id,
+      name: "src",
+      type: "string" as const,
+      value: "old.json",
+    };
+    const alt = { ...src, id: "alt", name: "alt", value: "Old description" };
+    const source = { instanceId: media.id, name: "src" };
+    const mediaState = {
+      ...state,
+      instances: new Map([[media.id, media]]),
+      props: new Map([
+        [src.id, src],
+        [alt.id, alt],
+      ]),
+    };
+    for (const [id, input] of [
+      [
+        "instances.updateProps",
+        { updates: [{ ...source, type: "string", value: "" }] },
+      ],
+      [
+        "instances.bindProps",
+        {
+          bindings: [
+            { ...source, binding: { type: "expression", value: '"new.json"' } },
+          ],
+        },
+      ],
+      ["instances.deleteProps", { deletions: [source] }],
+      [
+        "instances.replacePropText",
+        { names: ["src"], find: "old.json", replace: "new.json" },
+      ],
+    ] as const) {
+      const mutation = executeBuilderRuntimeOperation({
+        id,
+        state: mediaState,
+        input,
+        context,
+      });
+      expect.soft(mutation, id).toMatchObject({
+        payload: [
+          {
+            namespace: "props",
+            patches: expect.arrayContaining([{ op: "remove", path: [alt.id] }]),
+          },
+        ],
+      });
+    }
+  }
+);
+
 test("fragment insertion is available to Content mode editors", () => {
   expect(getBuilderRuntimeOperation("instances.insertFragment").permit).toBe(
     "edit"

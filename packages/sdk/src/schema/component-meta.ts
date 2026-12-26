@@ -121,6 +121,8 @@ export const wsComponentMeta = z.object({
   indexWithinAncestor: z.optional(z.string()),
   /** Keep the Builder instance ID available for references in published components. */
   includeInstanceId: z.boolean().optional(),
+  /** Make an instance's Navigator name available to the rendered component. */
+  includeInstanceLabel: z.boolean().optional(),
   selectionReveal: selectionReveal.optional(),
   label: z.optional(z.string()),
   description: z.string().optional(),

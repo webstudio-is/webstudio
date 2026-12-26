@@ -12144,7 +12144,7 @@ test("inserts Lottie and round-trips its source and playback settings through MC
       group: {
         control: "select",
         defaultValue: "none",
-        label: "Animation group",
+        label: "Group",
       },
       animation: { control: "select", label: "Animation" },
       timeline: { type: "boolean" },
@@ -12232,14 +12232,30 @@ test("inserts Lottie and round-trips its source and playback settings through MC
     ["string", "https://example.com/logo.lottie"],
   ]) {
     await setSource(value, type);
-    expect(await inspect()).toMatchObject({
+    const result = await inspect();
+    expect(result).toMatchObject({
       props: expect.arrayContaining([
         expect.objectContaining({ name: "src", type, value }),
-        ...updates.map(({ name, type, value }) =>
-          expect.objectContaining({ name, type, value })
-        ),
+        ...updates
+          .filter(({ name }) => name !== "alt")
+          .map(({ name, type, value }) =>
+            expect.objectContaining({ name, type, value })
+          ),
       ]),
     });
+    if (type === "asset") {
+      expect(result).toMatchObject({
+        props: expect.arrayContaining([
+          expect.objectContaining({ name: "alt", type: "asset", value }),
+        ]),
+      });
+    } else {
+      expect(result).not.toMatchObject({
+        props: expect.arrayContaining([
+          expect.objectContaining({ name: "alt" }),
+        ]),
+      });
+    }
   }
   await setAnimations(["Hold", "Reveal"], {
     oldName: "Intro",

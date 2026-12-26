@@ -605,7 +605,7 @@ Commands:
 
 Notes:
 
-- This changes only static string props such as href, alt, aria-label, title, and HTML embed code. It never changes expressions, resources, actions, assets, or other dynamic bindings. Use names or instanceIds and a limit to narrow the change.
+- This changes only static string props such as href, alt, aria-label, title, and HTML embed code. It replaces only static strings. Changing an Image or Lottie source also clears its previous Alt, including an Alt binding. Use names or instanceIds and a limit to narrow the change.
 
 ## Replace bounded resource text
 

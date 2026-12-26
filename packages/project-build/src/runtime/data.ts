@@ -3488,6 +3488,7 @@ export const upsertResourceProp = (
     return throwBuilderRuntimeError("BAD_REQUEST", nextProp.errors.join("\n"));
   }
   const { payload: propPayload, propIds } = createPropUpsertPayload({
+    instances: state.instances!,
     props: build.props,
     nextProps: [nextProp.prop],
   });

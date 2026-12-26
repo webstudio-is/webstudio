@@ -4,9 +4,9 @@ Add **Lottie** from the **Components** panel. In **Settings**, upload a JSON or 
 
 **Autoplay** and **Loop** are on by default. **Speed** `1` plays at normal speed. Use **Direction** to play in reverse, **Fit** to resize the animation, and **Start frame** and **End frame** to play part of it.
 
-To control playback with an Animation Group, set **Animation group** to **Nearest** or choose a group above the player. Choose an animation by name. Turn **Timeline** on to scrub through frames, or off to play while the animation is active and pause outside it. A player inside a Slot can only use groups inside that Slot.
+To control playback with an Animation Group, set **Group** to **Nearest** or choose a group above the player. Choose an animation by name. Turn **Timeline** on to scrub through frames, or off to play while the animation is active and pause outside it. A player inside a Slot can only use groups inside that Slot.
 
-Add alt text if the animation conveys information. Standalone Lottie animations keep playing when visitors prefer reduced motion. Connected players follow the group’s reduced motion settings. Provide a still alternative when needed.
+Add alt text if the animation conveys information. For an uploaded file, **Alt** uses the asset’s description by default. You can override it for this Lottie. Standalone Lottie animations keep playing when visitors prefer reduced motion. Connected players follow the group’s reduced motion settings. Provide a still alternative when needed.
 
 ## Related
 

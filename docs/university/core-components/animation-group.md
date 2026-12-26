@@ -238,6 +238,44 @@ Beyond accessing Style Panel capabilities, this pattern offers another major adv
 
 ## Examples
 
+### Control a custom animation
+
+Name the Animation Group in the Navigator and name an animation in its settings. Place an HTML Embed inside the group. Listen for `ws:animation` on `document` and use `event.detail.group`, `animation`, `progress`, and `active` to control your animation. The event starts at the animated element and bubbles to its parents. After adding your listener, dispatch `ws:animation:request` on `document` to receive the current state. Group names can repeat; use `event.detail.groupElement` to distinguish them. Progress is undefined when the animation is unavailable. Scripts run on canvas only when Run scripts on canvas is enabled.
+
+```html
+<div class="custom-square" style="width: 80px; height: 80px; background: coral"></div>
+
+<script>
+  (() => {
+    const groupName = "Hero";
+    const animationName = "Reveal";
+    const key = JSON.stringify([groupName, animationName, "custom-square"]);
+    const controllers = (window.customAnimationControllers ??= new Map());
+    controllers.get(key)?.abort();
+    const controller = new AbortController();
+    controllers.set(key, controller);
+
+    document.addEventListener(
+      "ws:animation",
+      (event) => {
+        const { group, animation, progress } = event.detail;
+        if (group !== groupName || animation !== animationName) {
+          return;
+        }
+
+        const square = event.target.querySelector(".custom-square");
+        if (square) {
+          square.style.transform = `translateX(${(progress ?? 0) * 300}px)`;
+        }
+      },
+      { signal: controller.signal }
+    );
+
+    document.dispatchEvent(new Event("ws:animation:request"));
+  })();
+</script>
+```
+
 ### Move a row sideways as you scroll down
 
 1. On a vertically scrolling page, make a section `300dvh` tall. Add a Box at the top. Set `position: sticky`, `top: 0`, `height: 100dvh` and `overflow: clip` on the Box.
