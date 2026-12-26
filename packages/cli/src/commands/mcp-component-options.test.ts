@@ -6,7 +6,7 @@ import {
   serializeAssetContentDescriptor,
 } from "@webstudio-is/protocol/asset-resource-api";
 import { createProtectedResourceFetch } from "@webstudio-is/sdk/protected-resource-fetch";
-import { readLottieOptions } from "./lottie-options";
+import { readLottieOptions } from "./lottie/lottie-options";
 import { createComponentOptionsResolver } from "./mcp-component-options";
 
 const json = JSON.stringify({

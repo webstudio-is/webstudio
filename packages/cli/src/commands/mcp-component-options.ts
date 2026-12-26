@@ -24,7 +24,7 @@ const readers = new Map([
   [
     "Lottie",
     async (file: Blob, signal: AbortSignal) =>
-      (await import("./lottie-options")).readLottieOptions(file, signal),
+      (await import("./lottie/lottie-options")).readLottieOptions(file, signal),
   ],
 ]);
 
