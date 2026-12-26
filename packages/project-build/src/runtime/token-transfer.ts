@@ -181,7 +181,9 @@ const copyStyleSource = (
       styleSourceSelections,
     });
     const rootKeyframesByName = indexRootKeyframesByName(
-      styles.values(),
+      Array.from(styles.values()).filter(
+        (style) => style.value.hidden !== true
+      ),
       rootLocalSourceOrder
     );
     for (const name of referencedKeyframeNames) {
@@ -190,9 +192,6 @@ const copyStyleSource = (
         continue;
       }
       for (const variant of variants.values()) {
-        if (variant.value.hidden === true) {
-          continue;
-        }
         copiedKeyframes.push({
           ...variant,
           styleSourceId: rootKeyframeSourceId,

@@ -1,8 +1,9 @@
 import { url } from "css-tree";
-import type {
-  Breakpoint,
-  Instance,
-  WebstudioFragment,
+import {
+  addStyleSourceId,
+  type Breakpoint,
+  type Instance,
+  type WebstudioFragment,
 } from "@webstudio-is/sdk";
 import { equalMedia, hyphenateProperty } from "@webstudio-is/css-engine";
 import {
@@ -242,9 +243,7 @@ const addStyleSource = (
     fragment.styleSourceSelections.push(styleSourceSelection);
   }
 
-  if (styleSourceSelection.values.includes(styleSourceId) === false) {
-    styleSourceSelection.values.push(styleSourceId);
-  }
+  addStyleSourceId(styleSourceSelection.values, styleSourceId);
 };
 
 const addNodeTokenStyles = ({
@@ -322,14 +321,7 @@ const addNodeLocalStyles = ({
     type: "local",
     id: styleSourceId,
   });
-  let styleSourceSelection = fragment.styleSourceSelections.find(
-    (selection) => selection.instanceId === instanceId
-  );
-  if (styleSourceSelection === undefined) {
-    styleSourceSelection = { instanceId, values: [] };
-    fragment.styleSourceSelections.push(styleSourceSelection);
-  }
-  styleSourceSelection.values.push(styleSourceId);
+  addStyleSource(styleSourceId, instanceId, fragment);
 
   addNodeStyles({
     styleSourceId,

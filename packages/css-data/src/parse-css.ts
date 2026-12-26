@@ -18,6 +18,7 @@ import {
 } from "@webstudio-is/css-engine";
 import { getMeaningfulNodes, walkSkip } from "./css-node-utils";
 import {
+  cssTryParseValue,
   isValidDeclaration,
   parseCssValue as parseCssValueLonghand,
   parseCssVar,
@@ -562,12 +563,8 @@ const canDirectlyExpandShorthandWithVars = (
 };
 
 const tryParseValueAst = (value: string): csstree.Value | undefined => {
-  try {
-    const ast = csstree.parse(value, { context: "value" });
-    return ast.type === "Value" ? ast : undefined;
-  } catch {
-    return undefined;
-  }
+  const ast = cssTryParseValue(value);
+  return ast?.type === "Value" ? ast : undefined;
 };
 
 const isSingleNonOperatorToken = (value: string): boolean => {

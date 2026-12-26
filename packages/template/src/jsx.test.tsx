@@ -1828,3 +1828,21 @@ test("reuses initial condition breakpoints across casing, all qualifiers, and ba
   expect(compound.breakpoints).toHaveLength(2);
   expect(compound.styles[0]?.breakpointId).toBe("combo");
 });
+
+test("repeated template tokens attach once", () => {
+  const shared = token("shared");
+  const other = token("other");
+  const fragment = renderTemplate(
+    <Body ws:tokens={[shared, other, shared]}></Body>
+  );
+  expect(fragment.styleSourceSelections).toHaveLength(1);
+  const values = fragment.styleSourceSelections[0].values;
+  expect(values).toEqual([
+    fragment.styleSources.find(
+      (source) => source.type === "token" && source.name === "other"
+    )?.id,
+    fragment.styleSources.find(
+      (source) => source.type === "token" && source.name === "shared"
+    )?.id,
+  ]);
+});

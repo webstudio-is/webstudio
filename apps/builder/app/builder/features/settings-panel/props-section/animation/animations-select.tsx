@@ -52,6 +52,7 @@ import {
   AnimationSettingsPopover,
 } from "./animation-panel-content";
 import { CollapsibleSectionRoot } from "~/builder/shared/collapsible-section";
+import { moveItem } from "~/shared/array-utils";
 import { z } from "zod";
 import { readClipboardText } from "~/shared/clipboard";
 
@@ -243,10 +244,7 @@ export const AnimationsSelect = ({
   const { dragItemId, placementIndicator, sortableRefCallback } = useSortable({
     items: rows,
     onSort: (newIndex, oldIndex) => {
-      const next = [...rows];
-      const [moved] = next.splice(oldIndex, 1);
-      next.splice(newIndex, 0, moved);
-      commitRows(next);
+      commitRows(moveItem(rows, oldIndex, newIndex));
     },
   });
 

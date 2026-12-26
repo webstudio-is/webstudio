@@ -26,6 +26,7 @@ import {
 } from "@radix-ui/react-dialog";
 import { SearchIcon, ChevronLeftIcon } from "@webstudio-is/icons";
 import { styled, theme } from "../stitches.config";
+import { floatingBackground, withFloatingSurface } from "./floating-surface";
 import { Text, textVariants } from "./text";
 import { Button } from "./button";
 import { Popover, PopoverContent, PopoverTrigger } from "./popover";
@@ -47,7 +48,7 @@ const StyledCommand = styled(CommandPrimitive, {
   boxSizing: "border-box",
   width: panelWidth,
   boxShadow: theme.shadows.menuDropShadow,
-  backgroundColor: cssVar("--background-floating-raised"),
+  backgroundColor: floatingBackground,
   border: `1px solid ${cssVar("--border-default")}`,
   borderRadius: theme.borderRadius[7],
   // clip selected item background
@@ -138,7 +139,7 @@ export const Command = (props: CommandProps) => {
   );
 };
 
-const CommandDialogContent = styled(DialogContent, {
+const CommandDialogContent = styled(withFloatingSurface(DialogContent), {
   position: "absolute",
   top: "20%",
   left: `calc(50% - ${panelWidth} / 2)`,
@@ -186,7 +187,7 @@ export const CommandBackIcon = styled(ChevronLeftIcon, {
 const CommandInputField = styled(InputField, {
   "--sizes-controlHeight": theme.spacing[15],
   border: "none",
-  backgroundColor: cssVar("--background-floating-raised"),
+  backgroundColor: floatingBackground,
   paddingInline: theme.spacing[4],
 });
 
@@ -489,7 +490,7 @@ export const CommandGroupHeading = styled("div", {
   ...textVariants.labels,
   color: cssVar("--foreground-secondary"),
   display: "flex",
-  backgroundColor: cssVar("--background-floating-raised"),
+  backgroundColor: floatingBackground,
   gap: theme.spacing[5],
   alignItems: "center",
   paddingInline: theme.spacing[5],
@@ -530,9 +531,7 @@ const CommandItemStyled = styled(CommandPrimitive.Item, {
     backgroundColor: cssVar("--overlay-interaction-hover"),
   },
   "&[aria-selected=true]": {
-    backgroundColor: getSelectedItemBackground(
-      cssVar("--background-floating-raised")
-    ),
+    backgroundColor: getSelectedItemBackground(floatingBackground),
   },
 });
 

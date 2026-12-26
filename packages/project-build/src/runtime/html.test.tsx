@@ -3778,3 +3778,21 @@ describe("style tag to tokens", () => {
     });
   });
 });
+
+test("repeated HTML classes attach each token once", () => {
+  const fragment = generateFragmentFromHtml(
+    `<style>.a { color: red } .b { color: blue }</style><div class="a b a">Hi</div>`
+  );
+  const selection = fragment.styleSourceSelections.find(
+    (item) => item.values.length > 0
+  );
+  expect(selection).toBeDefined();
+  expect(selection?.values).toEqual([
+    fragment.styleSources.find(
+      (source) => source.type === "token" && source.name === "b"
+    )?.id,
+    fragment.styleSources.find(
+      (source) => source.type === "token" && source.name === "a"
+    )?.id,
+  ]);
+});

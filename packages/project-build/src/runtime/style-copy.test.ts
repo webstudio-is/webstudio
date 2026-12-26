@@ -745,3 +745,86 @@ test("compares the resolved media of incoming tokens without mapping destination
     )
   ).toBe(false);
 });
+
+test("root style conflicts respect the last occurrence in a legacy selection", () => {
+  const conflicts = detectRootStyleConflicts({
+    fragmentStyleSources: [local("a"), local("b")],
+    fragmentStyleSourceSelections: [
+      { instanceId: ROOT_INSTANCE_ID, values: ["a", "b", "a"] },
+    ],
+    fragmentStyles: [
+      style("a", "base", "color", red),
+      style("b", "base", "color", blue),
+    ],
+    existingStyleSources: toMap([local("target")]),
+    existingStyleSourceSelections: new Map([
+      [ROOT_INSTANCE_ID, { instanceId: ROOT_INSTANCE_ID, values: ["target"] }],
+    ]),
+    existingStyles: styleMap([style("target", "base", "color", red)]),
+    mergedBreakpointIds: new Map([["base", "base"]]),
+  });
+  expect(conflicts).toEqual([]);
+});
+
+test("portal token remapping does not attach a source twice", () => {
+  const selections: StyleSourceSelections = new Map();
+  insertPortalLocalStyleSources({
+    fragmentStyleSources: [token("a", "A"), token("b", "B"), token("c", "C")],
+    fragmentStyleSourceSelections: [
+      { instanceId: "portal", values: ["a", "c", "b"] },
+    ],
+    fragmentStyles: [],
+    instanceIds: new Set(["portal"]),
+    styleSources: new Map(),
+    styleSourceSelections: selections,
+    styles: new Map(),
+    styleSourceIdMap: new Map([
+      ["a", "shared"],
+      ["b", "shared"],
+      ["c", "other"],
+    ]),
+    mergedBreakpointIds: new Map(),
+  });
+  expect(selections.get("portal")?.values).toEqual(["other", "shared"]);
+});
+
+test("copying sources preserves existing root duplicates and does not add mapped duplicates", () => {
+  const selections: StyleSourceSelections = new Map([
+    [
+      ROOT_INSTANCE_ID,
+      { instanceId: ROOT_INSTANCE_ID, values: ["a", "b", "a"] },
+    ],
+  ]);
+  insertLocalStyleSourcesWithNewIds({
+    fragmentStyleSources: [token("incoming-a", "A"), token("incoming-b", "B")],
+    fragmentStyleSourceSelections: [
+      { instanceId: ROOT_INSTANCE_ID, values: ["incoming-a", "incoming-b"] },
+      { instanceId: "old", values: ["incoming-a", "incoming-b"] },
+    ],
+    fragmentStyles: [],
+    fragmentInstanceIds: new Set([ROOT_INSTANCE_ID, "old"]),
+    newInstanceIds: new Map([
+      [ROOT_INSTANCE_ID, ROOT_INSTANCE_ID],
+      ["old", "new"],
+    ]),
+    styleSources: toMap([
+      token("a", "A"),
+      token("b", "B"),
+      token("shared", "Shared"),
+    ]),
+    styleSourceSelections: selections,
+    styles: new Map(),
+    styleSourceIdMap: new Map([
+      ["incoming-a", "shared"],
+      ["incoming-b", "shared"],
+    ]),
+    mergedBreakpointIds: new Map(),
+  });
+  expect(selections.get(ROOT_INSTANCE_ID)?.values).toEqual([
+    "a",
+    "b",
+    "a",
+    "shared",
+  ]);
+  expect(selections.get("new")?.values).toEqual(["shared"]);
+});

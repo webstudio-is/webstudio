@@ -9091,3 +9091,63 @@ describe("updateStyleDeclarations CSS-string support", () => {
     );
   });
 });
+
+test("reordering sources preserves every existing occurrence", () => {
+  const state = {
+    instances: new Map([
+      [
+        "box",
+        {
+          id: "box",
+          type: "instance" as const,
+          component: "Box",
+          children: [],
+        },
+      ],
+    ]),
+    styleSources: sources([token("a", "A"), token("b", "B"), token("c", "C")]),
+    styleSourceSelections: new Map([
+      ["box", { instanceId: "box", values: ["a", "b", "c"] }],
+    ]),
+  };
+  expect(() =>
+    reorderStyleSources(state, {
+      instanceId: "box",
+      styleSourceIds: ["a", "b", "a"],
+    })
+  ).toThrow();
+  state.styleSourceSelections.get("box")!.values = ["a", "b", "a"];
+  expect(() =>
+    reorderStyleSources(state, {
+      instanceId: "box",
+      styleSourceIds: ["a", "a", "b"],
+    })
+  ).not.toThrow();
+  expect(() =>
+    reorderStyleSources(state, {
+      instanceId: "box",
+      styleSourceIds: ["a", "b", "b"],
+    })
+  ).toThrow();
+});
+
+test("attaching a token once per instance in a batch", () => {
+  const payload = createStyleSourceSelectionAttachPayload({
+    instanceIds: ["box", "box"],
+    styleSourceSelections: [{ instanceId: "box", values: ["local"] }],
+    styleSources: sources([token("token", "Token"), local("local")]),
+    styleSourceId: "token",
+  });
+  expect(payload[0]?.patches).toHaveLength(1);
+});
+
+test("local style creation cannot add an already attached source ID", () => {
+  expect(() =>
+    createLocalStyleSourcePlan({
+      styleSources: sources([token("token", "Token")]),
+      styleSourceSelection: { instanceId: "instance", values: ["token"] },
+      instanceId: "instance",
+      createId: () => "token",
+    })
+  ).toThrow();
+});

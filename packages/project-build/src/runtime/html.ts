@@ -4,11 +4,13 @@ import {
   parseFragment,
 } from "parse5";
 import {
+  addStyleSourceId,
   type WebstudioFragment,
   type Instance,
   elementComponent,
   type Prop,
   tags,
+  uniqueStyleSourceIds,
   type StyleDecl,
   type Breakpoint,
   type StyleSource,
@@ -984,13 +986,17 @@ export const generateFragmentFromHtml = (
     styleSourceSelections.map((sel) => [sel.instanceId, sel])
   );
   for (const [instanceId, classNames] of instanceTokenClasses) {
-    const tokenIds = classNames
-      .map((name) => tokenIdMap.get(name))
-      .filter((id): id is string => id !== undefined);
+    const tokenIds = uniqueStyleSourceIds(
+      classNames
+        .map((name) => tokenIdMap.get(name))
+        .filter((id): id is string => id !== undefined)
+    );
     if (tokenIds.length > 0) {
       const existingSelection = selectionsByInstance.get(instanceId);
       if (existingSelection) {
-        existingSelection.values = [...tokenIds, ...existingSelection.values];
+        for (const id of tokenIds.reverse()) {
+          addStyleSourceId(existingSelection.values, id, 0);
+        }
       } else {
         const newSelection: StyleSourceSelection = {
           instanceId,

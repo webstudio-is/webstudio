@@ -11,6 +11,7 @@ import {
   useRef,
 } from "react";
 import { rawTheme, styled, theme } from "../stitches.config";
+import { withFloatingSurface } from "./floating-surface";
 import {
   menuCss,
   menuItemCss,
@@ -29,7 +30,8 @@ const selectContentAvailableWidth = declareCssVar(
   "--radix-select-content-available-width"
 );
 
-export const SelectContent = styled(Primitive.Content, menuCss, {
+const Surface = withFloatingSurface(Primitive.Content);
+export const SelectContent = styled(Surface, menuCss, {
   "&[data-side]": {
     minWidth: `min(${cssVar(selectTriggerWidth)}, ${cssVar(
       selectContentAvailableWidth

@@ -7,6 +7,7 @@ import {
 } from "@floating-ui/dom";
 
 import { css, styled } from "../stitches.config";
+import { withFloatingSurface } from "./floating-surface";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { useControllableState } from "@radix-ui/react-use-controllable-state";
 import { Box } from "./box";
@@ -44,7 +45,10 @@ export const tooltipContentCss = css(menuCss, {
     },
   },
 });
-const Content = styled(TooltipPrimitive.Content, tooltipContentCss);
+const Content = styled(
+  withFloatingSurface(TooltipPrimitive.Content),
+  tooltipContentCss
+);
 
 export const Tooltip = forwardRef(
   (

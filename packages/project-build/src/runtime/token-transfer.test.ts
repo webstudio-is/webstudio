@@ -2105,3 +2105,58 @@ test("keeps an existing base ID when it matches an incoming breakpoint ID", () =
       ?.breakpointId
   ).toBe(baseId);
 });
+
+test("copying a token retains the visible keyframe when a later definition is hidden", () => {
+  const keyframes = (hidden: boolean) => ({
+    type: "keyframes" as const,
+    ...(hidden ? { hidden: true } : {}),
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: {
+            type: "unit" as const,
+            unit: "number" as const,
+            value: hidden ? 0.9 : 0.2,
+          },
+        },
+      },
+    ],
+  });
+  const copied = copyDesignToken(
+    {
+      assets: new Map(),
+      breakpoints: new Map([["base", { id: "base", label: "Base" }]]),
+      styleSources: new Map([
+        ["token", { type: "token", id: "token", name: "Pulse" }],
+        ["first", { type: "local", id: "first" }],
+        ["second", { type: "local", id: "second" }],
+      ]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["first", "second"] },
+        ],
+      ]),
+      styles: styleMap([
+        style("token", "base", "animationName", "pulse"),
+        {
+          styleSourceId: "first",
+          breakpointId: "base",
+          property: "@keyframes pulse",
+          value: keyframes(false),
+        },
+        {
+          styleSourceId: "second",
+          breakpointId: "base",
+          property: "@keyframes pulse",
+          value: keyframes(true),
+        },
+      ]),
+    },
+    { tokenId: "token" }
+  );
+  expect(copied.data).toContain("@keyframes pulse");
+  expect(copied.data).toContain("opacity: 0.2");
+  expect(copied.data).not.toContain("opacity: 0.9");
+});

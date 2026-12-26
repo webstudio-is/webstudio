@@ -33,7 +33,8 @@ import {
 } from "@webstudio-is/sdk";
 import { LocalStyleBlockEditor } from "~/builder/shared/css-editor/local-style-block-editor";
 import { CssValueInput, type IntermediateStyleValue } from "../css-value-input";
-import { findInsertionIndex, moveItem } from "./keyframe-helpers";
+import { moveItem } from "~/shared/array-utils";
+import { findInsertionIndex } from "./keyframe-helpers";
 import {
   AnimationTransforms,
   isHandledByAnimationTransforms,

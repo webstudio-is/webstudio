@@ -9,10 +9,12 @@ import {
   type TransformValue,
 } from "@webstudio-is/css-engine";
 import {
+  addStyleSourceId,
   createId,
   getRootLocalStyleSourceIds,
   getStyleDeclKey,
   ROOT_INSTANCE_ID,
+  uniqueStyleSourceIds,
   type Breakpoint,
   type Instance,
   type StyleDecl,
@@ -91,6 +93,7 @@ export const getFragmentRootLocalStyleSourceIds = ({
     }
     for (const id of selection.values) {
       if (localIds.has(id)) {
+        rootLocalIds.delete(id);
         rootLocalIds.add(id);
       }
     }
@@ -821,8 +824,10 @@ export const insertPortalLocalStyleSources = ({
     if (instanceIds.has(instanceId) === false) {
       continue;
     }
-    const values = styleSourceSelection.values.map(
-      (styleSourceId) => styleSourceIdMap.get(styleSourceId) ?? styleSourceId
+    const values = uniqueStyleSourceIds(
+      styleSourceSelection.values.map(
+        (styleSourceId) => styleSourceIdMap.get(styleSourceId) ?? styleSourceId
+      )
     );
     styleSourceSelections.set(instanceId, { instanceId, values });
     for (const styleSourceId of values) {
@@ -1002,8 +1007,11 @@ export const insertLocalStyleSourcesWithNewIds = ({
     }
     const mergedValues =
       contentMode === false && instanceId === ROOT_INSTANCE_ID
-        ? Array.from(new Set([...existingStyleSourceIds, ...newStyleSourceIds]))
-        : newStyleSourceIds;
+        ? [...existingStyleSourceIds]
+        : [];
+    for (const id of uniqueStyleSourceIds(newStyleSourceIds)) {
+      addStyleSourceId(mergedValues, id);
+    }
     styleSourceSelections.set(targetInstanceId, {
       instanceId: targetInstanceId,
       // Global root is shared by every page, so importing a fragment must

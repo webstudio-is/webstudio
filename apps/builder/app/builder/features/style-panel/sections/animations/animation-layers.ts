@@ -14,7 +14,7 @@ import {
 } from "@webstudio-is/css-engine";
 import { toast } from "@webstudio-is/design-system";
 import { getStyleDeclKey } from "@webstudio-is/sdk";
-import { repeatUntil } from "~/shared/array-utils";
+import { moveItem, repeatUntil } from "~/shared/array-utils";
 import {
   $selectedBreakpoint,
   $selectedInstancePathWithRoot,
@@ -265,10 +265,7 @@ const transformAnimationLayers = (
             : { ...item, hidden: true }
       );
     case "move": {
-      const next = [...layers];
-      const [moved] = next.splice(action.oldIndex, 1);
-      next.splice(action.newIndex, 0, moved);
-      return next;
+      return moveItem(layers, action.oldIndex, action.newIndex);
     }
   }
 };

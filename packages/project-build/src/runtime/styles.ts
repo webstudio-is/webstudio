@@ -33,12 +33,14 @@ import {
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import {
+  addStyleSourceId,
   countKeyframeReferencesInAnimationAction,
   createId,
   getHtmlTagFromInstance,
   getHtmlTagsFromProps,
   getRootLocalStyleSourceIds,
   getStyleDeclKey,
+  getStyleSourceAdditionIndex,
   getTagFromStyleId,
   renameKeyframeNamesInAnimationAction,
   ROOT_INSTANCE_ID,
@@ -1975,16 +1977,21 @@ export const createStyleSourceSelectionAddPlan = ({
       selection: { instanceId, values: [styleSourceId] },
     };
   }
-  if (styleSourceSelection.values.includes(styleSourceId)) {
+  const index = getStyleSourceAdditionIndex(
+    styleSourceSelection.values,
+    styleSourceId,
+    getStyleSourceInsertionIndex({
+      styleSourceIds: styleSourceSelection.values,
+      styleSources,
+      position,
+    })
+  );
+  if (index === undefined) {
     return { type: "exists" };
   }
   return {
     type: "insert",
-    index: getStyleSourceInsertionIndex({
-      styleSourceIds: styleSourceSelection.values,
-      styleSources,
-      position,
-    }),
+    index,
   };
 };
 
@@ -2085,7 +2092,9 @@ export const addStyleSourceToInstanceMutable = ({
     styleSourceSelections.set(instanceId, plan.selection);
     return;
   }
-  styleSourceSelection?.values.splice(plan.index, 0, styleSourceId);
+  if (styleSourceSelection !== undefined) {
+    addStyleSourceId(styleSourceSelection.values, styleSourceId, plan.index);
+  }
 };
 
 export const removeStyleSourceFromInstanceMutable = ({
@@ -2139,7 +2148,7 @@ export const createStyleSourceSelectionAttachPayload = ({
       selection,
     ])
   );
-  const patches = instanceIds.flatMap((instanceId) => {
+  const patches = [...new Set(instanceIds)].flatMap((instanceId) => {
     const patch = createStyleSourceSelectionAddPatch({
       styleSourceSelection: selectionByInstanceId.get(instanceId),
       styleSources,
@@ -2218,6 +2227,15 @@ export const createLocalStyleSourcePlan = ({
   }
 
   const styleSourceId = createId();
+  if (
+    styleSources.get(styleSourceId) !== undefined ||
+    getStyleSourceAdditionIndex(
+      styleSourceSelection?.values ?? [],
+      styleSourceId
+    ) === undefined
+  ) {
+    return throwBuilderRuntimeError("CONFLICT", "Invalid style source data");
+  }
   const styleSource: StyleSource = { type: "local", id: styleSourceId };
   if (styleSourceSelection === undefined) {
     return {
@@ -2347,11 +2365,13 @@ export const getOrCreateLocalStyleSourceIdMutable = ({
   if (plan.selection !== undefined) {
     styleSourceSelections.set(instanceId, plan.selection);
   } else if (plan.selectionValueIndex !== undefined) {
-    styleSourceSelection?.values.splice(
-      plan.selectionValueIndex,
-      0,
-      plan.styleSourceId
-    );
+    if (styleSourceSelection !== undefined) {
+      addStyleSourceId(
+        styleSourceSelection.values,
+        plan.styleSourceId,
+        plan.selectionValueIndex
+      );
+    }
   }
   return plan.styleSourceId;
 };
@@ -2959,14 +2979,16 @@ export const reorderStyleSources = (
       "Style source selection not found"
     );
   }
-  const existingIds = new Set(styleSourceSelection.values);
+  const remainingIds = [...styleSourceSelection.values];
   for (const styleSourceId of input.styleSourceIds) {
-    if (existingIds.has(styleSourceId) === false) {
+    const index = remainingIds.indexOf(styleSourceId);
+    if (index === -1) {
       return throwBuilderRuntimeError(
         "BAD_REQUEST",
         "Style source is not attached"
       );
     }
+    remainingIds.splice(index, 1);
   }
   if (input.styleSourceIds.length !== styleSourceSelection.values.length) {
     return throwBuilderRuntimeError(
@@ -4419,20 +4441,9 @@ export const updateSelectedStyleDeclarations = (
     styleSources: styleState.styleSources.values(),
     styleSourceSelections: styleState.styleSourceSelections.values(),
   });
-  const localSourceOwners = new Map<StyleSource["id"], Set<Instance["id"]>>();
-  for (const selection of styleState.styleSourceSelections.values()) {
-    for (const styleSourceId of selection.values) {
-      if (styleState.styleSources.get(styleSourceId)?.type !== "local") {
-        continue;
-      }
-      let owners = localSourceOwners.get(styleSourceId);
-      if (owners === undefined) {
-        owners = new Set();
-        localSourceOwners.set(styleSourceId, owners);
-      }
-      owners.add(selection.instanceId);
-    }
-  }
+  const localSourceOwners = getStyleSourceUsages(
+    styleState.styleSourceSelections.values()
+  );
   const updates = input.updates.map((update) => {
     const existingSource = styleState.styleSources.get(update.styleSourceId);
     const tag = getTagFromStyleId(update.styleSourceId);

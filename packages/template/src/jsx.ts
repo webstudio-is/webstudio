@@ -4,11 +4,13 @@ import {
   isKeyframesProperty,
 } from "@webstudio-is/css-engine";
 import {
+  addStyleSourceId,
   createAnimationActionInput,
   encodeDataSourceVariable,
   getStyleDeclKey,
   ROOT_INSTANCE_ID,
   tags,
+  uniqueStyleSourceIds,
 } from "@webstudio-is/sdk";
 import type {
   Breakpoint,
@@ -1031,11 +1033,13 @@ export const renderTemplate = (
     );
     if (existingSelection) {
       // Tokens provide defaults; instance-local styles must win in the cascade.
-      existingSelection.values.unshift(...tokenIds);
+      for (const id of uniqueStyleSourceIds(tokenIds).reverse()) {
+        addStyleSourceId(existingSelection.values, id, 0);
+      }
     } else {
       styleSourceSelections.push({
         instanceId,
-        values: tokenIds,
+        values: uniqueStyleSourceIds(tokenIds),
       });
     }
   }
@@ -1073,7 +1077,10 @@ export const renderTemplate = (
           (sel) => sel.instanceId === ROOT_INSTANCE_ID
         );
         if (existingRootSelection) {
-          existingRootSelection.values.push(rootLocalStyleSourceId);
+          addStyleSourceId(
+            existingRootSelection.values,
+            rootLocalStyleSourceId
+          );
         } else {
           styleSourceSelections.push({
             instanceId: ROOT_INSTANCE_ID,

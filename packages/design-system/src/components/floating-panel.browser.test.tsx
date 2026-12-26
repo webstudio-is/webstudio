@@ -5,6 +5,15 @@ import { afterEach, expect, test, vi } from "vitest";
 import { userEvent } from "@vitest/browser/context";
 import "../colors/colors.css";
 import * as SelectPrimitive from "@radix-ui/react-select";
+import { ComboboxRoot, ComboboxContent, ComboboxListbox } from "./combobox";
+import { Popover, PopoverContent } from "./popover";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+} from "./dropdown-menu";
 import { FloatingPanel } from "./floating-panel";
 import { Select, SelectContent, SelectItem, SelectViewport } from "./select";
 
@@ -583,4 +592,94 @@ test("keeps panel open when selecting from an item-aligned SelectContent listbox
   expect(onValueChange).toHaveBeenCalledWith("s");
   expect(onOpenChange).not.toHaveBeenCalledWith(false);
   expect(document.querySelector("[data-floating-panel]")).not.toBeNull();
+});
+
+test("nested panels, popovers and menus separate at every depth across portals", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const options = (
+    <DropdownMenu open modal={false}>
+      <DropdownMenuContent data-layer="menu">
+        <DropdownMenuSub open>
+          <DropdownMenuSubTrigger>Options</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent data-layer="submenu">
+            Item
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+  const settings = (
+    <FloatingPanel
+      open
+      title="Animation settings"
+      content={
+        <>
+          <Popover open>
+            <PopoverContent data-layer="popover">{options}</PopoverContent>
+          </Popover>
+          <ComboboxRoot open modal={false}>
+            <ComboboxContent>
+              <ComboboxListbox role="listbox" />
+            </ComboboxContent>
+          </ComboboxRoot>
+        </>
+      }
+    />
+  );
+  await act(async () => {
+    root?.render(
+      <FloatingPanel
+        open
+        title="Fade in"
+        titleSuffix={settings}
+        content={null}
+      />
+    );
+  });
+  await flushEffects();
+
+  const panels = document.querySelectorAll("[data-floating-panel]");
+  expect(panels).toHaveLength(2);
+  const listbox = document.querySelector('[role="listbox"]')!;
+  const popover = document.querySelector('[data-layer="popover"]')!;
+  const surfaces = [
+    ...panels,
+    popover,
+    document.querySelector('[data-layer="menu"]')!,
+    document.querySelector('[data-layer="submenu"]')!,
+  ];
+  const canvas = document.createElement("canvas").getContext("2d")!;
+  const rootElement = document.documentElement;
+  const previous = rootElement.dataset.colorScheme;
+  try {
+    for (const mode of ["light", "dark"]) {
+      rootElement.dataset.colorScheme = mode;
+      expect(getComputedStyle(listbox).backgroundColor).toBe(
+        getComputedStyle(popover).backgroundColor
+      );
+      const tones = surfaces.map((surface) => {
+        canvas.clearRect(0, 0, 1, 1);
+        canvas.fillStyle = getComputedStyle(surface).backgroundColor;
+        canvas.fillRect(0, 0, 1, 1);
+        const [red, , , alpha] = canvas.getImageData(0, 0, 1, 1).data;
+        expect(alpha).toBe(255);
+        return red;
+      });
+      for (let index = 1; index < tones.length; index++) {
+        const difference = tones[index] - tones[index - 1];
+        expect(
+          mode === "light" ? -difference : difference,
+          `${mode} ${tones}`
+        ).toBeGreaterThan(0);
+      }
+    }
+  } finally {
+    if (previous === undefined) {
+      delete rootElement.dataset.colorScheme;
+    } else {
+      rootElement.dataset.colorScheme = previous;
+    }
+  }
 });

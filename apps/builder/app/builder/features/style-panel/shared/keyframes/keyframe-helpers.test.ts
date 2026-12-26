@@ -1,6 +1,7 @@
 import { describe, test, expect } from "vitest";
 import { calcKeyframeOffsets } from "@webstudio-is/css-engine";
-import { findInsertionIndex, moveItem } from "./keyframe-helpers";
+import { moveItem } from "~/shared/array-utils";
+import { findInsertionIndex } from "./keyframe-helpers";
 
 describe("calcKeyframeOffsets", () => {
   test("returns empty array for empty input", () => {

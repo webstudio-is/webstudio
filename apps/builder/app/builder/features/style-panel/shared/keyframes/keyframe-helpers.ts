@@ -40,14 +40,3 @@ export const findInsertionIndex = (
   // Do nothing if the current index is already in the right place
   return currentIndex;
 };
-
-export const moveItem = <T>(
-  keyframes: T[],
-  currentIndex: number,
-  newIndex: number
-): T[] => {
-  const newKeyframes = [...keyframes];
-  const [keyframe] = newKeyframes.splice(currentIndex, 1);
-  newKeyframes.splice(newIndex, 0, keyframe);
-  return newKeyframes;
-};
