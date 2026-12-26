@@ -79,6 +79,7 @@ import { matchPathnameRoutes } from "@webstudio-is/wsauth";
 import { prepareMcpStyleSourcePasteData } from "./mcp-style-source-transfer";
 import { fontMetaUpdate } from "@webstudio-is/fonts";
 import { resolveApiConnection } from "../api-connection";
+import { createComponentOptionsResolver } from "./mcp-component-options";
 import {
   getCliErrorIssues,
   getCliErrorMessage,
@@ -2545,6 +2546,7 @@ const createCliMcpHost = async ({
       previewFreshness.markStale();
       return { imported: true as const };
     },
+    resolveComponentOptions: createComponentOptionsResolver(apiConnection),
     async downloadAsset(input) {
       const asset = await getMcpDownloadAsset(session, input.assetId);
       const localPath = getLocalAssetPath(asset.name, input.assetsDir);

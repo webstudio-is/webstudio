@@ -8,9 +8,9 @@ const maxResourceResponseBytes = 1024 * 1024;
 
 export class ResourceResponseTooLargeError extends Error {
   readonly code = "RESPONSE_TOO_LARGE";
-  constructor() {
+  constructor(maximum = maxResourceResponseBytes) {
     super(
-      "Resource response exceeds 1 MiB. Request fewer fields or use pagination."
+      `Resource response exceeds ${maximum / (1024 * 1024)} MiB. Request fewer fields or use pagination.`
     );
   }
 }
@@ -31,11 +31,14 @@ export const readLimitedBytes = (
 };
 
 /** Buffer before cloning or caching, with headers describing the decoded body. */
-export const readResourceResponse = async (response: Response) => {
+export const readResourceResponse = async (
+  response: Response,
+  maxResponseBytes = maxResourceResponseBytes
+) => {
   const body = await readLimitedBytes(
     response.body,
-    maxResourceResponseBytes,
-    new ResourceResponseTooLargeError()
+    maxResponseBytes,
+    new ResourceResponseTooLargeError(maxResponseBytes)
   );
   const result = new Response(body, response);
   result.headers.delete("content-length");

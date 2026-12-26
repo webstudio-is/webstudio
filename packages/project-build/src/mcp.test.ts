@@ -11947,7 +11947,7 @@ test("round-trips Global Root @keyframes per-stop animation-timing-function and 
   });
 });
 
-test("supports reduced-motion breakpoint, Global Root @keyframes replacement, and reduce-only Animation Group enabled tuples through public MCP tools", async () => {
+const createAnimationMcp = (assets: BuilderState["assets"] = new Map()) => {
   let state: BuilderState = {
     pages: {
       homePageId: "home",
@@ -11983,7 +11983,7 @@ test("supports reduced-motion breakpoint, Global Root @keyframes replacement, an
     props: new Map(),
     dataSources: new Map(),
     resources: new Map(),
-    assets: new Map(),
+    assets,
     breakpoints: new Map([["base", { id: "base", label: "Base" }]]),
     styleSources: new Map(),
     styleSourceSelections: new Map(),
@@ -12000,6 +12000,8 @@ test("supports reduced-motion breakpoint, Global Root @keyframes replacement, an
       "update-styles",
       "update-props",
       "inspect-instance",
+      "insert-component",
+      "delete-props",
     ].map((command) => [
       command,
       runtimeOperationContracts.find((entry) => entry.command === command)!,
@@ -12053,6 +12055,131 @@ test("supports reduced-motion breakpoint, Global Root @keyframes replacement, an
     },
   });
 
+  return adapter;
+};
+
+test("reports unsupported source discovery on hosts without a component reader", async () => {
+  const adapter = createAnimationMcp();
+  await expect(
+    adapter.callTool({
+      name: "components.get",
+      input: { component: "Lottie", source: { assetId: "asset" } },
+    })
+  ).rejects.toMatchObject({ code: "UNSUPPORTED_COMPONENT_SOURCE" });
+});
+
+test("inserts Lottie and round-trips its source and playback settings through MCP", async () => {
+  const adapter = createAnimationMcp(
+    new Map(
+      ["lottie", "json", "pdf"].map((format) => [
+        format,
+        {
+          id: format,
+          projectId: "project-1",
+          type: "file" as const,
+          size: 100,
+          name: "file." + format,
+          format,
+          meta: {},
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+      ])
+    )
+  );
+  const details = await adapter.callTool({
+    name: "components.get",
+    input: { component: "Lottie" },
+  });
+  expect(details.structuredContent.data).toMatchObject({
+    found: true,
+    standaloneInsertable: true,
+    props: {
+      src: { control: "file", accept: ".json,.lottie" },
+      autoplay: { defaultValue: true },
+      loop: { defaultValue: true },
+      speed: { defaultValue: 1 },
+      direction: { defaultValue: "forward" },
+      fit: { defaultValue: "contain" },
+      animationId: { control: "select" },
+      startFrame: { type: "number" },
+      endFrame: { type: "number" },
+    },
+  });
+  const inserted = await adapter.callTool({
+    name: "insert-component",
+    input: { component: "Lottie", parentInstanceId: "anim-group" },
+  });
+  const [instanceId] = (
+    inserted.structuredContent.data as { rootInstanceIds: string[] }
+  ).rootInstanceIds;
+  const inspect = async () =>
+    (
+      await adapter.callTool({
+        name: "inspect-instance",
+        input: { instanceId, include: ["props"] },
+      })
+    ).structuredContent.data;
+  const settings = {
+    animationId: "logo",
+    alt: "Company logo",
+    autoplay: false,
+    loop: false,
+    speed: 2,
+    direction: "reverse",
+    fit: "cover",
+    startFrame: 5,
+    endFrame: 20,
+  };
+  const updates = Object.entries(settings).map(([name, value]) => ({
+    instanceId,
+    name,
+    type: typeof value,
+    value,
+  }));
+  const setSource = (value: string, type = "asset") =>
+    adapter.callTool({
+      name: "update-props",
+      input: { updates: [{ instanceId, name: "src", type, value }] },
+    });
+  await adapter.callTool({ name: "update-props", input: { updates } });
+  for (const [type, value] of [
+    ["asset", "lottie"],
+    ["asset", "json"],
+    ["string", "https://example.com/logo.lottie"],
+  ]) {
+    await setSource(value, type);
+    expect(await inspect()).toMatchObject({
+      props: expect.arrayContaining([
+        expect.objectContaining({ name: "src", type, value }),
+        ...updates.map(({ name, type, value }) =>
+          expect.objectContaining({ name, type, value })
+        ),
+      ]),
+    });
+  }
+  await expect(setSource("pdf")).rejects.toBeInstanceOf(BuilderRuntimeError);
+  const deletions = [{ instanceId, name: "animationId" }];
+  const plan = await adapter.callTool({
+    name: "delete-props",
+    input: { deletions, dryRun: true },
+  });
+  await adapter.callTool({
+    name: "delete-props",
+    input: {
+      deletions,
+      confirmDestructive: true,
+      confirmationToken: plan.structuredContent.meta.confirmation?.token,
+    },
+  });
+  expect(await inspect()).toMatchObject({
+    props: expect.not.arrayContaining([
+      expect.objectContaining({ name: "animationId" }),
+    ]),
+  });
+});
+
+test("supports reduced-motion breakpoint, Global Root @keyframes replacement, and reduce-only Animation Group enabled tuples through public MCP tools", async () => {
+  const adapter = createAnimationMcp();
   const listed = await adapter.callTool({
     name: "list-breakpoints",
     input: {},

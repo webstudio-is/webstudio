@@ -1,5 +1,6 @@
 import type { ExoticComponent } from "react";
 import { atom, computed } from "nanostores";
+import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 import type { AnyComponent } from "@webstudio-is/react-sdk";
 import {
   getIndexesWithinAncestors,
@@ -13,6 +14,21 @@ import {
   type GeneratedTemplateMeta,
   type TemplateMeta,
 } from "@webstudio-is/template";
+
+export const $instancePropOptions = atom(new Map<string, PropOptions>());
+
+export const setPropOptions = (
+  selector: string,
+  options: PropOptions | undefined
+) => {
+  const next = new Map($instancePropOptions.get());
+  if (options === undefined) {
+    next.delete(selector);
+  } else {
+    next.set(selector, options);
+  }
+  $instancePropOptions.set(next);
+};
 
 export const $registeredComponents = atom(new Map<string, AnyComponent>());
 

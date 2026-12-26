@@ -85,11 +85,13 @@ export const createProtectedResourceFetch = ({
   deniedHostnames,
   matchSubdomains = true,
   maxRedirects = defaultMaxRedirects,
+  maxResponseBytes,
 }: {
   transport: ProtectedResourceTransport;
   deniedHostnames: readonly string[];
   matchSubdomains?: boolean;
   maxRedirects?: number;
+  maxResponseBytes?: number;
 }): ProtectedResourceFetch => {
   const validateDestination = (url: URL) =>
     validateProtectedResourceDestination(url, deniedHostnames, matchSubdomains);
@@ -154,7 +156,7 @@ export const createProtectedResourceFetch = ({
           redirects += 1;
           continue;
         }
-        return await readResourceResponse(response);
+        return await readResourceResponse(response, maxResponseBytes);
       } finally {
         await release?.();
       }

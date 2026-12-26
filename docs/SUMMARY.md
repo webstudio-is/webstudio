@@ -78,6 +78,7 @@
   * [🔘 Radio Button](university/core-components/radio-button.md)
   * [🖼️ Image](university/core-components/image.md)
   * [🎬 Video](university/core-components/video.md)
+  * [Lottie](university/core-components/lottie.md)
   * [⏯️ Vimeo](university/core-components/vimeo.md)
   * [▶️ Vimeo Background Video](university/core-components/vimeo-background-video.md)
   * [▶️ YouTube](university/core-components/youtube.md)
