@@ -48,6 +48,7 @@ export const PageSettingsCanonicalLink = (
 
     // Keep already client-rendered tags in sync when the same component
     // stays mounted across navigation (same route, different params).
+    // Once this component renders its own tag, keep it in sync with props: a same-route navigation keeps it mounted.
     setLocalProps((current) =>
       allLinks.length === 0 || current !== undefined ? props : current
     );

@@ -2,6 +2,7 @@
 import { afterEach, expect, test } from "vitest";
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
+import { createPortal } from "react-dom";
 import { PageSettingsTitle } from "./page-settings-title";
 import { PageSettingsMeta } from "./page-settings-meta";
 import { PageSettingsCanonicalLink } from "./page-settings-canonical-link";
@@ -70,4 +71,24 @@ test("head tags follow props when the same route stays mounted", () => {
   expect(document.head.querySelectorAll('link[rel="canonical"]')).toHaveLength(
     1
   );
+});
+
+test("PageSettingsTitle adds no second title when HeadTitle already rendered one", () => {
+  const container = document.createElement("div");
+  root = createRoot(container);
+  // a <title> rendered by React in head before PageSettingsTitle's first effect, like HeadTitle/HeadSlot
+  const Head = ({ slug }: { slug: string }) => (
+    <>
+      {createPortal(<title>Title a</title>, document.head)}
+      <PageSettingsTitle>{`Title ${slug}`}</PageSettingsTitle>
+    </>
+  );
+  const render = (slug: string) =>
+    act(() => root?.render(<Head slug={slug} />));
+
+  render("a");
+  expect(document.head.querySelectorAll("title")).toHaveLength(1);
+
+  render("b");
+  expect(document.head.querySelectorAll("title")).toHaveLength(1);
 });
