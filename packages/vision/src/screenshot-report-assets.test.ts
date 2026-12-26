@@ -44,6 +44,8 @@ test("manual review navigates differences and restores the full overview", () =>
   const review = document.querySelector<HTMLButtonElement>("#review")!;
   review.click();
   expect(images()).toEqual(["a.png", "b.png"]);
+  const comparisons = document.querySelector("#comparisons")!;
+  expect(comparisons.getAttribute("aria-live")).toBe("polite");
   const mode = document.querySelector<HTMLSelectElement>("#mode")!;
   mode.value = "slider";
   mode.dispatchEvent(new Event("change"));
@@ -51,8 +53,13 @@ test("manual review navigates differences and restores the full overview", () =>
   slider.value = "30";
   slider.dispatchEvent(new Event("input"));
   expect(slider.parentElement?.style.getPropertyValue("--split")).toBe("30%");
+  expect(slider.getAttribute("aria-valuetext")).toBe(
+    "Baseline 30%, Current 70%"
+  );
   const next = document.querySelector<HTMLButtonElement>("#next")!;
+  next.focus();
   next.click();
+  expect(document.activeElement).toBe(document.querySelector("#story"));
   expect(images()).toEqual(["c.png"]);
   expect(next.disabled).toBe(true);
   expect(mode.hidden).toBe(true);
@@ -61,5 +68,6 @@ test("manual review navigates differences and restores the full overview", () =>
   );
   expect(mode.value).toBe("slider");
   review.click();
+  expect(comparisons.getAttribute("aria-live")).toBe("off");
   expect(images()).toEqual(overview);
 });
