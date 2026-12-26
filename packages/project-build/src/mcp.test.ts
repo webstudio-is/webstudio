@@ -12068,6 +12068,43 @@ test("reports unsupported source discovery on hosts without a component reader",
   ).rejects.toMatchObject({ code: "UNSUPPORTED_COMPONENT_SOURCE" });
 });
 
+test("MCP rejects duplicate animation names inside a Group without blocking unnamed entries", async () => {
+  const adapter = createAnimationMcp();
+  const update = (names: string[]) =>
+    adapter.callTool({
+      name: "update-props",
+      input: {
+        updates: [
+          {
+            instanceId: "anim-group",
+            name: "action",
+            type: "animationAction",
+            value: {
+              type: "view",
+              animations: names.map((name) => ({ name })),
+            },
+          },
+        ],
+      },
+    });
+  await expect(
+    parseWebstudioJsxFragment(
+      '<AnimateChildren action={{type:"view",animations:[{name:"Fade"},{name:"Fade"}]}}><div /></AnimateChildren>'
+    )
+  ).rejects.toThrow(
+    "An animation with this name already exists in this group."
+  );
+  await update(["Fade", "Fade 2", "", ""]);
+  await expect(update(["Fade", " Fade "])).rejects.toMatchObject({
+    issues: [
+      expect.objectContaining({
+        code: "DUPLICATE_ANIMATION_NAME",
+        path: ["updates", "0", "value", "animations", "1", "name"],
+      }),
+    ],
+  });
+});
+
 test("inserts Lottie and round-trips its source and playback settings through MCP", async () => {
   const adapter = createAnimationMcp(
     new Map(
@@ -12093,6 +12130,9 @@ test("inserts Lottie and round-trips its source and playback settings through MC
   expect(details.structuredContent.data).toMatchObject({
     found: true,
     standaloneInsertable: true,
+    animationUsage: expect.stringContaining(
+      "Set animation to the name of an animation in that group."
+    ),
     props: {
       src: { control: "file", accept: ".json,.lottie" },
       autoplay: { defaultValue: true },
@@ -12101,6 +12141,13 @@ test("inserts Lottie and round-trips its source and playback settings through MC
       direction: { defaultValue: "forward" },
       fit: { defaultValue: "contain" },
       animationId: { control: "select" },
+      group: {
+        control: "select",
+        defaultValue: "none",
+        label: "Animation group",
+      },
+      animation: { control: "select", label: "Animation" },
+      timeline: { type: "boolean" },
       startFrame: { type: "number" },
       endFrame: { type: "number" },
     },
@@ -12119,8 +12166,23 @@ test("inserts Lottie and round-trips its source and playback settings through MC
         input: { instanceId, include: ["props"] },
       })
     ).structuredContent.data;
+  await expect(
+    adapter.callTool({
+      name: "update-props",
+      input: {
+        updates: [
+          { instanceId, name: "group", type: "string", value: "missing" },
+        ],
+      },
+    })
+  ).rejects.toThrow(
+    "Choose an Animation Group above the player without crossing a Slot."
+  );
   const settings = {
     animationId: "logo",
+    group: "anim-group",
+    animation: "Intro",
+    timeline: true,
     alt: "Company logo",
     autoplay: false,
     loop: false,
@@ -12141,6 +12203,28 @@ test("inserts Lottie and round-trips its source and playback settings through MC
       name: "update-props",
       input: { updates: [{ instanceId, name: "src", type, value }] },
     });
+  const setAnimations = (
+    names: string[],
+    rename?: { oldName: string; newName: string }
+  ) =>
+    adapter.callTool({
+      name: "update-props",
+      input: {
+        updates: [
+          {
+            type: "animationAction",
+            name: "action",
+            instanceId: "anim-group",
+            value: {
+              type: "view",
+              animations: names.map((name) => ({ name })),
+            },
+            rename,
+          },
+        ],
+      },
+    });
+  await setAnimations(["Intro", "Hold"]);
   await adapter.callTool({ name: "update-props", input: { updates } });
   for (const [type, value] of [
     ["asset", "lottie"],
@@ -12157,6 +12241,23 @@ test("inserts Lottie and round-trips its source and playback settings through MC
       ]),
     });
   }
+  await setAnimations(["Hold", "Reveal"], {
+    oldName: "Intro",
+    newName: "Reveal",
+  });
+  expect(await inspect()).toMatchObject({
+    props: expect.arrayContaining([
+      expect.objectContaining({ name: "animation", value: "Reveal" }),
+    ]),
+  });
+  await expect(
+    setAnimations(["Hold", "Outro"], { oldName: "Missing", newName: "Outro" })
+  ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  expect(await inspect()).toMatchObject({
+    props: expect.arrayContaining([
+      expect.objectContaining({ name: "animation", value: "Reveal" }),
+    ]),
+  });
   await expect(setSource("pdf")).rejects.toBeInstanceOf(BuilderRuntimeError);
   const deletions = [{ instanceId, name: "animationId" }];
   const plan = await adapter.callTool({

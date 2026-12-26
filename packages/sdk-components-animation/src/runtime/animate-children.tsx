@@ -1,3 +1,10 @@
+import { idAttribute } from "@webstudio-is/react-sdk";
+import { AnimationGroupContext } from "@webstudio-is/sdk-components-react/player-progress";
+import {
+  getAnimationProgress,
+  observeProgress,
+} from "./shared/animation-progress";
+import { observe } from "./shared/observe";
 import { camelCase } from "change-case";
 import {
   Children,
@@ -30,6 +37,7 @@ import type {
 import {
   animationCanPlayOnCanvasProperty,
   createAnimationBreakpointMatcher,
+  getAnimationEntryIndex,
   resolveAnimationIterations,
   type RuntimeBreakpoint,
 } from "@webstudio-is/sdk/runtime";
@@ -56,6 +64,7 @@ import { DebugAnimation } from "./debug-animation";
 
 import {
   getProxySubjectId,
+  getProxySampleId,
   isProxySample,
   isProxySubjectOnly,
   noInitialAnimationAttribute,
@@ -311,7 +320,10 @@ const getTimeline = (
   const type = action.type;
   switch (type) {
     case "scroll": {
-      const source = getSourceElement(action.source ?? "root", element);
+      const source = getSourceElement(
+        action.source ?? "root",
+        proxySubjects.get(element.id) ?? element
+      );
 
       if (source === undefined) {
         console.error("Source is not found ", action.source);
@@ -508,7 +520,9 @@ const Animate = ({
   globalKeyframes,
   isCanvas,
   onError,
+  targets,
 }: AnimationProps & {
+  targets: WeakMap<Element, Animation[]>;
   isCanvas: boolean;
   onError: (err: unknown) => void;
 }) => {
@@ -561,8 +575,6 @@ const Animate = ({
 
     const proxySubjects = new Map<string, HTMLElement>();
 
-    const isProxyProgress = (element: Element) => proxySubjects.has(element.id);
-
     for (const element of elements) {
       if (!(element instanceof HTMLElement)) {
         continue;
@@ -573,16 +585,30 @@ const Animate = ({
       }
 
       if (isProxySubjectOnly(element)) {
-        proxySubjects.set(getProxySubjectId(element), element);
+        const id = getProxySubjectId(element);
+        proxySubjects.set(id, element);
+        proxySubjects.set(getProxySampleId(id), element);
         continue;
       }
 
-      const proxyProgress = isProxyProgress(element);
+      const animations: Animation[] = [];
+      // Players are inside the visible proxy subject. Its sibling carries
+      // the actual timing animations, indexed by the authored entry.
       const proxySample = isProxySample(element);
+      const subject = proxySample ? undefined : proxySubjects.get(element.id);
+      const target = subject ?? element;
+      targets.set(target, animations);
+      disposables.push(() => targets.delete(target));
+      const proxyProgress = subject !== undefined;
       for (const [entryIndex, animation] of action.animations.entries()) {
         const activeKeyframes = resolveKeyframes(animation, globalKeyframes);
 
-        if (activeKeyframes === undefined || activeKeyframes.length === 0) {
+        // Timing-only entries drive connected players. Keep them out of
+        // the sample list so existing proxy consumers keep their ordering.
+        if (
+          activeKeyframes === undefined ||
+          (activeKeyframes.length === 0 && proxySample)
+        ) {
           continue;
         }
 
@@ -872,6 +898,9 @@ const Animate = ({
                       }
                     );
 
+                    if (durationAnimation) {
+                      animations[entryIndex] = durationAnimation;
+                    }
                     disposables.push(() => {
                       durationAnimation?.cancel();
                     });
@@ -916,6 +945,7 @@ const Animate = ({
 
                       if (currentScrollValue < previosScrollValue) {
                         durationAnimation?.cancel();
+                        animations[entryIndex] = timelineAnimation;
                         scrollHandleElement.removeEventListener(
                           "scroll",
                           handleScroll
@@ -964,17 +994,17 @@ const Animate = ({
           ...options,
           id: animationId,
         });
-        if (!proxyProgress) {
+        // Preserve the original range and inset index for styled entries.
+        if (!proxyProgress && activeKeyframes.length > 0) {
           index++;
         }
         if (!nativeAnimation) {
           continue;
         }
+        animations[entryIndex] = nativeAnimation;
         disposables.push(() => nativeAnimation.cancel());
         if (duration !== undefined) {
-          if (proxyProgress) {
-            disposables.push(markAnimationAsDurationEvent(nativeAnimation));
-          }
+          disposables.push(markAnimationAsDurationEvent(nativeAnimation));
           createDurationAnimation(nativeAnimation);
           continue;
         }
@@ -1013,6 +1043,7 @@ const Animate = ({
     isCanvas,
     onError,
     resolveKeyframes,
+    targets,
     prefersReducedMotion,
   ]);
 
@@ -1620,6 +1651,7 @@ type AnimateChildrenProps = {
   debug?: boolean;
   children?: React.ReactNode;
   action?: AnimationAction;
+  [idAttribute]?: string;
   [animationCanPlayOnCanvasProperty]?: boolean;
 };
 
@@ -1676,12 +1708,52 @@ export const AnimateChildren = forwardRef<
       children,
       action,
       [animationCanPlayOnCanvasProperty]: canPlayOnCanvas,
+      [idAttribute]: instanceId,
       ...props
     },
     ref
   ) => {
     const nakedId = useId();
     const id = escapeCssSpecifier(nakedId);
+    const parent = useContext(AnimationGroupContext);
+    const [targets] = useState(() => new WeakMap<Element, Animation[]>());
+    const group = useMemo(
+      () => ({
+        parent,
+        instanceId,
+        empty: !action?.animations.length,
+        connect(element: Element, entryName?: string) {
+          const entryIndex = getAnimationEntryIndex(
+            action?.animations ?? [],
+            entryName
+          );
+          // A nested player follows the existing animation on its containing child.
+          const target = element.closest(createChildrenSelector(id));
+          return {
+            $progress: {
+              subscribe(listener: (progress: number | undefined) => void) {
+                let previous: number | null | undefined = null;
+                return observeProgress(element, () => {
+                  const animation = target
+                    ? targets.get(target)?.[entryIndex]
+                    : undefined;
+                  const progress = getAnimationProgress(animation);
+                  if (progress !== previous) {
+                    previous = progress;
+                    listener(progress);
+                  }
+                });
+              },
+            },
+            $visible: {
+              subscribe: (listener: (visible: boolean) => void) =>
+                observe(listener, element, "0px"),
+            },
+          };
+        },
+      }),
+      [id, parent, targets, instanceId, action]
+    );
     const [updateKey, setUpdateKey] = useState(0);
     const [hardResetKey, setHardResetKey] = useState(0);
     const previousPinnedRef = useRef(action?.isPinned);
@@ -1910,6 +1982,7 @@ export const AnimateChildren = forwardRef<
               <Animate
                 key={`${updateKey}`}
                 {...animation}
+                targets={targets}
                 isCanvas={isCanvas}
                 onError={onError}
               />
@@ -1925,12 +1998,14 @@ export const AnimateChildren = forwardRef<
         )}
         <div
           ref={ref}
-          {...{ [componentAttributeId]: id }}
+          {...{ [componentAttributeId]: id, [idAttribute]: instanceId }}
           {...props}
           style={isBannerVisible ? undefined : { display: "contents" }}
           key={hardResetKey}
         >
-          {childrenToShow}
+          <AnimationGroupContext.Provider value={group}>
+            {childrenToShow}
+          </AnimationGroupContext.Provider>
         </div>
       </>
     );

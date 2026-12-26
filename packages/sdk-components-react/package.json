@@ -62,6 +62,11 @@
       "webstudio": "./src/lottie-options.ts",
       "types": "./lib/types/lottie-options.d.ts",
       "import": "./lib/lottie-options.js"
+    },
+    "./player-progress": {
+      "webstudio": "./src/player-progress.ts",
+      "types": "./lib/types/player-progress.d.ts",
+      "import": "./lib/player-progress.js"
     }
   },
   "scripts": {

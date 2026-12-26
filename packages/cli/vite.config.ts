@@ -38,6 +38,7 @@ export const isExternal = (id: string) => {
 };
 
 export default defineConfig({
+  define: { "import.meta.env.WEBSTUDIO_CLI": true },
   resolve: {
     alias: {
       "decode-named-character-reference": nodeDecodeNamedCharacterReference,
@@ -56,7 +57,11 @@ export default defineConfig({
       esmExternals: true,
     },
     lib: {
-      entry: ["src/cli.ts", "src/preview-server/preview-process-supervisor.ts"],
+      entry: [
+        "src/cli.ts",
+        "src/commands/lottie-options-worker.ts",
+        "src/preview-server/preview-process-supervisor.ts",
+      ],
       formats: ["es"],
     },
     rollupOptions: {

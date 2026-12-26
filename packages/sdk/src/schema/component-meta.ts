@@ -119,6 +119,8 @@ export const wsComponentMeta = z.object({
   // important to automatically enumerate collections without
   // naming every item manually
   indexWithinAncestor: z.optional(z.string()),
+  /** Keep the Builder instance ID available for references in published components. */
+  includeInstanceId: z.boolean().optional(),
   selectionReveal: selectionReveal.optional(),
   label: z.optional(z.string()),
   description: z.string().optional(),

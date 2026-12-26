@@ -1,34 +1,37 @@
-import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { DotLottie } from "@lottiefiles/dotlottie-web";
-import { getLottieOptions } from "@webstudio-is/sdk-components-react/lottie-options";
+import { Worker } from "node:worker_threads";
+import type { getLottieOptions } from "@webstudio-is/sdk-components-react/lottie-options";
 
-// Loaded on demand by the CLI. Keep WASM local and disable the runtime's CDN fallback.
-const wasm = await readFile(
-  createRequire(import.meta.url).resolve(
-    "@lottiefiles/dotlottie-web/dotlottie-player.wasm"
-  )
+const source = new URL(import.meta.url).pathname.endsWith(".ts");
+const workerUrl = new URL(
+  source ? "./lottie-options-worker.ts" : "./lottie-options-worker.js",
+  import.meta.url
 );
-DotLottie.setWasmUrl(`data:application/wasm;base64,${wasm.toString("base64")}`);
-await DotLottie.preload();
 
-export const readLottieOptions = async (data: Blob) => {
-  // Let the same player detect JSON vs archive, without giving it a network URL.
-  const src = URL.createObjectURL(data);
-  const player = new DotLottie({
-    canvas: { width: 1, height: 1 },
-    src,
-    autoplay: false,
-    volume: 0,
+export const readLottieOptions = async (data: Blob, signal: AbortSignal) => {
+  signal.throwIfAborted();
+  // Synchronous WASM parsing must not block cancellation or other MCP requests.
+  const worker = new Worker(workerUrl, {
+    workerData: data,
+    execArgv: source
+      ? ["--conditions=webstudio", "--experimental-strip-types"]
+      : [],
+    stdout: true,
+    stderr: true,
   });
+  const abort = () => worker.terminate();
+  signal.addEventListener("abort", abort, { once: true });
   try {
-    await new Promise<void>((resolve, reject) => {
-      player.addEventListener("load", () => resolve());
-      player.addEventListener("loadError", reject);
-    });
-    return getLottieOptions(player);
+    const result = await new Promise<ReturnType<typeof getLottieOptions>>(
+      (resolve, reject) => {
+        worker.once("message", resolve);
+        worker.once("error", reject);
+        worker.once("exit", () => reject(new Error()));
+      }
+    );
+    signal.throwIfAborted();
+    return result;
   } finally {
-    player.destroy();
-    URL.revokeObjectURL(src);
+    signal.removeEventListener("abort", abort);
+    await worker.terminate();
   }
 };

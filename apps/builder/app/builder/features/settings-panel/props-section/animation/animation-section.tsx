@@ -27,6 +27,7 @@ import {
 } from "@webstudio-is/sdk";
 import {
   createAnimationBreakpointMatcher,
+  findDuplicateAnimationName,
   isRangeUnit,
 } from "@webstudio-is/sdk/runtime";
 import {
@@ -47,6 +48,7 @@ import {
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import {
+  type AnimationRename,
   getApplicableBreakpointIds,
   isBaseWidthBreakpoint,
 } from "@webstudio-is/project-build/runtime";
@@ -78,7 +80,10 @@ const defaultActionValue: AnimationAction = {
   animations: [],
 };
 
-const animationActionInput = createAnimationActionInput({ parseCssValue });
+const animationActionInput = createAnimationActionInput({
+  parseCssValue,
+  deferNameValidation: true,
+});
 
 const animationAxisDescription: Record<
   Exclude<NonNullable<AnimationAction["axis"]>, "block" | "inline">,
@@ -571,7 +576,11 @@ export const AnimationSection = ({
 }: {
   animationAction: PropAndMeta;
   onChange: ((value: undefined, isEphemeral: true) => void) &
-    ((value: AnimationAction, isEphemeral: boolean) => void);
+    ((
+      value: AnimationAction,
+      isEphemeral: boolean,
+      rename?: AnimationRename
+    ) => void);
   isAnimationEnabled: (
     enabled: [breakpointId: string, enabled: boolean][] | undefined,
     keyframeName?: string
@@ -586,14 +595,30 @@ export const AnimationSection = ({
   const value: AnimationAction =
     prop?.type === "animationAction" ? prop.value : defaultActionValue;
 
-  const handleChange = (value: unknown, isEphemeral: boolean) => {
-    if (value === undefined && isEphemeral) {
+  const handleChange = (
+    next: unknown,
+    isEphemeral: boolean,
+    rename?: AnimationRename
+  ) => {
+    if (next === undefined && isEphemeral) {
       onChange(undefined, isEphemeral);
       return;
     }
 
-    const parsedValue = animationActionInput.safeParse(value);
+    const parsedValue = animationActionInput.safeParse(next);
     if (parsedValue.success) {
+      const duplicate = findDuplicateAnimationName(
+        parsedValue.data.animations,
+        value.animations
+      );
+      if (duplicate) {
+        toast.error(duplicate.message);
+        return;
+      }
+      if (rename) {
+        onChange(parsedValue.data, isEphemeral, rename);
+        return;
+      }
       onChange(parsedValue.data, isEphemeral);
       return;
     }

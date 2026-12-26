@@ -6,6 +6,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
+import { useDraftValue } from "~/builder/shared/use-draft-value";
 import {
   Box,
   FloatingPanel,
@@ -677,6 +678,11 @@ export const AnimationPanelContent = ({
 
   const handleChange = createAnimationChangeHandler(type, onChange);
   const updateTimingField = createTimingFieldUpdater(value, handleChange);
+  const nameDraft = useDraftValue(
+    value.name ?? "",
+    (name) => handleChange({ ...value, name: name.trim() }, false),
+    { autoSave: false, resetOnSave: true }
+  );
   // This panel unmounts on close. Only the active global reference is saved.
   const localStops = useRef(value.keyframes);
   const clearKeyframeName = () => {
@@ -848,17 +854,14 @@ export const AnimationPanelContent = ({
             width: "100%",
             fontWeight: `inherit`,
           }}
-          value={value.name}
+          value={nameDraft.value}
           placeholder="Enter animation name"
-          onChange={(event) => {
-            const name = event.currentTarget.value;
-
-            const newValue = {
-              ...value,
-              name,
-            };
-
-            handleChange(newValue, false);
+          onChange={(event) => nameDraft.set(event.currentTarget.value)}
+          onBlur={nameDraft.save}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.currentTarget.blur();
+            }
           }}
         />
       </Grid>

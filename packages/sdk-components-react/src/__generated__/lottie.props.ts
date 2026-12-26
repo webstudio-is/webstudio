@@ -7,6 +7,7 @@ export const props: Record<string, PropMeta> = {
     type: "string",
     description: "Replacement text for use when images are not available",
   },
+  animation: { required: false, control: "text", type: "string" },
   animationId: { required: false, control: "text", type: "string" },
   autoplay: {
     required: false,
@@ -32,6 +33,7 @@ export const props: Record<string, PropMeta> = {
     defaultValue: "contain",
     options: ["contain", "cover", "fill", "none", "fit-width", "fit-height"],
   },
+  group: { required: false, control: "text", type: "string" },
   loop: {
     required: false,
     control: "boolean",
@@ -52,4 +54,5 @@ export const props: Record<string, PropMeta> = {
     description: "Address of the resource",
   },
   startFrame: { required: false, control: "number", type: "number" },
+  timeline: { required: false, control: "boolean", type: "boolean" },
 };

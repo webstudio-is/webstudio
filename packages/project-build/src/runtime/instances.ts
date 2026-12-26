@@ -56,7 +56,11 @@ import {
 import { createRuntimeMutation } from "./mutation";
 import { findSerializedPageByInput, getSerializedPages } from "./pages";
 import { validatePageSelector } from "./page-selector";
-import { createPropDeletePayload, createPropRenamePayload } from "./props";
+import {
+  clearLostAncestorReferences,
+  createPropDeletePayload,
+  createPropRenamePayload,
+} from "./props";
 import {
   createTreeVariableRebindPayload,
   produceWebstudioDataMutation,
@@ -1758,6 +1762,7 @@ export const moveInstances = (
               );
             }, movePayload);
             for (const move of input.moves) {
+              clearLostAncestorReferences(draft, move.instanceId);
               rebindTreeVariablesMutable({
                 startingInstanceId: move.instanceId,
                 ...draft,
@@ -1882,6 +1887,7 @@ const moveInstanceToParentMutable = (
       resources: data.resources,
     })
   );
+  clearLostAncestorReferences(data, rootInstanceId);
   return [rootInstanceId, ...dropTarget.parentSelector];
 };
 

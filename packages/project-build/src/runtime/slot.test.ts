@@ -4,9 +4,11 @@ import {
   getStyleDeclKey,
   ROOT_INSTANCE_ID,
   type Instance,
+  type Prop,
   type StyleDecl,
   type WebstudioData,
 } from "@webstudio-is/sdk";
+import { updateProps } from "./props";
 import { applyBuilderPatchTransactions } from "../state/patch";
 import {
   attachSharedSlot,
@@ -618,4 +620,79 @@ describe("runtime slot utilities", () => {
       }
     }
   });
+});
+
+test("extracting and sharing a Slot keeps only player connections within that Slot", () => {
+  const group = "@webstudio-is/sdk-components-animation:AnimateChildren";
+  const child = (value: string) => ({ type: "id" as const, value });
+  const instances = new Map(
+    [
+      instance("outer", group, [child("section")]),
+      instance("other", group),
+      instance("section", "Box", [child("standalone"), child("inner")]),
+      instance("standalone", "Lottie"),
+      instance("inner", group, [child("player")]),
+      instance("player", "Video"),
+    ].map((item) => [item.id, item])
+  );
+  const props = new Map<string, Prop>();
+  for (const [instanceId, value] of [
+    ["standalone", "outer"],
+    ["player", "inner"],
+  ]) {
+    props.set(instanceId, {
+      type: "string",
+      name: "group",
+      id: instanceId,
+      instanceId,
+      value,
+    });
+    props.set(instanceId + "name", {
+      type: "string",
+      name: "animation",
+      id: instanceId + "name",
+      instanceId,
+      value: "Fade",
+    });
+  }
+  const ids = ["slot", "fragment", "copy"];
+  const context = { createId: () => ids.shift() ?? "unused" };
+  const extracted = extractSharedSlot(
+    { instances, props },
+    { instanceSelector: ["section", "outer"] },
+    context
+  );
+  const state = applyBuilderPatchTransactions({ instances, props }, [
+    { id: "extract", payload: extracted.payload },
+  ]).state;
+  expect(state.props?.has("standalone")).toBe(false);
+  expect(state.props?.has("standalonename")).toBe(false);
+  expect(state.props?.get("player")?.value).toBe("inner");
+  const linked = attachSharedSlot(
+    state,
+    { sourceSlotId: "slot", parentInstanceId: "other" },
+    context
+  );
+  const shared = applyBuilderPatchTransactions(state, [
+    { id: "link", payload: linked.payload },
+  ]).state;
+  expect(shared.instances?.get("copy")?.children).toEqual([child("fragment")]);
+  const connect = (value: string) =>
+    updateProps(
+      shared,
+      {
+        updates: [
+          { type: "string", instanceId: "player", name: "group", value },
+        ],
+      },
+      context
+    );
+  expect(() => connect("outer")).toThrow(
+    "Choose an Animation Group above the player without crossing a Slot."
+  );
+  expect(() => connect("other")).toThrow(
+    "Choose an Animation Group above the player without crossing a Slot."
+  );
+  expect(() => connect("nearest")).not.toThrow();
+  expect(() => connect("inner")).not.toThrow();
 });

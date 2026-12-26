@@ -119,6 +119,14 @@ const inlineRadio = z.object({
 const select = z.object({
   ...common,
   control: z.literal("select"),
+  /** Values outside the fixed options refer to an ancestor instance. */
+  ancestorReference: z
+    .object({
+      selectionProp: z.string(),
+      component: z.string(),
+      error: z.string(),
+    })
+    .optional(),
   type: z.literal("string"),
   defaultValue: z.string().optional(),
   options: z.array(z.string()),

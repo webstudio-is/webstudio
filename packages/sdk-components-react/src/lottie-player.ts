@@ -1,4 +1,5 @@
-import { DotLottie, type Config } from "@lottiefiles/dotlottie-web";
+import { loadLottieData } from "./lottie-options";
+import { DotLottie } from "@lottiefiles/dotlottie-web";
 
 // Keep the WASM in this lazy chunk so Vite can drop it on sites without Lottie.
 DotLottie.setWasmUrl(
@@ -8,6 +9,27 @@ DotLottie.setWasmUrl(
   ).href
 );
 
-export const createPlayer = (
-  config: Pick<Config, "canvas" | "src" | "animationId">
-) => new DotLottie({ ...config, autoplay: false, volume: 0 });
+export const createPlayer = (canvas: HTMLCanvasElement) =>
+  new DotLottie({ canvas, autoplay: false, volume: 0 });
+
+export const loadPlayer = ({
+  player,
+  src,
+  animationId,
+  signal,
+}: {
+  player: DotLottie;
+  src: string;
+  animationId?: string;
+  signal: AbortSignal;
+}) =>
+  loadLottieData(
+    player,
+    fetch(src, { signal }).then((response) => {
+      if (!response.ok) {
+        throw new Error();
+      }
+      return response.arrayBuffer();
+    }),
+    animationId
+  );

@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import {
   forwardRef,
   useContext,
@@ -11,7 +12,15 @@ import { selectorIdAttribute } from "@webstudio-is/react-sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import { getLottieOptions } from "./lottie-options";
 
-type Playback = {
+import {
+  type PlayerSettings,
+  type PlayerProgressProps,
+  AnimationGroupContext,
+  resolveGroup,
+  subscribeToPlayback,
+} from "./player-progress";
+
+type Playback = PlayerSettings & {
   src: string;
   autoplay: boolean;
   loop: boolean;
@@ -24,7 +33,8 @@ type Playback = {
 };
 
 type Props = Omit<ComponentProps<"div">, "children"> &
-  Partial<Playback> & {
+  Partial<Playback> &
+  PlayerProgressProps & {
     alt?: string;
     [selectorIdAttribute]?: string;
     $webstudio$canvasOnly$assetId?: string;
@@ -40,40 +50,42 @@ const Player = ({
   animationId,
   startFrame,
   endFrame,
+  group,
+  animation,
+  timeline,
   selector,
 }: Playback & { selector?: string }) => {
+  const controller = resolveGroup(useContext(AnimationGroupContext), group);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [player, setPlayer] = useState<DotLottie | "error">();
   const { renderer, setPropOptions } = useContext(ReactSdkContext);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) {
+    if (!canvas || import.meta.env?.WEBSTUDIO_CLI) {
       return;
     }
-    let disposed = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     let instance: DotLottie | undefined;
-    const onError = () => {
-      if (!disposed) {
-        setPlayer("error");
-      }
-    };
     import("./lottie-player")
-      .then(({ createPlayer }) => {
-        if (disposed) {
-          return;
+      .then(async ({ createPlayer, loadPlayer }) => {
+        signal.throwIfAborted();
+        instance = createPlayer(canvas);
+        await loadPlayer({ player: instance, src, animationId, signal });
+        if (!signal.aborted) {
+          setPlayer(instance);
         }
-        instance = createPlayer({ canvas, src, animationId });
-        instance.addEventListener("loadError", onError);
-        instance.addEventListener("load", () => {
-          if (!disposed) {
-            setPlayer(instance);
-          }
-        });
       })
-      .catch(onError);
+      .catch(() => {
+        if (!signal.aborted) {
+          setPlayer("error");
+          instance?.destroy();
+          instance = undefined;
+        }
+      });
     return () => {
-      disposed = true;
+      controller.abort();
       instance?.destroy();
     };
   }, [src, animationId]);
@@ -116,11 +128,45 @@ const Player = ({
     } else {
       player.setSegment(start, end);
     }
-    player.setFrame(direction === "reverse" ? end : start);
-    if (autoplay && start < end) {
+    const first = direction === "reverse" ? end : start;
+    const final = direction === "reverse" ? start : end;
+    player.setFrame(first);
+    const element = canvasRef.current?.parentElement;
+    const source = element && controller?.connect(element, animation);
+    if (source && timeline) {
+      return source.$progress.subscribe((progress) => {
+        const fraction = Math.min(1, Math.max(0, progress ?? 0));
+        player.setFrame(first + fraction * (final - first));
+      });
+    }
+    if (start === end) {
+      return;
+    }
+    if (source) {
+      return subscribeToPlayback({
+        ...source,
+        play: () => player.play(),
+        pause: () => player.pause(),
+        reset: () => {
+          if (!player.loop) {
+            player.setFrame(first);
+          }
+        },
+      });
+    }
+    if (autoplay) {
       player.play();
     }
-  }, [player, direction, startFrame, endFrame, autoplay]);
+  }, [
+    player,
+    direction,
+    startFrame,
+    endFrame,
+    autoplay,
+    controller,
+    animation,
+    timeline,
+  ]);
 
   if (player === "error") {
     return renderer === "canvas"
@@ -150,6 +196,12 @@ export const Lottie = forwardRef<HTMLDivElement, Props>(
       startFrame,
       endFrame,
       $webstudio$canvasOnly$assetId: _,
+      $progress: _progress,
+      $visible: _visible,
+      $timeline: _timeline,
+      group,
+      animation,
+      timeline,
       ...props
     },
     ref
@@ -174,6 +226,9 @@ export const Lottie = forwardRef<HTMLDivElement, Props>(
             animationId={animationId}
             startFrame={startFrame}
             endFrame={endFrame}
+            group={group}
+            animation={animation}
+            timeline={timeline}
             selector={props[selectorIdAttribute]}
           />
         ) : (

@@ -6,6 +6,7 @@ import {
   serializeAssetContentDescriptor,
 } from "@webstudio-is/protocol/asset-resource-api";
 import { createProtectedResourceFetch } from "@webstudio-is/sdk/protected-resource-fetch";
+import { readLottieOptions } from "./lottie-options";
 import { createComponentOptionsResolver } from "./mcp-component-options";
 
 const json = JSON.stringify({
@@ -188,10 +189,24 @@ test("rejects incomplete upload responses and propagates the external reader's s
   ).rejects.toMatchObject({ code: "COMPONENT_SOURCE_UNAVAILABLE" });
   const external = createProtectedResourceFetch({
     deniedHostnames: [],
-    maxResponseBytes: archive.byteLength - 1,
-    transport: async () => ({ response: new Response(archive) }),
+    transport: async () => ({
+      response: new Response(new Uint8Array(1024 * 1024 + 1), {
+        headers: { "content-length": "1" },
+      }),
+    }),
   });
   await expect(
     inspect({ url: "https://public.example/file" }, { external })
   ).rejects.toMatchObject({ code: "COMPONENT_SOURCE_TOO_LARGE" });
+});
+
+test("cancels the player worker and leaves subsequent archive reads independent", async () => {
+  const controller = new AbortController();
+  const file = new Blob([archive]);
+  const reading = readLottieOptions(file, controller.signal);
+  controller.abort();
+  await expect(reading).rejects.toThrow();
+  await expect(
+    readLottieOptions(file, AbortSignal.timeout(10000))
+  ).resolves.toMatchObject({ animationId: { value: "second" } });
 });

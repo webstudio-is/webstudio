@@ -1,3 +1,4 @@
+import { getAnimationEntryIndex } from "../runtime";
 import { expect, test } from "vitest";
 import { parseCssValue } from "@webstudio-is/css-data";
 import {
@@ -862,4 +863,42 @@ test("validates optional WAAPI timing direction, endDelay, iterationStart, compo
       ],
     }).success
   ).toBe(false);
+});
+
+test("preserves duplicate names in saved actions but rejects new duplicates", () => {
+  const input = createAnimationActionInput({ parseCssValue });
+  const animation = { name: "Fade", timing: {}, keyframes: [] };
+  const duplicate = {
+    type: "view",
+    animations: [animation, { ...animation, name: " Fade " }],
+  };
+  expect(animationAction.parse(duplicate)).toEqual(duplicate);
+  expect(input.safeParse(duplicate).error?.issues[0]).toMatchObject({
+    path: ["animations", 1, "name"],
+    message: "An animation with this name already exists in this group.",
+  });
+  expect(
+    input.safeParse({
+      type: "scroll",
+      animations: [animation, { name: "fade" }, {}, { name: " " }, {}],
+    }).success
+  ).toBe(true);
+});
+
+test("resolves animation names before breakpoint filtering and defaults to the first", () => {
+  const action = animationAction.parse({
+    type: "scroll",
+    animations: [
+      { name: "Intro", timing: {}, keyframes: [] },
+      {
+        name: " Outro ",
+        enabled: [["base", false]],
+        timing: {},
+        keyframes: [],
+      },
+    ],
+  });
+  expect(getAnimationEntryIndex(action.animations, "Outro")).toBe(1);
+  expect(getAnimationEntryIndex(action.animations, "missing")).toBe(0);
+  expect(getAnimationEntryIndex(action.animations, undefined)).toBe(0);
 });

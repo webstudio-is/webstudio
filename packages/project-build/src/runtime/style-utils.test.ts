@@ -36,6 +36,12 @@ test("creates a unique name after the highest numeric suffix", () => {
       "background-color-4",
     ])
   ).toBe("color-4");
+  expect(
+    getUniqueNameWithSuffix("Fade in", ["Fade in", "Fade in 3"], {
+      separator: " ",
+      start: 2,
+    })
+  ).toBe("Fade in 4");
 });
 
 test("serializes direct and token style declarations for selected instances", () => {

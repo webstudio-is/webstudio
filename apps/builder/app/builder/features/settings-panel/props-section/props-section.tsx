@@ -1,3 +1,4 @@
+import { PlayerControl } from "./animation/player-control";
 import { useMemo, useState } from "react";
 import { parseError } from "~/shared/error/error-parse";
 import { atom, computed } from "nanostores";
@@ -81,6 +82,7 @@ import {
   getFrontmatterWriteTarget,
 } from "~/shared/content-block-document";
 import {
+  type AnimationRename,
   createMdxAssetReferenceValues,
   findProp,
   getApplicableBreakpointIds,
@@ -278,6 +280,23 @@ const renderProperty = (
       logic.handleChange({ prop, propName }, propValue);
     },
   });
+  if (
+    (component === "Lottie" || component === "Video") &&
+    ["group", "animation", "timeline"].includes(propName)
+  ) {
+    return (
+      <Box key={propName} css={{ paddingInline: theme.panel.paddingInline }}>
+        <PlayerControl
+          component={component}
+          name={propName}
+          instanceId={targetInstanceId}
+          values={targetPropValues}
+        >
+          {control}
+        </PlayerControl>
+      </Box>
+    );
+  }
   return control === undefined ? undefined : (
     <Box key={propName} css={{ paddingInline: theme.panel.paddingInline }}>
       {control}
@@ -381,7 +400,11 @@ type ConnectedAnimationSectionProps = {
   animationAction: PropAndMeta;
   selectedBreakpointId: string;
   onChange: ((value: undefined, isEphemeral: true) => void) &
-    ((value: AnimationAction, isEphemeral: boolean) => void);
+    ((
+      value: AnimationAction,
+      isEphemeral: boolean,
+      rename?: AnimationRename
+    ) => void);
 };
 
 const $rootKeyframeStyleData = computed(
@@ -468,7 +491,7 @@ export const PropsSection = (props: PropsSectionProps) => {
       <ConnectedAnimationSection
         animationAction={animationAction}
         selectedBreakpointId={selectedBreakpoint.id}
-        onChange={(value, isEphemeral) => {
+        onChange={(value, isEphemeral, rename?: AnimationRename) => {
           const memoryProps = new Map($memoryProps.get());
           const memoryInstanceProp: Props = new Map(
             memoryProps.get(props.selectedInstanceKey)
@@ -500,10 +523,15 @@ export const PropsSection = (props: PropsSectionProps) => {
 
           isEphemeral satisfies false;
 
-          logic.handleChangeByPropName(animationAction.propName, {
-            type: "animationAction",
-            value,
-          });
+          try {
+            logic.handleChangeByPropName(animationAction.propName, {
+              type: "animationAction",
+              value,
+              ...(rename && { rename }),
+            });
+          } catch (error) {
+            toast.error(parseError(error).message);
+          }
         }}
       />
     </>

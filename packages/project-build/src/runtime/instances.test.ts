@@ -3284,3 +3284,75 @@ test("lists instances in tree order", () => {
     ).instances.map((instance) => instance.id)
   ).toEqual(["root", "child-a", "child-b"]);
 });
+
+test("moving a section resets only explicit player links that lost their ancestor", () => {
+  const section = createInstance(
+    "section",
+    "Box",
+    ["specific", "automatic", "shared"].map((value) => ({ type: "id", value }))
+  );
+  const instances = [
+    createInstance("root", "Body", [
+      createInstanceChild("group"),
+      createInstanceChild("other"),
+    ]),
+    createInstance(
+      "group",
+      "@webstudio-is/sdk-components-animation:AnimateChildren",
+      [createInstanceChild("section"), createInstanceChild("second")]
+    ),
+    section,
+    createInstance("other", "Box"),
+    createInstance("specific", "Video"),
+    createInstance("automatic", "Lottie"),
+    createInstance("shared", "Slot", [createInstanceChild("fragment")]),
+    createInstance("second", "Slot", [createInstanceChild("fragment")]),
+    createInstance("fragment", "Fragment", [createInstanceChild("inner")]),
+    createInstance(
+      "inner",
+      "@webstudio-is/sdk-components-animation:AnimateChildren",
+      [createInstanceChild("player")]
+    ),
+    createInstance("player", "Lottie"),
+  ];
+  const data = {
+    instances: new Map(instances.map((instance) => [instance.id, instance])),
+    props: new Map<string, Prop>(
+      ["specific", "automatic", "player"].map((id) => [
+        id,
+        {
+          type: "string",
+          name: "group",
+          id,
+          instanceId: id,
+          value:
+            id === "automatic"
+              ? "nearest"
+              : id === "player"
+                ? "inner"
+                : "group",
+        },
+      ])
+    ),
+    dataSources: new Map(),
+    resources: new Map(),
+  };
+  data.props.set("entry", {
+    type: "string",
+    id: "entry",
+    name: "animation",
+    instanceId: "specific",
+    value: "Intro",
+  });
+  const result = moveInstances(data, {
+    moves: [{ instanceId: "section", parentInstanceId: "other" }],
+  });
+  applyBuilderPatchPayloadMutable(
+    (namespace) => data[namespace as keyof typeof data],
+    result.payload
+  );
+  expect(data.props.has("specific")).toBe(false);
+  expect(data.props.has("entry")).toBe(false);
+  expect(data.props.get("automatic")?.value).toBe("nearest");
+  expect(data.props.get("player")?.value).toBe("inner");
+});

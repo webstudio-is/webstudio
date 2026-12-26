@@ -5755,11 +5755,17 @@ const getComponentStateUsage = (
     .join(", ")}.`;
 };
 
+const playerGuidance =
+  "Set group on Video or Lottie to none, nearest, or an ancestor Animation Group instance ID. Set animation to the name of an animation in that group. Turn Timeline on to follow its progress, or off to play and pause.";
+
 const animationComponentGuidanceByComponent = new Map<string, string>([
+  ["Video", playerGuidance],
+  ["Lottie", playerGuidance],
   [
     "@webstudio-is/sdk-components-animation:AnimateChildren",
     [
       "Animation Group is the root animation controller. Put the instances to animate directly inside it, or put Text Animation, Stagger Animation, or Video Animation directly inside it.",
+      playerGuidance,
       'Set the action prop to an animationAction. Use type:"view" for visibility-driven entry/exit animations and type:"scroll" for scroll-progress animations.',
       "For view actions, common settings are axis, subject, insetStart, insetEnd, isPinned, debug, and animations. Use subject only when another element should drive progress.",
       "For scroll actions, common settings are axis, source (nearest, root, or closest), isPinned, debug, and animations.",

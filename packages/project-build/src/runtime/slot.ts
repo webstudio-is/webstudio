@@ -24,6 +24,7 @@ import type {
   InstancePathItem,
   InstanceSelector,
 } from "./instance-path";
+import { clearLostAncestorReferences } from "./props";
 import { createRuntimeMutation } from "./mutation";
 
 export type { InstancePath, InstancePathItem } from "./instance-path";
@@ -338,6 +339,7 @@ export const extractSharedSlot = (
     draft.instances.set(fragment.id, fragment);
     draft.instances.set(slot.id, slot);
     parent.children[childIndex] = { type: "id", value: slot.id };
+    clearLostAncestorReferences(draft, selected.id);
     assertValidSlotPlacement({
       instances: draft.instances,
       props: draft.props,
@@ -347,7 +349,7 @@ export const extractSharedSlot = (
   return createRuntimeMutation({
     payload,
     result: { slotId, fragmentId, instanceId: input.instanceSelector[0] },
-    invalidatesNamespaces: ["instances"],
+    invalidatesNamespaces: ["instances", "props"],
   });
 };
 

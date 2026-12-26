@@ -83,8 +83,8 @@ import {
 import {
   createPropUpsertPayload,
   createValidatedPropValueFromInput,
-  findProp,
 } from "./props";
+import { findProp } from "./prop-utils";
 
 const getRequiredDataSources = (state: Pick<BuilderState, "dataSources">) => {
   if (state.dataSources === undefined) {

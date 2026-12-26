@@ -16,7 +16,10 @@ import {
   showAttribute,
   standardAttributesToReactProps,
 } from "@webstudio-is/react-sdk";
-import { showAttributeMeta } from "@webstudio-is/project-build/runtime";
+import {
+  type AnimationRename,
+  showAttributeMeta,
+} from "@webstudio-is/project-build/runtime";
 import {
   encodeDataSourceVariable,
   SYSTEM_VARIABLE_ID,
@@ -59,6 +62,7 @@ export type PropValue =
   | { type: "action"; value: Extract<Prop, { type: "action" }>["value"] }
   | {
       type: "animationAction";
+      rename?: AnimationRename;
       value: Extract<Prop, { type: "animationAction" }>["value"];
     };
 

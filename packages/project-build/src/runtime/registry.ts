@@ -42,6 +42,7 @@ import * as slot from "./slot";
 import * as designTokenImport from "./design-token-import";
 import * as audit from "./audit";
 import * as styles from "./styles";
+import { keyframesRenameInput } from "./style-utils";
 import * as tokenTransfer from "./token-transfer";
 import {
   getZodValidationIssues,
@@ -1364,7 +1365,7 @@ export const builderRuntimeOperations = [
     api("extract-slot", "extractSharedSlot"),
     mutationContract({
       readNamespaces: ["instances", "props"],
-      writeNamespaces: ["instances"],
+      writeNamespaces: ["instances", "props"],
     }),
     slot.extractSharedSlotInput,
     ({ state, input, context }) => slot.extractSharedSlot(state, input, context)
@@ -2123,7 +2124,7 @@ export const builderRuntimeOperations = [
       readNamespaces: [...styleNamespaces, "breakpoints", "props"],
       writeNamespaces: ["styles", "props"],
     }),
-    styles.keyframesRenameInput,
+    keyframesRenameInput,
     ({ state, input }) => styles.renameGlobalKeyframes(state, input)
   ),
   runtimeOperation(

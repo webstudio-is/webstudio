@@ -26,7 +26,7 @@ import {
 import { transpileExpression } from "@webstudio-is/expression";
 import { indexProperty, tagProperty } from "@webstudio-is/sdk/runtime";
 import { getJsxPropName } from "@webstudio-is/content-engine/jsx-attributes";
-import { isAttributeNameSafe, showAttribute } from "./props";
+import { idAttribute, isAttributeNameSafe, showAttribute } from "./props";
 import { generateCollectionIterationCode } from "./collection-utils";
 
 export type PublishedContentBlock = Readonly<{
@@ -268,6 +268,10 @@ export const generateJsxElement = ({
       continue;
     }
     propsByGeneratedName.set(name, prop);
+  }
+  if (meta?.includeInstanceId) {
+    propsByGeneratedName.delete(idAttribute);
+    generatedProps += `\n${idAttribute}=${JSON.stringify(instance.id)}`;
   }
   generatedProps +=
     policy?.transformProps?.(instance, propsByGeneratedName) ?? "";

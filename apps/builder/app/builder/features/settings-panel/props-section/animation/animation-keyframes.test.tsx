@@ -91,6 +91,32 @@ const clickStop = async (label: string) => {
   await flushAnimationFrame();
 };
 
+const chooseAnimationAction = async (label: string, action: string) => {
+  const row = findListItemByLabel(label)!;
+  act(() => {
+    row.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        button: 2,
+        pointerType: "mouse",
+      })
+    );
+    row.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        button: 2,
+        clientX: 20,
+        clientY: 20,
+      })
+    );
+  });
+  await flushAnimationFrame();
+  const item = Array.from(
+    document.querySelectorAll<HTMLElement>('[role="menuitem"]')
+  ).find((el) => el.textContent?.trim() === action)!;
+  await act(async () => item.click());
+};
+
 const commitInput = (input: HTMLInputElement, value: string) => {
   act(() => {
     input.focus();
@@ -809,31 +835,10 @@ describe("Animation Group keyframe easing UI", () => {
         return;
       }
       if (mode === "delete" || mode === "shift") {
-        const row = findListItemByLabel(mode === "delete" ? "Fade" : "Before")!;
-        act(() => {
-          row.dispatchEvent(
-            new PointerEvent("pointerdown", {
-              bubbles: true,
-              button: 2,
-              pointerType: "mouse",
-            })
-          );
-          row.dispatchEvent(
-            new MouseEvent("contextmenu", {
-              bubbles: true,
-              button: 2,
-              clientX: 20,
-              clientY: 20,
-            })
-          );
-        });
-        await flushAnimationFrame();
-        const remove = Array.from(
-          document.querySelectorAll<HTMLElement>('[role="menuitem"]')
-        ).find((el) => el.textContent?.trim() === "Delete animation")!;
-        act(() => {
-          remove.click();
-        });
+        await chooseAnimationAction(
+          mode === "delete" ? "Fade" : "Before",
+          "Delete animation"
+        );
         await flushAnimationFrame();
         if (mode === "shift") {
           expect(nameInput().value).toBe("fade-up");
@@ -1864,25 +1869,28 @@ describe("Animation Group keyframe easing UI", () => {
     expect(onChange.mock.calls[2][0].animations[1].enabled).toBeUndefined();
 
     // Adding Fade in while reduced breakpoint is selected creates enabled: [["base", false], ["reduced", true]]
-    const addButton = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Add animation"]'
-    );
-    expect(addButton).not.toBeNull();
-    act(() => {
-      addButton!.dispatchEvent(
-        new PointerEvent("pointerdown", { bubbles: true, button: 0 })
+    const addFadeIn = async () => {
+      const addButton = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Add animation"]'
       );
-      addButton!.click();
-    });
-    await flushAnimationFrame();
+      expect(addButton).not.toBeNull();
+      act(() => {
+        addButton!.dispatchEvent(
+          new PointerEvent("pointerdown", { bubbles: true, button: 0 })
+        );
+        addButton!.click();
+      });
+      await flushAnimationFrame();
 
-    const fadeInItem = Array.from(
-      document.querySelectorAll<HTMLElement>('[role="menuitem"]')
-    ).find((item) => item.textContent?.trim() === "Fade in");
-    expect(fadeInItem).toBeDefined();
-    act(() => {
-      fadeInItem!.click();
-    });
+      const fadeInItem = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitem"]')
+      ).find((item) => item.textContent?.trim() === "Fade in");
+      expect(fadeInItem).toBeDefined();
+      act(() => {
+        fadeInItem!.click();
+      });
+    };
+    await addFadeIn();
     expect(onChange).toHaveBeenCalledTimes(4);
     const addedAnimation = onChange.mock.calls[3][0].animations.at(-1);
     expect(addedAnimation?.name).toBe("Fade in");
@@ -1890,6 +1898,80 @@ describe("Animation Group keyframe easing UI", () => {
       ["base", false],
       ["reduced", true],
     ]);
+    renderSection(onChange.mock.calls[3][0]);
+    await addFadeIn();
+    expect(onChange.mock.calls[4][0].animations.at(-1)?.name).toBe("Fade in 2");
+  });
+
+  test("rejects duplicate names on rename and numbers all pasted animations", async () => {
+    const { AnimationSection } = await import("./animation-section");
+    const onChange = vi.fn();
+    const entry = { name: "Fade in", timing: {}, keyframes: [] };
+    act(() =>
+      root.render(
+        <TooltipProvider>
+          <AnimationSection
+            animationAction={{
+              propName: "action",
+              prop: {
+                id: "action",
+                instanceId: "group",
+                name: "action",
+                type: "animationAction",
+                value: {
+                  type: "view",
+                  animations: [entry, { ...entry, name: "Fade in 2" }],
+                },
+              },
+              meta: {
+                control: "animationAction",
+                type: "animationAction",
+                required: false,
+              },
+            }}
+            isAnimationEnabled={() => true}
+            selectedBreakpointId="base"
+            onChange={onChange}
+          />
+        </TooltipProvider>
+      )
+    );
+    await clickStop("Fade in 2");
+    const input = document.querySelector<HTMLInputElement>(
+      'input[placeholder="Enter animation name"]'
+    )!;
+    commitInput(input, " Fade in ");
+    expect(onChange).not.toHaveBeenCalled();
+    expect(input.value).toBe("Fade in 2");
+    act(() => {
+      input.focus();
+      setInputValue(input, "Fade in");
+      setInputValue(input, "Fade in fast");
+      input.blur();
+    });
+    expect(onChange.mock.calls[0][0].animations.at(-1)?.name).toBe(
+      "Fade in fast"
+    );
+
+    expect(onChange.mock.calls[0][2]).toEqual({
+      oldName: "Fade in 2",
+      newName: "Fade in fast",
+    });
+    const clipboard = vi
+      .spyOn(navigator.clipboard, "readText")
+      .mockResolvedValue(
+        JSON.stringify({ "@webstudio/animation/v0.1": [entry, entry] })
+      );
+    try {
+      await chooseAnimationAction("Fade in 2", "Paste animations");
+      expect(
+        onChange.mock.calls
+          .at(-1)![0]
+          .animations.map(({ name }: ViewAnimation) => name)
+      ).toEqual(["Fade in", "Fade in 2", "Fade in 3", "Fade in 4"]);
+    } finally {
+      clipboard.mockRestore();
+    }
   });
 
   test("PropsSection keeps AnimationSection mounted when switching between Base and reduced-motion breakpoints and updates live from Global Root keyframes", async () => {

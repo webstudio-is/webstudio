@@ -22,7 +22,6 @@ import {
   createValidatedPropValueFromInput,
   createPropValue,
   deleteProps,
-  findProp,
   getDefaultPropMetaForType,
   getPropDeletePlan,
   getPropIdsToDelete,
@@ -36,6 +35,7 @@ import {
   updateProps,
   validatePrimitiveValue,
 } from "./props";
+import { findProp } from "./prop-utils";
 
 const image: Instance = {
   type: "instance",
@@ -2348,4 +2348,241 @@ describe("createPropDeletePayload", () => {
       payload: [],
     });
   });
+});
+
+const animationPlayers = () => {
+  const instance = (
+    id: string,
+    component: string,
+    ...children: string[]
+  ): Instance => ({
+    id,
+    type: "instance",
+    component,
+    children: children.map((value) => ({ type: "id", value })),
+  });
+  const group = "@webstudio-is/sdk-components-animation:AnimateChildren";
+  const instances = new Map(
+    [
+      instance("left", group, "section"),
+      instance("section", "Box", "player", "inner"),
+      instance("inner", group, "video"),
+      instance("video", "Video"),
+      instance("player", "Lottie"),
+    ].map((item) => [item.id, item])
+  );
+  const action = (names: string[]) => ({
+    type: "view" as const,
+    animations: names.map((name) => ({ name, timing: {}, keyframes: [] })),
+  });
+  const props = new Map<string, Prop>();
+  for (const id of ["left", "inner"]) {
+    props.set(id, {
+      type: "animationAction",
+      id,
+      instanceId: id,
+      name: "action",
+      value: action(["Intro", "Outro", "Hold"]),
+    });
+  }
+  for (const instanceId of ["player", "video"]) {
+    for (const [name, value] of [
+      ["group", "nearest"],
+      ["animation", "Outro"],
+    ]) {
+      const id = instanceId + name;
+      props.set(id, { id, instanceId, name, value, type: "string" });
+    }
+  }
+  const state = { instances, props };
+  const save = (
+    names: string[],
+    rename?: { oldName: string; newName: string }
+  ) => {
+    const mutation = updateProps(
+      state,
+      {
+        updates: [
+          {
+            instanceId: "left",
+            type: "animationAction",
+            name: "action",
+            value: action(names),
+            rename,
+          },
+        ],
+      },
+      { createId: () => "unused" }
+    );
+    state.props = applyBuilderNamespacePatches(
+      state.props,
+      mutation.payload[0].patches
+    );
+    return state.props.get("playeranimation")?.value;
+  };
+  return { state, save };
+};
+
+test("renames a selected animation on reorder without affecting a nested Group", () => {
+  const { state, save } = animationPlayers();
+  expect(
+    save(["Hold", "Intro", "Finish"], { oldName: "Outro", newName: "Finish" })
+  ).toBe("Finish");
+  expect(state.props.get("videoanimation")?.value).toBe("Outro");
+  expect(save(["Intro", "Finish", "Hold"])).toBe("Finish");
+});
+
+test("renames references targeting a specific outer Group through a nested Group", () => {
+  const { state, save } = animationPlayers();
+  state.props.set("videogroup", {
+    type: "string",
+    id: "videogroup",
+    name: "group",
+    instanceId: "video",
+    value: "left",
+  });
+  expect(
+    save(["Intro", "End", "Hold"], { oldName: "Outro", newName: "End" })
+  ).toBe("End");
+  expect(state.props.get("videoanimation")?.value).toBe("End");
+});
+
+test("replacing an entry is a deletion, and the first remaining selection persists", () => {
+  const { save } = animationPlayers();
+  expect(save(["Intro", "Replacement", "Hold"])).toBe("Intro");
+  expect(save(["Hold", "Intro", "Replacement"])).toBe("Intro");
+  expect(save([])).toBe("");
+  expect(save(["New", "Intro"])).toBe("New");
+  expect(save(["Intro", "New"])).toBe("New");
+});
+
+test("rejects stale rename metadata before updating consumers", () => {
+  const { save, state } = animationPlayers();
+  for (const [oldName, newName] of [
+    ["Missing", "New"],
+    ["Outro", "Missing"],
+    ["Outro", "Intro"],
+  ]) {
+    expect(() => save(["Intro", "New"], { oldName, newName })).toThrow(
+      "Rename one existing animation to a new name in this group."
+    );
+    expect(state.props.get("playeranimation")?.value).toBe("Outro");
+  }
+});
+
+test("allows editing and reducing older duplicate animation names, but never adding another", () => {
+  const value = (names: string[]) => ({
+    type: "view" as const,
+    animations: names.map((name) => ({ name, keyframes: [], timing: {} })),
+  });
+  const action = {
+    type: "animationAction" as const,
+    id: "action",
+    instanceId: image.id,
+    name: "action",
+    value: value(["Fade", "Fade", "Other"]),
+  };
+  const state = {
+    instances: new Map([[image.id, image]]),
+    props: new Map([[action.id, action]]),
+  };
+  const update = (names: string[]) =>
+    updateProps(
+      state,
+      { updates: [{ ...action, value: value(names) }] },
+      { createId: () => "unused" }
+    );
+  expect(() => update(["Other", "Fade", "Fade"])).not.toThrow();
+  expect(() => update(["Other", "Fade"])).not.toThrow();
+  expect(() => update(["Fade", "Fade", "Fade"])).toThrow(
+    "An animation with this name already exists in this group."
+  );
+});
+
+test("a repeated group in a batch still propagates the rename unless the player changes selection", () => {
+  const { state } = animationPlayers();
+  const rename = (override: boolean) => {
+    const mutation = updateProps(
+      state,
+      {
+        updates: [
+          {
+            instanceId: "left",
+            type: "animationAction",
+            name: "action",
+            value: {
+              type: "view",
+              animations: ["Intro", "End", "Hold"].map((name) => ({
+                name,
+                timing: {},
+                keyframes: [],
+              })),
+            },
+            rename: { oldName: "Outro", newName: "End" },
+          },
+          {
+            instanceId: "player",
+            type: "string",
+            name: "group",
+            value: "nearest",
+          },
+          ...(override
+            ? [
+                {
+                  instanceId: "player",
+                  type: "string" as const,
+                  name: "animation",
+                  value: "Hold",
+                },
+              ]
+            : []),
+        ],
+      },
+      { createId: () => "unused" }
+    );
+    return applyBuilderNamespacePatches(
+      state.props,
+      mutation.payload[0].patches
+    ).get("playeranimation")?.value;
+  };
+  expect(rename(false)).toBe("End");
+  expect(rename(true)).toBe("Hold");
+});
+
+test("connecting by group alone stores the first name and gives unnamed entries stable names", () => {
+  const { state } = animationPlayers();
+  state.props.delete("playergroup");
+  state.props.delete("playeranimation");
+  const action = state.props.get("left");
+  if (action?.type !== "animationAction") {
+    throw new Error();
+  }
+  action.value.animations[0].name = undefined;
+  const update = (value: string) => {
+    let i = 0;
+    const mutation = updateProps(
+      state,
+      {
+        updates: [
+          { instanceId: "player", type: "string", name: "group", value },
+        ],
+      },
+      { createId: () => "new-" + i++ }
+    );
+    state.props = applyBuilderNamespacePatches(
+      state.props,
+      mutation.payload[0].patches
+    );
+    return [...state.props.values()].find(
+      (p) => p.instanceId === "player" && p.name === "animation"
+    )?.value;
+  };
+  expect(update("nearest")).toBe("1");
+  const named = state.props.get("left");
+  expect(
+    named?.type === "animationAction" && named.value.animations[0].name
+  ).toBe("1");
+  expect(action.value.animations[0].name).toBeUndefined();
+  expect(update("none")).toBe("");
+  expect(update("left")).toBe("1");
 });

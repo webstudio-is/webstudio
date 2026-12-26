@@ -63,17 +63,14 @@ export const createNodeProtectedResourceFetch = ({
   deniedHostnames = [],
   matchSubdomains = true,
   projectId,
-  maxResponseBytes,
 }: {
   deniedHostnames?: readonly string[];
   matchSubdomains?: boolean;
   projectId?: string;
-  maxResponseBytes?: number;
 } = {}): ProtectedResourceFetch =>
   createProtectedResourceFetch({
     deniedHostnames,
     matchSubdomains,
-    maxResponseBytes,
     transport: async ({ url, method, headers, body, signal }) => {
       if (projectId !== undefined) {
         // The generated route checks this ID before loading Resources again.

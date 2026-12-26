@@ -1,3 +1,4 @@
+import { playerProps } from "./player-meta";
 import { LottieIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
@@ -23,9 +24,13 @@ export const meta: WsComponentMeta = {
     "fit",
     "startFrame",
     "endFrame",
+    "group",
+    "animation",
+    "timeline",
   ],
   props: {
     ...props,
+    ...playerProps,
     alt: {
       ...props.alt,
       description: undefined,

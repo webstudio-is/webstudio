@@ -2729,3 +2729,61 @@ test.each([
     }
   }
 );
+
+test.each(["var(--index)", "sibling-index()"])(
+  "timing-only rows preserve the styled %s range",
+  async (index) => {
+    const { scroller, target, onError, cleanup } = await renderScrollAnimation({
+      action: {
+        type: "scroll",
+        source: "nearest",
+        animations: [
+          { timing: {}, keyframes: [] },
+          {
+            timing: {
+              fill: "both",
+              rangeStart: [
+                "start",
+                { type: "unparsed", value: `calc(${index} * 50%)` },
+              ],
+            },
+            keyframes: opacityKeyframes,
+          },
+        ],
+      },
+    });
+    try {
+      scroller.scrollTop = 200;
+      await waitForFrames();
+      expect(onError).not.toHaveBeenCalled();
+      expect(Number(getComputedStyle(target).opacity)).toBeCloseTo(0.5, 2);
+    } finally {
+      await cleanup();
+    }
+  }
+);
+
+// The Firefox scroll-timeline polyfill cannot parse calc() in a view inset.
+test.runIf(CSS.supports("animation-timeline: view()"))(
+  "timing-only rows preserve the styled sibling-index() inset",
+  async () => {
+    const { scroller, target, onError, cleanup } = await renderViewAnimation({
+      action: {
+        type: "view",
+        insetStart: { type: "unparsed", value: "calc(sibling-index() * 50px)" },
+        animations: [
+          { timing: {}, keyframes: [] },
+          { timing: { fill: "both" }, keyframes: opacityKeyframes },
+        ],
+      },
+    });
+    try {
+      scroller.scrollTop = 200;
+      await waitForFrames();
+      expect(onError).not.toHaveBeenCalled();
+      expect(Number(getComputedStyle(target).opacity)).toBeCloseTo(0.5, 2);
+    } finally {
+      await cleanup();
+    }
+  }
+);

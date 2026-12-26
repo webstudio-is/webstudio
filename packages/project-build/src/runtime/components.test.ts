@@ -29,6 +29,7 @@ import {
   insertFragmentInput,
   insertHtml,
 } from "./components";
+import { updateProps } from "./props";
 import { getZodValidationIssues } from "./errors";
 import { getComponentTemplates } from "./component-templates";
 import { createEmptyWebstudioFragment } from "./component-template";
@@ -4996,4 +4997,142 @@ test("generated ID conflicts preserve preflight deep-equal rejection, ROOT_INSTA
   expect(deepEqualMutation.payload.map((change) => change.namespace)).toEqual([
     "styleSourceSelections",
   ]);
+});
+
+test("fragment insertion allows a player in the target Group and rejects links across Slots", async () => {
+  const parent = {
+    ...createParent(),
+    component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+  };
+  const state = createState(parent);
+  const insert = async (jsx: string) =>
+    insertFragment(
+      state,
+      {
+        parentInstanceId: parent.id,
+        fragment: await parseWebstudioJsxFragment(jsx),
+      },
+      { createId: createIdFactory() }
+    );
+  const valid = await insert('<div><Lottie group="parent" /></div>');
+  expect(getAddedValues<Prop>(valid, "props")).toContainEqual(
+    expect.objectContaining({ name: "group", value: parent.id })
+  );
+  await expect(
+    insert('<Slot><Lottie group="parent" /></Slot>')
+  ).rejects.toThrow(
+    "Choose an Animation Group above the player without crossing a Slot."
+  );
+});
+
+test.each([
+  ["parent", "Intro"],
+  ["nearest", ""],
+])(
+  "fragment players keep their default selection after reordering %s",
+  async (group, first) => {
+    const parent = {
+      ...createParent(),
+      component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+    };
+    const state = createState(parent);
+    const action = (names: string[]) => ({
+      type: "view" as const,
+      animations: names.map((name) => ({ name, timing: {}, keyframes: [] })),
+    });
+    state.props.set("action", {
+      type: "animationAction",
+      name: "action",
+      id: "action",
+      instanceId: parent.id,
+      value: action([first, "Outro"]),
+    });
+    const createId = createIdFactory();
+    const inserted = insertFragment(
+      state,
+      {
+        parentInstanceId: parent.id,
+        fragment: await parseWebstudioJsxFragment(
+          `<div><Lottie group="${group}" /><Video group="${group}" animation="Outro" /></div>`
+        ),
+      },
+      { createId }
+    );
+    const next = applyBuilderPatchTransactions(state, [
+      { id: "insert", payload: inserted.payload },
+    ]).state;
+    const selected = first || "1";
+    expect(next.props?.get("action")?.value).toEqual(
+      action([selected, "Outro"])
+    );
+    expect(state.props.get("action")?.value).toEqual(action([first, "Outro"]));
+    const reorder = updateProps(
+      next,
+      {
+        updates: [
+          {
+            type: "animationAction",
+            name: "action",
+            instanceId: parent.id,
+            value: action(["Outro", selected]),
+          },
+        ],
+      },
+      { createId }
+    );
+    const final = applyBuilderPatchTransactions(next, [
+      { id: "reorder", payload: reorder.payload },
+    ]).state;
+    expect(
+      [...final.props!.values()]
+        .filter((prop) => prop.name === "animation")
+        .map((prop) => [
+          final.instances!.get(prop.instanceId)?.component,
+          prop.value,
+        ])
+        .sort()
+    ).toEqual([
+      ["Lottie", selected],
+      ["Video", "Outro"],
+    ]);
+  }
+);
+
+test("names the selected entry when its Group and players arrive in the same fragment", async () => {
+  const parent = createParent();
+  const state = createState(parent);
+  const fragment =
+    await parseWebstudioJsxFragment(`<AnimateChildren action={{type:"view",animations:[{timing:{},keyframes:[]},{name:"Outro",timing:{},keyframes:[]}]}}>
+ <div><Lottie group="nearest"/><Video group="nearest" animation="Outro"/></div>
+ </AnimateChildren>`);
+  const inserted = insertFragment(
+    state,
+    { parentInstanceId: parent.id, fragment },
+    { createId: createIdFactory() }
+  );
+  const next = applyBuilderPatchTransactions(state, [
+    { id: "insert", payload: inserted.payload },
+  ]).state;
+  const props = [...next.props!.values()];
+  const action = props.find((prop) => prop.type === "animationAction");
+  expect(
+    action?.type === "animationAction" &&
+      action.value.animations.map((entry) => entry.name)
+  ).toEqual(["1", "Outro"]);
+  expect(
+    props
+      .filter((prop) => prop.name === "animation")
+      .map((prop) => [
+        next.instances!.get(prop.instanceId)?.component,
+        prop.value,
+      ])
+      .sort()
+  ).toEqual([
+    ["Lottie", "1"],
+    ["Video", "Outro"],
+  ]);
+  const source = fragment.props.find((prop) => prop.type === "animationAction");
+  expect(
+    source?.type === "animationAction" && source.value.animations[0].name
+  ).toBeUndefined();
 });

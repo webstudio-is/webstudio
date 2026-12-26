@@ -78,6 +78,7 @@ import { addZodValidationIssue, throwBuilderRuntimeError } from "./errors";
 import { runtimeGeneratedIdInput } from "./generated-id-input";
 import { createRuntimeMutation } from "./mutation";
 import {
+  keyframesRenameInput,
   isKeyframesStyleValue,
   KEYFRAMES_VALUE_REQUIRES_AT_KEYFRAMES_ERROR,
   mapCssValueVariables,
@@ -706,11 +707,6 @@ export const keyframesListInput = paginatedOutputInputSchema.extend({
     .boolean()
     .optional()
     .describe("Include full KeyframesValue stop definitions."),
-});
-
-export const keyframesRenameInput = z.object({
-  oldName: z.string().min(1),
-  newName: z.string().min(1),
 });
 
 export const keyframesDeleteInput = z.object({

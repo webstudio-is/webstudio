@@ -1,3 +1,4 @@
+import { clearLostAncestorReferences } from "./props";
 import {
   assignUniqueBlockTemplateNamesMutable,
   ROOT_INSTANCE_ID,
@@ -151,6 +152,7 @@ export const cloneInstance = (
       type: "id",
       value: clonedRootId,
     });
+    clearLostAncestorReferences(draft, clonedRootId);
   });
   if (clonedRootId === undefined) {
     return throwBuilderRuntimeError(
@@ -214,14 +216,17 @@ export const duplicateInstanceAfterItselfMutable = ({
     parentInstance.children,
     sourceInstanceId
   );
-  if (indexWithinChildren === -1) {
-    parentInstance.children.push({ type: "id", value: newRootInstanceId });
-    return newRootInstanceId;
-  }
-  parentInstance.children.splice(indexWithinChildren + 1, 0, {
-    type: "id",
-    value: newRootInstanceId,
-  });
+  parentInstance.children.splice(
+    indexWithinChildren === -1
+      ? parentInstance.children.length
+      : indexWithinChildren + 1,
+    0,
+    {
+      type: "id",
+      value: newRootInstanceId,
+    }
+  );
+  clearLostAncestorReferences(data, newRootInstanceId);
   return newRootInstanceId;
 };
 

@@ -1,3 +1,4 @@
+import { playerProps } from "./player-meta";
 import { VideoIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 
@@ -25,9 +26,13 @@ export const meta: WsComponentMeta = {
     "muted",
     "preload",
     "playsInline",
+    "group",
+    "animation",
+    "timeline",
   ],
   props: {
     ...props,
+    ...playerProps,
     // Automatically generated props don't have the right control.
     src: {
       type: "string",

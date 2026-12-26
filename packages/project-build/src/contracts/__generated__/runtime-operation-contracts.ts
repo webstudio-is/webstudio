@@ -69407,8 +69407,8 @@ export const runtimeOperationContractData = [
       additionalProperties: {},
     },
     readNamespaces: ["instances", "props"],
-    writeNamespaces: ["instances"],
-    invalidatesNamespaces: ["instances"],
+    writeNamespaces: ["instances", "props"],
+    invalidatesNamespaces: ["instances", "props"],
     retryOnConflict: false,
   },
   {
@@ -70529,6 +70529,20 @@ export const runtimeOperationContractData = [
                   type: {
                     type: "string",
                     const: "animationAction",
+                  },
+                  rename: {
+                    type: "object",
+                    properties: {
+                      oldName: {
+                        type: "string",
+                        minLength: 1,
+                      },
+                      newName: {
+                        type: "string",
+                        minLength: 1,
+                      },
+                    },
+                    required: ["oldName", "newName"],
                   },
                   value: {
                     description:

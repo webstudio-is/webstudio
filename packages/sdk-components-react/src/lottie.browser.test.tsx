@@ -1,4 +1,5 @@
 import { cleanup, render, waitFor } from "@testing-library/react";
+import { atom } from "nanostores";
 import { strToU8, zipSync } from "fflate";
 import { afterEach, expect, test, vi } from "vitest";
 import {
@@ -6,6 +7,8 @@ import {
   ReactSdkContext,
 } from "@webstudio-is/react-sdk/runtime";
 import { Lottie } from "./lottie";
+import { Video } from "./video";
+import { AnimationGroupContext } from "./player-progress";
 
 const solid = (color: string, start: number, end: number) => ({
   ty: 1,
@@ -155,6 +158,8 @@ test("shows source failures only in the Builder and recovers on replacement", as
   );
   const { getByText, findByText, rerender, queryByText } = render(canvas());
   getByText("Choose a Lottie file in Settings.");
+  rerender(canvas(source(archive().slice(0, 40))));
+  await findByText("Could not load this Lottie animation.");
   rerender(canvas(source("invalid")));
   await findByText("Could not load this Lottie animation.");
   rerender(canvas(source(json)));
@@ -205,4 +210,104 @@ test("labels meaningful animations and hides decorative playback from assistive 
   expect(document.querySelector("canvas")?.getAttribute("aria-hidden")).toBe(
     "true"
   );
+});
+
+test("catches up after loading, scrubs the selected range and releases the old player", async () => {
+  const $progress = atom<number | undefined>(0.5);
+  const control = { group: "nearest", timeline: true };
+  const group = { connect: () => ({ $progress, $visible: atom(true) }) };
+  const src = source(json);
+  const { rerender, unmount } = render(
+    <Lottie {...control} src={src} startFrame={12} endFrame={20} />,
+    {
+      wrapper: ({ children }) => (
+        <AnimationGroupContext.Provider value={group}>
+          {children}
+        </AnimationGroupContext.Provider>
+      ),
+    }
+  );
+  await waitFor(() => expect(pixel()).toEqual(blue));
+  $progress.set(0.1);
+  await waitFor(() => expect(pixel()).toEqual(red));
+  rerender(<Lottie {...control} src={src} direction="reverse" />);
+  await waitFor(() => expect(pixel()).toEqual(blue));
+  rerender(<Lottie {...control} src={source(archive())} animationId="two" />);
+  await waitFor(() => expect(pixel()).toEqual(blue));
+  $progress.set(1);
+  await waitFor(() => expect(pixel()).toEqual(red));
+  expect($progress.lc).toBe(1);
+  unmount();
+  expect($progress.lc).toBe(0);
+});
+
+test("one Group scrubs Video while Lottie plays normally during its active range with autoplay off", async () => {
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(1);
+  vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(10);
+  const $progress = atom<number | undefined>(undefined);
+  const $visible = atom(true);
+  const { container, unmount } = render(
+    <>
+      <Video group="nearest" timeline />
+      <Lottie
+        src={source(json)}
+        group="nearest"
+        autoplay={false}
+        loop={false}
+      />
+    </>,
+    {
+      wrapper: ({ children }) => (
+        <AnimationGroupContext.Provider
+          value={{ connect: () => ({ $progress, $visible }) }}
+        >
+          {children}
+        </AnimationGroupContext.Provider>
+      ),
+    }
+  );
+  await waitFor(() => expect(pixel()).toEqual(red));
+  const video = container.querySelector("video")!;
+  $progress.set(0.2);
+  await waitFor(() => expect(pixel()).toEqual(blue));
+  expect(video.currentTime).toBe(2);
+  $progress.set(0.8);
+  expect(video.currentTime).toBe(8);
+  $progress.set(undefined);
+  $visible.set(false);
+  await waitFor(() => expect(pixel()).toEqual(red));
+  expect(video.currentTime).toBe(0);
+  unmount();
+  expect($progress.lc).toBe(0);
+});
+
+test("an empty Group leaves Lottie autonomous and resumes control when an entry returns", async () => {
+  const src = source(json);
+  const $progress = atom<number | undefined>(0.95);
+  const view = (empty: boolean) => (
+    <AnimationGroupContext.Provider
+      value={{
+        instanceId: "outer",
+        empty,
+        connect: () => ({ $progress, $visible: atom(true) }),
+      }}
+    >
+      <Lottie
+        group="outer"
+        animation="removed"
+        src={src}
+        timeline
+        autoplay={false}
+      />
+    </AnimationGroupContext.Provider>
+  );
+  const { rerender } = render(view(false));
+  await waitFor(() => expect(pixel()).toEqual(blue));
+  rerender(view(true));
+  await waitFor(() => expect(pixel()).toEqual(red));
+  expect($progress.lc).toBe(0);
+  rerender(view(false));
+  await waitFor(() => expect(pixel()).toEqual(blue));
+  expect($progress.lc).toBe(1);
 });

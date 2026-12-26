@@ -49,6 +49,7 @@ export * from "./runtime/pages";
 export * from "./runtime/project-settings";
 export * from "./runtime/published-mdx";
 export * from "./runtime/props";
+export * from "./runtime/prop-utils";
 export * from "./runtime/redirect-loop-detection";
 export * from "./runtime/redirect-parsers";
 export * from "./runtime/redirect-source";

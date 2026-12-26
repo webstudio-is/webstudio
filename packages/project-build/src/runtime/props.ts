@@ -13,6 +13,9 @@ import {
   findWritableContentBlockDocumentBindings,
   getExpressionBindingError,
   expressionBindingMode,
+  findTreeInstanceIdsExcludingSlotDescendants,
+  type Instances,
+  type Props,
   type AnimationAction,
   type Asset,
   prop as propSchema,
@@ -22,6 +25,7 @@ import {
 } from "@webstudio-is/sdk";
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 import {
+  findDuplicateAnimationName,
   resolveAnimationIterations,
   validateJsonLd,
 } from "@webstudio-is/sdk/runtime";
@@ -41,6 +45,16 @@ import {
 import { runtimeGeneratedIdInput } from "./generated-id-input";
 import { validateHtmlEmbedCode } from "./html-embed";
 import { createRuntimeMutation } from "./mutation";
+import { keyframesRenameInput } from "./style-utils";
+import {
+  getAncestorReference,
+  assertAncestorReferences,
+} from "./ancestor-reference";
+import { findProp } from "./prop-utils";
+import {
+  applyAnimationDefaults,
+  updateAnimationConsumers,
+} from "./animation-selection";
 import { isDynamicPropType } from "./accessibility-analysis";
 
 export const showAttributeMeta: PropMeta = {
@@ -51,18 +65,6 @@ export const showAttributeMeta: PropMeta = {
   defaultValue: true,
   description:
     "Removes the instance from the DOM. Breakpoints have no effect on this setting.",
-};
-
-export const findProp = (
-  props: Iterable<Prop>,
-  instanceId: Instance["id"],
-  name: Prop["name"]
-) => {
-  for (const prop of props) {
-    if (prop.instanceId === instanceId && prop.name === name) {
-      return prop;
-    }
-  }
 };
 
 export const createPropValue = ({
@@ -203,6 +205,7 @@ const animationActionInput = createAnimationActionInput({
   parseCssValue,
   // Updates compare against the stored action so legacy values can move with their rows.
   deferIterationValidation: true,
+  deferNameValidation: true,
 });
 
 const propValueInputVariants = [
@@ -281,6 +284,7 @@ const propValueInputVariants = [
   z.object({
     ...propValueBaseInput,
     type: z.literal("animationAction"),
+    rename: keyframesRenameInput.optional(),
     value: animationActionInput.describe(
       "Animation action payload. Keyframe styles accept CSS strings or Webstudio style data; omitted timing defaults to an empty options object."
     ),
@@ -718,6 +722,15 @@ export const getPropIdsToDelete = ({
   if (prop) {
     propIds.add(prop.id);
   }
+  const meta = instanceComponent
+    ? componentMetas.get(instanceComponent)?.props?.[propName]
+    : undefined;
+  if (meta?.control === "select" && meta.ancestorReference) {
+    const selection = instanceProps.get(meta.ancestorReference.selectionProp);
+    if (selection) {
+      propIds.add(selection.id);
+    }
+  }
   if (instanceComponent === "Image" && propName === "src") {
     for (const name of ["width", "height"]) {
       const sizeProp = instanceProps.get(name);
@@ -760,6 +773,42 @@ export const getPropDeletePlan = ({
     }
   }
   return { propIds, resourceIds };
+};
+
+export const clearLostAncestorReferences = (
+  { instances, props }: { instances: Instances; props: Props },
+  rootId: string,
+  externalAncestors: readonly string[] = []
+) => {
+  // Slot contents have their own ancestor scope.
+  const moved = findTreeInstanceIdsExcludingSlotDescendants(instances, rootId);
+  const removed = new Set<string>();
+  for (const prop of props.values()) {
+    if (
+      moved.has(prop.instanceId) &&
+      prop.type === "string" &&
+      getAncestorReference(prop, instances) &&
+      !externalAncestors.includes(prop.value) &&
+      !findTreeInstanceIdsExcludingSlotDescendants(instances, prop.value).has(
+        prop.instanceId
+      )
+    ) {
+      const instance = instances.get(prop.instanceId);
+      if (instance) {
+        const { propIds } = getPropDeletePlan({
+          instance,
+          props: props.values(),
+          propName: prop.name,
+        });
+        for (const id of propIds) {
+          removed.add(id);
+        }
+      }
+    }
+  }
+  for (const id of removed) {
+    props.delete(id);
+  }
 };
 
 export const createPropDeletePayload = ({
@@ -1089,6 +1138,18 @@ const getAnimationActionIssues = ({
   }
   const prefix = ["updates", String(updateIndex), "value", "animations"];
   const issues: SemanticValidationIssue[] = [];
+  const duplicate = findDuplicateAnimationName(
+    next.animations,
+    existingAnimations
+  );
+  if (duplicate) {
+    issues.push({
+      code: "DUPLICATE_ANIMATION_NAME",
+      path: [...prefix, String(duplicate.index), "name"],
+      message: duplicate.message,
+      constraint: "unique_animation_name",
+    });
+  }
   for (const { value, path } of [
     ...timingCollector.added(),
     ...stopCollector.added(),
@@ -1171,7 +1232,19 @@ export const updateProps = (
     }
     return nextProp.prop;
   });
-  for (const source of [...nextProps]) {
+  assertAncestorReferences(instances, nextProps);
+  for (const [index, source] of [...nextProps].entries()) {
+    if (source.type === "animationAction") {
+      const update = updates[index];
+      updateAnimationConsumers({
+        action: source,
+        instances,
+        props,
+        nextProps,
+        rename: update.type === "animationAction" ? update.rename : undefined,
+      });
+      continue;
+    }
     const instance = instances.get(source.instanceId)!;
     const asset =
       source.type === "asset" ? state.assets?.get(source.value) : undefined;
@@ -1203,6 +1276,12 @@ export const updateProps = (
       );
     }
   }
+  applyAnimationDefaults({
+    instances,
+    props,
+    nextProps,
+    createId: context.createId,
+  });
   assertReadwritePropBindingsSupported({ instances, props, nextProps });
   const { payload, propIds } = createPropUpsertPayload({
     props: props.values(),
