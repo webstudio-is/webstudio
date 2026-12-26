@@ -144,7 +144,11 @@ Each animation can be customized using the following properties:
 
 Animation Group timing supports direction, end delay, iteration start, and composite. Each keyframe also can set composite and easing. Choose a Global Root keyframe in the Keyframes row to use it instead of the inline keyframes. While the editor stays open, switching the name to `none` or adding a keyframe restores your inline keyframes. Closing the animation editor while a Global Root keyframe is selected discards the inline keyframes.
 
+<figure><picture><source srcset="../../.gitbook/assets/animation-group-shared-keyframes-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/animation-group-shared-keyframes-light.png" alt="The Parallax In animation has shared-fade selected under Keyframes, with Duration set to auto." width="240"></picture></figure>
+
 In **Animation settings**, set **Scroll smoothing** to `300ms` to let the animation catch up over 300 milliseconds after scrolling stops. Use `0ms` for direct tracking or a CSS variable to share a value across animations. Smoothing is inactive with a fixed **Duration** or reduced motion.
+
+<figure><picture><source srcset="../../.gitbook/assets/animation-group-scroll-smoothing-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/animation-group-scroll-smoothing-light.png" alt="Animation settings for Parallax In show Scroll smoothing set to 500 ms." width="240"></picture></figure>
 
 You can stack multiple animations on the same element by adding additional animations to your Animation Group. This enables complex, multi-step effects.
 

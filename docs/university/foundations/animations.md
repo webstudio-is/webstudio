@@ -68,6 +68,8 @@ For complex, multi-step animations or scroll-driven effects, use [CSS keyframes]
 
 For reusable CSS `@keyframes` animations—such as entrance, exit, and interactive component states—author named definitions in the **Keyframes** section on **Global Root**, then apply them with per-element playback settings in the Style Panel's **Animations** section. See [CSS keyframes](css-keyframes.md).
 
+<figure><picture><source srcset="../../.gitbook/assets/global-keyframes-list-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/global-keyframes-list-light.png" alt="Global Root’s Keyframes section lists reusable animations, including fade-in, fade-out and shared-fade." width="240"></picture></figure>
+
 ---
 
 The Webstudio Animation Engine is designed to make animations accessible yet powerful, bridging the gap between simplicity and sophistication. Whether you’re building subtle scroll-driven effects or elaborate interactive sequences, it delivers the performance and versatility to match your ambition.
