@@ -22,6 +22,8 @@ Keyframe definitions live only on **Global Root** using its **Local** style sour
 4. Enter a valid, unique CSS identifier for the keyframe name.
 5. Edit keyframe stops in the stop editor, including stop offsets, per-stop easing (`animation-timing-function` on stops before `100%`), transforms, and CSS properties.
 
+<figure><picture><source srcset="../../.gitbook/assets/shared-fade-keyframes-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/shared-fade-keyframes-light.png" alt="The shared-fade editor lists 0% and 100% keyframes. The selected 0% keyframe has opacity set to 0.2." width="480"></picture></figure>
+
 When a project has more than 20 global keyframes, the **Keyframes** list shows 20 definitions at a time. Select **Show more** at the bottom of the list to reveal up to 20 additional definitions per click.
 
 ### Rename, find usages, and delete
@@ -54,6 +56,8 @@ Any element can reference Global Root keyframes in the Style Panel's **Animation
    - **Composition** (`animation-composition`)
    - **Keyframes** (`animation-name`) — choose an existing Global Root keyframe or `none`.
 4. Drag entries to reorder stacked CSS animation layers, toggle the eye button to hide or show an entry, or remove an entry.
+
+<figure><picture><source srcset="../../.gitbook/assets/shared-fade-playback-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/shared-fade-playback-light.png" alt="The shared-fade animation plays for 2 seconds with ease-in-out easing, infinite iterations and alternating direction." width="240"></picture></figure>
 
 You can configure playback settings before choosing a keyframe name. In the **Keyframes** dropdown, select **Global Root** to jump directly to the Global Root **Keyframes** editor (or open the matching definition when one is selected).
 
