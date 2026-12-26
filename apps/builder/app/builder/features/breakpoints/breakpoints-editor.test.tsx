@@ -11,6 +11,8 @@ import {
 } from "~/shared/nano-states/breakpoints";
 import { registerContainers } from "~/shared/sync/sync-stores";
 import { BreakpointsEditor, __testing__ } from "./breakpoints-editor";
+import { BreakpointsMenu } from "./breakpoints-menu";
+import { BreakpointsSelector } from "./breakpoints-selector";
 
 const { BreakpointEditorItem } = __testing__;
 (
@@ -118,6 +120,56 @@ test.each([
 );
 
 registerContainers();
+
+test("shows both imported bounds in the menu and selector tooltip", async () => {
+  const previous = $breakpoints.get();
+  const selected = $selectedBreakpointId.get();
+  const range = { id: "range", label: "Tablet", minWidth: 768, maxWidth: 1024 };
+  const breakpoints = new Map([[range.id, range]]);
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    $breakpoints.set(breakpoints);
+    $selectedBreakpointId.set(range.id);
+    act(() =>
+      root.render(
+        <TooltipProvider delayDuration={0}>
+          <BreakpointsSelector />
+        </TooltipProvider>
+      )
+    );
+    await act(
+      async () => await userEvent.hover(container.querySelector("button")!)
+    );
+    await vi.waitFor(() => {
+      expect(document.querySelector('[role="tooltip"]')).toBeTruthy();
+    });
+    expect
+      .soft(document.querySelector('[role="tooltip"]')?.textContent)
+      .toContain("768px–1024px");
+    act(() =>
+      root.render(
+        <BreakpointsMenu
+          breakpoints={breakpoints}
+          selectedBreakpoint={range}
+          open
+          triggerOpen
+          onOpenChange={() => {}}
+          onEditClick={() => {}}
+        />
+      )
+    );
+    expect(
+      document.querySelector('[role="menuitemcheckbox"]')?.textContent
+    ).toContain("768–1024 PX");
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    $breakpoints.set(previous);
+    $selectedBreakpointId.set(selected);
+  }
+});
 
 test("falls back to the base when a selected breakpoint disappears after a custom condition", () => {
   const previous = $breakpoints.get();

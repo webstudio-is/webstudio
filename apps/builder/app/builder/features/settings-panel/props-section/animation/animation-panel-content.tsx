@@ -966,7 +966,7 @@ export const AnimationPanelContent = ({
 
           <Box>
             <FieldLabel
-              description="Number of times the animation should repeat. Use 'infinite' for continuous loop. Requires duration to be set."
+              description="Set how many times the animation plays. Only infinite requires a duration."
               resettable={value.timing.iterations !== undefined}
               onReset={() => updateTimingField("iterations", undefined, false)}
             >
