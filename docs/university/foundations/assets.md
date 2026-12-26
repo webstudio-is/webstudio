@@ -22,7 +22,7 @@ The Assets panel is located on the left side of the builder. It stores all stati
 | **Audio** | MP3, WAV, OGG, M4A |
 | **Documents** | PDF, DOC, DOCX, XLS, XLSX, CSV, PPT, PPTX |
 | **Code & text** | TXT, MD, MDX, JS, MJS, CSS, JSON, HTML, XML |
-| **Archives** | ZIP, RAR |
+| **Archives** | ZIP, RAR, .lottie |
 
 {% hint style="info" %}
 JPEG, PNG, GIF, WebP, SVG, and AVIF images are automatically optimized and resized by Cloudflare. ICO and BMP images are served as-is without optimization.

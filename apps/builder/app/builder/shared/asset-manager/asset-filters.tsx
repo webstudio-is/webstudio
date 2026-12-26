@@ -59,6 +59,7 @@ const EXTENSION_TO_DISPLAY_CATEGORY: Record<
 
   // Archives
   zip: "Archives",
+  lottie: "Archives",
   rar: "Archives",
 
   // Audio

@@ -1,3 +1,4 @@
+import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 import {
   builderNamespaces,
   pageCopyNamespaces,
@@ -635,9 +636,20 @@ const insertCollectionMcpInput = insertCollectionInput
     "Create a Collection, bind its complete iterable, and insert one repeated-item Webstudio JSX fragment atomically. Internal item parameters are generated automatically."
   );
 
+const componentSource = z.union([
+  z.strictObject({ assetId: z.string().min(1) }),
+  z.strictObject({ url: z.url() }),
+]);
+export type ComponentSource = z.infer<typeof componentSource>;
+
+export class UnsupportedComponentSourceError extends Error {
+  readonly code = "UNSUPPORTED_COMPONENT_SOURCE";
+}
+
 const componentInputSchema = {
   ...emptyInputSchema,
   properties: {
+    source: getInputSchemaMetadata(componentSource).inputJsonSchema,
     component: {
       type: "string",
       description:
@@ -6771,7 +6783,7 @@ const findComponents = async (
   };
 };
 
-const getComponentDetails = (component: string) => {
+const getComponentDetails = (component: string, choices?: PropOptions) => {
   const templates = getComponentTemplates();
   const entry = getComponentSummaryEntry({
     component,
@@ -6821,13 +6833,24 @@ const getComponentDetails = (component: string) => {
         'Component id was not found in the known registry. Do not insert a guessed component id; use components.search, components.list, or templates.list to discover the exact id. For a native HTML element, use component "ws:element" with its "tag" property instead of inventing an id such as "ws:div".',
     };
   }
+  const props = { ...meta.props };
+  for (const [name, choice] of Object.entries(choices ?? {})) {
+    const prop = props[name];
+    if (prop?.control === "select" && prop.options.length === 0) {
+      props[name] = {
+        ...prop,
+        options: choice.options,
+        defaultValue: choice.value,
+      };
+    }
+  }
   return {
     found: true,
     ...entry,
     description: meta.description,
     contentModel: meta.contentModel,
     initialProps: meta.initialProps ?? [],
-    props: meta.props ?? {},
+    props,
     states: meta.states ?? [],
     stateUsage,
     animationUsage,
@@ -8957,6 +8980,11 @@ type ProjectSessionMcpCoreOptions<Command extends string> = {
   importProject?: ImportProject;
   copyPage?: CopyPage;
   downloadAsset?: DownloadAsset;
+  resolveComponentOptions?: (
+    component: string,
+    source: ComponentSource,
+    signal?: AbortSignal
+  ) => Promise<PropOptions | undefined>;
   captureScreenshot?: CaptureScreenshot;
   capturePageScreenshots?: CapturePageScreenshots;
   diffScreenshots?: DiffScreenshots;
@@ -8993,6 +9021,7 @@ export const createProjectSessionMcpCore = <Command extends string = string>({
   executeOperation,
   importProject,
   copyPage,
+  resolveComponentOptions,
   downloadAsset,
   captureScreenshot,
   capturePageScreenshots,
@@ -9438,7 +9467,19 @@ export const createProjectSessionMcpCore = <Command extends string = string>({
         return toMetaResult(await findComponents(input, "components.search"));
       }
       if (name === "components.get") {
-        return toMetaResult(getComponentDetails(getComponentInput(input)));
+        const component = getComponentInput(input);
+        if (!isRecord(input) || input.source === undefined) {
+          return toMetaResult(getComponentDetails(component));
+        }
+        if (!resolveComponentOptions) {
+          throw new UnsupportedComponentSourceError();
+        }
+        const choices = await resolveComponentOptions(
+          component,
+          componentSource.parse(input.source),
+          signal
+        );
+        return toMetaResult(getComponentDetails(component, choices));
       }
       if (name === "templates.list") {
         return toMetaResult(
@@ -10141,6 +10182,7 @@ export const createProjectSessionMcpServer = async <
   executeOperation,
   importProject,
   copyPage,
+  resolveComponentOptions,
   captureScreenshot,
   capturePageScreenshots,
   diffScreenshots,
@@ -10215,6 +10257,7 @@ export const createProjectSessionMcpServer = async <
     executeOperation,
     importProject,
     copyPage,
+    resolveComponentOptions,
     captureScreenshot,
     capturePageScreenshots,
     diffScreenshots,

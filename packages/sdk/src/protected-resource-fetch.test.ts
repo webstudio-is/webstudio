@@ -396,3 +396,22 @@ test("allows another project but rejects the originating project through any ali
     508
   );
 });
+
+test("allows a different decoded byte limit for binary reads without changing the Resource default", async () => {
+  const size = 1024 * 1024 + 1;
+  const read = (maxResponseBytes?: number) =>
+    createProtectedResourceFetch({
+      maxResponseBytes,
+      deniedHostnames: [],
+      transport: async () => ({
+        response: new Response(new Uint8Array(size), {
+          headers: { "content-length": "1" },
+        }),
+      }),
+    })("https://assets.example/animation.lottie");
+  expect((await (await read(size)).arrayBuffer()).byteLength).toBe(size);
+  await expect(read(size - 1)).rejects.toMatchObject({
+    code: "RESPONSE_TOO_LARGE",
+  });
+  await expect(read()).rejects.toMatchObject({ code: "RESPONSE_TOO_LARGE" });
+});

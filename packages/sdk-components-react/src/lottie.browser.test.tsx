@@ -1,0 +1,208 @@
+import { cleanup, render, waitFor } from "@testing-library/react";
+import { strToU8, zipSync } from "fflate";
+import { afterEach, expect, test, vi } from "vitest";
+import {
+  defaultReactSdkContext,
+  ReactSdkContext,
+} from "@webstudio-is/react-sdk/runtime";
+import { Lottie } from "./lottie";
+
+const solid = (color: string, start: number, end: number) => ({
+  ty: 1,
+  ind: start + 1,
+  sw: 32,
+  sh: 32,
+  sc: color,
+  ip: start,
+  op: end,
+  st: 0,
+  ks: {
+    o: { k: 100 },
+    r: { k: 0 },
+    p: { k: [0, 0] },
+    a: { k: [0, 0] },
+    s: { k: [100, 100] },
+  },
+});
+const animation = (first: string, last: string) =>
+  JSON.stringify({
+    v: "5.7.4",
+    fr: 30,
+    ip: 0,
+    op: 30,
+    w: 32,
+    h: 32,
+    assets: [],
+    layers: [solid(first, 0, 15), solid(last, 15, 30)],
+  });
+const red = [255, 0, 0, 255];
+const blue = [0, 0, 255, 255];
+const json = animation("#ff0000", "#0000ff");
+const archive = () =>
+  zipSync({
+    "manifest.json": strToU8(
+      JSON.stringify({
+        version: "2",
+        animations: [{ id: "one" }, { id: "two" }],
+      })
+    ),
+    "a/one.json": strToU8(json),
+    "a/two.json": strToU8(animation("#0000ff", "#ff0000")),
+  });
+const urls: string[] = [];
+const source = (data: string | Uint8Array) => {
+  const blob = new Blob([
+    typeof data === "string" ? data : new Uint8Array(data),
+  ]);
+  const url = URL.createObjectURL(blob);
+  urls.push(url);
+  return url;
+};
+const pixel = (index = 0, x = 0.5) => {
+  const canvas = document.querySelectorAll("canvas")[index];
+  return Array.from(
+    canvas
+      .getContext("2d")!
+      .getImageData(canvas.width * x, canvas.height / 2, 1, 1).data
+  );
+};
+
+afterEach(() => {
+  cleanup();
+  for (const url of urls.splice(0)) {
+    URL.revokeObjectURL(url);
+  }
+  vi.restoreAllMocks();
+});
+
+test("uses the latest frame range while loading and previews reverse playback from its end", async () => {
+  const src = source(json);
+  const { rerender } = render(<Lottie src={src} />);
+  rerender(<Lottie src={src} autoplay={false} startFrame={16} />);
+  await waitFor(() => expect(pixel()).toEqual(blue));
+  rerender(<Lottie src={src} autoplay={false} endFrame={10} />);
+  await waitFor(() => expect(pixel()).toEqual(red));
+  rerender(<Lottie src={src} autoplay={false} direction="reverse" />);
+  await waitFor(() => expect(pixel()).toEqual(blue));
+});
+
+test("plays by default and lets a faster looping player pass a stopped one", async () => {
+  const src = source(json);
+  render(
+    <>
+      <Lottie src={src} loop={false} speed={2} />
+      <Lottie src={src} speed={2} />
+      <Lottie src={src} />
+    </>
+  );
+  // The slower player marks the second half of a cycle without a fixed delay.
+  await waitFor(() =>
+    expect([pixel(0), pixel(1), pixel(2)]).toEqual([blue, blue, red])
+  );
+  await waitFor(() => expect([pixel(1), pixel(2)]).toEqual([red, blue]));
+  expect(pixel(0)).toEqual(blue);
+});
+
+test("fits the whole animation by default and resizes it when fit changes", async () => {
+  const props = {
+    src: source(json),
+    autoplay: false,
+    style: { width: 200, height: 100 },
+  };
+  const { rerender } = render(<Lottie {...props} />);
+  await waitFor(() => expect(pixel()).toEqual(red));
+  expect(pixel(0, 0.1)[3]).toBe(0);
+  rerender(<Lottie {...props} fit="cover" />);
+  await waitFor(() => expect(pixel(0, 0.1)).toEqual(red));
+});
+
+test("cancels a pending source request when the player is removed", async () => {
+  const src = source(json);
+  const originalFetch = window.fetch;
+  let signal: AbortSignal | undefined;
+  vi.spyOn(window, "fetch").mockImplementation((input, init) => {
+    if (input !== src) {
+      return originalFetch(input, init);
+    }
+    signal = init?.signal ?? undefined;
+    return new Promise((_resolve, reject) =>
+      signal?.addEventListener("abort", () => reject(signal?.reason))
+    );
+  });
+  const { unmount } = render(<Lottie src={src} />);
+  await waitFor(() => expect(signal?.aborted).toBe(false));
+  unmount();
+  expect(signal?.aborted).toBe(true);
+});
+
+test("loads the default archive animation, switches IDs, and falls back on a stale selection", async () => {
+  const src = source(archive());
+  const { rerender } = render(<Lottie src={src} autoplay={false} />);
+  await waitFor(() => expect(pixel()).toEqual(red));
+  rerender(<Lottie src={src} animationId="two" autoplay={false} />);
+  await waitFor(() => expect(pixel()).toEqual(blue));
+  rerender(<Lottie src={src} animationId="missing" autoplay={false} />);
+  await waitFor(() => expect(pixel()).toEqual(red));
+});
+
+test("shows source failures only in the Builder and recovers on replacement", async () => {
+  const canvas = (src?: string) => (
+    <ReactSdkContext.Provider
+      value={{ ...defaultReactSdkContext, renderer: "canvas" }}
+    >
+      <Lottie src={src} autoplay={false} />
+    </ReactSdkContext.Provider>
+  );
+  const { getByText, findByText, rerender, queryByText } = render(canvas());
+  getByText("Choose a Lottie file in Settings.");
+  rerender(canvas(source("invalid")));
+  await findByText("Could not load this Lottie animation.");
+  rerender(canvas(source(json)));
+  await waitFor(() => expect(pixel()).toEqual(red));
+  expect(queryByText("Could not load this Lottie animation.")).toBeNull();
+  rerender(<Lottie />);
+  expect(queryByText("Choose a Lottie file in Settings.")).toBeNull();
+});
+
+test("exposes only the loaded archive's choices in the canvas and clears them on cleanup", async () => {
+  const setPropOptions = vi.fn();
+  const src = source(archive());
+  const view = (src: string) => (
+    <ReactSdkContext.Provider
+      value={{ ...defaultReactSdkContext, renderer: "canvas", setPropOptions }}
+    >
+      <Lottie
+        data-ws-selector="item,parent"
+        src={src}
+        animationId="two"
+        autoplay={false}
+      />
+    </ReactSdkContext.Provider>
+  );
+  const { rerender, unmount } = render(view(src));
+  await waitFor(() =>
+    expect(setPropOptions).toHaveBeenCalledWith("item,parent", {
+      animationId: { options: ["one", "two"], value: "two" },
+    })
+  );
+  rerender(view(source(json)));
+  await waitFor(() => expect(pixel()).toEqual(red));
+  expect(setPropOptions).toHaveBeenLastCalledWith("item,parent", undefined);
+  rerender(view(src));
+  await waitFor(() => expect(pixel()).toEqual(blue));
+  unmount();
+  expect(setPropOptions).toHaveBeenLastCalledWith("item,parent", undefined);
+});
+
+test("labels meaningful animations and hides decorative playback from assistive technology", () => {
+  const src = source(json);
+  const { getByRole, queryByRole, rerender } = render(
+    <Lottie src={src} alt="Growing seed" />
+  );
+  getByRole("img", { name: "Growing seed" });
+  rerender(<Lottie src={src} alt="" />);
+  expect(queryByRole("img")).toBeNull();
+  expect(document.querySelector("canvas")?.getAttribute("aria-hidden")).toBe(
+    "true"
+  );
+});

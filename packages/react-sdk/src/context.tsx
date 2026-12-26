@@ -13,7 +13,11 @@ import {
   type RuntimeBreakpoint,
 } from "@webstudio-is/sdk/runtime";
 
+export type PropOptions = Record<string, { options: string[]; value?: string }>;
+
 export type Params = {
+  /** Canvas components can supply select options discovered after loading their source. */
+  setPropOptions?: (selector: string, options: PropOptions | undefined) => void;
   /**
    * When rendering a published version, there is no renderer defined.
    * - canvas is the builder canvas in dev mode

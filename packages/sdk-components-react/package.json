@@ -57,6 +57,11 @@
       "webstudio": "./src/templates.ts",
       "types": "./lib/types/templates.d.ts",
       "import": "./lib/templates.js"
+    },
+    "./lottie-options": {
+      "webstudio": "./src/lottie-options.ts",
+      "types": "./lib/types/lottie-options.d.ts",
+      "import": "./lib/lottie-options.js"
     }
   },
   "scripts": {
@@ -72,6 +77,7 @@
     "react-dom": "18.3.0-canary-14898b6a9-20240318"
   },
   "dependencies": {
+    "@lottiefiles/dotlottie-web": "0.85.0",
     "@react-aria/utils": "^3.27.0",
     "@shikijs/langs": "4.4.1",
     "@shikijs/themes": "4.4.1",
@@ -108,6 +114,7 @@
     "@webstudio-is/sdk-cli": "workspace:*",
     "@webstudio-is/template": "workspace:*",
     "@webstudio-is/tsconfig": "workspace:*",
+    "fflate": "0.8.3",
     "nanostores": "^0.11.3",
     "playwright": "1.50.1",
     "react": "18.3.0-canary-14898b6a9-20240318",
