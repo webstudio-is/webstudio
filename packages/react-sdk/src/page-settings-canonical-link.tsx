@@ -46,9 +46,11 @@ export const PageSettingsCanonicalLink = (
 
     allLinks = document.querySelectorAll(selector);
 
-    if (allLinks.length === 0) {
-      setLocalProps(props);
-    }
+    // Keep already client-rendered tags in sync when the same component
+    // stays mounted across navigation (same route, different params).
+    setLocalProps((current) =>
+      allLinks.length === 0 || current !== undefined ? props : current
+    );
   }, [props]);
 
   if (isServer) {

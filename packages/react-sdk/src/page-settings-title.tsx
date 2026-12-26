@@ -36,9 +36,11 @@ export const PageSettingsTitle = (props: PageSettingsTitleProps) => {
 
     allTitles = document.querySelectorAll(selector);
 
-    if (allTitles.length === 0) {
-      setLocalProps(props);
-    }
+    // Keep already client-rendered tags in sync when the same component
+    // stays mounted across navigation (same route, different params).
+    setLocalProps((current) =>
+      allTitles.length === 0 || current !== undefined ? props : current
+    );
   }, [props]);
 
   if (isServer) {

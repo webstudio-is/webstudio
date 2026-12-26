@@ -31,7 +31,9 @@ const Meta = (props: MetaProps) => {
   const [localProps, setLocalProps] = useState<MetaProps | undefined>();
 
   useEffect(() => {
-    const selector = `meta[${props.name ? `name="${props.name}"` : `property="${props.property}"`}]`;
+    const selector = `meta[${
+      props.name ? `name="${props.name}"` : `property="${props.property}"`
+    }]`;
     let allMetas = document.querySelectorAll(selector);
 
     for (const meta of allMetas) {
@@ -42,9 +44,11 @@ const Meta = (props: MetaProps) => {
 
     allMetas = document.querySelectorAll(selector);
 
-    if (allMetas.length === 0) {
-      setLocalProps(props);
-    }
+    // Keep already client-rendered tags in sync when the same component
+    // stays mounted across navigation (same route, different params).
+    setLocalProps((current) =>
+      allMetas.length === 0 || current !== undefined ? props : current
+    );
   }, [props]);
 
   if (isServer) {
