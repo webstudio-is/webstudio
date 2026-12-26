@@ -6,8 +6,6 @@ import { props } from "./__generated__/vimeo.props";
 import type { Vimeo } from "./vimeo";
 
 const initialProps: Array<keyof ComponentProps<typeof Vimeo>> = [
-  "id",
-  "className",
   "url",
   "title",
   "quality",
