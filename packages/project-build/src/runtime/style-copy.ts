@@ -912,7 +912,13 @@ export const insertLocalStyleSourcesWithNewIds = ({
     StyleSource["id"],
     StyleSource["id"]
   >();
-  const incomingRootLocalIds = new Set<StyleSource["id"]>();
+  const incomingRootLocalIds =
+    contentMode === false && fragmentInstanceIds.has(ROOT_INSTANCE_ID)
+      ? getFragmentRootLocalStyleSourceIds({
+          styleSources: fragmentStyleSources,
+          styleSourceSelections: fragmentStyleSourceSelections,
+        })
+      : new Set<StyleSource["id"]>();
   const copyableContentModeLocalStyleSourceIds = new Set<StyleSource["id"]>();
   if (contentMode) {
     for (const styleDecl of fragmentStyles) {
@@ -964,9 +970,6 @@ export const insertLocalStyleSourcesWithNewIds = ({
             newStyleSourceIds.push(existingNewLocalStyleSourceId);
             continue;
           }
-        }
-        if (contentMode === false && instanceId === ROOT_INSTANCE_ID) {
-          incomingRootLocalIds.add(newLocalStyleSource.id);
         }
         // merge only :root styles and duplicate others
         if (

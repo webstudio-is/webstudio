@@ -828,3 +828,29 @@ test("copying sources preserves existing root duplicates and does not add mapped
   ]);
   expect(selections.get("new")?.values).toEqual(["shared"]);
 });
+
+test("copying legacy repeated root sources preserves the winning style", () => {
+  const styles = styleMap([style("target", "base", "color", red)]);
+  insertLocalStyleSourcesWithNewIds({
+    fragmentStyleSources: [local("a"), local("b")],
+    fragmentStyleSourceSelections: [
+      { instanceId: ROOT_INSTANCE_ID, values: ["a", "b", "a"] },
+    ],
+    fragmentStyles: [
+      style("a", "base", "color", red),
+      style("b", "base", "color", blue),
+    ],
+    fragmentInstanceIds: new Set([ROOT_INSTANCE_ID]),
+    newInstanceIds: new Map([[ROOT_INSTANCE_ID, ROOT_INSTANCE_ID]]),
+    styleSources: toMap([local("target")]),
+    styleSourceSelections: new Map([
+      [ROOT_INSTANCE_ID, { instanceId: ROOT_INSTANCE_ID, values: ["target"] }],
+    ]),
+    styles,
+    styleSourceIdMap: new Map(),
+    mergedBreakpointIds: new Map([["base", "base"]]),
+  });
+  expect(
+    styles.get(getStyleDeclKey(style("target", "base", "color", red)))?.value
+  ).toEqual(red);
+});
