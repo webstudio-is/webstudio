@@ -5,34 +5,34 @@
   "outcome": "passed",
   "cli": "source",
   "provider": "openai",
-  "model": "gpt-5.4-mini",
-  "reasoningEffort": "medium",
-  "commandSha256": "95e4a1a263be4bd7d2884264d9aa62f2a377e6082f1a0ca3635717a0dd179eab",
+  "model": "gpt-5.6-luna",
+  "reasoningEffort": "low",
+  "commandSha256": "9544d3ba433b376eb2b7058ac18cce275b2df98f67c3a48f78443c4bc22f0484",
   "exitCode": 0,
   "metrics": {
-    "durationMs": 157344,
+    "durationMs": 78628,
     "tokens": {
-      "input": 479244,
-      "cachedInput": 439296,
-      "uncachedInput": 39948,
+      "input": 933315,
+      "cachedInput": 878556,
+      "uncachedInput": 54759,
       "cacheWriteInput": 0,
-      "output": 8042,
-      "reasoningOutput": 4539,
-      "total": 487286,
-      "cachedInputRate": 0.9166
+      "output": 2436,
+      "reasoningOutput": 217,
+      "total": 935751,
+      "cachedInputRate": 0.9413
     },
     "mcpCatalog": {
       "responses": 1,
-      "totalResponseBytes": 61453,
-      "maxResponseBytes": 61453,
-      "latestToolCount": 196,
-      "latestResponseBytes": 61453,
-      "latestInputSchemaBytes": 35007,
-      "latestDescriptionBytes": 6407
+      "totalResponseBytes": 83682,
+      "maxResponseBytes": 83682,
+      "latestToolCount": 212,
+      "latestResponseBytes": 83682,
+      "latestInputSchemaBytes": 38492,
+      "latestDescriptionBytes": 20747
     },
     "toolCalls": {
-      "total": 20,
-      "succeeded": 20,
+      "total": 16,
+      "succeeded": 16,
       "failed": 0,
       "failuresByTool": {},
       "failuresByCode": {},
@@ -41,39 +41,39 @@
       "durationsByTool": {
         "create-asset-folder": {
           "count": 1,
-          "totalMs": 38,
-          "p95Ms": 38,
-          "maxMs": 38
+          "totalMs": 29,
+          "p95Ms": 29,
+          "maxMs": 29
         },
         "create-assets-resource": {
           "count": 2,
-          "totalMs": 78,
-          "p95Ms": 59,
-          "maxMs": 59
+          "totalMs": 46,
+          "p95Ms": 31,
+          "maxMs": 31
         },
         "create-page": {
           "count": 2,
-          "totalMs": 36,
-          "p95Ms": 26,
-          "maxMs": 26
+          "totalMs": 27,
+          "p95Ms": 17,
+          "maxMs": 17
         },
         "insert-collection": {
           "count": 1,
-          "totalMs": 21,
-          "p95Ms": 21,
-          "maxMs": 21
+          "totalMs": 69,
+          "p95Ms": 69,
+          "maxMs": 69
         },
         "insert-fragment": {
-          "count": 3,
-          "totalMs": 96,
-          "p95Ms": 61,
-          "maxMs": 61
+          "count": 1,
+          "totalMs": 14,
+          "p95Ms": 14,
+          "maxMs": 14
         },
         "meta.get-more-tools": {
           "count": 1,
-          "totalMs": 3,
-          "p95Ms": 3,
-          "maxMs": 3
+          "totalMs": 1,
+          "p95Ms": 1,
+          "maxMs": 1
         },
         "meta.guide": {
           "count": 1,
@@ -83,33 +83,33 @@
         },
         "preview-asset-query": {
           "count": 1,
-          "totalMs": 13,
-          "p95Ms": 13,
-          "maxMs": 13
+          "totalMs": 8,
+          "p95Ms": 8,
+          "maxMs": 8
         },
         "update-page": {
-          "count": 2,
-          "totalMs": 27,
-          "p95Ms": 14,
-          "maxMs": 14
+          "count": 1,
+          "totalMs": 11,
+          "p95Ms": 11,
+          "maxMs": 11
         },
         "upload-assets": {
           "count": 1,
-          "totalMs": 27,
-          "p95Ms": 27,
-          "maxMs": 27
+          "totalMs": 22,
+          "p95Ms": 22,
+          "maxMs": 22
         },
         "validate-asset-query": {
           "count": 2,
-          "totalMs": 42,
-          "p95Ms": 26,
-          "maxMs": 26
+          "totalMs": 17,
+          "p95Ms": 11,
+          "maxMs": 11
         },
         "verify-page-responsive": {
-          "count": 3,
-          "totalMs": 14763,
-          "p95Ms": 11091,
-          "maxMs": 11091
+          "count": 2,
+          "totalMs": 11245,
+          "p95Ms": 10204,
+          "maxMs": 10204
         }
       },
       "responseBytesByTool": {
@@ -138,32 +138,32 @@
           "maxBytes": 3001
         },
         "insert-fragment": {
-          "count": 3,
-          "totalBytes": 7623,
+          "count": 1,
+          "totalBytes": 2587,
           "p95Bytes": 2587,
           "maxBytes": 2587
         },
         "meta.get-more-tools": {
           "count": 1,
-          "totalBytes": 21813,
-          "p95Bytes": 21813,
-          "maxBytes": 21813
+          "totalBytes": 21937,
+          "p95Bytes": 21937,
+          "maxBytes": 21937
         },
         "meta.guide": {
           "count": 1,
-          "totalBytes": 15856,
-          "p95Bytes": 15856,
-          "maxBytes": 15856
+          "totalBytes": 17472,
+          "p95Bytes": 17472,
+          "maxBytes": 17472
         },
         "preview-asset-query": {
           "count": 1,
-          "totalBytes": 2619,
-          "p95Bytes": 2619,
-          "maxBytes": 2619
+          "totalBytes": 2620,
+          "p95Bytes": 2620,
+          "maxBytes": 2620
         },
         "update-page": {
-          "count": 2,
-          "totalBytes": 3968,
+          "count": 1,
+          "totalBytes": 1985,
           "p95Bytes": 1985,
           "maxBytes": 1985
         },
@@ -180,10 +180,10 @@
           "maxBytes": 1492
         },
         "verify-page-responsive": {
-          "count": 3,
-          "totalBytes": 40381,
-          "p95Bytes": 14437,
-          "maxBytes": 14437
+          "count": 2,
+          "totalBytes": 28734,
+          "p95Bytes": 14771,
+          "maxBytes": 14771
         }
       },
       "retries": 0,
@@ -191,17 +191,17 @@
       "broadReads": 0,
       "dryRuns": 0,
       "plannedMutations": 0,
-      "committedMutations": 12,
-      "verifications": 3,
-      "totalDurationMs": 15147,
-      "p50DurationMs": 21,
-      "p95DurationMs": 2231,
-      "totalResponseBytes": 112393,
-      "p50ResponseBytes": 2485,
-      "p95ResponseBytes": 15856,
-      "maxResponseBytes": 21813,
-      "timeToFirstMutationMs": 33283,
-      "timeToFirstVerificationMs": 102917
+      "committedMutations": 9,
+      "verifications": 2,
+      "totalDurationMs": 11492,
+      "p50DurationMs": 14,
+      "p95DurationMs": 10204,
+      "totalResponseBytes": 95468,
+      "p50ResponseBytes": 2371,
+      "p95ResponseBytes": 21937,
+      "maxResponseBytes": 21937,
+      "timeToFirstMutationMs": 19452,
+      "timeToFirstVerificationMs": 62035
     }
   },
   "callSequence": [
@@ -216,13 +216,9 @@
     "meta.get-more-tools",
     "create-assets-resource",
     "create-assets-resource",
-    "insert-fragment",
     "insert-collection",
-    "update-page",
-    "verify-page-responsive",
-    "update-page",
     "insert-fragment",
-    "insert-fragment",
+    "update-page",
     "verify-page-responsive",
     "verify-page-responsive"
   ],

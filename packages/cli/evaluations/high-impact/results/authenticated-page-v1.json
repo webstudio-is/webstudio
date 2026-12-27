@@ -5,34 +5,34 @@
   "outcome": "passed",
   "cli": "source",
   "provider": "openai",
-  "model": "gpt-5.4-mini",
+  "model": "gpt-5.6-luna",
   "reasoningEffort": "low",
-  "commandSha256": "3150ac354964486518b633ed39c3c58807dd68c80a875b01a5acfce14dbeadf6",
+  "commandSha256": "23d61109683144ec58a83106241167db10bb90d2293e90804e31a3536ef1b8e0",
   "exitCode": 0,
   "metrics": {
-    "durationMs": 61462,
+    "durationMs": 47653,
     "tokens": {
-      "input": 172843,
-      "cachedInput": 146688,
-      "uncachedInput": 26155,
+      "input": 411216,
+      "cachedInput": 372182,
+      "uncachedInput": 39034,
       "cacheWriteInput": 0,
-      "output": 1768,
-      "reasoningOutput": 574,
-      "total": 174611,
-      "cachedInputRate": 0.8487
+      "output": 1135,
+      "reasoningOutput": 269,
+      "total": 412351,
+      "cachedInputRate": 0.9051
     },
     "mcpCatalog": {
       "responses": 1,
-      "totalResponseBytes": 61453,
-      "maxResponseBytes": 61453,
-      "latestToolCount": 196,
-      "latestResponseBytes": 61453,
-      "latestInputSchemaBytes": 35007,
-      "latestDescriptionBytes": 6407
+      "totalResponseBytes": 83682,
+      "maxResponseBytes": 83682,
+      "latestToolCount": 212,
+      "latestResponseBytes": 83682,
+      "latestInputSchemaBytes": 38492,
+      "latestDescriptionBytes": 20747
     },
     "toolCalls": {
-      "total": 5,
-      "succeeded": 5,
+      "total": 6,
+      "succeeded": 6,
       "failed": 0,
       "failuresByTool": {},
       "failuresByCode": {},
@@ -41,33 +41,39 @@
       "durationsByTool": {
         "create-page": {
           "count": 1,
-          "totalMs": 35,
-          "p95Ms": 35,
-          "maxMs": 35
+          "totalMs": 34,
+          "p95Ms": 34,
+          "maxMs": 34
+        },
+        "create-resource": {
+          "count": 1,
+          "totalMs": 30,
+          "p95Ms": 30,
+          "maxMs": 30
         },
         "insert-fragment-verified": {
           "count": 1,
-          "totalMs": 82,
-          "p95Ms": 82,
-          "maxMs": 82
+          "totalMs": 54,
+          "p95Ms": 54,
+          "maxMs": 54
         },
         "inspect-auth-context": {
           "count": 1,
-          "totalMs": 36,
-          "p95Ms": 36,
-          "maxMs": 36
+          "totalMs": 26,
+          "p95Ms": 26,
+          "maxMs": 26
         },
         "meta.guide": {
           "count": 1,
-          "totalMs": 2,
-          "p95Ms": 2,
-          "maxMs": 2
+          "totalMs": 5,
+          "p95Ms": 5,
+          "maxMs": 5
         },
         "verify-page-responsive": {
           "count": 1,
-          "totalMs": 11466,
-          "p95Ms": 11466,
-          "maxMs": 11466
+          "totalMs": 11853,
+          "p95Ms": 11853,
+          "maxMs": 11853
         }
       },
       "responseBytesByTool": {
@@ -77,11 +83,17 @@
           "p95Bytes": 2050,
           "maxBytes": 2050
         },
+        "create-resource": {
+          "count": 1,
+          "totalBytes": 2352,
+          "p95Bytes": 2352,
+          "maxBytes": 2352
+        },
         "insert-fragment-verified": {
           "count": 1,
-          "totalBytes": 2956,
-          "p95Bytes": 2956,
-          "maxBytes": 2956
+          "totalBytes": 2962,
+          "p95Bytes": 2962,
+          "maxBytes": 2962
         },
         "inspect-auth-context": {
           "count": 1,
@@ -91,15 +103,15 @@
         },
         "meta.guide": {
           "count": 1,
-          "totalBytes": 12314,
-          "p95Bytes": 12314,
-          "maxBytes": 12314
+          "totalBytes": 12316,
+          "p95Bytes": 12316,
+          "maxBytes": 12316
         },
         "verify-page-responsive": {
           "count": 1,
-          "totalBytes": 11800,
-          "p95Bytes": 11800,
-          "maxBytes": 11800
+          "totalBytes": 12126,
+          "p95Bytes": 12126,
+          "maxBytes": 12126
         }
       },
       "retries": 0,
@@ -107,23 +119,24 @@
       "broadReads": 0,
       "dryRuns": 0,
       "plannedMutations": 0,
-      "committedMutations": 2,
+      "committedMutations": 3,
       "verifications": 2,
-      "totalDurationMs": 11621,
-      "p50DurationMs": 36,
-      "p95DurationMs": 11466,
-      "totalResponseBytes": 31764,
-      "p50ResponseBytes": 2956,
-      "p95ResponseBytes": 12314,
-      "maxResponseBytes": 12314,
-      "timeToFirstMutationMs": 25867,
-      "timeToFirstVerificationMs": 32553
+      "totalDurationMs": 12002,
+      "p50DurationMs": 30,
+      "p95DurationMs": 11853,
+      "totalResponseBytes": 34450,
+      "p50ResponseBytes": 2644,
+      "p95ResponseBytes": 12316,
+      "maxResponseBytes": 12316,
+      "timeToFirstMutationMs": 17411,
+      "timeToFirstVerificationMs": 23890
     }
   },
   "callSequence": [
     "meta.guide",
     "inspect-auth-context",
     "create-page",
+    "create-resource",
     "insert-fragment-verified",
     "verify-page-responsive"
   ],

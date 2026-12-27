@@ -5,30 +5,30 @@
   "outcome": "passed",
   "cli": "source",
   "provider": "openai",
-  "model": "gpt-5.4-mini",
+  "model": "gpt-5.6-luna",
   "reasoningEffort": "low",
-  "commandSha256": "6061f43100a5944dcc20cff24a704446f13bf7846846797db7942e95d73f3a3b",
+  "commandSha256": "e902ffa722027302a7e8dd5175121d20853b5ef26d2323e41974a5c63f636541",
   "exitCode": 0,
   "metrics": {
-    "durationMs": 40085,
+    "durationMs": 32177,
     "tokens": {
-      "input": 194782,
-      "cachedInput": 175616,
-      "uncachedInput": 19166,
+      "input": 309543,
+      "cachedInput": 282045,
+      "uncachedInput": 27498,
       "cacheWriteInput": 0,
-      "output": 1494,
-      "reasoningOutput": 297,
-      "total": 196276,
-      "cachedInputRate": 0.9016
+      "output": 998,
+      "reasoningOutput": 174,
+      "total": 310541,
+      "cachedInputRate": 0.9112
     },
     "mcpCatalog": {
       "responses": 1,
-      "totalResponseBytes": 61453,
-      "maxResponseBytes": 61453,
-      "latestToolCount": 196,
-      "latestResponseBytes": 61453,
-      "latestInputSchemaBytes": 35007,
-      "latestDescriptionBytes": 6407
+      "totalResponseBytes": 83682,
+      "maxResponseBytes": 83682,
+      "latestToolCount": 212,
+      "latestResponseBytes": 83682,
+      "latestInputSchemaBytes": 38492,
+      "latestDescriptionBytes": 20747
     },
     "toolCalls": {
       "total": 6,
@@ -41,41 +41,41 @@
       "durationsByTool": {
         "audit": {
           "count": 1,
+          "totalMs": 18,
+          "p95Ms": 18,
+          "maxMs": 18
+        },
+        "meta.guide": {
+          "count": 1,
+          "totalMs": 3,
+          "p95Ms": 3,
+          "maxMs": 3
+        },
+        "update-asset": {
+          "count": 2,
+          "totalMs": 27,
+          "p95Ms": 16,
+          "maxMs": 16
+        },
+        "upload-assets": {
+          "count": 1,
           "totalMs": 20,
           "p95Ms": 20,
           "maxMs": 20
         },
-        "meta.guide": {
-          "count": 1,
-          "totalMs": 5,
-          "p95Ms": 5,
-          "maxMs": 5
-        },
-        "update-asset": {
-          "count": 2,
-          "totalMs": 38,
-          "p95Ms": 21,
-          "maxMs": 21
-        },
-        "upload-assets": {
-          "count": 1,
-          "totalMs": 38,
-          "p95Ms": 38,
-          "maxMs": 38
-        },
         "verify-font-assets": {
           "count": 1,
-          "totalMs": 9,
-          "p95Ms": 9,
-          "maxMs": 9
+          "totalMs": 7,
+          "p95Ms": 7,
+          "maxMs": 7
         }
       },
       "responseBytesByTool": {
         "audit": {
           "count": 1,
-          "totalBytes": 10978,
-          "p95Bytes": 10978,
-          "maxBytes": 10978
+          "totalBytes": 5368,
+          "p95Bytes": 5368,
+          "maxBytes": 5368
         },
         "meta.guide": {
           "count": 1,
@@ -109,15 +109,15 @@
       "plannedMutations": 0,
       "committedMutations": 3,
       "verifications": 1,
-      "totalDurationMs": 110,
-      "p50DurationMs": 17,
-      "p95DurationMs": 38,
-      "totalResponseBytes": 20938,
+      "totalDurationMs": 75,
+      "p50DurationMs": 11,
+      "p95DurationMs": 20,
+      "totalResponseBytes": 15328,
       "p50ResponseBytes": 2268,
-      "p95ResponseBytes": 10978,
-      "maxResponseBytes": 10978,
-      "timeToFirstMutationMs": 24420,
-      "timeToFirstVerificationMs": 33444
+      "p95ResponseBytes": 5368,
+      "maxResponseBytes": 5368,
+      "timeToFirstMutationMs": 20287,
+      "timeToFirstVerificationMs": 28431
     }
   },
   "callSequence": [

@@ -1,0 +1,237 @@
+{
+  "schemaVersion": 3,
+  "kind": "high-impact-minimal-context-agent-evaluation-result",
+  "fixtureId": "form-modes-authoring-v1",
+  "outcome": "passed",
+  "cli": "source",
+  "provider": "openai",
+  "model": "gpt-5.6-luna",
+  "reasoningEffort": "low",
+  "commandSha256": "28aac699a3f0110972ea9fe51fd4ec9d6ec232f8893fc992357fb33590b2986c",
+  "exitCode": 0,
+  "metrics": {
+    "durationMs": 89467,
+    "tokens": {
+      "input": 1452317,
+      "cachedInput": 1376747,
+      "uncachedInput": 75570,
+      "cacheWriteInput": 0,
+      "output": 2949,
+      "reasoningOutput": 756,
+      "total": 1455266,
+      "cachedInputRate": 0.948
+    },
+    "mcpCatalog": {
+      "responses": 1,
+      "totalResponseBytes": 83682,
+      "maxResponseBytes": 83682,
+      "latestToolCount": 212,
+      "latestResponseBytes": 83682,
+      "latestInputSchemaBytes": 38492,
+      "latestDescriptionBytes": 20747
+    },
+    "toolCalls": {
+      "total": 19,
+      "succeeded": 17,
+      "failed": 2,
+      "failuresByTool": {
+        "audit": 1,
+        "templates.get": 1
+      },
+      "failuresByCode": {
+        "INVALID_INPUT": 1,
+        "MCP_TOOL_FAILED": 1
+      },
+      "issuesByCode": {
+        "unknown_field": 1
+      },
+      "issuesByPath": {
+        "path": 1
+      },
+      "durationsByTool": {
+        "audit": {
+          "count": 2,
+          "totalMs": 36,
+          "p95Ms": 30,
+          "maxMs": 30
+        },
+        "components.search": {
+          "count": 2,
+          "totalMs": 55,
+          "p95Ms": 28,
+          "maxMs": 28
+        },
+        "create-page": {
+          "count": 1,
+          "totalMs": 30,
+          "p95Ms": 30,
+          "maxMs": 30
+        },
+        "insert-component": {
+          "count": 3,
+          "totalMs": 77,
+          "p95Ms": 34,
+          "maxMs": 34
+        },
+        "inspect-instance": {
+          "count": 3,
+          "totalMs": 48,
+          "p95Ms": 35,
+          "maxMs": 35
+        },
+        "list-instances": {
+          "count": 2,
+          "totalMs": 9,
+          "p95Ms": 6,
+          "maxMs": 6
+        },
+        "meta.get-more-tools": {
+          "count": 1,
+          "totalMs": 4,
+          "p95Ms": 4,
+          "maxMs": 4
+        },
+        "meta.guide": {
+          "count": 1,
+          "totalMs": 21,
+          "p95Ms": 21,
+          "maxMs": 21
+        },
+        "templates.get": {
+          "count": 2,
+          "totalMs": 10,
+          "p95Ms": 7,
+          "maxMs": 7
+        },
+        "update-props": {
+          "count": 1,
+          "totalMs": 20,
+          "p95Ms": 20,
+          "maxMs": 20
+        },
+        "verify-page-responsive": {
+          "count": 1,
+          "totalMs": 10829,
+          "p95Ms": 10829,
+          "maxMs": 10829
+        }
+      },
+      "responseBytesByTool": {
+        "audit": {
+          "count": 2,
+          "totalBytes": 11252,
+          "p95Bytes": 9807,
+          "maxBytes": 9807
+        },
+        "components.search": {
+          "count": 2,
+          "totalBytes": 10908,
+          "p95Bytes": 9048,
+          "maxBytes": 9048
+        },
+        "create-page": {
+          "count": 1,
+          "totalBytes": 2050,
+          "p95Bytes": 2050,
+          "maxBytes": 2050
+        },
+        "insert-component": {
+          "count": 3,
+          "totalBytes": 8865,
+          "p95Bytes": 3197,
+          "maxBytes": 3197
+        },
+        "inspect-instance": {
+          "count": 3,
+          "totalBytes": 9969,
+          "p95Bytes": 4913,
+          "maxBytes": 4913
+        },
+        "list-instances": {
+          "count": 2,
+          "totalBytes": 32134,
+          "p95Bytes": 17867,
+          "maxBytes": 17867
+        },
+        "meta.get-more-tools": {
+          "count": 1,
+          "totalBytes": 95930,
+          "p95Bytes": 95930,
+          "maxBytes": 95930
+        },
+        "meta.guide": {
+          "count": 1,
+          "totalBytes": 14592,
+          "p95Bytes": 14592,
+          "maxBytes": 14592
+        },
+        "templates.get": {
+          "count": 2,
+          "totalBytes": 106997,
+          "p95Bytes": 106594,
+          "maxBytes": 106594
+        },
+        "update-props": {
+          "count": 1,
+          "totalBytes": 2523,
+          "p95Bytes": 2523,
+          "maxBytes": 2523
+        },
+        "verify-page-responsive": {
+          "count": 1,
+          "totalBytes": 12761,
+          "p95Bytes": 12761,
+          "maxBytes": 12761
+        }
+      },
+      "retries": 2,
+      "focusedReads": 5,
+      "broadReads": 0,
+      "dryRuns": 0,
+      "plannedMutations": 0,
+      "committedMutations": 5,
+      "verifications": 2,
+      "totalDurationMs": 11139,
+      "p50DurationMs": 20,
+      "p95DurationMs": 10829,
+      "totalResponseBytes": 307981,
+      "p50ResponseBytes": 3629,
+      "p95ResponseBytes": 106594,
+      "maxResponseBytes": 106594,
+      "timeToFirstMutationMs": 44172,
+      "timeToFirstVerificationMs": 69099
+    }
+  },
+  "callSequence": [
+    "meta.guide",
+    "components.search",
+    "components.search",
+    "templates.get",
+    "meta.get-more-tools",
+    "templates.get",
+    "create-page",
+    "insert-component",
+    "insert-component",
+    "insert-component",
+    "list-instances",
+    "list-instances",
+    "update-props",
+    "inspect-instance",
+    "audit",
+    "inspect-instance",
+    "inspect-instance",
+    "audit",
+    "verify-page-responsive"
+  ],
+  "checks": {
+    "guidance": "passed",
+    "privacy": "passed",
+    "expressions": "passed",
+    "boundedReads": "passed",
+    "resourceFormMode": "passed",
+    "navigationFormMode": "passed",
+    "nativeFormMode": "passed",
+    "formModesRegistryDiscovery": "passed",
+    "usageCaptured": "passed"
+  }
+}

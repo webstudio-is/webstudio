@@ -1,0 +1,222 @@
+{
+  "schemaVersion": 3,
+  "kind": "high-impact-minimal-context-agent-evaluation-result",
+  "fixtureId": "managed-form-runtime-v1",
+  "outcome": "passed",
+  "cli": "source",
+  "provider": "openai",
+  "model": "gpt-5.6-luna",
+  "reasoningEffort": "low",
+  "commandSha256": "8f980b4266db0836ec337b7b1d66d9a44894b96026fa893feb8937057c4ff4cd",
+  "exitCode": 0,
+  "metrics": {
+    "durationMs": 80207,
+    "tokens": {
+      "input": 1282868,
+      "cachedInput": 1221598,
+      "uncachedInput": 61270,
+      "cacheWriteInput": 0,
+      "output": 2274,
+      "reasoningOutput": 638,
+      "total": 1285142,
+      "cachedInputRate": 0.9522
+    },
+    "mcpCatalog": {
+      "responses": 1,
+      "totalResponseBytes": 83682,
+      "maxResponseBytes": 83682,
+      "latestToolCount": 212,
+      "latestResponseBytes": 83682,
+      "latestInputSchemaBytes": 38492,
+      "latestDescriptionBytes": 20747
+    },
+    "toolCalls": {
+      "total": 16,
+      "succeeded": 15,
+      "failed": 1,
+      "failuresByTool": {
+        "inspect-instance": 1
+      },
+      "failuresByCode": {
+        "INVALID_INPUT": 1
+      },
+      "issuesByCode": {
+        "unknown_field": 3
+      },
+      "issuesByPath": {
+        "includeBindings": 1,
+        "includeChildren": 1,
+        "includeProps": 1
+      },
+      "durationsByTool": {
+        "components.search": {
+          "count": 1,
+          "totalMs": 29,
+          "p95Ms": 29,
+          "maxMs": 29
+        },
+        "create-page": {
+          "count": 1,
+          "totalMs": 28,
+          "p95Ms": 28,
+          "maxMs": 28
+        },
+        "create-resource": {
+          "count": 1,
+          "totalMs": 42,
+          "p95Ms": 42,
+          "maxMs": 42
+        },
+        "forms.simulate-submission": {
+          "count": 3,
+          "totalMs": 44,
+          "p95Ms": 25,
+          "maxMs": 25
+        },
+        "insert-component": {
+          "count": 1,
+          "totalMs": 41,
+          "p95Ms": 41,
+          "maxMs": 41
+        },
+        "inspect-instance": {
+          "count": 2,
+          "totalMs": 21,
+          "p95Ms": 14,
+          "maxMs": 14
+        },
+        "meta.get-more-tools": {
+          "count": 3,
+          "totalMs": 8,
+          "p95Ms": 4,
+          "maxMs": 4
+        },
+        "meta.guide": {
+          "count": 1,
+          "totalMs": 33,
+          "p95Ms": 33,
+          "maxMs": 33
+        },
+        "update-props": {
+          "count": 1,
+          "totalMs": 9,
+          "p95Ms": 9,
+          "maxMs": 9
+        },
+        "update-resource": {
+          "count": 2,
+          "totalMs": 49,
+          "p95Ms": 31,
+          "maxMs": 31
+        }
+      },
+      "responseBytesByTool": {
+        "components.search": {
+          "count": 1,
+          "totalBytes": 11300,
+          "p95Bytes": 11300,
+          "maxBytes": 11300
+        },
+        "create-page": {
+          "count": 1,
+          "totalBytes": 2050,
+          "p95Bytes": 2050,
+          "maxBytes": 2050
+        },
+        "create-resource": {
+          "count": 1,
+          "totalBytes": 3134,
+          "p95Bytes": 3134,
+          "maxBytes": 3134
+        },
+        "forms.simulate-submission": {
+          "count": 3,
+          "totalBytes": 1201,
+          "p95Bytes": 467,
+          "maxBytes": 467
+        },
+        "insert-component": {
+          "count": 1,
+          "totalBytes": 3180,
+          "p95Bytes": 3180,
+          "maxBytes": 3180
+        },
+        "inspect-instance": {
+          "count": 2,
+          "totalBytes": 9752,
+          "p95Bytes": 6707,
+          "maxBytes": 6707
+        },
+        "meta.get-more-tools": {
+          "count": 3,
+          "totalBytes": 196471,
+          "p95Bytes": 122316,
+          "maxBytes": 122316
+        },
+        "meta.guide": {
+          "count": 1,
+          "totalBytes": 14278,
+          "p95Bytes": 14278,
+          "maxBytes": 14278
+        },
+        "update-props": {
+          "count": 1,
+          "totalBytes": 2267,
+          "p95Bytes": 2267,
+          "maxBytes": 2267
+        },
+        "update-resource": {
+          "count": 2,
+          "totalBytes": 6258,
+          "p95Bytes": 3129,
+          "maxBytes": 3129
+        }
+      },
+      "retries": 1,
+      "focusedReads": 2,
+      "broadReads": 0,
+      "dryRuns": 0,
+      "plannedMutations": 0,
+      "committedMutations": 6,
+      "verifications": 0,
+      "totalDurationMs": 304,
+      "p50DurationMs": 14,
+      "p95DurationMs": 42,
+      "totalResponseBytes": 249891,
+      "p50ResponseBytes": 3129,
+      "p95ResponseBytes": 122316,
+      "maxResponseBytes": 122316,
+      "timeToFirstMutationMs": 26174
+    }
+  },
+  "callSequence": [
+    "meta.guide",
+    "meta.get-more-tools",
+    "components.search",
+    "create-page",
+    "insert-component",
+    "create-resource",
+    "meta.get-more-tools",
+    "inspect-instance",
+    "meta.get-more-tools",
+    "inspect-instance",
+    "update-props",
+    "forms.simulate-submission",
+    "update-resource",
+    "forms.simulate-submission",
+    "update-resource",
+    "forms.simulate-submission"
+  ],
+  "checks": {
+    "guidance": "passed",
+    "privacy": "passed",
+    "expressions": "passed",
+    "boundedReads": "passed",
+    "runtimeFormFields": "passed",
+    "runtimeFormAction": "passed",
+    "runtimeSessionPreview": "passed",
+    "runtimeSyntheticInputs": "passed",
+    "runtimeObservedStates": "passed",
+    "usageCaptured": "passed"
+  }
+}
