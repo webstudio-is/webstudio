@@ -15,4 +15,16 @@ for (const library of componentMetaLibraries) {
   }
 }
 
+export const getAncestorReferenceMeta = (
+  component: string | undefined,
+  propName: string
+) => {
+  const prop = component
+    ? componentMetas.get(component)?.props?.[propName]
+    : undefined;
+  if (prop?.control === "select") {
+    return prop.ancestorReference;
+  }
+};
+
 export { animationComponentNamespace, radixComponentNamespace } from "./shared";

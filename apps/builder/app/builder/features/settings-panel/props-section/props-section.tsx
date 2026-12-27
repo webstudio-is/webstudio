@@ -1,3 +1,4 @@
+import { getAncestorReferenceMeta } from "@webstudio-is/sdk-components-registry/metas";
 import { PlayerControl } from "./animation/player-control";
 import { useMemo, useState } from "react";
 import { parseError } from "~/shared/error/error-parse";
@@ -281,8 +282,8 @@ const renderProperty = (
     },
   });
   if (
-    (component === "Lottie" || component === "Video") &&
-    ["group", "animation", "timeline"].includes(propName)
+    ["group", "animation", "timeline"].includes(propName) &&
+    getAncestorReferenceMeta(component, "group")?.selectionProp === "animation"
   ) {
     return (
       <Box key={propName} css={{ paddingInline: theme.panel.paddingInline }}>

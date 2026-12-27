@@ -156,6 +156,8 @@ Video Animation settings: `timeline` is a boolean. Prefer `insert-component` for
 
 To check which player Auto will use for a Lottie file, call `components.get` with the file as `source`. For a .lottie file with multiple animations, include `animationId` in `source` to check a specific animation. The Player description reports the selection and, when available, the compatibility reason.
 
+For a Rive file, call `components.get` with `component: "Rive"` and the file's `assetId` or `url` in `source`. Include `source.artboard` to discover its state machines and numeric View Model paths. Select one `number` per player. Use `update-props` for a fixed `value` or `bind-props` for a Webstudio data binding. To drive that number from an Animation Group, set `group`, `animation`, `timeline: true`, `startValue`, and `endValue`. Use the range intended by the file author.
+
 Use JSX fragments for authored animation structures when you need styled, editable examples. Put the final visual state in `ws:style` and put the starting or ending animated state in the Animation Group `action` keyframes. Include an explicit `offset` on every keyframe: use `offset: 0` for starting-state keyframes with `fill:"backwards"` and `offset: 1` for ending-state keyframes with `fill:"forwards"`.
 
 ```tsx

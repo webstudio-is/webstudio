@@ -43,6 +43,7 @@
     "@clack/prompts": "^0.10.0",
     "@emotion/hash": "^0.9.2",
     "@lottiefiles/dotlottie-web": "0.85.0",
+    "@rive-app/canvas": "2.61.0",
     "@trpc/client": "^10.45.2",
     "@webstudio-is/http-client": "workspace:*",
     "@webstudio-is/project-migrations": "workspace:*",

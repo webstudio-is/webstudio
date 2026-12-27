@@ -427,7 +427,7 @@ Use MCP itself after startup, or call the same tools with `webstudio mcp single-
 - `components.coverage-status`: page-specific covered/missing component report with `missingRoots` and `missingParts`
 - `components.search`: focused component/template search by id, namespace, label, category, or content model
 - `components.find`: compatibility alias for focused component search
-- `components.get`: full metadata for one component id
+- `components.get`: inspect one component. For Rive, pass `source.assetId` or `source.url` and an optional `source.artboard` to discover the file’s artboards, state machines, and numeric View Model paths.
 - `templates.list`: compact metadata for template-backed insertions only
 - `templates.get`: full registry item and payload metadata for one template
 - `search-project`: find a known value or id with `webstudio search-project '{"query":"pricing"}'` or MCP `search-project {"query":"pricing"}`; use focused list/get tools when the target structure is unknown

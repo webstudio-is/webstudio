@@ -12058,6 +12058,8 @@ const createAnimationMcp = (assets: BuilderState["assets"] = new Map()) => {
   let version = 1;
   const contractsByCommand = new Map(
     [
+      "bind-props",
+      "create-variable",
       "list-breakpoints",
       "create-breakpoint",
       "list-keyframes",
@@ -12209,6 +12211,74 @@ test("offers a standalone Video with native playback controls", async () => {
       expect.objectContaining({ name: "controls", value: true }),
     ])
   );
+});
+
+test("inserts a Rive player, connects a named animation, and binds its number through MCP", async () => {
+  const mcp = createAnimationMcp();
+  const inserted = await mcp.callTool({
+    name: "insert-component",
+    input: { component: "Rive", parentInstanceId: "anim-group" },
+  });
+  const [instanceId] = (
+    inserted.structuredContent.data as { rootInstanceIds: string[] }
+  ).rootInstanceIds;
+  await mcp.callTool({
+    name: "update-props",
+    input: {
+      updates: [
+        {
+          instanceId: "anim-group",
+          name: "action",
+          type: "animationAction",
+          value: { type: "scroll", animations: [{ name: "Gauge" }] },
+        },
+        {
+          instanceId,
+          name: "src",
+          type: "string",
+          value: "https://example.com/gauge.riv",
+        },
+        { instanceId, name: "group", type: "string", value: "nearest" },
+        { instanceId, name: "timeline", type: "boolean", value: true },
+        { instanceId, name: "number", type: "string", value: "level" },
+        { instanceId, name: "startValue", type: "number", value: 20 },
+        { instanceId, name: "endValue", type: "number", value: 80 },
+      ],
+    },
+  });
+  await mcp.callTool({
+    name: "create-variable",
+    input: {
+      scopeInstanceId: "anim-group",
+      name: "gaugeValue",
+      value: { type: "number", value: 42 },
+    },
+  });
+  await mcp.callTool({
+    name: "bind-props",
+    input: {
+      bindings: [
+        {
+          instanceId,
+          name: "value",
+          binding: { type: "expression", value: "gaugeValue" },
+        },
+      ],
+    },
+  });
+  const inspected = await mcp.callTool({
+    name: "inspect-instance",
+    input: { instanceId, include: ["props"] },
+  });
+  expect(inspected.structuredContent.data).toMatchObject({
+    props: expect.arrayContaining([
+      expect.objectContaining({ name: "animation", value: "Gauge" }),
+      expect.objectContaining({ name: "number", value: "level" }),
+      expect.objectContaining({ name: "value", type: "expression" }),
+      expect.objectContaining({ name: "startValue", value: 20 }),
+      expect.objectContaining({ name: "endValue", value: 80 }),
+    ]),
+  });
 });
 
 test("inserts Lottie and round-trips its source and playback settings through MCP", async () => {

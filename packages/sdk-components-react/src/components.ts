@@ -33,6 +33,7 @@ export { Textarea } from "./textarea";
 export { RadioButton } from "./radio-button";
 export { Checkbox } from "./checkbox";
 export { Lottie } from "./lottie";
+export { Rive } from "./rive";
 export { Vimeo } from "./vimeo";
 export { YouTube } from "./youtube";
 export { VimeoPreviewImage } from "./vimeo-preview-image";

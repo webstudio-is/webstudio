@@ -60,6 +60,7 @@ export default defineConfig({
       entry: [
         "src/cli.ts",
         "src/commands/lottie/lottie-options-worker.ts",
+        "src/commands/rive/rive-options-worker.ts",
         "src/preview-server/preview-process-supervisor.ts",
       ],
       formats: ["es"],

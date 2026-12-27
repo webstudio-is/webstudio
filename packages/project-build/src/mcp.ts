@@ -638,12 +638,13 @@ const insertCollectionMcpInput = insertCollectionInput
     "Create a Collection, bind its complete iterable, and insert one repeated-item Webstudio JSX fragment atomically. Internal item parameters are generated automatically."
   );
 
+const sourceSelection = {
+  animationId: z.string().optional(),
+  artboard: z.string().optional(),
+};
 const componentSource = z.union([
-  z.strictObject({
-    assetId: z.string().min(1),
-    animationId: z.string().optional(),
-  }),
-  z.strictObject({ url: z.url(), animationId: z.string().optional() }),
+  z.strictObject({ assetId: z.string().min(1), ...sourceSelection }),
+  z.strictObject({ url: z.url(), ...sourceSelection }),
 ]);
 export type ComponentSource = z.infer<typeof componentSource>;
 
@@ -5776,9 +5777,13 @@ const getComponentStateUsage = (
 };
 
 const playerGuidance =
-  "Set group on Video or Lottie to none, nearest, or an ancestor Animation Group instance ID. Set animation to the name of an animation in that group. Turn Timeline on to follow its progress, or off to play and pause.";
+  "Set group on Video, Lottie, or Rive to none, nearest, or an ancestor Animation Group instance ID. Set animation to the name of an animation in that group. Turn Timeline on to follow its progress, or off to play and pause.";
 
 const animationComponentGuidanceByComponent = new Map<string, string>([
+  [
+    "Rive",
+    `${playerGuidance} Inspect a .riv file with components.get, using source.assetId or source.url. Include source.artboard to see that artboard's state machines and number paths. Set artboard, stateMachine and number to exact names from the result. Set value with update-props or bind-props. A connected timeline controls the selected number using startValue and endValue in the file author's units. Leave controls enabled to let visitors pause playback.`,
+  ],
   ["Video", playerGuidance],
   [
     "Lottie",

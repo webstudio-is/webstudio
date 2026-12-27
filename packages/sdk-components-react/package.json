@@ -58,6 +58,11 @@
       "types": "./lib/types/templates.d.ts",
       "import": "./lib/templates.js"
     },
+    "./rive-options": {
+      "webstudio": "./src/rive-options.ts",
+      "types": "./lib/types/rive-options.d.ts",
+      "import": "./lib/rive-options.js"
+    },
     "./lottie-options": {
       "webstudio": "./src/lottie-options.ts",
       "types": "./lib/types/lottie-options.d.ts",
@@ -96,6 +101,7 @@
     "@dotlottie/dotlottie-js": "1.10.0",
     "@lottiefiles/dotlottie-web": "0.85.0",
     "@react-aria/utils": "^3.27.0",
+    "@rive-app/canvas": "2.61.0",
     "@shikijs/langs": "4.4.1",
     "@shikijs/themes": "4.4.1",
     "@webstudio-is/content-engine": "workspace:*",

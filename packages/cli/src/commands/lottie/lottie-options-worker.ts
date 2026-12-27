@@ -21,7 +21,8 @@ const wasm = await readFile(
 DotLottie.setWasmUrl(`data:application/wasm;base64,${wasm.toString("base64")}`);
 await DotLottie.preload();
 
-const { file, animationId }: { file: Blob; animationId?: string } = workerData;
+const { file, selection: animationId }: { file: Blob; selection?: string } =
+  workerData;
 const player = new DotLottie({
   canvas: { width: 1, height: 1 },
   autoplay: false,

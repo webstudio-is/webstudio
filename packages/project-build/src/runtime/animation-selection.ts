@@ -1,3 +1,4 @@
+import { getAncestorReferenceMeta } from "@webstudio-is/sdk-components-registry/metas";
 import { findProp } from "./prop-utils";
 import {
   getParentInstanceById,
@@ -80,14 +81,17 @@ export const updateAnimationConsumers = ({
     ) {
       continue;
     }
-    const player = instances.get(playerId);
-    if (player?.component !== "Lottie" && player?.component !== "Video") {
+    const reference = getAncestorReferenceMeta(
+      instances.get(playerId)?.component,
+      "group"
+    );
+    if (reference?.selectionProp !== "animation") {
       continue;
     }
     parents ??= getParentInstanceById(instances);
     const target = findMatchingAncestor(playerId, parents, (id) =>
       link === "nearest"
-        ? instances.get(id)?.component === instances.get(groupId)?.component
+        ? instances.get(id)?.component === reference.component
         : id === link
     );
     if (target !== groupId) {
@@ -128,9 +132,12 @@ export const applyAnimationDefaults = ({
       continue;
     }
     const { instanceId } = link;
-    const player = instances.get(instanceId);
+    const reference = getAncestorReferenceMeta(
+      instances.get(instanceId)?.component,
+      "group"
+    );
     if (
-      (player?.component !== "Video" && player?.component !== "Lottie") ||
+      reference?.selectionProp !== "animation" ||
       findProp(nextProps, instanceId, "animation")
     ) {
       continue;
@@ -146,9 +153,7 @@ export const applyAnimationDefaults = ({
         findMatchingAncestor(
           instanceId,
           parents,
-          (id) =>
-            instances.get(id)?.component ===
-            "@webstudio-is/sdk-components-animation:AnimateChildren"
+          (id) => instances.get(id)?.component === reference.component
         ) ?? "";
     }
     const pending = findProp(nextProps, group, "action");
