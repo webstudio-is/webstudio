@@ -16,7 +16,6 @@ export const meta: WsComponentMeta = {
     "animation",
     "timeline",
     "src",
-    "player",
     "animationId",
     "alt",
     "autoplay",
@@ -26,12 +25,18 @@ export const meta: WsComponentMeta = {
     "fit",
     "startFrame",
     "endFrame",
+    "player",
   ],
   props: {
     ...props,
     ...playerProps,
     group: { ...playerProps.group, label: "Group" },
-    player: { ...props.player, label: "Player" },
+    player: {
+      ...props.player,
+      label: "Player",
+      description:
+        "Auto chooses a player for the animation. Lightweight downloads less data. Choose Full if the animation doesn’t look right.",
+    },
     alt: {
       ...props.alt,
       description: undefined,

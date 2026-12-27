@@ -71,6 +71,7 @@
   },
   "scripts": {
     "build": "vite build --config ../../vite.sdk-components.config.ts",
+    "generate:lottie": "node scripts/generate-lottie-validator.mjs",
     "build:args": "NODE_OPTIONS=--conditions=webstudio generate-arg-types './src/*.tsx !./src/*.stories.tsx !./src/*.test.{ts,tsx} !./src/*.ws.ts !./src/*.template.tsx' && oxfmt \"**/*.props.ts\"",
     "build:stories": "tsx --conditions=webstudio src/generate-stories.ts && oxfmt \"src/__generated__/*.stories.tsx\"",
     "dts": "tsc --project tsconfig.dts.json",
@@ -110,6 +111,7 @@
     "shiki": "4.4.1"
   },
   "devDependencies": {
+    "@lottie-animation-community/lottie-specs": "0.3.2",
     "@testing-library/dom": "^10.4.0",
     "@testing-library/react": "^16.2.0",
     "@types/react": "^18.2.70",
@@ -121,6 +123,8 @@
     "@webstudio-is/sdk-cli": "workspace:*",
     "@webstudio-is/template": "workspace:*",
     "@webstudio-is/tsconfig": "workspace:*",
+    "ajv": "8.20.0",
+    "esbuild": "0.25.3",
     "fflate": "0.8.3",
     "nanostores": "^0.11.3",
     "playwright": "1.50.1",

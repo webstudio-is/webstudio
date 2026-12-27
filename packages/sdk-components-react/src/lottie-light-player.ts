@@ -2,7 +2,7 @@
 import lottie from "lottie-web/build/player/lottie_light_canvas";
 import type { AnimationItem } from "lottie-web";
 import type { Fit, Layout, Manifest } from "@lottiefiles/dotlottie-web";
-import type { LottiePlayer } from "./lottie-player-types";
+import type { LottieAnimation, LottiePlayer } from "./lottie-player-types";
 
 export class LightweightPlayer implements LottiePlayer {
   private canvas: HTMLCanvasElement;
@@ -27,61 +27,12 @@ export class LightweightPlayer implements LottiePlayer {
     return { fit: this.fit };
   }
 
-  async load(source: ArrayBuffer, signal: AbortSignal, animationId?: string) {
-    let data: unknown;
-    try {
-      data = JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(source)
-      );
-    } catch {
-      // SSR bundlers otherwise resolve the Node entry and try to bundle native sharp.
-      const { getManifest, getAnimations, getImage } =
-        await import("@dotlottie/dotlottie-js/index.browser");
-      const archive = new Uint8Array(source);
-      const manifest = await getManifest(archive);
-      if (!manifest || !Array.isArray(manifest.animations)) {
-        throw new Error();
-      }
-      this.manifest = {
-        animations: manifest.animations.map(({ id }) => ({ id })),
-      };
-      const ids = this.manifest.animations.map(({ id }) => id);
-      const initial =
-        "initial" in manifest ? manifest.initial?.animation : undefined;
-      this.activeAnimationId = ids.includes(animationId ?? "")
-        ? animationId
-        : ids.includes(initial ?? "")
-          ? initial
-          : ids[0];
-      if (!this.activeAnimationId) {
-        throw new Error();
-      }
-      const animations = await getAnimations(
-        archive,
-        { inlineAssets: true },
-        ({ name }) => name === this.activeAnimationId
-      );
-      const selected = animations[this.activeAnimationId];
-      if (selected?.assets) {
-        // The archive reader can leave filename-based images unresolved.
-        for (const asset of selected.assets) {
-          if (
-            "p" in asset &&
-            typeof asset.p === "string" &&
-            "u" in asset &&
-            asset.e !== 1
-          ) {
-            const image = await getImage(archive, asset.p);
-            if (image) {
-              asset.p = image;
-              asset.u = "";
-              asset.e = 1;
-            }
-          }
-        }
-      }
-      data = selected;
-    }
+  async load(
+    { data, manifest, activeAnimationId }: LottieAnimation,
+    signal: AbortSignal
+  ) {
+    this.manifest = manifest ?? null;
+    this.activeAnimationId = activeAnimationId;
     if (
       !data ||
       typeof data !== "object" ||

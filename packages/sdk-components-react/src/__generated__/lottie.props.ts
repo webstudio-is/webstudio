@@ -46,7 +46,7 @@ export const props: Record<string, PropMeta> = {
     control: "radio",
     type: "string",
     defaultValue: "Full",
-    options: ["Lightweight", "Full"],
+    options: ["Auto", "Lightweight", "Full"],
   },
   speed: {
     required: false,

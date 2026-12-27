@@ -20,11 +20,11 @@ const solid = (color: string, start: number, end: number) => ({
   op: end,
   st: 0,
   ks: {
-    o: { k: 100 },
-    r: { k: 0 },
-    p: { k: [0, 0] },
-    a: { k: [0, 0] },
-    s: { k: [100, 100] },
+    o: { a: 0, k: 100 },
+    r: { a: 0, k: 0 },
+    p: { a: 0, k: [0, 0] },
+    a: { a: 0, k: [0, 0] },
+    s: { a: 0, k: [100, 100] },
   },
 });
 const animation = (first: string, last: string) =>
@@ -337,6 +337,199 @@ test("the lightweight player applies frame ranges and reverse playback", async (
   await waitFor(() => expect(pixel()).toEqual(blue));
 });
 
+const center = { a: 0, k: [16, 16] };
+const size = { a: 0, k: [28, 28] };
+const tangents = [
+  [0, 0],
+  [0, 0],
+  [0, 0],
+  [0, 0],
+];
+
+test.each([
+  { ty: "rc", s: size, p: center, r: { a: 0, k: 0 } },
+  { ty: "el", s: size, p: center },
+  {
+    ty: "sh",
+    ks: {
+      a: 0,
+      k: {
+        c: true,
+        v: [
+          [2, 2],
+          [30, 2],
+          [30, 30],
+          [2, 30],
+        ],
+        i: tangents,
+        o: tangents,
+      },
+    },
+  },
+])("Auto animates a grouped $ty shape with Lightweight", async (shape) => {
+  const ks = solid("#ff0000", 0, 30).ks;
+  const opacity = {
+    a: 1,
+    k: [
+      { t: 0, s: [100], i: { x: 0.75, y: 0.75 }, o: { x: 0.25, y: 0.25 } },
+      { t: 20, s: [50], h: 1 },
+    ],
+  };
+  const group = {
+    ty: "gr",
+    it: [
+      shape,
+      { ty: "fl", c: { a: 0, k: [1, 0, 0, 1] }, o: ks.o },
+      { ty: "tr", ...ks, o: opacity },
+    ],
+  };
+  const src = source(
+    JSON.stringify({
+      ...JSON.parse(json),
+      layers: [{ ty: 4, ip: 0, op: 30, st: 0, ind: 1, ks, shapes: [group] }],
+    })
+  );
+  const view = (startFrame: number) => (
+    <Lottie
+      player="Auto"
+      src={src}
+      fit="none"
+      style={{ width: 96, height: 96 }}
+      startFrame={startFrame}
+      autoplay={false}
+    />
+  );
+  const { rerender } = render(view(0));
+  await waitFor(() => expect(document.querySelector("canvas")?.width).toBe(32));
+  await waitFor(() => expect(pixel()).toEqual(red));
+  rerender(view(10));
+  await waitFor(() => expect(pixel()[3]).toBeCloseTo(191, -1));
+  rerender(view(20));
+  await waitFor(() => expect(pixel()[3]).toBeCloseTo(128, -1));
+});
+
+test("Auto draws a plain round stroke with Lightweight", async () => {
+  const ks = solid("#ff0000", 0, 30).ks;
+  const shapes = [
+    { ty: "rc", s: { a: 0, k: [24, 24] }, p: center, r: { a: 0, k: 0 } },
+    {
+      ty: "st",
+      c: { a: 0, k: [1, 0, 0, 1] },
+      o: ks.o,
+      w: { a: 0, k: 4 },
+      lc: 2,
+      lj: 2,
+      ml: 0,
+    },
+  ];
+  const src = source(
+    JSON.stringify({
+      ...JSON.parse(json),
+      mn: "example",
+      layers: [{ ty: 4, ip: 0, op: 30, st: 0, ind: 1, ks, shapes }],
+    })
+  );
+  render(
+    <Lottie
+      player="Auto"
+      src={src}
+      fit="none"
+      style={{ width: 96, height: 96 }}
+      autoplay={false}
+    />
+  );
+  await waitFor(() => expect(document.querySelector("canvas")?.width).toBe(32));
+  await waitFor(() => expect(pixel(0, 0.125)).toEqual(red));
+  expect(pixel()[3]).toBe(0);
+});
+
+test("Auto displays a solid layer without a start time", async () => {
+  const data = JSON.parse(json);
+  delete data.layers[0].st;
+  render(
+    <Lottie player="Auto" src={source(JSON.stringify(data))} autoplay={false} />
+  );
+  await waitFor(() => expect(pixel()).toEqual(red));
+});
+
+test("Auto inspects the active archive entry, keeps timeline control and honors overrides", async () => {
+  const layer = solid("#ff0000", 0, 30);
+  const data = {
+    v: "5.7.4",
+    fr: 30,
+    ip: 0,
+    op: 30,
+    w: 32,
+    h: 32,
+    assets: [],
+    layers: [layer],
+  };
+  const expression = {
+    ...data,
+    layers: [
+      {
+        ...layer,
+        ks: { ...layer.ks, o: { a: 0, k: 100, x: "$bm_rt = time * 100;" } },
+      },
+    ],
+  };
+  const src = source(
+    zipSync({
+      "manifest.json": strToU8(
+        JSON.stringify({
+          version: "2",
+          animations: [{ id: "basic" }, { id: "advanced" }],
+          initial: { animation: "advanced" },
+        })
+      ),
+      "a/basic.json": strToU8(JSON.stringify(data)),
+      "a/advanced.json": strToU8(JSON.stringify(expression)),
+    })
+  );
+  const requests = vi.spyOn(window, "fetch");
+  const progress = atom<number | undefined>(0.5);
+  const group = {
+    connect: () => ({ $progress: progress, $visible: atom(true) }),
+  };
+  const view = (
+    player?: "Auto" | "Full" | "Lightweight",
+    animationId?: string,
+    url = src
+  ) => (
+    <AnimationGroupContext.Provider value={group}>
+      <Lottie
+        player={player}
+        src={url}
+        animationId={animationId}
+        group="nearest"
+        timeline
+        endFrame={20}
+        fit="none"
+        style={{ width: 96, height: 96 }}
+      />
+    </AnimationGroupContext.Provider>
+  );
+  const { rerender, unmount } = render(view("Auto", "basic"));
+  await waitFor(() => expect(pixel()).toEqual(red));
+  // Lightweight keeps a native-sized canvas for "none", Full draws into the wrapper.
+  await waitFor(() => expect(document.querySelector("canvas")?.width).toBe(32));
+  expect(requests.mock.calls.filter(([url]) => url === src)).toHaveLength(1);
+  rerender(view("Auto", "missing"));
+  await waitFor(() => expect(pixel()[3]).toBe(85));
+  expect(requests.mock.calls.filter(([url]) => url === src)).toHaveLength(2);
+  progress.set(1);
+  await waitFor(() => expect(pixel()[3]).toBe(170));
+  rerender(view("Auto", undefined, source(JSON.stringify(data))));
+  await waitFor(() => expect(document.querySelector("canvas")?.width).toBe(32));
+  await waitFor(() => expect(pixel()).toEqual(red));
+  rerender(view("Lightweight"));
+  await waitFor(() => expect(pixel()).toEqual(red));
+  rerender(view());
+  await waitFor(() => expect(pixel()[3]).toBe(170));
+  unmount();
+  expect(progress.lc).toBe(0);
+});
+
 test("the lightweight player does not execute embedded expressions", async () => {
   const layer = solid("#ff0000", 0, 30);
   const data = {
@@ -628,4 +821,19 @@ test("an empty Group leaves Lottie autonomous and resumes control when an entry 
   rerender(view(false));
   await waitFor(() => expect(pixel()).toEqual(blue));
   expect($progress.lc).toBe(1);
+});
+
+test("Auto lets Full read an archive whose entry has no usable name", async () => {
+  const src = source(
+    zipSync({
+      "manifest.json": strToU8(
+        JSON.stringify({ version: "2", animations: [{ id: "" }] })
+      ),
+      "a/.json": strToU8(json),
+    })
+  );
+  const requests = vi.spyOn(window, "fetch");
+  render(<Lottie player="Auto" src={src} autoplay={false} />);
+  await waitFor(() => expect(pixel()).toEqual(red));
+  expect(requests.mock.calls.filter(([url]) => url === src)).toHaveLength(1);
 });

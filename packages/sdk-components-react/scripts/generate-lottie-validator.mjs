@@ -1,0 +1,178 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import standalone from "ajv/dist/standalone/index.js";
+import { transform } from "esbuild";
+
+// Spec 1.0 accepts extension types by design. Limit the Lightweight path to
+// known 2D content and inert exporter metadata. An unrecognized feature
+// selects Full, it does not make the animation invalid.
+const specs = new URL(
+  ".",
+  import.meta.resolve("@lottie-animation-community/lottie-specs")
+);
+const schema = JSON.parse(
+  await readFile(new URL("data/lottie.schema.json", specs), "utf8")
+);
+const { composition, helpers, layers, properties, shapes, values } =
+  schema.$defs;
+const close = (node, fields = {}) => {
+  node.unevaluatedProperties = false;
+  node.properties = { ...node.properties, ...fields };
+};
+const zero = { const: 0 };
+const integer = { type: "integer" };
+const number = { type: "number" };
+const text = { type: "string" };
+const metadata = {
+  nm: text,
+  mn: text,
+  ix: integer,
+  cl: text,
+  ln: text,
+  hd: { type: "boolean" },
+};
+
+// lottie-web converts colors and paths based on the exporter version.
+// Only select Lightweight for versions verified with both renderers.
+composition.animation.required = ["v"];
+close(composition.animation, {
+  v: { enum: ["5.5.7", "5.7.1", "5.7.4"] },
+  mn: text,
+  meta: { type: "object" },
+  ddd: zero,
+  slots: false,
+  assets: { maxItems: 0 },
+});
+helpers["slottable-object"].properties.sid = false;
+// lottie_light_canvas subtracts st for visibility, reads radius and traverses
+// group contents directly, even though these fields are optional in the spec.
+layers.layer.allOf[1].required.push("st");
+shapes.rectangle.allOf[1].required.push("r");
+shapes.group.allOf[1].required.push("it");
+shapes.transform.required = ["o"];
+helpers.transform.allOf[0].properties.sk = false;
+helpers.transform.allOf[0].properties.sa = false;
+
+const restrict = (category, union, accepted, fields) => {
+  const definitions = schema.$defs[category];
+  definitions[union].oneOf = accepted.map((name) => {
+    close(definitions[name], fields);
+    return {
+      $ref: `#/$defs/${category}/${name}`,
+    };
+  });
+};
+restrict("layers", "all-layers", ["solid-layer", "shape-layer"], {
+  ...metadata,
+  ddd: zero,
+  bm: zero,
+  ao: zero,
+  parent: false,
+  st: number,
+  sr: { const: 1 },
+  tt: false,
+  tp: false,
+  masksProperties: { maxItems: 0 },
+  hasMask: { const: false },
+});
+restrict(
+  "shapes",
+  "all-graphic-elements",
+  ["ellipse", "fill", "group", "path", "rectangle", "stroke", "transform"],
+  { ...metadata, bm: zero, cix: integer }
+);
+
+// The verified stroke profile uses round caps and joins, without dashes.
+shapes.stroke.required = ["lc", "lj"];
+Object.assign(shapes.stroke.properties, {
+  lc: { const: 2 },
+  lj: { const: 2 },
+  d: false,
+  ml2: false,
+});
+
+// Close composed schemas at the point of use, after allOf has contributed
+// its properties. Split positions legitimately have x and y, expressions do not.
+close(layers["visual-layer"].allOf[1].properties.ks);
+close(values.bezier);
+values.vector.minItems = 1;
+
+// Lightweight indexes a 2D tangent pair for every vertex. Restrict paths
+// to the static variant because topology can change between keyframes.
+properties["bezier-property"].oneOf[1] = false;
+const vertices = { $data: "1/v/length" };
+for (const key of ["i", "o", "v"]) {
+  const points = values.bezier.properties[key];
+  points.items.minItems = 2;
+  if (key === "v") {
+    points.minItems = 1;
+  } else {
+    points.minItems = points.maxItems = vertices;
+  }
+}
+
+// Without a hold, interpolation reads both easing handles. Apply the same
+// rule to the final keyframe because the schema cannot identify it by index.
+properties["base-keyframe"].anyOf = [
+  { required: ["h"], properties: { h: { const: 1 } } },
+  { required: ["i", "o"] },
+];
+for (const coordinate of Object.values(
+  properties["easing-handle"].properties
+)) {
+  coordinate.oneOf = coordinate.oneOf.filter(({ type }) => type === "number");
+}
+for (const name of ["scalar", "vector", "color", "position"]) {
+  const property = properties[name + "-property"];
+  property.required = ["a", "k"];
+  const [fixed, animated] = property.oneOf;
+  animated.properties.k.minItems = 2;
+  if (name === "scalar") {
+    animated.properties.k.items.properties = { s: { maxItems: 1 } };
+  } else if (name === "vector" || name === "position") {
+    fixed.properties.k.minItems = 2;
+    animated.properties.k.items.properties = { s: { minItems: 2 } };
+  }
+}
+// Closing the shared vector keyframe also excludes spatial tangents from
+// position keyframes. Lightweight follows a separate interpolation path for them.
+for (const [name, node] of Object.entries(properties)) {
+  if (name !== "base-keyframe") {
+    close(node, { ix: integer, l: integer });
+  }
+}
+properties["position-property"].properties.s = { const: false };
+
+const ajv = new Ajv2020({
+  $data: true,
+  strict: false,
+  ownProperties: true,
+  validateFormats: false,
+  inlineRefs: false,
+  messages: false,
+  code: { source: true, esm: true, optimize: 2 },
+});
+const code = standalone(ajv, ajv.compile(schema));
+const license = await readFile(new URL("../COPYING", specs), "utf8");
+const { code: output } = await transform(code, {
+  format: "esm",
+  minify: true,
+  banner: `// Generated by scripts/generate-lottie-validator.mjs.\n/*! ${license.trim()} */`,
+});
+const directory = new URL("../src/__generated__/", import.meta.url);
+for (const [name, content] of [
+  ["lottie-validator.js", output],
+  [
+    "lottie-validator.d.ts",
+    "// Generated by scripts/generate-lottie-validator.mjs.\nexport default function supportsLightweight(data: unknown): boolean;\n",
+  ],
+]) {
+  const file = new URL(name, directory);
+  if (process.argv.includes("--check")) {
+    if ((await readFile(file, "utf8")) !== content) {
+      throw new Error(`${name} is stale. Run pnpm generate:lottie.`);
+    }
+  } else {
+    await writeFile(file, content);
+  }
+}

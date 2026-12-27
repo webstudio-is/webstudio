@@ -2873,6 +2873,9 @@ importers:
         specifier: 4.4.1
         version: 4.4.1
     devDependencies:
+      '@lottie-animation-community/lottie-specs':
+        specifier: 0.3.2
+        version: 0.3.2
       '@testing-library/dom':
         specifier: ^10.4.0
         version: 10.4.0
@@ -2906,6 +2909,12 @@ importers:
       '@webstudio-is/tsconfig':
         specifier: workspace:*
         version: link:../tsconfig
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
+      esbuild:
+        specifier: 0.25.3
+        version: 0.25.3
       fflate:
         specifier: 0.8.3
         version: 0.8.3
@@ -5549,6 +5558,10 @@ packages:
 
   '@lezer/yaml@1.0.4':
     resolution: {integrity: sha512-2lrrHqxalACEbxIbsjhqGpSW8kWpUKuY6RHgnSAFZa6qK62wvnPxA8hGOwOoDbwHcOFs5M4o27mjGu+P7TvBmw==}
+
+  '@lottie-animation-community/lottie-specs@0.3.2':
+    resolution: {integrity: sha512-riB112WfFOGSk/jssZqDxTMIofB67zOh+lEoJYvmuhOLcsBr94Lghm3saihsrcZ33lk1z5hyiE09l0DB4bs6qg==}
+    hasBin: true
 
   '@lottie-animation-community/lottie-types@1.3.0':
     resolution: {integrity: sha512-vWHeBR/EbZEhWj3p0n1Xch/nInLU6QFsLrpFSoudF/TBYHFv/M0RITmJ9UGPmDVsoxF0eV25rGFhl8qLjRpWmg==}
@@ -15600,6 +15613,10 @@ snapshots:
       '@lezer/common': 1.2.3
       '@lezer/highlight': 1.2.1
       '@lezer/lr': 1.4.2
+
+  '@lottie-animation-community/lottie-specs@0.3.2':
+    dependencies:
+      ajv: 8.20.0
 
   '@lottie-animation-community/lottie-types@1.3.0': {}
 

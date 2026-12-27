@@ -1,4 +1,4 @@
-import type { DotLottie } from "@lottiefiles/dotlottie-web";
+import type { DotLottie, Manifest } from "@lottiefiles/dotlottie-web";
 
 export type LottiePlayer = Pick<
   DotLottie,
@@ -18,3 +18,9 @@ export type LottiePlayer = Pick<
   | "setSpeed"
   | "totalFrames"
 > & { setMode(mode: "forward" | "reverse"): void };
+
+export type LottieAnimation = {
+  data: unknown;
+  manifest?: Manifest;
+  activeAnimationId?: string;
+};

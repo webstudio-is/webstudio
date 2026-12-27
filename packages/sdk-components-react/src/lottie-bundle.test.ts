@@ -14,6 +14,7 @@ test.each(["Box", "Lottie"])(
     );
     const encoded = wasm.toString("base64");
     const playerFiles: string[] = [];
+    let validatorSize = 0;
     let lightweightSize = 0;
     let archiveSize = 0;
     let fullFile = "";
@@ -55,6 +56,16 @@ test.each(["Box", "Lottie"])(
                   playerFiles.push("asset");
                 }
               } else {
+                if (
+                  Object.keys(file.modules).some((id) =>
+                    id.endsWith("/lottie-validator.js")
+                  )
+                ) {
+                  expect(file.isDynamicEntry).toBe(true);
+                  validatorSize = gzipSync(file.code).length;
+                  expect(file.imports).toEqual([]);
+                  expect(file.dynamicImports).toEqual([]);
+                }
                 if (file.code.includes(encoded)) {
                   playerFiles.push(file.isDynamicEntry ? "lazy" : "initial");
                   fullFile = file.fileName;
@@ -86,26 +97,29 @@ test.each(["Box", "Lottie"])(
     });
     expect(playerFiles).toEqual(component === "Box" ? [] : ["lazy"]);
     if (component === "Lottie") {
+      expect(validatorSize).toBeGreaterThan(0);
       expect(lightweightSize).toBeGreaterThan(0);
       expect(archiveSize).toBeGreaterThan(0);
-      expect(lightweightSize + archiveSize).toBeLessThan(100 * 1024);
+      expect(validatorSize + lightweightSize + archiveSize).toBeLessThan(
+        100 * 1024
+      );
       expect(lightweightImports).not.toContain(archiveFile);
-      expect(lightweightDynamicImports).toContain(archiveFile);
+      expect(lightweightDynamicImports).not.toContain(archiveFile);
       expect([
         ...lightweightImports,
         ...lightweightDynamicImports,
       ]).not.toContain(fullFile);
     } else {
-      expect(lightweightSize + archiveSize).toBe(0);
+      expect(validatorSize + lightweightSize + archiveSize).toBe(0);
     }
   }
 );
 
-test("bundles the lightweight player for SSR without native image libraries", async () => {
+test("bundles the archive reader for SSR without native image libraries", async () => {
   await build({
     configFile: false,
     logLevel: "silent",
     ssr: { noExternal: true },
-    build: { ssr: "src/lottie-light-player.ts", write: false },
+    build: { ssr: "src/lottie-archive.ts", write: false },
   });
 });

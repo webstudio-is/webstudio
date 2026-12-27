@@ -7,11 +7,15 @@ import {
   useState,
   type ComponentProps,
 } from "react";
-import type { Fit } from "@lottiefiles/dotlottie-web";
+import type { Data, Fit } from "@lottiefiles/dotlottie-web";
 import { selectorIdAttribute } from "@webstudio-is/react-sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
-import { getLottieOptions, loadLottieData } from "./lottie-options";
-import type { LottiePlayer } from "./lottie-player-types";
+import {
+  decodeLottieData,
+  getLottieOptions,
+  loadLottieData,
+} from "./lottie-options";
+import type { LottieAnimation, LottiePlayer } from "./lottie-player-types";
 
 import {
   type PlayerSettings,
@@ -22,7 +26,7 @@ import {
 } from "./player-progress";
 
 type Playback = PlayerSettings & {
-  player: "Lightweight" | "Full";
+  player: "Auto" | "Lightweight" | "Full";
   src: string;
   autoplay: boolean;
   loop: boolean;
@@ -59,7 +63,6 @@ const Player = ({
   selector,
 }: Playback & { selector?: string }) => {
   const controller = resolveGroup(useContext(AnimationGroupContext), group);
-  const useLightweight = playerType === "Lightweight";
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [player, setPlayer] = useState<LottiePlayer | "error">();
   const { renderer, setPropOptions } = useContext(ReactSdkContext);
@@ -72,46 +75,89 @@ const Player = ({
     const controller = new AbortController();
     const { signal } = controller;
     let instance: LottiePlayer | undefined;
-    const fetchSource = () =>
-      fetch(src, { signal }).then((response) => {
-        if (!response.ok) {
-          throw new Error();
-        }
-        return response.arrayBuffer();
-      });
-    const load = async () => {
-      if (useLightweight) {
-        const [{ LightweightPlayer }, source] = await Promise.all([
-          import("./lottie-light-player"),
-          fetchSource(),
-        ]);
-        signal.throwIfAborted();
-        const lightweight = new LightweightPlayer(canvas);
-        instance = lightweight;
-        await lightweight.load(source, signal, animationId);
-      } else {
-        const { createPlayer } = await import("./lottie-player");
-        signal.throwIfAborted();
-        const full = createPlayer(canvas);
-        instance = full;
-        await loadLottieData(full, fetchSource(), animationId);
+    const fetchSource = async () => {
+      const response = await fetch(src, { signal });
+      if (!response.ok) {
+        throw new Error();
       }
-      if (!signal.aborted) {
-        setPlayer(instance);
-      }
+      return response.arrayBuffer();
     };
-    load().catch(() => {
-      if (!signal.aborted) {
-        setPlayer("error");
-        instance?.destroy();
-        instance = undefined;
+    const loadFull = async (data?: Data) => {
+      const { createPlayer } = await import("./lottie-player");
+      signal.throwIfAborted();
+      const player = createPlayer(canvas);
+      instance = player;
+      // Explicit Full fetches the source while the player initializes WASM.
+      await loadLottieData(
+        player,
+        data === undefined ? fetchSource() : data,
+        animationId
+      );
+      return player;
+    };
+    const load = async () => {
+      if (playerType !== "Lightweight" && playerType !== "Auto") {
+        return loadFull();
       }
-    });
+      const [data, lightweight, validator] = await Promise.all([
+        fetchSource().then(decodeLottieData),
+        playerType === "Lightweight"
+          ? import("./lottie-light-player")
+          : undefined,
+        playerType === "Auto"
+          ? import("./__generated__/lottie-validator.js")
+          : undefined,
+      ]);
+      signal.throwIfAborted();
+      let animation: LottieAnimation = { data };
+      if (data instanceof ArrayBuffer) {
+        const { readLottieArchive } = await import("./lottie-archive");
+        try {
+          animation = await readLottieArchive({
+            source: data,
+            signal,
+            animationId,
+            inlineAssets: playerType === "Lightweight",
+          });
+        } catch (error) {
+          signal.throwIfAborted();
+          if (!validator) {
+            throw error;
+          }
+          // Full has its own decoder and can read archives the inspector cannot.
+          return loadFull(data);
+        }
+      }
+      signal.throwIfAborted();
+      if (validator && !validator.default(animation.data)) {
+        return loadFull(data);
+      }
+      const { LightweightPlayer } =
+        lightweight ?? (await import("./lottie-light-player"));
+      signal.throwIfAborted();
+      const player = new LightweightPlayer(canvas);
+      instance = player;
+      await player.load(animation, signal);
+      return player;
+    };
+    load()
+      .then((player) => {
+        if (!signal.aborted) {
+          setPlayer(player);
+        }
+      })
+      .catch(() => {
+        if (!signal.aborted) {
+          setPlayer("error");
+          instance?.destroy();
+          instance = undefined;
+        }
+      });
     return () => {
       controller.abort();
       instance?.destroy();
     };
-  }, [src, animationId, useLightweight]);
+  }, [src, animationId, playerType]);
 
   useEffect(() => {
     if (!player || player === "error" || !selector || !setPropOptions) {

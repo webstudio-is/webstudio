@@ -12155,7 +12155,8 @@ test("inserts Lottie and round-trips its source and playback settings through MC
       player: {
         label: "Player",
         type: "string",
-        options: ["Lightweight", "Full"],
+        options: ["Auto", "Lightweight", "Full"],
+        defaultValue: "Full",
       },
       group: {
         control: "select",
@@ -12184,7 +12185,7 @@ test("inserts Lottie and round-trips its source and playback settings through MC
     ).structuredContent.data;
   expect(await inspect()).toMatchObject({
     props: expect.arrayContaining([
-      expect.objectContaining({ name: "player", value: "Lightweight" }),
+      expect.objectContaining({ name: "player", value: "Auto" }),
     ]),
   });
   await expect(

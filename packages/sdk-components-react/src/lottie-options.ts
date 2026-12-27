@@ -1,4 +1,5 @@
-import type { DotLottie } from "@lottiefiles/dotlottie-web";
+import { decodeUtf8 } from "@webstudio-is/content-engine/byte-stream";
+import type { Data, DotLottie } from "@lottiefiles/dotlottie-web";
 import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 
 export const getLottieOptions = (
@@ -10,15 +11,23 @@ export const getLottieOptions = (
   }
 };
 
+export const decodeLottieData = (bytes: ArrayBuffer): Data => {
+  try {
+    return JSON.parse(decodeUtf8(new Uint8Array(bytes)));
+  } catch {
+    return bytes;
+  }
+};
+
 // Both the browser and the CLI load local bytes. A truncated archive can
 // return without a load or loadError event, so check the synchronous result.
 export const loadLottieData = async (
   player: DotLottie,
-  source: Promise<ArrayBuffer>,
+  source: Promise<ArrayBuffer> | Data,
   animationId?: string
 ) => {
-  const [bytes] = await Promise.all([
-    source,
+  const [data] = await Promise.all([
+    source instanceof Promise ? source.then(decodeLottieData) : source,
     new Promise<void>((resolve, reject) => {
       if (player.isReady) {
         resolve();
@@ -28,12 +37,6 @@ export const loadLottieData = async (
       player.addEventListener("loadError", reject);
     }),
   ]);
-  let data;
-  try {
-    data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-  } catch {
-    data = bytes;
-  }
   player.load({ data, animationId, autoplay: false, volume: 0 });
   if (!player.isLoaded) {
     throw new Error();
