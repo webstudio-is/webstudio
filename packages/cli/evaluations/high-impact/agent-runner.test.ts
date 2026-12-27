@@ -19,6 +19,13 @@ import {
 } from "./agent-runner";
 
 describe("high-impact agent runner", () => {
+  test("uses visual guidance for the design-reference task", () => {
+    const task = createMinimalAgentTask(designInputFixture, {
+      kind: "source",
+      repositoryRoot: "/repo",
+    });
+    expect(task.guidance.arguments.taskScope).toBe("visual-change");
+  });
   test.each(highImpactFixtures)(
     "provides a supported guidance scope for $id",
     (fixture) => {
@@ -26,7 +33,9 @@ describe("high-impact agent runner", () => {
         kind: "source",
         repositoryRoot: "/repo",
       });
-      expect(task.guidance.arguments.taskScope).toBe("focused-page-change");
+      expect(task.guidance.arguments.taskScope).toBe(
+        fixture.agent.guidance.taskScope ?? "focused-page-change"
+      );
     }
   );
   test("serializes fixture contracts without embedding project state", () => {
