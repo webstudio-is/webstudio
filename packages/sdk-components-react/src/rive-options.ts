@@ -1,20 +1,45 @@
-import type { RiveFile } from "@rive-app/canvas";
+import type { FileAsset, RiveFile } from "@rive-app/canvas";
 import type { ViewModelInstance } from "@rive-app/canvas/rive_advanced.mjs";
 import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 
+const hostedAssetBases = new Set([
+  "https://public.rive.app/cdn/uuid",
+  "https://public.uat.rive.app/cdn/uuid",
+]);
+
+export const getHostedAssetUrl = (base: unknown, uuid: string) => {
+  if (uuid && typeof base === "string" && hostedAssetBases.has(base)) {
+    return base + "/" + encodeURIComponent(uuid);
+  }
+};
+
 export const readRiveFile = async (
   File: typeof RiveFile,
-  buffer: ArrayBuffer
+  buffer: ArrayBuffer,
+  loadHostedAsset?: (asset: FileAsset, url: string) => Promise<void>
 ) => {
   let missingAsset = false;
+  const hosted = new Map<FileAsset, string>();
   const source = new File({
     buffer,
     enableRiveAssetCDN: false,
-    assetLoader: (_asset, bytes) => {
-      if (bytes.length === 0) {
+    assetLoader: (asset, bytes) => {
+      if (bytes.length > 0) {
+        return false;
+      }
+      // The pinned runtime exposes the file's CDN base on its native asset.
+      const native = "nativeFileAsset" in asset && asset.nativeFileAsset;
+      const base =
+        native && typeof native === "object" && "cdnBaseUrl" in native
+          ? native.cdnBaseUrl
+          : undefined;
+      const url = getHostedAssetUrl(base, asset.cdnUuid);
+      if (url) {
+        hosted.set(asset, url);
+      } else {
         missingAsset = true;
       }
-      return false;
+      return true;
     },
   });
   try {
@@ -23,6 +48,17 @@ export const readRiveFile = async (
     const file = source.getInstance();
     if (!file || missingAsset) {
       throw new Error();
+    }
+    // Inspection needs only the artboards and properties inside the file.
+    if (loadHostedAsset) {
+      // Keep native assets alive until every concurrent decoder has settled.
+      const results = await Promise.allSettled(
+        Array.from(hosted, ([asset, url]) => loadHostedAsset(asset, url))
+      );
+      const failure = results.find((result) => result.status === "rejected");
+      if (failure) {
+        throw failure.reason;
+      }
     }
     return { source, file };
   } catch (error) {

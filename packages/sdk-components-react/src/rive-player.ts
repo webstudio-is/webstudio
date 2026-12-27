@@ -1,4 +1,13 @@
-import { Layout, Rive, RiveFile, RuntimeLoader } from "@rive-app/canvas";
+import {
+  Layout,
+  Rive,
+  RiveFile,
+  RuntimeLoader,
+  decodeFont,
+  decodeImage,
+  type FontAsset,
+  type ImageAsset,
+} from "@rive-app/canvas";
 
 import { readRiveFile } from "./rive-options";
 
@@ -7,8 +16,48 @@ RuntimeLoader.setWasmUrl(
 );
 RuntimeLoader.setWasmFallbackUrl(null);
 
-export const loadRiveFile = async (buffer: ArrayBuffer) => ({
-  ...(await readRiveFile(RiveFile, buffer)),
+export const loadRiveFile = async (
+  buffer: ArrayBuffer,
+  signal: AbortSignal
+) => ({
+  ...(await readRiveFile(RiveFile, buffer, async (asset, url) => {
+    const response = await fetch(url, {
+      signal,
+      credentials: "omit",
+      redirect: "error",
+    });
+    if (!response.ok) {
+      throw new Error();
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.length === 0) {
+      throw new Error();
+    }
+    signal.throwIfAborted();
+    if (asset.isFont) {
+      const font = await decodeFont(bytes);
+      try {
+        signal.throwIfAborted();
+        if (font.nativeFont.ptr() === 0) {
+          throw new Error();
+        }
+        (asset as FontAsset).setFont(font);
+      } finally {
+        font.unref();
+      }
+    } else if (asset.isImage) {
+      const image = await decodeImage(bytes);
+      try {
+        await image.decoded;
+        signal.throwIfAborted();
+        (asset as ImageAsset).setRenderImage(image);
+      } finally {
+        image.unref();
+      }
+    } else {
+      asset.decode(bytes);
+    }
+  })),
   Rive,
   Layout,
 });

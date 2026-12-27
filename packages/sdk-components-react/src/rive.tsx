@@ -110,7 +110,6 @@ const Player = ({
       stateMachine: selectedMachine,
       autoplay: false,
       autoBind: true,
-      enableRiveAssetCDN: false,
       onLoad: () => {
         if (active) {
           if (!instance.viewModelInstance) {
@@ -262,7 +261,7 @@ const SourcePlayer = ({
       }
       const bytes = await response.arrayBuffer();
       signal.throwIfAborted();
-      resource = await runtime.loadRiveFile(bytes);
+      resource = await runtime.loadRiveFile(bytes, signal);
       if (signal.aborted) {
         resource.source.cleanup();
       } else {

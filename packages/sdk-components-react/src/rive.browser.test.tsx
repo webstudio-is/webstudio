@@ -18,8 +18,65 @@ const legacy = new URL(
   "./fixtures/rive/multiple_state_machines.riv",
   import.meta.url
 ).href;
+const hosted = new URL("./fixtures/rive/hosted_font_file.riv", import.meta.url)
+  .href;
+const hostedFont = new URL(
+  "../../../fixtures/webstudio-features/public/assets/cabinsketch-bold_TLCbytfxf8ENHwZ6ze3Jj.ttf",
+  import.meta.url
+).href;
 
 afterEach(cleanup);
+
+test("downloads a hosted font before starting playback and reports missing hosted bytes", async () => {
+  const request = globalThis.fetch;
+  const cdn =
+    "https://public.uat.rive.app/cdn/uuid/ce894ae5-869b-4fc3-bcbd-fd983423e82f";
+  let response: Response | undefined;
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation((url, init) => {
+      if (url !== cdn) {
+        return request(url, init);
+      }
+      return response ? Promise.resolve(response) : request(hostedFont, init);
+    });
+  const renderPlayer = (src: string) => (
+    <ReactSdkContext.Provider
+      value={{ ...defaultReactSdkContext, renderer: "canvas" }}
+    >
+      <Rive src={src} style={{ width: 350, height: 350 }} />
+    </ReactSdkContext.Provider>
+  );
+  try {
+    const view = render(renderPlayer(hosted));
+    await waitFor(() => {
+      const canvas = view.container.querySelector("canvas")!;
+      const pixels = canvas
+        .getContext("2d")!
+        .getImageData(0, 0, canvas.width, canvas.height).data;
+      // The fixture renders light text on a dark background.
+      expect(
+        pixels.some((channel, index) => index % 4 === 0 && channel > 90)
+      ).toBe(true);
+    });
+    expect(fetch).toHaveBeenCalledWith(
+      cdn,
+      expect.objectContaining({
+        credentials: "omit",
+        redirect: "error",
+        signal: expect.any(AbortSignal),
+      })
+    );
+    response = new Response(null, { status: 404 });
+    view.rerender(renderPlayer(hosted + "?replacement"));
+    await view.findByText("Could not load this Rive animation.");
+    response = new Response(new Uint8Array([0, 1, 2]));
+    view.rerender(renderPlayer(hosted + "?invalid"));
+    await view.findByText("Could not load this Rive animation.");
+  } finally {
+    fetch.mockRestore();
+  }
+});
 
 test("lets a visitor play, pause and resume an older file", async () => {
   const view = render(

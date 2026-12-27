@@ -1,6 +1,6 @@
 # Rive
 
-Add **Rive** from the **Components** panel. In **Settings**, choose a `.riv` asset or paste its URL. Export the file from Rive with its fonts, images, and audio embedded.
+Add **Rive** from the **Components** panel. In **Settings**, choose a `.riv` asset or paste its URL. Rive files can use embedded assets or assets hosted by Rive. Assets referenced elsewhere need to be embedded before upload.
 
 Choose an **Artboard** and **State machine** from the file. **Fit** controls how the animation fills the component. Add **Alt** text when the animation conveys information. Leave **Show playback control** on so visitors can pause motion. Turn off **Autoplay** to start a standalone player paused.
 
