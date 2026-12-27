@@ -482,6 +482,82 @@ test("an offscreen player does not start until it approaches the viewport", asyn
   }
 });
 
+test("a playing video pauses offscreen and resumes when it returns", async () => {
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  const pause = vi
+    .spyOn(HTMLMediaElement.prototype, "pause")
+    .mockImplementation(() => {});
+  const { scrollport, root, dispose } = createScrollport();
+  try {
+    await act(async () => {
+      root.render(
+        <AnimateChildren
+          action={{
+            type: "scroll",
+            source: "nearest",
+            animations: [
+              { name: "Reveal", timing: { fill: "both" }, keyframes: [] },
+            ],
+          }}
+        >
+          <section style={{ height: 3000 }}>
+            <Video group="nearest" style={{ marginTop: 300 }} />
+          </section>
+        </AnimateChildren>
+      );
+    });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    play.mockClear();
+    pause.mockClear();
+    scrollport.scrollTop = 200;
+    await vi.waitFor(() => expect(play).toHaveBeenCalled());
+    pause.mockClear();
+    scrollport.scrollTop = 1400;
+    await vi.waitFor(() => expect(pause).toHaveBeenCalled());
+    play.mockClear();
+    scrollport.scrollTop = 200;
+    await vi.waitFor(() => expect(play).toHaveBeenCalled());
+  } finally {
+    await dispose();
+    vi.restoreAllMocks();
+  }
+});
+
+test("a video added offscreen waits until it approaches the viewport", async () => {
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const { scrollport, root, dispose } = createScrollport();
+  const action = {
+    type: "scroll" as const,
+    source: "nearest" as const,
+    animations: [
+      { name: "Reveal", timing: { fill: "both" as const }, keyframes: [] },
+    ],
+  };
+  const render = (show: boolean) => (
+    <AnimateChildren action={action}>
+      <section style={{ height: 3000 }}>
+        {show && <Video group="nearest" style={{ marginTop: 2500 }} />}
+      </section>
+    </AnimateChildren>
+  );
+  try {
+    await act(async () => root.render(render(false)));
+    scrollport.scrollTop = 1000;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await act(async () => root.render(render(true)));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    // Video primes playback once for Safari, then immediately pauses.
+    expect(play).toHaveBeenCalledTimes(1);
+    play.mockClear();
+    scrollport.scrollTop = 2200;
+    await vi.waitFor(() => expect(play).toHaveBeenCalled());
+  } finally {
+    await dispose();
+    vi.restoreAllMocks();
+  }
+});
+
 test("a fixed player follows its group while the animated container is offscreen", async () => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(1);

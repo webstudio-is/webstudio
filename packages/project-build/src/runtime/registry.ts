@@ -1583,7 +1583,7 @@ export const builderRuntimeOperations = [
       retryOnConflict: true,
     }),
     props.replacePropTextInput,
-    ({ state, input }) => props.replacePropText(state, input)
+    ({ state, input, context }) => props.replacePropText(state, input, context)
   ),
   runtimeOperation(
     "instances.deleteProps",

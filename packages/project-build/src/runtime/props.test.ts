@@ -36,6 +36,8 @@ import {
   validatePrimitiveValue,
 } from "./props";
 import { findProp } from "./prop-utils";
+import { executeBuilderRuntimeOperation } from "./registry";
+import type { BuilderRuntimeMutation } from "./mutation";
 
 const image: Instance = {
   type: "instance",
@@ -86,7 +88,8 @@ test("validates only prop replacements selected by the limit", () => {
       replace: '"',
       match: "substring",
       limit: 1,
-    }
+    },
+    { createId: () => "unused" }
   );
 
   expect(result).toMatchObject({
@@ -112,7 +115,8 @@ test("does not invalidate props when text replacement finds no matches", () => {
       replace: "Replacement",
       match: "substring",
       limit: 100,
-    }
+    },
+    { createId: () => "unused" }
   );
 
   expect(result.payload).toEqual([]);
@@ -122,6 +126,60 @@ test("does not invalidate props when text replacement finds no matches", () => {
     matchingPropCount: 0,
   });
 });
+
+test.each(["Image", "Lottie"])(
+  "keeps %s Alt when replacing an older shadowed source",
+  (component) => {
+    const instance = { ...image, component };
+    const props = new Map<string, Prop>([
+      ["old", prop("src", { id: "old", value: "old" })],
+      ["current", prop("src", { id: "current", value: "current" })],
+      ["alt", prop("alt", { id: "alt", value: "Current description" })],
+    ]);
+    const mutation = replacePropText(
+      { instances: new Map([[instance.id, instance]]), props },
+      { find: "old", replace: "new", match: "exact", names: ["src"], limit: 1 },
+      { createId: () => "unused" }
+    );
+    const updated = applyBuilderNamespacePatches(
+      props,
+      mutation.payload[0].patches
+    );
+    expect(updated.get("alt")?.value).toBe("Current description");
+  }
+);
+
+test.each(["Image", "Lottie"])(
+  "clears %s Alt when a source and only a shadowed Alt match",
+  (component) => {
+    const instance = { ...image, component };
+    const props = new Map<string, Prop>([
+      ["src", prop("src", { id: "src", value: "old" })],
+      ["old-alt", prop("alt", { id: "old-alt", value: "old" })],
+      [
+        "current-alt",
+        prop("alt", { id: "current-alt", value: "Current description" }),
+      ],
+    ]);
+    const mutation = replacePropText(
+      { instances: new Map([[instance.id, instance]]), props },
+      {
+        find: "old",
+        replace: "new",
+        match: "exact",
+        names: ["src", "alt"],
+        limit: 2,
+      },
+      { createId: () => "unused" }
+    );
+    const updated = applyBuilderNamespacePatches(
+      props,
+      mutation.payload[0].patches
+    );
+    expect(updated.get("src")?.value).toBe("new");
+    expect(updated.get("current-alt")).toBeUndefined();
+  }
+);
 
 test("rejects client-supplied prop ids on prop upsert inputs", () => {
   expect(
@@ -2570,6 +2628,55 @@ const animationPlayers = () => {
   };
   return { state, save };
 };
+
+test("text replacement validates group connections and resets their animation", () => {
+  const { state } = animationPlayers();
+  const replace = (value: string) =>
+    executeBuilderRuntimeOperation({
+      id: "instances.replacePropText",
+      state,
+      input: {
+        find: "nearest",
+        replace: value,
+        match: "exact",
+        instanceIds: ["player"],
+        names: ["group"],
+        limit: 1,
+      },
+      context: { createId: () => "new-animation" },
+    });
+  expect(() => replace("missing")).toThrow();
+  const mutation = replace("left") as BuilderRuntimeMutation;
+  const updated = applyBuilderNamespacePatches(
+    state.props,
+    mutation.payload[0].patches
+  );
+  expect(updated.get("playergroup")?.value).toBe("left");
+  expect(updated.get("playeranimation")?.value).toBe("Intro");
+});
+
+test("text replacement creates a default animation for a group connection", () => {
+  const { state } = animationPlayers();
+  state.props.delete("playeranimation");
+  const mutation = executeBuilderRuntimeOperation({
+    id: "instances.replacePropText",
+    state,
+    input: {
+      find: "nearest",
+      replace: "left",
+      match: "exact",
+      instanceIds: ["player"],
+      names: ["group"],
+      limit: 1,
+    },
+    context: { createId: () => "new-animation" },
+  }) as BuilderRuntimeMutation;
+  const updated = applyBuilderNamespacePatches(
+    state.props,
+    mutation.payload[0].patches
+  );
+  expect(updated.get("new-animation")?.value).toBe("Intro");
+});
 
 test("renames a selected animation on reorder without affecting a nested Group", () => {
   const { state, save } = animationPlayers();

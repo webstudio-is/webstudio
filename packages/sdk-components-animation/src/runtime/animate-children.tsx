@@ -1818,9 +1818,8 @@ export const AnimateChildren = forwardRef<
           return {
             $progress: {
               subscribe(listener: (progress: number | undefined) => void) {
-                let previous: number | null | undefined = null;
+                let previous: number | undefined;
                 let nearViewport = false;
-                let initial = true;
                 const groupElement = document.querySelector(createSelector(id));
                 const requestState = (force = false) => {
                   if (target) {
@@ -1847,7 +1846,7 @@ export const AnimateChildren = forwardRef<
                     event.target !== target ||
                     detail.groupElement !== groupElement ||
                     detail.index !== entryIndex ||
-                    (!initial && !nearViewport) ||
+                    !nearViewport ||
                     detail.progress === previous
                   ) {
                     return;
@@ -1856,10 +1855,7 @@ export const AnimateChildren = forwardRef<
                   listener(detail.progress);
                 };
                 target?.addEventListener("ws:animation", onAnimation);
-                requestState(true);
-                if (previous === null) {
-                  listener(undefined);
-                }
+                listener(undefined);
                 const unobserve = observeProgress(
                   element,
                   () => requestState(),
@@ -1867,10 +1863,12 @@ export const AnimateChildren = forwardRef<
                     nearViewport = visible;
                     if (visible) {
                       requestState(true);
+                    } else if (previous !== undefined) {
+                      previous = undefined;
+                      listener(undefined);
                     }
                   }
                 );
-                initial = false;
                 return () => {
                   unobserve();
                   target?.removeEventListener("ws:animation", onAnimation);

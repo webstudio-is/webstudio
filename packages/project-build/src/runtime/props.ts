@@ -627,15 +627,19 @@ export const clonePropForInstance = ({
   instanceId,
 });
 
-// Older projects can store duplicate props. Rendering uses the last source.
-const getPreviousSource = (props: Iterable<Prop>, instanceId: string) => {
-  let source: Prop | undefined;
+// Older projects can store duplicate props. Rendering uses the last value.
+const getPreviousProp = (
+  props: Iterable<Prop>,
+  instanceId: string,
+  name: string
+) => {
+  let result: Prop | undefined;
   for (const prop of props) {
-    if (prop.instanceId === instanceId && prop.name === "src") {
-      source = prop;
+    if (prop.instanceId === instanceId && prop.name === name) {
+      result = prop;
     }
   }
-  return source;
+  return result;
 };
 
 // A source replacement can supply new Alt explicitly or derive it from
@@ -689,7 +693,7 @@ export const createPropUpsertPayload = ({
     const prop =
       existing === undefined ? nextProp : { ...nextProp, id: existing.id };
     if (prop.name === "src") {
-      const previous = getPreviousSource(existingProps, prop.instanceId);
+      const previous = getPreviousProp(existingProps, prop.instanceId, "src");
       if (previous?.type !== prop.type || previous.value !== prop.value) {
         mediaUpdates.push(prop);
       }
@@ -856,16 +860,25 @@ export const clearLostAncestorReferences = (
   // Slot contents have their own ancestor scope.
   const moved = findTreeInstanceIdsExcludingSlotDescendants(instances, rootId);
   const removed = new Set<string>();
+  const descendants = new Map<string, Set<string>>();
   for (const prop of props.values()) {
     if (
       moved.has(prop.instanceId) &&
       prop.type === "string" &&
       getAncestorReference(prop, instances) &&
-      !externalAncestors.includes(prop.value) &&
-      !findTreeInstanceIdsExcludingSlotDescendants(instances, prop.value).has(
-        prop.instanceId
-      )
+      !externalAncestors.includes(prop.value)
     ) {
+      let group = descendants.get(prop.value);
+      if (!group) {
+        group = findTreeInstanceIdsExcludingSlotDescendants(
+          instances,
+          prop.value
+        );
+        descendants.set(prop.value, group);
+      }
+      if (group.has(prop.instanceId)) {
+        continue;
+      }
       const instance = instances.get(prop.instanceId);
       if (instance) {
         const { propIds } = getPropDeletePlan({
@@ -1330,7 +1343,7 @@ export const updateProps = (
     ) {
       continue;
     }
-    const previous = getPreviousSource(props.values(), instance.id);
+    const previous = getPreviousProp(props.values(), instance.id, "src");
     for (const name of getMediaAssetPropNames(instance.component)) {
       const existing = findProp(props.values(), instance.id, name);
       if (
@@ -1375,7 +1388,8 @@ export const updateProps = (
 
 export const replacePropText = (
   state: Pick<BuilderState, "instances" | "props">,
-  input: z.infer<typeof replacePropTextInput>
+  input: z.infer<typeof replacePropTextInput>,
+  context: { createId: () => string }
 ) => {
   const { instances, props } = getRequiredPropState(state);
   const instanceIds =
@@ -1444,6 +1458,22 @@ export const replacePropText = (
       invalidatesNamespaces: [],
     });
   }
+  const nextProps = matches.map(({ propId, after }) => ({
+    ...props.get(propId)!,
+    value: after,
+  })) as Prop[];
+  assertAncestorReferences(instances, nextProps);
+  applyAnimationDefaults({
+    instances,
+    props,
+    nextProps,
+    createId: context.createId,
+  });
+  const derived = createPropUpsertPayload({
+    instances,
+    props: props.values(),
+    nextProps: nextProps.slice(matches.length),
+  });
   return createRuntimeMutation({
     payload: [
       {
@@ -1454,7 +1484,16 @@ export const replacePropText = (
             path: [propId, "value"],
             value: after,
           })),
-          ...getStaleAltRemovals(instances, props.values(), matches),
+          ...(derived.payload[0]?.patches ?? []),
+          ...getStaleAltRemovals(
+            instances,
+            props.values(),
+            matches.filter(
+              ({ propId, instanceId, name }) =>
+                (name !== "src" && name !== "alt") ||
+                getPreviousProp(props.values(), instanceId, name)?.id === propId
+            )
+          ),
         ],
       },
     ],
