@@ -2,7 +2,7 @@
 
 Add **Lottie** from the **Components** panel. In **Settings**, upload a JSON or `.lottie` file or paste its URL. If the file contains several animations, choose one under **Animation**.
 
-**Player** defaults to **Auto**, which selects a player based on the animation. If the animation doesn’t look right, try **Full** or **Lightweight**.
+**Player** defaults to **Auto**, which selects a player based on the animation. The Player description reports the selection and, when available, the compatibility reason. If the animation doesn’t look right, try **Full** or **Lightweight**.
 
 **Autoplay** and **Loop** are on by default. **Speed** `1` plays at normal speed. Use **Direction** to play in reverse, **Fit** to resize the animation, and **Start frame** and **End frame** to play part of it.
 

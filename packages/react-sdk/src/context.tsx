@@ -13,7 +13,10 @@ import {
   type RuntimeBreakpoint,
 } from "@webstudio-is/sdk/runtime";
 
-export type PropOptions = Record<string, { options: string[]; value?: string }>;
+export type PropOptions = Record<
+  string,
+  { options: string[]; value?: string; description?: string }
+>;
 
 export type Params = {
   /** Canvas components can supply select options discovered after loading their source. */

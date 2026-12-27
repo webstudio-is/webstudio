@@ -120,6 +120,36 @@ test("discovers linked animations through protected redirects without project cr
   expect(hops).toEqual(["public.example", "cdn.example"]);
 });
 
+test("reports Auto's player for the requested archive animation through MCP", async () => {
+  const incompatible = JSON.stringify({ ...JSON.parse(json), v: "99.0.0" });
+  const file = zipSync({
+    "manifest.json": strToU8(
+      JSON.stringify({
+        version: "2",
+        animations: [{ id: "first" }, { id: "second" }],
+      })
+    ),
+    "a/first.json": strToU8(json),
+    "a/second.json": strToU8(incompatible),
+  });
+  const external = createProtectedResourceFetch({
+    deniedHostnames: [],
+    transport: async () => ({ response: new Response(file) }),
+  });
+  for (const [animationId, selected] of [
+    ["first", "Selected: Lightweight."],
+    ["second", "Selected: Full."],
+  ] as const) {
+    const result = await inspect(
+      { url: "https://public.example/file", animationId },
+      { external }
+    );
+    expect(result.structuredContent.data).toMatchObject({
+      props: { player: { description: expect.stringContaining(selected) } },
+    });
+  }
+});
+
 test("does not fetch unrecognized components or ambiguous sources", async () => {
   const request = vi.fn<typeof fetch>();
   await expect(

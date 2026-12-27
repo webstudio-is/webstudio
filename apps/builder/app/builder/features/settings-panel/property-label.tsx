@@ -16,6 +16,8 @@ import {
   $authPermit,
   $isContentMode,
   $selectedInstance,
+  $selectedInstanceSelector,
+  $instancePropOptions,
 } from "~/shared/nano-states";
 import { getPropIdsToDelete } from "@webstudio-is/project-build/runtime";
 import { $props } from "~/shared/sync/data-stores";
@@ -102,6 +104,18 @@ export const PropertyLabel = ({
 }) => {
   const propMeta = usePropMeta(name);
   const prop = useProp(name);
+  const descriptionStore = useMemo(
+    () =>
+      computed(
+        [$selectedInstanceSelector, $instancePropOptions],
+        (selector, options) =>
+          selector
+            ? options.get(selector.join(","))?.[name]?.description
+            : undefined
+      ),
+    [name]
+  );
+  const description = useStore(descriptionStore);
   const label = propMeta?.label ?? humanizeAttribute(name);
   // not existing properties cannot be deleted
   const isDeletable = prop !== undefined;
@@ -127,6 +141,7 @@ export const PropertyLabel = ({
         <>
           <Text variant="titles">{label}</Text>
           {propMeta?.description && <Text>{propMeta.description}</Text>}
+          {description && <Text>{description}</Text>}
           {readOnly && (
             <Flex gap="1">
               <AlertIcon

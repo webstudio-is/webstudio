@@ -4,6 +4,11 @@ import { parentPort, workerData } from "node:worker_threads";
 import {
   getLottieOptions,
   loadLottieData,
+  decodeLottieData,
+  inspectLottieData,
+  describeLottieCompatibility,
+  LottieArchiveInspectionError,
+  lottieAutoDescriptions,
 } from "@webstudio-is/sdk-components-react/lottie-options";
 import { DotLottie } from "@lottiefiles/dotlottie-web";
 
@@ -16,15 +21,38 @@ const wasm = await readFile(
 DotLottie.setWasmUrl(`data:application/wasm;base64,${wasm.toString("base64")}`);
 await DotLottie.preload();
 
-const file: Blob = workerData;
+const { file, animationId }: { file: Blob; animationId?: string } = workerData;
 const player = new DotLottie({
   canvas: { width: 1, height: 1 },
   autoplay: false,
   volume: 0,
 });
 try {
-  await loadLottieData(player, file.arrayBuffer());
-  parentPort?.postMessage(getLottieOptions(player));
+  const data = decodeLottieData(await file.arrayBuffer());
+  let description = lottieAutoDescriptions.unavailable;
+  try {
+    const inspection = await inspectLottieData({
+      data,
+      animationId,
+      signal: new AbortController().signal,
+    });
+    description = inspection.supported
+      ? lottieAutoDescriptions.lightweight
+      : await describeLottieCompatibility(
+          inspection.animation.data,
+          inspection.errors
+        );
+  } catch (error) {
+    if (!(error instanceof LottieArchiveInspectionError)) {
+      throw error;
+    }
+    // The full player can decode some archives the inspector cannot.
+  }
+  await loadLottieData(player, data, animationId);
+  parentPort?.postMessage({
+    ...getLottieOptions(player),
+    player: { options: [], description },
+  });
 } finally {
   player.destroy();
 }

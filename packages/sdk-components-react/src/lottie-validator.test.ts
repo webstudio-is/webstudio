@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { expect, test } from "vitest";
 import supportsLightweight from "./__generated__/lottie-validator.js";
+import { getLottieCompatibilityReason } from "./lottie-compatibility-reason";
 
 test("the checked-in player compatibility profile is current", () => {
   execFileSync(process.execPath, [
@@ -63,6 +64,67 @@ test("accepts 2D layers, split positions, keyframes and nested shapes with expor
   expect(supportsLightweight(animation)).toBe(true);
 });
 
+const zeroTransform = { a: 0, k: 0 };
+const { r: _, ...splitTransform } = transform;
+const neutral3D = {
+  ...splitTransform,
+  rx: zeroTransform,
+  ry: zeroTransform,
+  rz: zeroTransform,
+  or: { a: 0, k: [0, 0, 0] },
+  sk: zeroTransform,
+  sa: zeroTransform,
+};
+
+test("accepts neutral 3D metadata and longer keyframe sequences", () => {
+  const p = {
+    a: 1,
+    k: [
+      ...[0, 1, 2, 3, 4].map((t) => ({ t, s: [t, t], ...easing })),
+      { t: 5, s: [5, 5] },
+    ],
+  };
+  expect(
+    supportsLightweight({
+      ...animation,
+      v: "5.7.0",
+      layers: [
+        { ...layer, ddd: 1, ks: neutral3D, shapes: [{ ...rectangle, p }] },
+      ],
+    })
+  ).toBe(true);
+});
+
+test.each([
+  ["nonzero rotation", { rx: { a: 0, k: 1 } }],
+  ["animated rotation", { rx: transform.r }],
+  ["a missing rotation", { rx: undefined }],
+  ["an expression on a neutral value", { rx: { a: 0, k: 0, x: "value" } }],
+  ["nonzero orientation", { or: { a: 0, k: [0, 0, 1] } }],
+  ["nonzero skew", { sk: { a: 0, k: 1 } }],
+  ["an unmatched skew", { sa: undefined }],
+  ["a depth position", { p: { ...transform.p, z: zeroTransform } }],
+  ["a depth anchor", { a: { a: 0, k: [0, 0, 1] } }],
+  ["a depth scale", { s: { a: 0, k: [100, 100, 99] } }],
+  ["a competing 2D rotation", { r: zeroTransform }],
+] as const)("routes 3D layers with %s to Full", (_, overrides) => {
+  expect(
+    supportsLightweight({
+      ...animation,
+      layers: [{ ...layer, ddd: 1, ks: { ...neutral3D, ...overrides } }],
+    })
+  ).toBe(false);
+});
+
+test("routes 3D rotations without a matching 3D layer flag to Full", () => {
+  expect(
+    supportsLightweight({
+      ...animation,
+      layers: [{ ...layer, ddd: 0, ks: neutral3D }],
+    })
+  ).toBe(false);
+});
+
 test.each(["4.1.9", "5.7.4-beta", "6.0.0", undefined])(
   "routes an unverified exporter version %s to Full",
   (v) => {
@@ -98,6 +160,14 @@ test.each([
   ["nonuniform easing arrays", [{ ...first, o: { x: [0, 1], y: [0] } }, last]],
   ["an incomplete terminal value", [first, middle, { t: 30 }]],
   ["a terminal extension", [first, { ...last, futureFeature: true }]],
+  [
+    "missing timing in a longer sequence",
+    [first, middle, { t: 20, s: [60] }, { ...last, t: 40 }],
+  ],
+  [
+    "a missing value in a longer sequence",
+    [first, middle, { ...middle, t: 20 }, { t: 30 }],
+  ],
 ] as const)("routes keyframes with %s to Full", (_, k) => {
   const ks = { ...transform, r: { a: 1, k } };
   expect(
@@ -120,6 +190,23 @@ test("routes precompositions to Full", () => {
   ).toBe(false);
 });
 
+test.each([
+  ["3d", { ...layer, ddd: 1 }],
+  ["mask", { ...layer, masksProperties: [{}] }],
+  ["effect", { ...layer, ef: [{}] }],
+  [
+    "expression",
+    { ...layer, ks: { ...transform, o: { a: 0, k: 100, x: "value" } } },
+  ],
+  ["unknown", { ...layer, futureFeature: true }],
+] as const)("explains rejected %s settings", (reason, rejected) => {
+  const data = { ...animation, layers: [rejected] };
+  expect(supportsLightweight(data)).toBe(false);
+  expect(getLottieCompatibilityReason(data, supportsLightweight.errors)).toBe(
+    reason
+  );
+});
+
 const stroke = {
   ty: "st",
   c: fill.c,
@@ -129,6 +216,29 @@ const stroke = {
   lj: 2,
   ml: 0,
 };
+test("accepts invisible strokes with other caps and joins", () => {
+  expect(
+    supportsLightweight({
+      ...animation,
+      layers: [
+        {
+          ...layer,
+          shapes: [
+            { ...stroke, lc: 3, lj: 1, w: zeroTransform, o: zeroTransform },
+          ],
+        },
+      ],
+    })
+  ).toBe(true);
+  expect(
+    supportsLightweight({
+      ...animation,
+      layers: [
+        { ...layer, shapes: [{ ...stroke, lc: 3, lj: 1, o: zeroTransform }] },
+      ],
+    })
+  ).toBe(false);
+});
 test("accepts a round solid stroke and the exporter's root match name", () => {
   expect(
     supportsLightweight({

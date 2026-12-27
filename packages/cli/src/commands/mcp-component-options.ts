@@ -23,8 +23,12 @@ import { getStableErrorCode } from "../error-codes";
 const readers = new Map([
   [
     "Lottie",
-    async (file: Blob, signal: AbortSignal) =>
-      (await import("./lottie/lottie-options")).readLottieOptions(file, signal),
+    async (file: Blob, signal: AbortSignal, animationId?: string) =>
+      (await import("./lottie/lottie-options")).readLottieOptions(
+        file,
+        signal,
+        animationId
+      ),
   ],
 ]);
 
@@ -53,7 +57,11 @@ export const createComponentOptionsResolver =
         if (!response.ok) {
           throw new Error();
         }
-        return await read(await response.blob(), requestSignal);
+        return await read(
+          await response.blob(),
+          requestSignal,
+          source.animationId
+        );
       }
       const response = await readProjectAssetContent({
         ...connection,
@@ -81,7 +89,7 @@ export const createComponentOptionsResolver =
         if (bytes.byteLength !== asset.size) {
           throw new Error();
         }
-        return await read(new Blob([bytes]), requestSignal);
+        return await read(new Blob([bytes]), requestSignal, source.animationId);
       } finally {
         if (!response.bodyUsed) {
           await response.body?.cancel();

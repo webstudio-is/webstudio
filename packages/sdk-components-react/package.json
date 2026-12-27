@@ -63,6 +63,16 @@
       "types": "./lib/types/lottie-options.d.ts",
       "import": "./lib/lottie-options.js"
     },
+    "./lottie-archive": {
+      "webstudio": "./src/lottie-archive.ts",
+      "types": "./lib/types/lottie-archive.d.ts",
+      "import": "./lib/lottie-archive.js"
+    },
+    "./lottie-compatibility-reason": {
+      "webstudio": "./src/lottie-compatibility-reason.ts",
+      "types": "./lib/types/lottie-compatibility-reason.d.ts",
+      "import": "./lib/lottie-compatibility-reason.js"
+    },
     "./player-progress": {
       "webstudio": "./src/player-progress.ts",
       "types": "./lib/types/player-progress.d.ts",

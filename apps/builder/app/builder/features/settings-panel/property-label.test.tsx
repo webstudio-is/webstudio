@@ -13,6 +13,7 @@ import {
   $authPermit,
   $registeredComponentMetas,
   selectInstance,
+  setPropOptions,
 } from "~/shared/nano-states";
 import { $instances, $props } from "~/shared/sync/data-stores";
 import { PropertyLabel } from "./property-label";
@@ -61,11 +62,47 @@ afterEach(() => {
   act(() => root.unmount());
   document.body.innerHTML = "";
   selectInstance(undefined);
+  setPropOptions(block.id, undefined);
   $instances.set(new Map());
   $props.set(new Map());
   $registeredComponentMetas.set(new Map());
   $authPermit.set("view");
   vi.unstubAllGlobals();
+});
+
+test("shows and updates the selected instance's runtime property description", () => {
+  act(() => {
+    setPropOptions(block.id, {
+      [contentBlockSourceProp]: {
+        options: [],
+        description: "Checking animation…",
+      },
+    });
+    root.render(
+      <TooltipProvider>
+        <PropertyLabel name={contentBlockSourceProp} />
+      </TooltipProvider>
+    );
+  });
+  const label = Array.from(container.querySelectorAll("button")).find(
+    (button) => button.textContent === "Source"
+  );
+  if (!label) {
+    throw new Error("Expected Source property label");
+  }
+  act(() => label.click());
+  expect(document.body.textContent).toContain("Checking animation…");
+  act(() =>
+    setPropOptions(block.id, {
+      [contentBlockSourceProp]: {
+        options: [],
+        description: "Selected: Lightweight.",
+      },
+    })
+  );
+  expect(document.body.textContent).toContain("Selected: Lightweight.");
+  act(() => setPropOptions(block.id, undefined));
+  expect(document.body.textContent).not.toContain("Selected: Lightweight.");
 });
 
 test("uses the deletion override for tooltip reset and Alt-click", () => {

@@ -154,6 +154,8 @@ Stagger Animation settings: `slidingWindow` defaults to `1` and `easing` default
 
 Video Animation settings: `timeline` is a boolean. Prefer `insert-component` for Video Animation so the Video child template is inserted, then configure the Video child asset/source. Use short, seek-friendly videos for smooth scroll-linked playback.
 
+To check which player Auto will use for a Lottie file, call `components.get` with the file as `source`. For a .lottie file with multiple animations, include `animationId` in `source` to check a specific animation. The Player description reports the selection and, when available, the compatibility reason.
+
 Use JSX fragments for authored animation structures when you need styled, editable examples. Put the final visual state in `ws:style` and put the starting or ending animated state in the Animation Group `action` keyframes. Include an explicit `offset` on every keyframe: use `offset: 0` for starting-state keyframes with `fill:"backwards"` and `offset: 1` for ending-state keyframes with `fill:"forwards"`.
 
 ```tsx

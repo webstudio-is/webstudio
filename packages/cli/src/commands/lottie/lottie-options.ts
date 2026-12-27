@@ -7,11 +7,15 @@ const workerUrl = new URL(
   import.meta.url
 );
 
-export const readLottieOptions = async (data: Blob, signal: AbortSignal) => {
+export const readLottieOptions = async (
+  data: Blob,
+  signal: AbortSignal,
+  animationId?: string
+) => {
   signal.throwIfAborted();
   // Synchronous WASM parsing must not block cancellation or other MCP requests.
   const worker = new Worker(workerUrl, {
-    workerData: data,
+    workerData: { file: data, animationId },
     execArgv: source
       ? ["--conditions=webstudio", "--experimental-strip-types"]
       : [],

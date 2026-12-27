@@ -1,6 +1,14 @@
 import { decodeUtf8 } from "@webstudio-is/content-engine/byte-stream";
 import type { Data, DotLottie } from "@lottiefiles/dotlottie-web";
 import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
+import type { LottieAnimation } from "./lottie-player-types";
+
+export const lottieAutoDescriptions = {
+  checking: "Checking animation…",
+  lightweight: "Selected: Lightweight.",
+  full: "Selected: Full. This animation contains settings that haven’t been verified with Lightweight.",
+  unavailable: "Could not check this animation. Auto uses Full.",
+};
 
 export const getLottieOptions = (
   player: Pick<DotLottie, "manifest" | "activeAnimationId">
@@ -17,6 +25,59 @@ export const decodeLottieData = (bytes: ArrayBuffer): Data => {
   } catch {
     return bytes;
   }
+};
+
+export class LottieArchiveInspectionError extends Error {}
+
+export const inspectLottieData = async ({
+  data,
+  signal,
+  animationId,
+  validator,
+}: {
+  data: Data;
+  signal: AbortSignal;
+  animationId?: string;
+  validator?: typeof import("./__generated__/lottie-validator.js").default;
+}) => {
+  const supportsLightweight =
+    validator ?? (await import("./__generated__/lottie-validator.js")).default;
+  signal.throwIfAborted();
+  let animation: LottieAnimation = { data };
+  if (data instanceof ArrayBuffer) {
+    const { readLottieArchive } =
+      await import("@webstudio-is/sdk-components-react/lottie-archive");
+    try {
+      animation = await readLottieArchive({
+        source: data,
+        signal,
+        animationId,
+        inlineAssets: false,
+      });
+    } catch (error) {
+      signal.throwIfAborted();
+      throw new LottieArchiveInspectionError("", { cause: error });
+    }
+  }
+  const supported = supportsLightweight(animation.data);
+  return { animation, supported, errors: supportsLightweight.errors };
+};
+
+export const describeLottieCompatibility = async (
+  data: unknown,
+  errors: Awaited<ReturnType<typeof inspectLottieData>>["errors"]
+) => {
+  const { getLottieCompatibilityReason } =
+    await import("@webstudio-is/sdk-components-react/lottie-compatibility-reason");
+  const features = {
+    expression: "Expressions",
+    "3d": "3D settings",
+    mask: "Masks",
+    effect: "Effects",
+    unknown: "Other unverified settings",
+  };
+  const reason = getLottieCompatibilityReason(data, errors);
+  return `${lottieAutoDescriptions.full} ${features[reason]}.`;
 };
 
 // Both the browser and the CLI load local bytes. A truncated archive can

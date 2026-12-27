@@ -12,7 +12,11 @@ import { selectorIdAttribute } from "@webstudio-is/react-sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import {
   decodeLottieData,
+  describeLottieCompatibility,
   getLottieOptions,
+  inspectLottieData,
+  LottieArchiveInspectionError,
+  lottieAutoDescriptions,
   loadLottieData,
 } from "./lottie-options";
 import type { LottieAnimation, LottiePlayer } from "./lottie-player-types";
@@ -65,7 +69,17 @@ const Player = ({
   const controller = resolveGroup(useContext(AnimationGroupContext), group);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [player, setPlayer] = useState<LottiePlayer | "error">();
+  const [autoDecision, setAutoDecision] = useState<
+    | { kind: "lightweight" | "unavailable" }
+    | {
+        kind: "full";
+        data: unknown;
+        errors: Awaited<ReturnType<typeof inspectLottieData>>["errors"];
+      }
+  >();
+  const [autoDescription, setAutoDescription] = useState<string>();
   const { renderer, setPropOptions } = useContext(ReactSdkContext);
+  const isBuilder = useRef(renderer !== undefined);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -110,27 +124,45 @@ const Player = ({
       ]);
       signal.throwIfAborted();
       let animation: LottieAnimation = { data };
-      if (data instanceof ArrayBuffer) {
-        const { readLottieArchive } = await import("./lottie-archive");
+      if (validator) {
+        let inspection: Awaited<ReturnType<typeof inspectLottieData>>;
         try {
-          animation = await readLottieArchive({
-            source: data,
+          inspection = await inspectLottieData({
+            data,
             signal,
             animationId,
-            inlineAssets: playerType === "Lightweight",
+            validator: validator.default,
           });
         } catch (error) {
           signal.throwIfAborted();
-          if (!validator) {
+          if (!(error instanceof LottieArchiveInspectionError)) {
             throw error;
           }
           // Full has its own decoder and can read archives the inspector cannot.
+          if (isBuilder.current) {
+            setAutoDecision({ kind: "unavailable" });
+          }
           return loadFull(data);
         }
-      }
-      signal.throwIfAborted();
-      if (validator && !validator.default(animation.data)) {
-        return loadFull(data);
+        animation = inspection.animation;
+        if (!inspection.supported) {
+          if (isBuilder.current) {
+            setAutoDecision({
+              kind: "full",
+              data: animation.data,
+              errors: inspection.errors,
+            });
+          }
+          return loadFull(data);
+        }
+      } else if (data instanceof ArrayBuffer) {
+        const { readLottieArchive } = await import("./lottie-archive");
+        animation = await readLottieArchive({
+          source: data,
+          signal,
+          animationId,
+          inlineAssets: true,
+        });
       }
       const { LightweightPlayer } =
         lightweight ?? (await import("./lottie-light-player"));
@@ -138,6 +170,9 @@ const Player = ({
       const player = new LightweightPlayer(canvas);
       instance = player;
       await player.load(animation, signal);
+      if (validator && isBuilder.current) {
+        setAutoDecision({ kind: "lightweight" });
+      }
       return player;
     };
     load()
@@ -160,15 +195,45 @@ const Player = ({
   }, [src, animationId, playerType]);
 
   useEffect(() => {
-    if (!player || player === "error" || !selector || !setPropOptions) {
+    if (renderer !== "canvas" || !autoDecision) {
       return;
     }
-    const options = getLottieOptions(player);
-    if (options) {
+    if (autoDecision.kind !== "full") {
+      setAutoDescription(lottieAutoDescriptions[autoDecision.kind]);
+      return;
+    }
+    let active = true;
+    setAutoDescription(lottieAutoDescriptions.full);
+    describeLottieCompatibility(autoDecision.data, autoDecision.errors)
+      .then((explanation) => {
+        if (active) {
+          setAutoDescription(explanation);
+        }
+      })
+      .catch(() => {
+        // Keep the generic explanation if diagnostics cannot load.
+      });
+    return () => {
+      active = false;
+    };
+  }, [autoDecision, renderer]);
+
+  useEffect(() => {
+    if (player === "error" || !selector || !setPropOptions) {
+      return;
+    }
+    const options = player ? (getLottieOptions(player) ?? {}) : {};
+    if (playerType === "Auto") {
+      options.player = {
+        options: [],
+        description: autoDescription ?? lottieAutoDescriptions.checking,
+      };
+    }
+    if (Object.keys(options).length > 0) {
       setPropOptions(selector, options);
       return () => setPropOptions(selector, undefined);
     }
-  }, [player, selector, setPropOptions]);
+  }, [player, selector, setPropOptions, playerType, autoDescription]);
 
   useEffect(() => {
     if (!player || player === "error") {

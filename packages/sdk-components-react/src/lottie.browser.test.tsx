@@ -2,6 +2,7 @@ import { cleanup, render, waitFor } from "@testing-library/react";
 import { atom } from "nanostores";
 import { strToU8, zipSync } from "fflate";
 import { afterEach, expect, test, vi } from "vitest";
+import { selectorIdAttribute } from "@webstudio-is/react-sdk";
 import {
   defaultReactSdkContext,
   ReactSdkContext,
@@ -83,6 +84,112 @@ afterEach(() => {
     URL.revokeObjectURL(url);
   }
   vi.restoreAllMocks();
+});
+
+test("reports the Auto player choice for the selected animation and clears it when Auto is disabled", async () => {
+  const setPropOptions = vi.fn();
+  const props = { [selectorIdAttribute]: "item" };
+  const compatible = source(json);
+  const incompatibleData = JSON.parse(json);
+  incompatibleData.layers[0].ddd = 1;
+  const incompatible = source(JSON.stringify(incompatibleData));
+  const renderPlayer = (src: string, player: "Auto" | "Full") => (
+    <ReactSdkContext.Provider
+      value={{ ...defaultReactSdkContext, renderer: "canvas", setPropOptions }}
+    >
+      <Lottie {...props} src={src} player={player} />
+    </ReactSdkContext.Provider>
+  );
+  const { rerender } = render(renderPlayer(compatible, "Auto"));
+  await waitFor(() =>
+    expect(setPropOptions).toHaveBeenLastCalledWith("item", {
+      player: { options: [], description: "Selected: Lightweight." },
+    })
+  );
+  rerender(renderPlayer(incompatible, "Auto"));
+  await waitFor(() =>
+    expect(setPropOptions).toHaveBeenLastCalledWith("item", {
+      player: {
+        options: [],
+        description:
+          "Selected: Full. This animation contains settings that haven’t been verified with Lightweight. 3D settings.",
+      },
+    })
+  );
+  rerender(renderPlayer(incompatible, "Full"));
+  await waitFor(() =>
+    expect(setPropOptions).toHaveBeenLastCalledWith("item", undefined)
+  );
+});
+
+test("keeps animation choices alongside the Auto player hint", async () => {
+  const setPropOptions = vi.fn();
+  const props = { [selectorIdAttribute]: "item" };
+  render(
+    <ReactSdkContext.Provider
+      value={{ ...defaultReactSdkContext, renderer: "canvas", setPropOptions }}
+    >
+      <Lottie {...props} src={source(archive())} player="Auto" />
+    </ReactSdkContext.Provider>
+  );
+  await waitFor(() =>
+    expect(setPropOptions).toHaveBeenLastCalledWith("item", {
+      animationId: { options: ["one", "two"], value: "one" },
+      player: { options: [], description: "Selected: Lightweight." },
+    })
+  );
+});
+
+test("keeps the player loaded when switching between canvas and preview", async () => {
+  const src = source(json);
+  const fetchSpy = vi.spyOn(window, "fetch");
+  const renderPlayer = (renderer: "canvas" | "preview") => (
+    <ReactSdkContext.Provider value={{ ...defaultReactSdkContext, renderer }}>
+      <Lottie src={src} player="Auto" autoplay={false} />
+    </ReactSdkContext.Provider>
+  );
+  const { rerender } = render(renderPlayer("canvas"));
+  await waitFor(() => expect(pixel()).toEqual(red));
+  rerender(renderPlayer("preview"));
+  await waitFor(() => expect(pixel()).toEqual(red));
+  expect(fetchSpy.mock.calls.filter(([input]) => input === src)).toHaveLength(
+    1
+  );
+});
+
+test("shows the Auto explanation after returning from preview", async () => {
+  const data = JSON.parse(json);
+  data.layers[0].ddd = 1;
+  const src = source(JSON.stringify(data));
+  const setPropOptions = vi.fn();
+  const fetchSpy = vi.spyOn(window, "fetch");
+  const props = { [selectorIdAttribute]: "item" };
+  const renderPlayer = (renderer: "canvas" | "preview") => (
+    <ReactSdkContext.Provider
+      value={{
+        ...defaultReactSdkContext,
+        renderer,
+        setPropOptions: renderer === "canvas" ? setPropOptions : undefined,
+      }}
+    >
+      <Lottie {...props} src={src} player="Auto" autoplay={false} />
+    </ReactSdkContext.Provider>
+  );
+  const { rerender } = render(renderPlayer("preview"));
+  await waitFor(() => expect(pixel()).toEqual(red));
+  rerender(renderPlayer("canvas"));
+  await waitFor(() =>
+    expect(setPropOptions).toHaveBeenLastCalledWith("item", {
+      player: {
+        options: [],
+        description:
+          "Selected: Full. This animation contains settings that haven’t been verified with Lightweight. 3D settings.",
+      },
+    })
+  );
+  expect(fetchSpy.mock.calls.filter(([input]) => input === src)).toHaveLength(
+    1
+  );
 });
 
 test("uses the latest frame range while loading and previews reverse playback from its end", async () => {

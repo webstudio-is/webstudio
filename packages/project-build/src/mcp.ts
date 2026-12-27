@@ -637,8 +637,11 @@ const insertCollectionMcpInput = insertCollectionInput
   );
 
 const componentSource = z.union([
-  z.strictObject({ assetId: z.string().min(1) }),
-  z.strictObject({ url: z.url() }),
+  z.strictObject({
+    assetId: z.string().min(1),
+    animationId: z.string().optional(),
+  }),
+  z.strictObject({ url: z.url(), animationId: z.string().optional() }),
 ]);
 export type ComponentSource = z.infer<typeof componentSource>;
 
@@ -5760,7 +5763,10 @@ const playerGuidance =
 
 const animationComponentGuidanceByComponent = new Map<string, string>([
   ["Video", playerGuidance],
-  ["Lottie", playerGuidance],
+  [
+    "Lottie",
+    `${playerGuidance} To check which player Auto will use for a Lottie file, call components.get with the file as source. For a .lottie file with multiple animations, include animationId in source to check a specific animation. The Player description reports the selection and, when available, the compatibility reason.`,
+  ],
   [
     "@webstudio-is/sdk-components-animation:AnimateChildren",
     [
@@ -6841,7 +6847,16 @@ const getComponentDetails = (component: string, choices?: PropOptions) => {
   }
   const props = { ...meta.props };
   for (const [name, choice] of Object.entries(choices ?? {})) {
-    const prop = props[name];
+    let prop = props[name];
+    if (prop && choice.description) {
+      prop = {
+        ...prop,
+        description: [prop.description, choice.description]
+          .filter(Boolean)
+          .join(" "),
+      };
+      props[name] = prop;
+    }
     if (prop?.control === "select" && prop.options.length === 0) {
       props[name] = {
         ...prop,
