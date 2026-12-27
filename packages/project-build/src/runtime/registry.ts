@@ -273,7 +273,8 @@ const runtimeOperation = <
           for (const policy of mutationPolicies) {
             policy.validate(
               state,
-              parsed as BuilderRuntimeMutation<Record<string, unknown>>
+              parsed as BuilderRuntimeMutation<Record<string, unknown>>,
+              id
             );
           }
         }

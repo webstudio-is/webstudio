@@ -227,7 +227,10 @@ test("discovers, commits, and reads back the new Form through MCP", async () => 
             });
       const failure = result.diagnostics.find(({ level }) => level === "error");
       if (failure) {
-        throw new Error(failure.message);
+        throw Object.assign(new Error(failure.message), {
+          code: failure.code,
+          issues: failure.issues,
+        });
       }
       return result;
     },
@@ -520,6 +523,49 @@ test("discovers, commits, and reads back the new Form through MCP", async () => 
       email: { recipientMode: "project" },
     });
 
+    for (const type of ["resource", "parameter"] as const) {
+      const invalid = await client.callTool({
+        name: "update-props",
+        arguments: {
+          updates: [
+            { instanceId: form?.id, name: "action", type, value: "source" },
+          ],
+        },
+      });
+      expect(invalid.isError).toBe(true);
+      expect(JSON.stringify(invalid)).toContain("form_action_json_array");
+      expect(JSON.stringify(invalid)).toContain("dataSourceId");
+      expect(commits).toBe(4);
+    }
+    const invalidBinding = await client.callTool({
+      name: "bind-props",
+      arguments: {
+        bindings: [
+          {
+            instanceId: form?.id,
+            name: "action",
+            binding: { type: "resource", value: "source" },
+          },
+        ],
+      },
+    });
+    expect(invalidBinding.isError).toBe(true);
+    expect(commits).toBe(4);
+    const malformedAction = await client.callTool({
+      name: "update-props",
+      arguments: {
+        updates: [
+          {
+            instanceId: form?.id,
+            name: "action",
+            type: "json",
+            value: ["source"],
+          },
+        ],
+      },
+    });
+    expect(malformedAction.isError).toBe(true);
+    expect(commits).toBe(4);
     const actionUpdate = await call("update-props", {
       updates: [
         {

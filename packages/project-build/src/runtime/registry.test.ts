@@ -351,6 +351,41 @@ test("rejects a fragment containing a Form with more than 10 actions", () => {
   ).toThrow("Select no more than 10 Resource actions");
 });
 
+test("preserves legacy Form action values when inserting a fragment", () => {
+  let nextId = 0;
+  expect(() =>
+    executeBuilderRuntimeOperation({
+      id: "instances.insertFragment",
+      state,
+      input: {
+        parentInstanceId: "body",
+        fragment: {
+          ...createEmptyWebstudioFragment(),
+          children: [{ type: "id", value: "new-form" }],
+          instances: [
+            {
+              type: "instance",
+              id: "new-form",
+              component: "ResourceForm",
+              children: [],
+            },
+          ],
+          props: [
+            {
+              id: "form-action",
+              instanceId: "new-form",
+              name: "action",
+              type: "resource",
+              value: "legacy-source",
+            },
+          ],
+        },
+      },
+      context: { createId: () => `form-test-${nextId++}` },
+    })
+  ).not.toThrow();
+});
+
 test("assets.list accepts every stored asset type", () => {
   const operation = getBuilderRuntimeOperation("assets.list");
 
