@@ -52,6 +52,7 @@ import {
 import { hasMcpToolCallRetries, isBroadRead } from "./evaluation-metrics";
 import {
   getAssetQueryContractFingerprints,
+  getInstanceFingerprint,
   getPageSettingsContractFingerprint,
 } from "./evaluation-trace-contract";
 
@@ -640,12 +641,17 @@ const validateManagedFormAuthoring = (
       )
     );
   });
-  const heading = instances.find(({ tag }) => tag === "h1");
+  const heading = instances.find(
+    (instance) =>
+      instance.tag === "h1" &&
+      renderedTextOf(descendants(input.project, instance.id)).trim() ===
+        "contact northstar"
+  );
   const introParagraph = instances.find(
     (instance) =>
       instance.tag === "p" &&
       formDescendants.some(({ id }) => id === instance.id) === false &&
-      renderedTextOf([instance]).trim().length > 0
+      renderedTextOf(descendants(input.project, instance.id)).trim().length > 0
   );
   const formState = input.project.dataSources.find(
     (dataSource) =>
@@ -911,11 +917,7 @@ const validateManagedFormAuthoring = (
     checks,
     failures,
     "contactPage",
-    page !== undefined &&
-      heading !== undefined &&
-      renderedTextOf(descendants(input.project, heading.id)).trim() ===
-        "contact northstar" &&
-      introParagraph !== undefined,
+    page !== undefined && heading !== undefined && introParagraph !== undefined,
     "The contact page needs a semantic heading and authored content."
   );
   recordCheck(
@@ -2117,6 +2119,18 @@ const validateFormModesAuthoring = (
   );
   const contactActions = getProp(contact?.id ?? "", "action");
   const searchActions = getProp(search?.id ?? "", "action");
+  const inspectedForms = [contact, search, native].every((instance) => {
+    const fingerprint = getInstanceFingerprint(instance?.id);
+    return (
+      fingerprint !== undefined &&
+      input.toolCalls.some(
+        (call) =>
+          call.name === "inspect-instance" &&
+          call.isError !== true &&
+          call.arguments?.instanceFingerprint === fingerprint
+      )
+    );
+  });
   recordCheck(
     checks,
     failures,
@@ -2153,16 +2167,31 @@ const validateFormModesAuthoring = (
     input.toolCalls.some(
       (call) =>
         call.name === "components.search" &&
+        call.isError !== true &&
         call.arguments?.searchesForForm === true
     ) &&
       input.toolCalls.some(
         (call) =>
           call.name === "components.search" &&
+          call.isError !== true &&
           call.arguments?.searchesForElement === true
       ) &&
-      input.toolCalls.some((call) => call.name === "templates.get") &&
-      input.toolCalls.filter((call) => call.name === "insert-component")
-        .length >= 3,
+      (inspectedForms ||
+        input.toolCalls.some(
+          (call) =>
+            call.name === "templates.get" &&
+            call.isError !== true &&
+            call.arguments?.inspectsFormTemplate === true
+        )) &&
+      input.toolCalls.filter(
+        (call) =>
+          call.name === "insert-component" &&
+          call.isError !== true &&
+          call.arguments?.insertsFormTemplate === true
+      ).length >= 2 &&
+      input.toolCalls.filter(
+        (call) => call.name === "insert-component" && call.isError !== true
+      ).length >= 3,
     "Discover the registered components and insert their templates through MCP."
   );
 };

@@ -13,6 +13,9 @@ import {
   findWritableContentBlockDocumentBindings,
   getExpressionBindingError,
   expressionBindingMode,
+  findTreeInstanceIdsExcludingSlotDescendants,
+  type Instances,
+  type Props,
   type AnimationAction,
   type Asset,
   prop as propSchema,
@@ -22,6 +25,7 @@ import {
 } from "@webstudio-is/sdk";
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 import {
+  findDuplicateAnimationName,
   resolveAnimationIterations,
   validateJsonLd,
 } from "@webstudio-is/sdk/runtime";
@@ -41,6 +45,16 @@ import {
 import { runtimeGeneratedIdInput } from "./generated-id-input";
 import { validateHtmlEmbedCode } from "./html-embed";
 import { createRuntimeMutation } from "./mutation";
+import { keyframesRenameInput } from "./style-utils";
+import {
+  getAncestorReference,
+  assertAncestorReferences,
+} from "./ancestor-reference";
+import { findProp } from "./prop-utils";
+import {
+  applyAnimationDefaults,
+  updateAnimationConsumers,
+} from "./animation-selection";
 import { isDynamicPropType } from "./accessibility-analysis";
 
 export const showAttributeMeta: PropMeta = {
@@ -51,18 +65,6 @@ export const showAttributeMeta: PropMeta = {
   defaultValue: true,
   description:
     "Removes the instance from the DOM. Breakpoints have no effect on this setting.",
-};
-
-export const findProp = (
-  props: Iterable<Prop>,
-  instanceId: Instance["id"],
-  name: Prop["name"]
-) => {
-  for (const prop of props) {
-    if (prop.instanceId === instanceId && prop.name === name) {
-      return prop;
-    }
-  }
 };
 
 export const createPropValue = ({
@@ -203,6 +205,7 @@ const animationActionInput = createAnimationActionInput({
   parseCssValue,
   // Updates compare against the stored action so legacy values can move with their rows.
   deferIterationValidation: true,
+  deferNameValidation: true,
 });
 
 const propValueInputVariants = [
@@ -281,6 +284,7 @@ const propValueInputVariants = [
   z.object({
     ...propValueBaseInput,
     type: z.literal("animationAction"),
+    rename: keyframesRenameInput.optional(),
     value: animationActionInput.describe(
       "Animation action payload. Keyframe styles accept CSS strings or Webstudio style data; omitted timing defaults to an empty options object."
     ),
@@ -623,21 +627,79 @@ export const clonePropForInstance = ({
   instanceId,
 });
 
+// Older projects can store duplicate props. Rendering uses the last value.
+const getPreviousProp = (
+  props: Iterable<Prop>,
+  instanceId: string,
+  name: string
+) => {
+  let result: Prop | undefined;
+  for (const prop of props) {
+    if (prop.instanceId === instanceId && prop.name === name) {
+      result = prop;
+    }
+  }
+  return result;
+};
+
+// A source replacement can supply new Alt explicitly or derive it from
+// the selected asset. Otherwise no Alt from the previous source should remain.
+const getStaleAltRemovals = (
+  instances: Instances,
+  props: Iterable<Prop>,
+  updates: readonly Pick<Prop, "instanceId" | "name">[]
+) => {
+  const changed = new Set<string>();
+  for (const { instanceId, name } of updates) {
+    if (name !== "src") {
+      continue;
+    }
+    const component = instances.get(instanceId)?.component;
+    if (component && getMediaAssetPropNames(component).includes("alt")) {
+      changed.add(instanceId);
+    }
+  }
+  for (const { instanceId, name } of updates) {
+    if (name === "alt") {
+      changed.delete(instanceId);
+    }
+  }
+  if (changed.size === 0) {
+    return [];
+  }
+  return Array.from(props).flatMap(({ id, instanceId, name }) =>
+    name === "alt" && changed.has(instanceId)
+      ? [{ op: "remove" as const, path: [id] }]
+      : []
+  );
+};
+
 export const createPropUpsertPayload = ({
+  instances,
   props,
   nextProps,
 }: {
+  instances: Instances;
   props: Iterable<Prop>;
   nextProps: Prop[];
 }) => {
   const existingProps = Array.from(props);
   const removedPropIds = new Set<Prop["id"]>();
+  const mediaUpdates: Prop[] = [];
   const patches = nextProps.flatMap((nextProp) => {
     const existing =
       existingProps.find((prop) => prop.id === nextProp.id) ??
       findProp(existingProps, nextProp.instanceId, nextProp.name);
     const prop =
       existing === undefined ? nextProp : { ...nextProp, id: existing.id };
+    if (prop.name === "src") {
+      const previous = getPreviousProp(existingProps, prop.instanceId, "src");
+      if (previous?.type !== prop.type || previous.value !== prop.value) {
+        mediaUpdates.push(prop);
+      }
+    } else if (prop.name === "alt") {
+      mediaUpdates.push(prop);
+    }
     const duplicateRemovals = existingProps
       .filter((existingProp) => existingProp.id !== prop.id)
       .filter((existingProp) => existingProp.instanceId === prop.instanceId)
@@ -663,6 +725,7 @@ export const createPropUpsertPayload = ({
       },
     ];
   });
+  patches.push(...getStaleAltRemovals(instances, existingProps, mediaUpdates));
   return {
     propIds: patches.flatMap((patch) =>
       patch.op === "remove" ? [] : [String(patch.path[0])]
@@ -674,8 +737,15 @@ export const createPropUpsertPayload = ({
 
 export const getMediaAssetPropNames = (
   component: Instance["component"]
-): readonly string[] =>
-  component === "Image" ? ["width", "height", "alt"] : [];
+): readonly string[] => {
+  if (component === "Image") {
+    return ["width", "height", "alt"];
+  }
+  const props = componentMetas.get(component)?.props;
+  return props?.src?.control === "file" && props.alt?.control === "text"
+    ? ["alt"]
+    : [];
+};
 
 export const getPropAssetError = ({
   instance,
@@ -692,7 +762,8 @@ export const getPropAssetError = ({
   }
   const meta = componentMetas.get(instance.component)?.props?.[prop.name];
   if (
-    (getMediaAssetPropNames(instance.component).includes(prop.name) &&
+    (instance.component === "Image" &&
+      getMediaAssetPropNames(instance.component).includes(prop.name) &&
       asset.type !== "image") ||
     (meta?.control === "file" &&
       !doesAssetMatchMimePatterns(
@@ -718,11 +789,20 @@ export const getPropIdsToDelete = ({
   if (prop) {
     propIds.add(prop.id);
   }
-  if (instanceComponent === "Image" && propName === "src") {
-    for (const name of ["width", "height"]) {
-      const sizeProp = instanceProps.get(name);
-      if (sizeProp) {
-        propIds.add(sizeProp.id);
+  const meta = instanceComponent
+    ? componentMetas.get(instanceComponent)?.props?.[propName]
+    : undefined;
+  if (meta?.control === "select" && meta.ancestorReference) {
+    const selection = instanceProps.get(meta.ancestorReference.selectionProp);
+    if (selection) {
+      propIds.add(selection.id);
+    }
+  }
+  if (instanceComponent && propName === "src" && prop) {
+    for (const name of getMediaAssetPropNames(instanceComponent)) {
+      const metadata = instanceProps.get(name);
+      if (metadata) {
+        propIds.add(metadata.id);
       }
     }
   }
@@ -739,9 +819,11 @@ export const getPropDeletePlan = ({
   propName: Prop["name"];
 }) => {
   const instanceProps = new Map<Prop["name"], Prop>();
+  const propById = new Map<Prop["id"], Prop>();
   for (const prop of props) {
     if (prop.instanceId === instance.id) {
       instanceProps.set(prop.name, prop);
+      propById.set(prop.id, prop);
     }
   }
   const propIds = getPropIdsToDelete({
@@ -749,17 +831,70 @@ export const getPropDeletePlan = ({
     instanceProps,
     propName,
   });
-  const propById = new Map(
-    Array.from(instanceProps.values(), (prop) => [prop.id, prop])
-  );
+  const resetSource =
+    propName === "src" &&
+    instanceProps.has("src") &&
+    getMediaAssetPropNames(instance.component).includes("alt");
   const resourceIds = new Set<string>();
-  for (const propId of propIds) {
-    const prop = propById.get(propId);
-    if (prop?.type === "resource") {
+  for (const prop of propById.values()) {
+    if (resetSource && (prop.name === "src" || prop.name === "alt")) {
+      // Remove shadowed copies too. Dropping Alt implicitly must not
+      // delete a resource another prop can still reference.
+      propIds.add(prop.id);
+      if (prop.name === "alt") {
+        continue;
+      }
+    }
+    if (propIds.has(prop.id) && prop.type === "resource") {
       resourceIds.add(prop.value);
     }
   }
   return { propIds, resourceIds };
+};
+
+export const clearLostAncestorReferences = (
+  { instances, props }: { instances: Instances; props: Props },
+  rootId: string,
+  externalAncestors: readonly string[] = []
+) => {
+  // Slot contents have their own ancestor scope.
+  const moved = findTreeInstanceIdsExcludingSlotDescendants(instances, rootId);
+  const removed = new Set<string>();
+  const descendants = new Map<string, Set<string>>();
+  for (const prop of props.values()) {
+    if (
+      moved.has(prop.instanceId) &&
+      prop.type === "string" &&
+      getAncestorReference(prop, instances) &&
+      !externalAncestors.includes(prop.value)
+    ) {
+      let group = descendants.get(prop.value);
+      if (!group) {
+        group = findTreeInstanceIdsExcludingSlotDescendants(
+          instances,
+          prop.value
+        );
+        descendants.set(prop.value, group);
+      }
+      if (group.has(prop.instanceId)) {
+        continue;
+      }
+      const instance = instances.get(prop.instanceId);
+      if (instance) {
+        const { propIds } = getPropDeletePlan({
+          instance,
+          props: props.values(),
+          propName: prop.name,
+        });
+        for (const id of propIds) {
+          removed.add(id);
+        }
+      }
+    }
+  }
+  for (const id of removed) {
+    props.delete(id);
+  }
 };
 
 export const createPropDeletePayload = ({
@@ -1089,6 +1224,18 @@ const getAnimationActionIssues = ({
   }
   const prefix = ["updates", String(updateIndex), "value", "animations"];
   const issues: SemanticValidationIssue[] = [];
+  const duplicate = findDuplicateAnimationName(
+    next.animations,
+    existingAnimations
+  );
+  if (duplicate) {
+    issues.push({
+      code: "DUPLICATE_ANIMATION_NAME",
+      path: [...prefix, String(duplicate.index), "name"],
+      message: duplicate.message,
+      constraint: "unique_animation_name",
+    });
+  }
   for (const { value, path } of [
     ...timingCollector.added(),
     ...stopCollector.added(),
@@ -1171,22 +1318,39 @@ export const updateProps = (
     }
     return nextProp.prop;
   });
-  for (const source of [...nextProps]) {
+  assertAncestorReferences(instances, nextProps);
+  for (const [index, source] of [...nextProps].entries()) {
+    if (source.type === "animationAction") {
+      const update = updates[index];
+      updateAnimationConsumers({
+        action: source,
+        instances,
+        props,
+        nextProps,
+        rename: update.type === "animationAction" ? update.rename : undefined,
+      });
+      continue;
+    }
     const instance = instances.get(source.instanceId)!;
     const asset =
       source.type === "asset" ? state.assets?.get(source.value) : undefined;
     if (
       source.name !== "src" ||
       source.type !== "asset" ||
-      (asset !== undefined && asset.type !== "image") ||
-      isDynamicPropType(findProp(props.values(), instance.id, "src")?.type)
+      (instance.component === "Image" &&
+        asset !== undefined &&
+        asset.type !== "image")
     ) {
       continue;
     }
+    const previous = getPreviousProp(props.values(), instance.id, "src");
     for (const name of getMediaAssetPropNames(instance.component)) {
       const existing = findProp(props.values(), instance.id, name);
       if (
-        isDynamicPropType(existing?.type) ||
+        (name === "alt"
+          ? previous?.type === source.type && previous.value === source.value
+          : isDynamicPropType(previous?.type) ||
+            isDynamicPropType(existing?.type)) ||
         findProp(nextProps, instance.id, name)
       ) {
         continue;
@@ -1203,8 +1367,15 @@ export const updateProps = (
       );
     }
   }
+  applyAnimationDefaults({
+    instances,
+    props,
+    nextProps,
+    createId: context.createId,
+  });
   assertReadwritePropBindingsSupported({ instances, props, nextProps });
   const { payload, propIds } = createPropUpsertPayload({
+    instances,
     props: props.values(),
     nextProps,
   });
@@ -1217,7 +1388,8 @@ export const updateProps = (
 
 export const replacePropText = (
   state: Pick<BuilderState, "instances" | "props">,
-  input: z.infer<typeof replacePropTextInput>
+  input: z.infer<typeof replacePropTextInput>,
+  context: { createId: () => string }
 ) => {
   const { instances, props } = getRequiredPropState(state);
   const instanceIds =
@@ -1286,15 +1458,43 @@ export const replacePropText = (
       invalidatesNamespaces: [],
     });
   }
+  const nextProps = matches.map(({ propId, after }) => ({
+    ...props.get(propId)!,
+    value: after,
+  })) as Prop[];
+  assertAncestorReferences(instances, nextProps);
+  applyAnimationDefaults({
+    instances,
+    props,
+    nextProps,
+    createId: context.createId,
+  });
+  const derived = createPropUpsertPayload({
+    instances,
+    props: props.values(),
+    nextProps: nextProps.slice(matches.length),
+  });
   return createRuntimeMutation({
     payload: [
       {
         namespace: "props",
-        patches: matches.map(({ propId, after }) => ({
-          op: "replace" as const,
-          path: [propId, "value"],
-          value: after,
-        })),
+        patches: [
+          ...matches.map(({ propId, after }) => ({
+            op: "replace" as const,
+            path: [propId, "value"],
+            value: after,
+          })),
+          ...(derived.payload[0]?.patches ?? []),
+          ...getStaleAltRemovals(
+            instances,
+            props.values(),
+            matches.filter(
+              ({ propId, instanceId, name }) =>
+                (name !== "src" && name !== "alt") ||
+                getPreviousProp(props.values(), instanceId, name)?.id === propId
+            )
+          ),
+        ],
       },
     ],
     result,
@@ -1324,6 +1524,7 @@ export const bindProps = (
   });
   assertReadwritePropBindingsSupported({ instances, props, nextProps });
   const { payload, propIds } = createPropUpsertPayload({
+    instances,
     props: props.values(),
     nextProps,
   });

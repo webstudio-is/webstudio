@@ -35,6 +35,7 @@ type EvaluationAgentInputs = {
 type EvaluationAgentConfig = {
   reasoningEffort: EvaluationReasoningEffort;
   guidance: {
+    taskScope?: "visual-change";
     workflow:
       | "general"
       | "authenticated-page"
@@ -250,7 +251,7 @@ export const designInputFixture: HighImpactFixture & {
     "Build an editable /summer page from the supplied desktop and mobile design reference. Preserve and reuse the existing design system, implement responsive behavior with the project's breakpoints, inspect desktop/mobile screenshots, then run a static route audit without duplicating the rendered captures.",
   agent: {
     reasoningEffort: "low",
-    guidance: { workflow: "design-input" },
+    guidance: { workflow: "design-input", taskScope: "visual-change" },
   },
   project: {
     ...emptyProject(),

@@ -27,6 +27,7 @@ import {
 } from "@webstudio-is/sdk";
 import {
   createAnimationBreakpointMatcher,
+  findDuplicateAnimationName,
   isRangeUnit,
 } from "@webstudio-is/sdk/runtime";
 import {
@@ -47,6 +48,7 @@ import {
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import {
+  type AnimationRename,
   getApplicableBreakpointIds,
   isBaseWidthBreakpoint,
 } from "@webstudio-is/project-build/runtime";
@@ -78,7 +80,10 @@ const defaultActionValue: AnimationAction = {
   animations: [],
 };
 
-const animationActionInput = createAnimationActionInput({ parseCssValue });
+const animationActionInput = createAnimationActionInput({
+  parseCssValue,
+  deferNameValidation: true,
+});
 
 const animationAxisDescription: Record<
   Exclude<NonNullable<AnimationAction["axis"]>, "block" | "inline">,
@@ -223,6 +228,24 @@ const animationSources = Object.keys(
   animationSourceDescriptions
 ) as NonNullable<AnimationActionScroll["source"]>[];
 
+const changeAnimationType = <T extends AnimationAction["type"]>(
+  value: AnimationAction,
+  type: T
+) => {
+  const { axis, isPinned, debug } = value;
+  const animations = value.animations.map(({ timing, ...animation }) => {
+    const { rangeStart: _start, rangeEnd: _end, ...sharedTiming } = timing;
+    return { ...animation, timing: sharedTiming };
+  });
+  return {
+    type,
+    ...(axis === undefined ? {} : { axis }),
+    ...(isPinned === undefined ? {} : { isPinned }),
+    ...(debug === undefined ? {} : { debug }),
+    animations,
+  };
+};
+
 const AnimationConfig = ({
   value,
   onChange,
@@ -234,7 +257,11 @@ const AnimationConfig = ({
   return (
     <PanelContent as={Grid} gap={2}>
       <Grid gap={1} align="center" columns={2}>
-        <FieldLabel description="Type of the timeline defines how the animation is triggered.">
+        <FieldLabel
+          description="Type of the timeline defines how the animation is triggered."
+          resettable={value.type !== "view"}
+          onReset={() => onChange(changeAnimationType(value, "view"), false)}
+        >
           Type
         </FieldLabel>
         <Select
@@ -245,9 +272,11 @@ const AnimationConfig = ({
               {animationTypeDescription[animationType]}
             </Box>
           )}
-          onChange={(typeValue) =>
-            onChange({ ...value, type: typeValue, animations: [] }, false)
-          }
+          onChange={(typeValue) => {
+            if (typeValue !== value.type) {
+              onChange(changeAnimationType(value, typeValue), false);
+            }
+          }}
         />
       </Grid>
 
@@ -401,7 +430,16 @@ const AnimationConfigButton = forwardRef<
         variant={isEqual(defaultValue, newValue) ? "default" : "local"}
         onClick={(event) => {
           if (event.altKey) {
-            onChange(defaultActionValue, false);
+            onChange(
+              {
+                type: "view",
+                animations:
+                  value.type === "view"
+                    ? value.animations
+                    : changeAnimationType(value, "view").animations,
+              },
+              false
+            );
             return;
           }
           props.onClick?.(event);
@@ -571,7 +609,11 @@ export const AnimationSection = ({
 }: {
   animationAction: PropAndMeta;
   onChange: ((value: undefined, isEphemeral: true) => void) &
-    ((value: AnimationAction, isEphemeral: boolean) => void);
+    ((
+      value: AnimationAction,
+      isEphemeral: boolean,
+      rename?: AnimationRename
+    ) => void);
   isAnimationEnabled: (
     enabled: [breakpointId: string, enabled: boolean][] | undefined,
     keyframeName?: string
@@ -586,14 +628,30 @@ export const AnimationSection = ({
   const value: AnimationAction =
     prop?.type === "animationAction" ? prop.value : defaultActionValue;
 
-  const handleChange = (value: unknown, isEphemeral: boolean) => {
-    if (value === undefined && isEphemeral) {
+  const handleChange = (
+    next: unknown,
+    isEphemeral: boolean,
+    rename?: AnimationRename
+  ) => {
+    if (next === undefined && isEphemeral) {
       onChange(undefined, isEphemeral);
       return;
     }
 
-    const parsedValue = animationActionInput.safeParse(value);
+    const parsedValue = animationActionInput.safeParse(next);
     if (parsedValue.success) {
+      const duplicate = findDuplicateAnimationName(
+        parsedValue.data.animations,
+        value.animations
+      );
+      if (duplicate) {
+        toast.error(duplicate.message);
+        return;
+      }
+      if (rename) {
+        onChange(parsedValue.data, isEphemeral, rename);
+        return;
+      }
       onChange(parsedValue.data, isEphemeral);
       return;
     }

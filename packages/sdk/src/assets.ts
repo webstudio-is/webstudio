@@ -169,6 +169,7 @@ const assetFileTypes = {
 
   // Archives
   zip: binaryFile("application/zip"),
+  lottie: binaryFile("application/zip+dotlottie"),
   rar: binaryFile("application/vnd.rar"),
 
   // Audio

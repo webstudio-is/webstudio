@@ -91,6 +91,32 @@ const clickStop = async (label: string) => {
   await flushAnimationFrame();
 };
 
+const chooseAnimationAction = async (label: string, action: string) => {
+  const row = findListItemByLabel(label)!;
+  act(() => {
+    row.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        button: 2,
+        pointerType: "mouse",
+      })
+    );
+    row.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        button: 2,
+        clientX: 20,
+        clientY: 20,
+      })
+    );
+  });
+  await flushAnimationFrame();
+  const item = Array.from(
+    document.querySelectorAll<HTMLElement>('[role="menuitem"]')
+  ).find((el) => el.textContent?.trim() === action)!;
+  await act(async () => item.click());
+};
+
 const commitInput = (input: HTMLInputElement, value: string) => {
   act(() => {
     input.focus();
@@ -809,31 +835,10 @@ describe("Animation Group keyframe easing UI", () => {
         return;
       }
       if (mode === "delete" || mode === "shift") {
-        const row = findListItemByLabel(mode === "delete" ? "Fade" : "Before")!;
-        act(() => {
-          row.dispatchEvent(
-            new PointerEvent("pointerdown", {
-              bubbles: true,
-              button: 2,
-              pointerType: "mouse",
-            })
-          );
-          row.dispatchEvent(
-            new MouseEvent("contextmenu", {
-              bubbles: true,
-              button: 2,
-              clientX: 20,
-              clientY: 20,
-            })
-          );
-        });
-        await flushAnimationFrame();
-        const remove = Array.from(
-          document.querySelectorAll<HTMLElement>('[role="menuitem"]')
-        ).find((el) => el.textContent?.trim() === "Delete animation")!;
-        act(() => {
-          remove.click();
-        });
+        await chooseAnimationAction(
+          mode === "delete" ? "Fade" : "Before",
+          "Delete animation"
+        );
         await flushAnimationFrame();
         if (mode === "shift") {
           expect(nameInput().value).toBe("fade-up");
@@ -1864,25 +1869,28 @@ describe("Animation Group keyframe easing UI", () => {
     expect(onChange.mock.calls[2][0].animations[1].enabled).toBeUndefined();
 
     // Adding Fade in while reduced breakpoint is selected creates enabled: [["base", false], ["reduced", true]]
-    const addButton = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Add animation"]'
-    );
-    expect(addButton).not.toBeNull();
-    act(() => {
-      addButton!.dispatchEvent(
-        new PointerEvent("pointerdown", { bubbles: true, button: 0 })
+    const addFadeIn = async () => {
+      const addButton = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Add animation"]'
       );
-      addButton!.click();
-    });
-    await flushAnimationFrame();
+      expect(addButton).not.toBeNull();
+      act(() => {
+        addButton!.dispatchEvent(
+          new PointerEvent("pointerdown", { bubbles: true, button: 0 })
+        );
+        addButton!.click();
+      });
+      await flushAnimationFrame();
 
-    const fadeInItem = Array.from(
-      document.querySelectorAll<HTMLElement>('[role="menuitem"]')
-    ).find((item) => item.textContent?.trim() === "Fade in");
-    expect(fadeInItem).toBeDefined();
-    act(() => {
-      fadeInItem!.click();
-    });
+      const fadeInItem = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitem"]')
+      ).find((item) => item.textContent?.trim() === "Fade in");
+      expect(fadeInItem).toBeDefined();
+      act(() => {
+        fadeInItem!.click();
+      });
+    };
+    await addFadeIn();
     expect(onChange).toHaveBeenCalledTimes(4);
     const addedAnimation = onChange.mock.calls[3][0].animations.at(-1);
     expect(addedAnimation?.name).toBe("Fade in");
@@ -1890,6 +1898,80 @@ describe("Animation Group keyframe easing UI", () => {
       ["base", false],
       ["reduced", true],
     ]);
+    renderSection(onChange.mock.calls[3][0]);
+    await addFadeIn();
+    expect(onChange.mock.calls[4][0].animations.at(-1)?.name).toBe("Fade in 2");
+  });
+
+  test("rejects duplicate names on rename and numbers all pasted animations", async () => {
+    const { AnimationSection } = await import("./animation-section");
+    const onChange = vi.fn();
+    const entry = { name: "Fade in", timing: {}, keyframes: [] };
+    act(() =>
+      root.render(
+        <TooltipProvider>
+          <AnimationSection
+            animationAction={{
+              propName: "action",
+              prop: {
+                id: "action",
+                instanceId: "group",
+                name: "action",
+                type: "animationAction",
+                value: {
+                  type: "view",
+                  animations: [entry, { ...entry, name: "Fade in 2" }],
+                },
+              },
+              meta: {
+                control: "animationAction",
+                type: "animationAction",
+                required: false,
+              },
+            }}
+            isAnimationEnabled={() => true}
+            selectedBreakpointId="base"
+            onChange={onChange}
+          />
+        </TooltipProvider>
+      )
+    );
+    await clickStop("Fade in 2");
+    const input = document.querySelector<HTMLInputElement>(
+      'input[placeholder="Enter animation name"]'
+    )!;
+    commitInput(input, " Fade in ");
+    expect(onChange).not.toHaveBeenCalled();
+    expect(input.value).toBe("Fade in 2");
+    act(() => {
+      input.focus();
+      setInputValue(input, "Fade in");
+      setInputValue(input, "Fade in fast");
+      input.blur();
+    });
+    expect(onChange.mock.calls[0][0].animations.at(-1)?.name).toBe(
+      "Fade in fast"
+    );
+
+    expect(onChange.mock.calls[0][2]).toEqual({
+      oldName: "Fade in 2",
+      newName: "Fade in fast",
+    });
+    const clipboard = vi
+      .spyOn(navigator.clipboard, "readText")
+      .mockResolvedValue(
+        JSON.stringify({ "@webstudio/animation/v0.1": [entry, entry] })
+      );
+    try {
+      await chooseAnimationAction("Fade in 2", "Paste animations");
+      expect(
+        onChange.mock.calls
+          .at(-1)![0]
+          .animations.map(({ name }: ViewAnimation) => name)
+      ).toEqual(["Fade in", "Fade in 2", "Fade in 3", "Fade in 4"]);
+    } finally {
+      clipboard.mockRestore();
+    }
   });
 
   test("PropsSection keeps AnimationSection mounted when switching between Base and reduced-motion breakpoints and updates live from Global Root keyframes", async () => {
@@ -2100,7 +2182,10 @@ describe("Animation Group keyframe easing UI", () => {
       animations: [
         {
           name: "Scroll fade",
-          timing: { fill: "both" },
+          timing: {
+            fill: "both",
+            rangeStart: ["start", { type: "unit", value: 20, unit: "%" }],
+          },
           keyframes: [{ offset: 0, styles: {} }],
         },
       ],
@@ -2128,7 +2213,7 @@ describe("Animation Group keyframe easing UI", () => {
     expect(Object.hasOwn(actionChanges.at(-1)!, "debug")).toBe(false);
     expect(isSet(findLabel(container, "Debug"))).toBe(false);
 
-    // Open Advanced animation popover: Type is required (not set), Axis & Scroll source are set
+    // Open Advanced animation popover: the scroll type, Axis and Scroll source are set.
     act(() => {
       container
         .querySelector<HTMLButtonElement>(
@@ -2142,17 +2227,36 @@ describe("Animation Group keyframe easing UI", () => {
         document.querySelectorAll<HTMLElement>('[role="dialog"]')
       ).find((dialog) => dialog.textContent?.includes("Advanced animation"))!;
 
-    expect(isSet(findLabel(getConfigDialog(), "Type"))).toBe(false);
+    expect(isSet(findLabel(getConfigDialog(), "Type"))).toBe(true);
     expect(isSet(findLabel(getConfigDialog(), "Axis"))).toBe(true);
     expect(isSet(findLabel(getConfigDialog(), "Scroll source"))).toBe(true);
 
-    resetLabel(findLabel(getConfigDialog(), "Scroll source"));
+    await userEvent.click(findLabel(getConfigDialog(), "Scroll source"));
+    const resetSource = Array.from(
+      document.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent?.includes("Reset value"));
+    expect(resetSource).toBeDefined();
+    await userEvent.click(resetSource!);
     expect(actionChanges.at(-1)).toEqual({
       type: "scroll",
       axis: "x",
       animations: scrollAction.animations,
     });
     expect(Object.hasOwn(actionChanges.at(-1)!, "source")).toBe(false);
+
+    // Resetting Type preserves animations and common settings, but clears scroll ranges.
+    resetLabel(findLabel(getConfigDialog(), "Type"));
+    expect(actionChanges.at(-1)).toEqual({
+      type: "view",
+      axis: "x",
+      animations: [
+        {
+          ...scrollAction.animations[0],
+          timing: { fill: "both" },
+        },
+      ],
+    });
+    expect(isSet(findLabel(getConfigDialog(), "Type"))).toBe(false);
 
     // View mode: insetStart set, Subject/insetEnd omitted; legacy explicit false remains resettable
     act(() => {
@@ -2165,7 +2269,16 @@ describe("Animation Group keyframe easing UI", () => {
             insetStart: { type: "unit", value: 10, unit: "px" },
             isPinned: false,
             debug: false,
-            animations: [],
+            animations: [
+              {
+                name: "View fade",
+                timing: {
+                  fill: "both",
+                  rangeEnd: ["exit", { type: "unit", value: 80, unit: "%" }],
+                },
+                keyframes: [{ offset: 0, styles: {} }],
+              },
+            ],
           }}
         />
       );
@@ -2192,6 +2305,81 @@ describe("Animation Group keyframe easing UI", () => {
     resetLabel(findLabel(getConfigDialog(), "Left inset"));
     expect(Object.hasOwn(actionChanges.at(-1)!, "insetStart")).toBe(false);
     expect(actionChanges.at(-1)!.axis).toBe("x");
+
+    const typeSelect = Array.from(
+      getConfigDialog().querySelectorAll<HTMLButtonElement>(
+        'button[role="combobox"]'
+      )
+    ).find((button) => button.textContent?.trim() === "view");
+    expect(typeSelect).toBeDefined();
+    await act(async () => userEvent.click(typeSelect!));
+    const scrollOption = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="option"]')
+    ).find((option) => option.textContent?.trim() === "scroll");
+    expect(scrollOption).toBeDefined();
+    await act(async () => userEvent.click(scrollOption!));
+    expect(actionChanges.at(-1)).toMatchObject({
+      type: "scroll",
+      axis: "x",
+      debug: false,
+      animations: [
+        {
+          name: "View fade",
+          timing: { fill: "both" },
+          keyframes: [{ offset: 0, styles: {} }],
+        },
+      ],
+    });
+    expect(actionChanges.at(-1)!.animations[0].timing).not.toHaveProperty(
+      "rangeEnd"
+    );
+
+    act(() => {
+      root.render(
+        <ControlledSection key="scroll-reset" initial={scrollAction} />
+      );
+    });
+    resetLabel(
+      container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Advanced transform options"]'
+      )!
+    );
+    expect(actionChanges.at(-1)).toEqual({
+      type: "view",
+      animations: [
+        {
+          name: "Scroll fade",
+          timing: { fill: "both" },
+          keyframes: [{ offset: 0, styles: {} }],
+        },
+      ],
+    });
+
+    const viewAction: AnimationAction = {
+      type: "view",
+      subject: "h2",
+      animations: [
+        {
+          name: "View fade",
+          timing: {
+            rangeEnd: ["exit", { type: "unit", value: 80, unit: "%" }],
+          },
+          keyframes: [],
+        },
+      ],
+    };
+    act(() => {
+      root.render(<ControlledSection key="view-reset" initial={viewAction} />);
+    });
+    resetLabel(
+      container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Advanced transform options"]'
+      )!
+    );
+    expect(actionChanges.at(-1)).toEqual({
+      type: "view",
+      animations: viewAction.animations,
+    });
 
     // 2. Per-animation AnimationPanelContent + AnimationSettingsPopover (Name required, range reset)
     const committed: (ScrollAnimation | ViewAnimation)[] = [];

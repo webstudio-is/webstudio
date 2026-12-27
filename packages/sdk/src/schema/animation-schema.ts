@@ -9,7 +9,11 @@ import {
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import { z } from "zod";
-import { RANGE_UNITS, resolveAnimationIterations } from "../runtime";
+import {
+  findDuplicateAnimationName,
+  RANGE_UNITS,
+  resolveAnimationIterations,
+} from "../runtime";
 
 // Helper for creating union of string literals from array
 const literalUnion = <T extends readonly string[]>(arr: T) =>
@@ -249,8 +253,10 @@ export const createAnimationActionInput = ({
   parseCssValue,
   isValidEasingValue,
   deferIterationValidation = false,
+  deferNameValidation = false,
 }: {
   deferIterationValidation?: boolean;
+  deferNameValidation?: boolean;
   parseCssValue: (property: string, value: string) => StyleValue;
   isValidEasingValue?: (value: string) => boolean;
 }) => {
@@ -298,6 +304,16 @@ export const createAnimationActionInput = ({
       }),
     ])
     .superRefine((action, context) => {
+      if (!deferNameValidation) {
+        const duplicate = findDuplicateAnimationName(action.animations);
+        if (duplicate) {
+          context.addIssue({
+            code: "custom",
+            path: ["animations", duplicate.index, "name"],
+            message: duplicate.message,
+          });
+        }
+      }
       action.animations.forEach((animation, animationIndex) => {
         if (
           animation.keyframeName !== undefined &&

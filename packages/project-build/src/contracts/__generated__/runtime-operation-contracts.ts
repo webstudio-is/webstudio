@@ -39,6 +39,30 @@ export const runtimeOperationContractData = [
         source: {
           type: "string",
         },
+        readwriteTextBindings: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              instanceId: {
+                type: "string",
+              },
+              childIndex: {
+                type: "integer",
+                minimum: 0,
+                maximum: 9007199254740991,
+              },
+              frontmatterPath: {
+                minItems: 1,
+                type: "array",
+                items: {
+                  type: "string",
+                },
+              },
+            },
+            required: ["instanceId", "childIndex", "frontmatterPath"],
+          },
+        },
         sessionStatus: {
           type: "string",
           enum: ["saved", "pending", "saving", "failed", "conflicting"],
@@ -69407,8 +69431,8 @@ export const runtimeOperationContractData = [
       additionalProperties: {},
     },
     readNamespaces: ["instances", "props"],
-    writeNamespaces: ["instances"],
-    invalidatesNamespaces: ["instances"],
+    writeNamespaces: ["instances", "props"],
+    invalidatesNamespaces: ["instances", "props"],
     retryOnConflict: false,
   },
   {
@@ -70529,6 +70553,20 @@ export const runtimeOperationContractData = [
                   type: {
                     type: "string",
                     const: "animationAction",
+                  },
+                  rename: {
+                    type: "object",
+                    properties: {
+                      oldName: {
+                        type: "string",
+                        minLength: 1,
+                      },
+                      newName: {
+                        type: "string",
+                        minLength: 1,
+                      },
+                    },
+                    required: ["oldName", "newName"],
                   },
                   value: {
                     description:

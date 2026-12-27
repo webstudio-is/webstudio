@@ -17,6 +17,8 @@ export const getProxySubjectId = (element: Element) => {
   return element.getAttribute(subjectForDataAttribute) ?? "-";
 };
 
+export const getProxySampleId = (id: string) => `${id}-sample`;
+
 export const isProxySample = (element: Element) => {
   return element.id.endsWith("-sample");
 };

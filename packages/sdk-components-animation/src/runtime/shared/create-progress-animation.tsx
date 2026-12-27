@@ -59,7 +59,7 @@ export const createProgressAnimation = <T extends Record<string, unknown>>() =>
       const childrenToShow = isBannerVisible ? "Add children." : children;
 
       return (
-        <AnimateProxy ref={ref} {...props}>
+        <AnimateProxy ref={ref} {...props} progressOnly>
           {($progress, $visible) => (
             <ConvertProgress
               $progress={$progress}

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   generateStyleMap,
   getKeyframesName,
@@ -142,12 +143,39 @@ export const parseGeneratedStyleDeclaration = ({
   return parseGeneratedNonKeyframesDeclaration(property, value);
 };
 
+export const keyframesRenameInput = z.object({
+  oldName: z.string().min(1),
+  newName: z.string().min(1),
+});
+
+export type AnimationRename = z.infer<typeof keyframesRenameInput>;
+
+export const getAnimationName = (name: string, names: ReadonlySet<string>) =>
+  names.has(name)
+    ? getUniqueNameWithSuffix(name, names, { separator: " ", start: 2 })
+    : name;
+
+export const getAnimationSelectionName = (
+  entries: readonly { name?: string }[],
+  index: number
+) => {
+  const entry = entries[index];
+  if (!entry) {
+    return "";
+  }
+  const names = new Set(
+    entries.filter((_, i) => i !== index).map((item) => item.name?.trim() ?? "")
+  );
+  return getAnimationName(entry.name?.trim() || String(index + 1), names);
+};
+
 export const getUniqueNameWithSuffix = (
   name: string,
-  existingNames: Iterable<string>
+  existingNames: Iterable<string>,
+  { separator = "-", start = 1 } = {}
 ) => {
-  const prefix = `${name}-`;
-  let maxCounter = 0;
+  const prefix = `${name}${separator}`;
+  let maxCounter = start - 1;
   for (const existingName of existingNames) {
     if (existingName === name) {
       continue;
@@ -165,7 +193,7 @@ export const getUniqueNameWithSuffix = (
       maxCounter = Math.max(maxCounter, counter);
     }
   }
-  return `${name}-${maxCounter + 1}`;
+  return `${prefix}${maxCounter + 1}`;
 };
 
 export const mapParsedCssStyles = (

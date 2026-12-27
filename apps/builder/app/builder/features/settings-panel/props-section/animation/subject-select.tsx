@@ -1,22 +1,14 @@
-import { Select, toast } from "@webstudio-is/design-system";
+import { toast } from "@webstudio-is/design-system";
 import { useState } from "react";
 import { createId, type AnimationAction } from "@webstudio-is/sdk";
-import {
-  $hoveredInstanceSelector,
-  $registeredComponentMetas,
-} from "~/shared/nano-states";
+import { AncestorSelect, getAncestors } from "./ancestor-select";
 import { $selectedInstanceSelector } from "~/shared/nano-states";
-import { $instances } from "~/shared/sync/data-stores";
 import { getInstanceStyleDecl } from "~/builder/features/style-panel/shared/model";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import { toValue } from "@webstudio-is/css-engine";
-import { getInstanceLabel } from "~/builder/shared/instance-label";
 
 const initSubjects = () => {
   const selectedInstanceSelector = $selectedInstanceSelector.get();
-  const instances = $instances.get();
-  const metas = $registeredComponentMetas.get();
-
   if (
     selectedInstanceSelector === undefined ||
     selectedInstanceSelector.length === 0
@@ -34,24 +26,10 @@ const initSubjects = () => {
     },
   ];
 
-  for (
-    let selector = selectedInstanceSelector.slice(1);
-    selector.length !== 0;
-    selector = selector.slice(1)
-  ) {
+  for (const { selector, instanceId, label } of getAncestors(
+    selectedInstanceSelector
+  )) {
     const styleDecl = getInstanceStyleDecl("view-timeline-name", selector);
-    const instanceId = selector.at(0)!;
-
-    const instance = instances.get(selector[0]);
-    if (instance === undefined) {
-      continue;
-    }
-    const meta = metas.get(instance.component);
-
-    if (meta === undefined) {
-      continue;
-    }
-
     const viewTimelineName = toValue(styleDecl.computedValue);
     const isTimelineExists = viewTimelineName.startsWith("--");
     const value = isTimelineExists
@@ -60,7 +38,7 @@ const initSubjects = () => {
 
     subjects.push({
       value,
-      label: getInstanceLabel(instance),
+      label,
       isTimelineExists,
       instanceId,
       selector,
@@ -85,17 +63,10 @@ export const SubjectSelect = ({
   }
 
   return (
-    <Select
-      options={subjects.map((subject) => subject.value)}
+    <AncestorSelect
+      options={subjects}
       value={value.subject ?? "self"}
-      getLabel={(subject) =>
-        subjects.find((s) => s.value === subject)?.label ?? "-"
-      }
       onItemHighlight={(subject) => {
-        const selector =
-          subjects.find((s) => s.value === subject)?.selector ?? undefined;
-        $hoveredInstanceSelector.set(selector);
-
         if (subject === undefined) {
           onChange(undefined, true);
           return;

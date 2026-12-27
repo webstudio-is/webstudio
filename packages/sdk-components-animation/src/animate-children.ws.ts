@@ -12,6 +12,8 @@ export const meta: WsComponentMeta = {
     value: true,
   },
   category: "animations",
+  includeInstanceId: true,
+  includeInstanceLabel: true,
   description: "Animation Group component is designed to animate its children.",
   icon: AnimationGroupIcon,
   order: 0,

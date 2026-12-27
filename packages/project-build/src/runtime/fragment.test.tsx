@@ -3811,3 +3811,52 @@ test("repeating an identical keyframe-family copy reuses root sources", () => {
     )
   ).toHaveLength(3);
 });
+
+test("copying a Group with a player remaps the chosen ancestor and preserves the entry", () => {
+  const Lottie = createTemplateComponentFixture("Lottie");
+  const source = renderData(
+    <Box ws:id="group">
+      <Lottie ws:id="player" group="group" animation="entry" />
+    </Box>
+  );
+  source.props.set("action", {
+    type: "animationAction",
+    instanceId: "group",
+    name: "action",
+    id: "action",
+    value: {
+      type: "scroll",
+      animations: [
+        { name: "new", keyframes: [], timing: {} },
+        {
+          name: "entry",
+          keyframes: [],
+          timing: {},
+        },
+      ],
+    },
+  });
+  const target = renderData(<Body ws:id="body" />);
+  const { newInstanceIds } = insertWebstudioFragmentCopy({
+    data: target,
+    fragment: extractWebstudioFragment(source, "group"),
+    availableVariables: [],
+    projectId: "target",
+  });
+  const action = [...target.props.values()].find(
+    (prop) => prop.type === "animationAction"
+  );
+  expect(action?.value.animations[1].name).toBe("entry");
+  const selected = [...target.props.values()].filter(
+    (prop) => prop.instanceId === newInstanceIds.get("player")
+  );
+  expect(selected).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        name: "group",
+        value: newInstanceIds.get("group"),
+      }),
+      expect.objectContaining({ name: "animation", value: "entry" }),
+    ])
+  );
+});

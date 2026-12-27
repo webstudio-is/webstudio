@@ -53,7 +53,6 @@ const wrapperComponentNames = [
   "AnimateChildren",
   "AnimateText",
   "StaggerAnimation",
-  "VideoAnimation",
   "ResourceForm",
 ];
 

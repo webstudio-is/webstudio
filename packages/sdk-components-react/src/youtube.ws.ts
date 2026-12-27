@@ -6,8 +6,6 @@ import { props } from "./__generated__/youtube.props";
 import type { YouTube } from "./youtube";
 
 const initialProps: Array<keyof ComponentProps<typeof YouTube>> = [
-  "id",
-  "className",
   "url",
   "privacyEnhancedMode",
   "preconnect",

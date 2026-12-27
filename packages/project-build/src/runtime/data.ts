@@ -83,8 +83,8 @@ import {
 import {
   createPropUpsertPayload,
   createValidatedPropValueFromInput,
-  findProp,
 } from "./props";
+import { findProp } from "./prop-utils";
 
 const getRequiredDataSources = (state: Pick<BuilderState, "dataSources">) => {
   if (state.dataSources === undefined) {
@@ -3488,6 +3488,7 @@ export const upsertResourceProp = (
     return throwBuilderRuntimeError("BAD_REQUEST", nextProp.errors.join("\n"));
   }
   const { payload: propPayload, propIds } = createPropUpsertPayload({
+    instances: state.instances!,
     props: build.props,
     nextProps: [nextProp.prop],
   });

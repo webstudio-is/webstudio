@@ -22,7 +22,6 @@ import {
   createValidatedPropValueFromInput,
   createPropValue,
   deleteProps,
-  findProp,
   getDefaultPropMetaForType,
   getPropDeletePlan,
   getPropIdsToDelete,
@@ -36,6 +35,9 @@ import {
   updateProps,
   validatePrimitiveValue,
 } from "./props";
+import { findProp } from "./prop-utils";
+import { executeBuilderRuntimeOperation } from "./registry";
+import type { BuilderRuntimeMutation } from "./mutation";
 
 const image: Instance = {
   type: "instance",
@@ -86,7 +88,8 @@ test("validates only prop replacements selected by the limit", () => {
       replace: '"',
       match: "substring",
       limit: 1,
-    }
+    },
+    { createId: () => "unused" }
   );
 
   expect(result).toMatchObject({
@@ -112,7 +115,8 @@ test("does not invalidate props when text replacement finds no matches", () => {
       replace: "Replacement",
       match: "substring",
       limit: 100,
-    }
+    },
+    { createId: () => "unused" }
   );
 
   expect(result.payload).toEqual([]);
@@ -122,6 +126,60 @@ test("does not invalidate props when text replacement finds no matches", () => {
     matchingPropCount: 0,
   });
 });
+
+test.each(["Image", "Lottie"])(
+  "keeps %s Alt when replacing an older shadowed source",
+  (component) => {
+    const instance = { ...image, component };
+    const props = new Map<string, Prop>([
+      ["old", prop("src", { id: "old", value: "old" })],
+      ["current", prop("src", { id: "current", value: "current" })],
+      ["alt", prop("alt", { id: "alt", value: "Current description" })],
+    ]);
+    const mutation = replacePropText(
+      { instances: new Map([[instance.id, instance]]), props },
+      { find: "old", replace: "new", match: "exact", names: ["src"], limit: 1 },
+      { createId: () => "unused" }
+    );
+    const updated = applyBuilderNamespacePatches(
+      props,
+      mutation.payload[0].patches
+    );
+    expect(updated.get("alt")?.value).toBe("Current description");
+  }
+);
+
+test.each(["Image", "Lottie"])(
+  "clears %s Alt when a source and only a shadowed Alt match",
+  (component) => {
+    const instance = { ...image, component };
+    const props = new Map<string, Prop>([
+      ["src", prop("src", { id: "src", value: "old" })],
+      ["old-alt", prop("alt", { id: "old-alt", value: "old" })],
+      [
+        "current-alt",
+        prop("alt", { id: "current-alt", value: "Current description" }),
+      ],
+    ]);
+    const mutation = replacePropText(
+      { instances: new Map([[instance.id, instance]]), props },
+      {
+        find: "old",
+        replace: "new",
+        match: "exact",
+        names: ["src", "alt"],
+        limit: 2,
+      },
+      { createId: () => "unused" }
+    );
+    const updated = applyBuilderNamespacePatches(
+      props,
+      mutation.payload[0].patches
+    );
+    expect(updated.get("src")?.value).toBe("new");
+    expect(updated.get("current-alt")).toBeUndefined();
+  }
+);
 
 test("rejects client-supplied prop ids on prop upsert inputs", () => {
   expect(
@@ -464,6 +522,7 @@ describe("createPropUpsertPayload", () => {
 
     expect(
       createPropUpsertPayload({
+        instances: new Map([[image.id, image]]),
         props: [prop("src", { value: "prev" })],
         nextProps: [nextExisting, nextNew],
       })
@@ -490,6 +549,7 @@ describe("createPropUpsertPayload", () => {
 
     expect(
       createPropUpsertPayload({
+        instances: new Map([[image.id, image]]),
         props: [
           prop("src", { id: "src-id", value: "prev" }),
           prop("src", { id: "duplicate-src-id", value: "duplicate" }),
@@ -521,6 +581,9 @@ describe("updateProps", () => {
     ["Image", "height", "video", "mp4", false, false],
     ["Image", "alt", "file", "png", false, false],
     ["Image", "width", "image", "png", true, false],
+    ["Lottie", "src", "file", "json", true, true],
+    ["Lottie", "src", "file", "lottie", true, true],
+    ["Lottie", "src", "file", "txt", false, false],
     ["Video", "src", "video", "mp4", true, false],
     // Video's current accept list contains unsupported extensions and the
     // shared picker matcher falls back to allowing all assets.
@@ -572,7 +635,9 @@ describe("updateProps", () => {
         );
         expect([...next.values()].map(({ name }) => name)).toEqual(
           linksMetadata
-            ? ["title", name, "width", "height", "alt"]
+            ? component === "Image"
+              ? ["title", name, "width", "height", "alt"]
+              : ["title", name, "alt"]
             : ["title", name]
         );
         expect(findProp(next.values(), image.id, name)).toMatchObject({
@@ -717,7 +782,7 @@ describe("updateProps", () => {
     expect({ state, updates }).toEqual(original);
   });
 
-  test.each(["Image", "Video"])(
+  test.each(["Image", "Video", "Lottie"])(
     "coalesces new %s sources before assigning IDs",
     (component) => {
       const state = {
@@ -746,7 +811,9 @@ describe("updateProps", () => {
       ).toEqual(
         (component === "Image"
           ? ["src", "width", "height", "alt"]
-          : ["src"]
+          : component === "Lottie"
+            ? ["src", "alt"]
+            : ["src"]
         ).map((name) => ({ name, value: "last" }))
       );
       expect(id).toBe(next.size);
@@ -813,24 +880,33 @@ describe("updateProps", () => {
           result.payload[0].patches
         );
         expect([...next.values()]).toEqual(
-          existing.map((prop) =>
-            prop.name === "src" || (component === "Image" && type === "asset")
-              ? { ...prop, type, value: "last" }
-              : prop
-          )
+          existing
+            .filter(
+              (prop) =>
+                !(
+                  component === "Image" &&
+                  type === "string" &&
+                  prop.name === "alt"
+                )
+            )
+            .map((prop) =>
+              prop.name === "src" || (component === "Image" && type === "asset")
+                ? { ...prop, type, value: "last" }
+                : prop
+            )
         );
       }
     }
   );
 
   test.each(
-    ["Image", "Video"].flatMap((component) =>
+    ["Image", "Video", "Lottie"].flatMap((component) =>
       ([undefined, "expression", "resource", "parameter"] as const).map(
         (bound) => ({ component, bound })
       )
     )
   )(
-    "updates $component source atomically and preserves bindings: $bound",
+    "updates $component Alt and preserves dimension bindings: $bound",
     ({ component, bound }) => {
       const existing = [
         prop("src"),
@@ -865,13 +941,19 @@ describe("updateProps", () => {
         state.props,
         result.payload[0].patches
       );
+      const linked =
+        component === "Image"
+          ? ["width", "height", "alt"]
+          : component === "Lottie"
+            ? ["alt"]
+            : [];
       expect([...next.values()]).toEqual(
         existing.map((prop) =>
-          (bound !== undefined &&
-            (prop.name === "width" || prop.name === "alt")) ||
-          (component === "Video" && prop.name !== "src")
-            ? prop
-            : { ...prop, type: "asset", value: "new-asset" }
+          prop.name === "src" ||
+          (linked.includes(prop.name) &&
+            !(bound !== undefined && prop.name === "width"))
+            ? { ...prop, type: "asset", value: "new-asset" }
+            : prop
         )
       );
       expect([...state.props.values()]).toEqual(existing);
@@ -918,7 +1000,10 @@ describe("updateProps", () => {
           },
           scope: "text-and-props",
         });
-        expect(authorized.success).toBe(true);
+        // Content editors cannot replace a design-only Alt binding.
+        expect(authorized.success).toBe(
+          bound === undefined || component === "Video"
+        );
         if (authorized.success) {
           expect(authorized.capabilities.props).toEqual(next);
         }
@@ -926,37 +1011,156 @@ describe("updateProps", () => {
     }
   );
 
-  test("keeps explicit media overrides and creates missing asset props", () => {
-    const state = {
-      instances: new Map([[image.id, image]]),
-      props: new Map<string, Prop>(),
-    };
-    let id = 0;
-    const result = updateProps(
-      state,
-      {
-        updates: [
-          { instanceId: image.id, name: "src", type: "asset", value: "asset" },
-          { instanceId: image.id, name: "width", type: "number", value: 300 },
-        ],
-      },
-      { createId: () => `new-${id++}` }
-    );
-    const next = applyBuilderNamespacePatches(
-      state.props,
-      result.payload[0].patches
-    );
-    expect(
-      [...next.values()].map(({ name, type, value }) => ({ name, type, value }))
-    ).toEqual([
-      { name: "src", type: "asset", value: "asset" },
-      { name: "width", type: "number", value: 300 },
-      { name: "height", type: "asset", value: "asset" },
-      { name: "alt", type: "asset", value: "asset" },
-    ]);
-    expect(next.size).toBe(4);
-    expect(state.props.size).toBe(0);
-  });
+  test.each(["Image", "Lottie"])(
+    "only resets %s Alt when the final source changes and no Alt is supplied",
+    (component) => {
+      const source = prop("src", { type: "asset", value: "old" });
+      const alt = prop("alt", { value: "Existing override" });
+      const state = {
+        instances: new Map([[image.id, { ...image, component }]]),
+        props: new Map([
+          [source.id, source],
+          [alt.id, alt],
+        ]),
+      };
+      const target = { instanceId: image.id, name: "src" };
+      const url = {
+        ...target,
+        type: "string" as const,
+        value: "https://example.com/new",
+      };
+      const run = (updates: Parameters<typeof updateProps>[1]["updates"]) => {
+        let id = 0;
+        const result = updateProps(
+          state,
+          { updates },
+          { createId: () => `new-${id++}` }
+        );
+        return applyBuilderNamespacePatches(
+          state.props,
+          result.payload[0].patches
+        ).get(alt.id);
+      };
+      expect
+        .soft(run([url, { ...target, type: "asset", value: "old" }]))
+        .toEqual(alt);
+      expect(run([{ ...url, name: "alt", value: "" }, url])).toEqual({
+        ...alt,
+        value: "",
+      });
+      expect(run([url])).toBeUndefined();
+      const current = prop("src", {
+        type: "asset",
+        value: "latest",
+        id: "latest",
+      });
+      state.props.set(current.id, current);
+      expect
+        .soft(run([{ ...target, type: "asset", value: "latest" }]))
+        .toEqual(alt);
+      expect(run([{ ...target, type: "asset", value: "old" }])).toMatchObject({
+        type: "asset",
+        value: "old",
+      });
+    }
+  );
+
+  test.each(["Image", "Lottie"])(
+    "clears duplicate %s sources and Alt values on reset without affecting other instances",
+    (component) => {
+      const old = [
+        prop("src", { type: "asset", value: "old" }),
+        prop("alt", { type: "asset", value: "old" }),
+        prop("src", { id: "latest-src", value: "https://example.com/latest" }),
+        prop("alt", {
+          id: "latest-alt",
+          type: "resource",
+          value: "shared",
+        }),
+      ];
+      const other = prop("alt", {
+        id: "other",
+        instanceId: "other",
+        type: "resource",
+        value: "shared",
+      });
+      const state = {
+        instances: new Map([[image.id, { ...image, component }]]),
+        props: new Map([...old, other].map((item) => [item.id, item])),
+      };
+      const result = deleteProps(state, {
+        deletions: [{ instanceId: image.id, name: "src" }],
+      });
+      const next = applyBuilderNamespacePatches(
+        state.props,
+        result.payload[0].patches
+      );
+      expect([...next.values()]).toEqual([other]);
+      expect(result.payload).toHaveLength(1);
+    }
+  );
+
+  test.each(["Image", "Lottie"])(
+    "keeps explicit %s overrides and creates missing asset props",
+    (component) => {
+      const state = {
+        instances: new Map([[image.id, { ...image, component }]]),
+        props: new Map<string, Prop>(),
+      };
+      let id = 0;
+      const result = updateProps(
+        state,
+        {
+          updates: [
+            {
+              instanceId: image.id,
+              name: "src",
+              type: "asset",
+              value: "asset",
+            },
+            { instanceId: image.id, name: "width", type: "number", value: 300 },
+            ...(component === "Lottie"
+              ? [
+                  {
+                    instanceId: image.id,
+                    name: "alt",
+                    type: "string" as const,
+                    value: "Custom description",
+                  },
+                ]
+              : []),
+          ],
+        },
+        { createId: () => `new-${id++}` }
+      );
+      const next = applyBuilderNamespacePatches(
+        state.props,
+        result.payload[0].patches
+      );
+      expect(
+        [...next.values()].map(({ name, type, value }) => ({
+          name,
+          type,
+          value,
+        }))
+      ).toEqual(
+        component === "Image"
+          ? [
+              { name: "src", type: "asset", value: "asset" },
+              { name: "width", type: "number", value: 300 },
+              { name: "height", type: "asset", value: "asset" },
+              { name: "alt", type: "asset", value: "asset" },
+            ]
+          : [
+              { name: "src", type: "asset", value: "asset" },
+              { name: "width", type: "number", value: 300 },
+              { name: "alt", type: "string", value: "Custom description" },
+            ]
+      );
+      expect(next.size).toBe(component === "Image" ? 4 : 3);
+      expect(state.props.size).toBe(0);
+    }
+  );
 
   test.each([
     {
@@ -984,7 +1188,7 @@ describe("updateProps", () => {
       source: prop("src", { type, value: "post.image" }),
     })),
   ])(
-    "does not sync unrelated or bound source edits: $component $name $type $source.type",
+    "only refreshes Alt on a bound source change: $component $name $type $source.type",
     ({ component, name, type, source }) => {
       const state = {
         instances: new Map([[image.id, { ...image, component }]]),
@@ -995,13 +1199,15 @@ describe("updateProps", () => {
         { updates: [{ instanceId: image.id, name, type, value: "value" }] },
         { createId: () => "new-id" }
       );
-      expect(result.payload[0].patches).toHaveLength(1);
       const next = applyBuilderNamespacePatches(
         state.props,
         result.payload[0].patches
       );
       expect(findProp(next.values(), image.id, "width")).toBeUndefined();
       expect(findProp(next.values(), image.id, "height")).toBeUndefined();
+      expect(findProp(next.values(), image.id, "alt")?.value).toBe(
+        name === "alt" || source.type !== "string" ? "value" : undefined
+      );
     }
   );
 
@@ -2348,4 +2554,290 @@ describe("createPropDeletePayload", () => {
       payload: [],
     });
   });
+});
+
+const animationPlayers = () => {
+  const instance = (
+    id: string,
+    component: string,
+    ...children: string[]
+  ): Instance => ({
+    id,
+    type: "instance",
+    component,
+    children: children.map((value) => ({ type: "id", value })),
+  });
+  const group = "@webstudio-is/sdk-components-animation:AnimateChildren";
+  const instances = new Map(
+    [
+      instance("left", group, "section"),
+      instance("section", "Box", "player", "inner"),
+      instance("inner", group, "video"),
+      instance("video", "Video"),
+      instance("player", "Lottie"),
+    ].map((item) => [item.id, item])
+  );
+  const action = (names: string[]) => ({
+    type: "view" as const,
+    animations: names.map((name) => ({ name, timing: {}, keyframes: [] })),
+  });
+  const props = new Map<string, Prop>();
+  for (const id of ["left", "inner"]) {
+    props.set(id, {
+      type: "animationAction",
+      id,
+      instanceId: id,
+      name: "action",
+      value: action(["Intro", "Outro", "Hold"]),
+    });
+  }
+  for (const instanceId of ["player", "video"]) {
+    for (const [name, value] of [
+      ["group", "nearest"],
+      ["animation", "Outro"],
+    ]) {
+      const id = instanceId + name;
+      props.set(id, { id, instanceId, name, value, type: "string" });
+    }
+  }
+  const state = { instances, props };
+  const save = (
+    names: string[],
+    rename?: { oldName: string; newName: string }
+  ) => {
+    const mutation = updateProps(
+      state,
+      {
+        updates: [
+          {
+            instanceId: "left",
+            type: "animationAction",
+            name: "action",
+            value: action(names),
+            rename,
+          },
+        ],
+      },
+      { createId: () => "unused" }
+    );
+    state.props = applyBuilderNamespacePatches(
+      state.props,
+      mutation.payload[0].patches
+    );
+    return state.props.get("playeranimation")?.value;
+  };
+  return { state, save };
+};
+
+test("text replacement validates group connections and resets their animation", () => {
+  const { state } = animationPlayers();
+  const replace = (value: string) =>
+    executeBuilderRuntimeOperation({
+      id: "instances.replacePropText",
+      state,
+      input: {
+        find: "nearest",
+        replace: value,
+        match: "exact",
+        instanceIds: ["player"],
+        names: ["group"],
+        limit: 1,
+      },
+      context: { createId: () => "new-animation" },
+    });
+  expect(() => replace("missing")).toThrow();
+  const mutation = replace("left") as BuilderRuntimeMutation;
+  const updated = applyBuilderNamespacePatches(
+    state.props,
+    mutation.payload[0].patches
+  );
+  expect(updated.get("playergroup")?.value).toBe("left");
+  expect(updated.get("playeranimation")?.value).toBe("Intro");
+});
+
+test("text replacement creates a default animation for a group connection", () => {
+  const { state } = animationPlayers();
+  state.props.delete("playeranimation");
+  const mutation = executeBuilderRuntimeOperation({
+    id: "instances.replacePropText",
+    state,
+    input: {
+      find: "nearest",
+      replace: "left",
+      match: "exact",
+      instanceIds: ["player"],
+      names: ["group"],
+      limit: 1,
+    },
+    context: { createId: () => "new-animation" },
+  }) as BuilderRuntimeMutation;
+  const updated = applyBuilderNamespacePatches(
+    state.props,
+    mutation.payload[0].patches
+  );
+  expect(updated.get("new-animation")?.value).toBe("Intro");
+});
+
+test("renames a selected animation on reorder without affecting a nested Group", () => {
+  const { state, save } = animationPlayers();
+  expect(
+    save(["Hold", "Intro", "Finish"], { oldName: "Outro", newName: "Finish" })
+  ).toBe("Finish");
+  expect(state.props.get("videoanimation")?.value).toBe("Outro");
+  expect(save(["Intro", "Finish", "Hold"])).toBe("Finish");
+});
+
+test("renames references targeting a specific outer Group through a nested Group", () => {
+  const { state, save } = animationPlayers();
+  state.props.set("videogroup", {
+    type: "string",
+    id: "videogroup",
+    name: "group",
+    instanceId: "video",
+    value: "left",
+  });
+  expect(
+    save(["Intro", "End", "Hold"], { oldName: "Outro", newName: "End" })
+  ).toBe("End");
+  expect(state.props.get("videoanimation")?.value).toBe("End");
+});
+
+test("replacing an entry is a deletion, and the first remaining selection persists", () => {
+  const { save } = animationPlayers();
+  expect(save(["Intro", "Replacement", "Hold"])).toBe("Intro");
+  expect(save(["Hold", "Intro", "Replacement"])).toBe("Intro");
+  expect(save([])).toBe("");
+  expect(save(["New", "Intro"])).toBe("New");
+  expect(save(["Intro", "New"])).toBe("New");
+});
+
+test("rejects stale rename metadata before updating consumers", () => {
+  const { save, state } = animationPlayers();
+  for (const [oldName, newName] of [
+    ["Missing", "New"],
+    ["Outro", "Missing"],
+    ["Outro", "Intro"],
+  ]) {
+    expect(() => save(["Intro", "New"], { oldName, newName })).toThrow(
+      "Rename one existing animation to a new name in this group."
+    );
+    expect(state.props.get("playeranimation")?.value).toBe("Outro");
+  }
+});
+
+test("allows editing and reducing older duplicate animation names, but never adding another", () => {
+  const value = (names: string[]) => ({
+    type: "view" as const,
+    animations: names.map((name) => ({ name, keyframes: [], timing: {} })),
+  });
+  const action = {
+    type: "animationAction" as const,
+    id: "action",
+    instanceId: image.id,
+    name: "action",
+    value: value(["Fade", "Fade", "Other"]),
+  };
+  const state = {
+    instances: new Map([[image.id, image]]),
+    props: new Map([[action.id, action]]),
+  };
+  const update = (names: string[]) =>
+    updateProps(
+      state,
+      { updates: [{ ...action, value: value(names) }] },
+      { createId: () => "unused" }
+    );
+  expect(() => update(["Other", "Fade", "Fade"])).not.toThrow();
+  expect(() => update(["Other", "Fade"])).not.toThrow();
+  expect(() => update(["Fade", "Fade", "Fade"])).toThrow(
+    "An animation with this name already exists in this group."
+  );
+});
+
+test("a repeated group in a batch still propagates the rename unless the player changes selection", () => {
+  const { state } = animationPlayers();
+  const rename = (override: boolean) => {
+    const mutation = updateProps(
+      state,
+      {
+        updates: [
+          {
+            instanceId: "left",
+            type: "animationAction",
+            name: "action",
+            value: {
+              type: "view",
+              animations: ["Intro", "End", "Hold"].map((name) => ({
+                name,
+                timing: {},
+                keyframes: [],
+              })),
+            },
+            rename: { oldName: "Outro", newName: "End" },
+          },
+          {
+            instanceId: "player",
+            type: "string",
+            name: "group",
+            value: "nearest",
+          },
+          ...(override
+            ? [
+                {
+                  instanceId: "player",
+                  type: "string" as const,
+                  name: "animation",
+                  value: "Hold",
+                },
+              ]
+            : []),
+        ],
+      },
+      { createId: () => "unused" }
+    );
+    return applyBuilderNamespacePatches(
+      state.props,
+      mutation.payload[0].patches
+    ).get("playeranimation")?.value;
+  };
+  expect(rename(false)).toBe("End");
+  expect(rename(true)).toBe("Hold");
+});
+
+test("connecting by group alone stores the first name and gives unnamed entries stable names", () => {
+  const { state } = animationPlayers();
+  state.props.delete("playergroup");
+  state.props.delete("playeranimation");
+  const action = state.props.get("left");
+  if (action?.type !== "animationAction") {
+    throw new Error();
+  }
+  action.value.animations[0].name = undefined;
+  const update = (value: string) => {
+    let i = 0;
+    const mutation = updateProps(
+      state,
+      {
+        updates: [
+          { instanceId: "player", type: "string", name: "group", value },
+        ],
+      },
+      { createId: () => "new-" + i++ }
+    );
+    state.props = applyBuilderNamespacePatches(
+      state.props,
+      mutation.payload[0].patches
+    );
+    return [...state.props.values()].find(
+      (p) => p.instanceId === "player" && p.name === "animation"
+    )?.value;
+  };
+  expect(update("nearest")).toBe("1");
+  const named = state.props.get("left");
+  expect(
+    named?.type === "animationAction" && named.value.animations[0].name
+  ).toBe("1");
+  expect(action.value.animations[0].name).toBeUndefined();
+  expect(update("none")).toBe("");
+  expect(update("left")).toBe("1");
 });

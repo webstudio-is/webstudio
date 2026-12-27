@@ -1,0 +1,184 @@
+{
+  "schemaVersion": 3,
+  "kind": "high-impact-minimal-context-agent-evaluation-result",
+  "fixtureId": "mdx-article-editing-v1",
+  "outcome": "passed",
+  "cli": "source",
+  "provider": "openai",
+  "model": "gpt-5.6-luna",
+  "reasoningEffort": "low",
+  "commandSha256": "11521af9a933baf650a8e3e3143e9e0ab12261d73f46b5df077f17424f749ef0",
+  "exitCode": 0,
+  "metrics": {
+    "durationMs": 52941,
+    "tokens": {
+      "input": 669255,
+      "cachedInput": 631483,
+      "uncachedInput": 37772,
+      "cacheWriteInput": 0,
+      "output": 1833,
+      "reasoningOutput": 500,
+      "total": 671088,
+      "cachedInputRate": 0.9436
+    },
+    "mcpCatalog": {
+      "responses": 1,
+      "totalResponseBytes": 83682,
+      "maxResponseBytes": 83682,
+      "latestToolCount": 212,
+      "latestResponseBytes": 83682,
+      "latestInputSchemaBytes": 38492,
+      "latestDescriptionBytes": 20747
+    },
+    "toolCalls": {
+      "total": 11,
+      "succeeded": 10,
+      "failed": 1,
+      "failuresByTool": {
+        "connect-content-block-source": 1
+      },
+      "failuresByCode": {
+        "INVALID_INPUT": 1
+      },
+      "issuesByCode": {
+        "invalid_union": 1
+      },
+      "issuesByPath": {
+        "source.type": 1
+      },
+      "durationsByTool": {
+        "audit": {
+          "count": 1,
+          "totalMs": 16,
+          "p95Ms": 16,
+          "maxMs": 16
+        },
+        "connect-content-block-source": {
+          "count": 2,
+          "totalMs": 77,
+          "p95Ms": 59,
+          "maxMs": 59
+        },
+        "inspect-content-block-source": {
+          "count": 2,
+          "totalMs": 13,
+          "p95Ms": 8,
+          "maxMs": 8
+        },
+        "meta.guide": {
+          "count": 1,
+          "totalMs": 25,
+          "p95Ms": 25,
+          "maxMs": 25
+        },
+        "reload-content-block-source": {
+          "count": 1,
+          "totalMs": 7,
+          "p95Ms": 7,
+          "maxMs": 7
+        },
+        "update-content-block-frontmatter": {
+          "count": 1,
+          "totalMs": 13,
+          "p95Ms": 13,
+          "maxMs": 13
+        },
+        "update-text": {
+          "count": 3,
+          "totalMs": 36,
+          "p95Ms": 13,
+          "maxMs": 13
+        }
+      },
+      "responseBytesByTool": {
+        "audit": {
+          "count": 1,
+          "totalBytes": 9421,
+          "p95Bytes": 9421,
+          "maxBytes": 9421
+        },
+        "connect-content-block-source": {
+          "count": 2,
+          "totalBytes": 3288,
+          "p95Bytes": 2360,
+          "maxBytes": 2360
+        },
+        "inspect-content-block-source": {
+          "count": 2,
+          "totalBytes": 3549,
+          "p95Bytes": 1782,
+          "maxBytes": 1782
+        },
+        "meta.guide": {
+          "count": 1,
+          "totalBytes": 13644,
+          "p95Bytes": 13644,
+          "maxBytes": 13644
+        },
+        "reload-content-block-source": {
+          "count": 1,
+          "totalBytes": 1394,
+          "p95Bytes": 1394,
+          "maxBytes": 1394
+        },
+        "update-content-block-frontmatter": {
+          "count": 1,
+          "totalBytes": 1394,
+          "p95Bytes": 1394,
+          "maxBytes": 1394
+        },
+        "update-text": {
+          "count": 3,
+          "totalBytes": 6262,
+          "p95Bytes": 2096,
+          "maxBytes": 2096
+        }
+      },
+      "retries": 1,
+      "focusedReads": 2,
+      "broadReads": 0,
+      "dryRuns": 0,
+      "plannedMutations": 0,
+      "committedMutations": 4,
+      "verifications": 1,
+      "totalDurationMs": 187,
+      "p50DurationMs": 13,
+      "p95DurationMs": 59,
+      "totalResponseBytes": 38952,
+      "p50ResponseBytes": 2082,
+      "p95ResponseBytes": 13644,
+      "maxResponseBytes": 13644,
+      "timeToFirstMutationMs": 27352,
+      "timeToFirstVerificationMs": 47760
+    }
+  },
+  "callSequence": [
+    "meta.guide",
+    "connect-content-block-source",
+    "connect-content-block-source",
+    "inspect-content-block-source",
+    "update-text",
+    "update-text",
+    "update-text",
+    "update-content-block-frontmatter",
+    "reload-content-block-source",
+    "inspect-content-block-source",
+    "audit"
+  ],
+  "checks": {
+    "guidance": "passed",
+    "privacy": "passed",
+    "expressions": "passed",
+    "boundedReads": "passed",
+    "mdxDocumentVariable": "passed",
+    "mdxSourceConnected": "passed",
+    "article-title-editable": "passed",
+    "article-author-editable": "passed",
+    "article-reading-time-editable": "passed",
+    "mdxMetadataPreserved": "passed",
+    "mdxBodyPreserved": "passed",
+    "mdxSuffixPreserved": "passed",
+    "mdxSavedAndReloaded": "passed",
+    "usageCaptured": "passed"
+  }
+}

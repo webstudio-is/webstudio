@@ -370,6 +370,15 @@ const contentBlockSourceLifecycleResult = (
 export const runtimeOutputSchemas = {
   "contentBlocks.inspectSource": looseObject({
     source: z.string(),
+    readwriteTextBindings: z
+      .array(
+        z.object({
+          instanceId: id,
+          childIndex: z.number().int().nonnegative(),
+          frontmatterPath: stringArray.min(1),
+        })
+      )
+      .optional(),
     sessionStatus: assetContentSessionStatus,
     identity: looseObject({
       blockInstanceId: id,

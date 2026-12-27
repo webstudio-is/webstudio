@@ -6,6 +6,12 @@ description: Embed self-hosted videos in Webstudio pages.
 
 > See [MDN: \<video\>](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/video)
 
+Add **Video** from the **Components** panel. In **Settings**, upload a video or paste a direct video URL. Use **Controls**, **Autoplay**, **Loop**, and **Muted** to configure playback. Browsers may block autoplay unless the video is muted.
+
+To connect the video to an Animation Group, set **Animation group** to **Nearest** or select a group above it. Choose an animation. Turn **Timeline** on to scrub through the video, or off to play while the animation is active and pause outside it. A player inside a Slot can only use groups inside that Slot.
+
+Existing Video Animation wrappers continue to work. Use Video for new projects.
+
 The **Video** component embeds an HTML5 `<video>` element for playing self-hosted video files.
 
 ## Overview

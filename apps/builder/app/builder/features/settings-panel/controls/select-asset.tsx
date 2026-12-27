@@ -55,9 +55,10 @@ export const SelectAsset = ({
         onOpenChange={setOpen}
         title={title ?? (acceptsImages ? "Images" : "Assets")}
         titleSuffix={
-          acceptsImages ? (
-            <AssetUpload type="image" accept={accept} />
-          ) : undefined
+          <AssetUpload
+            type={acceptsImages ? "image" : "file"}
+            accept={accept}
+          />
         }
         content={
           <AssetManager

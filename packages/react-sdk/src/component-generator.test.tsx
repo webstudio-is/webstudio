@@ -1702,6 +1702,42 @@ test("ignore unused global variables", () => {
   );
 });
 
+test("preserves the instance ID only on components that request it", () => {
+  const jsx = generateWebstudioComponent({
+    classesMap: new Map(),
+    scope: createScope(),
+    name: "Page",
+    rootInstanceId: "body",
+    parameters: [],
+    metas: new Map([["Box", { includeInstanceId: true }]]),
+    ...renderData(
+      <Body ws:id="body">
+        <Box ws:id="group" />
+      </Body>
+    ),
+  });
+  expect(jsx).toContain('data-ws-id="group"');
+  expect(jsx).not.toContain('data-ws-id="body"');
+});
+
+test("makes the Navigator name available only to components that request it", () => {
+  const jsx = generateWebstudioComponent({
+    classesMap: new Map(),
+    scope: createScope(),
+    name: "Page",
+    rootInstanceId: "body",
+    parameters: [],
+    metas: new Map([["Box", { includeInstanceLabel: true }]]),
+    ...renderData(
+      <Body ws:id="body" ws:label="Page label">
+        <Box ws:id="group" ws:label={'Hero "A" & <tag>'} />
+      </Body>
+    ),
+  });
+  expect(jsx).toContain('data-ws-label={"Hero \\"A\\" & <tag>"}');
+  expect(jsx).not.toContain('data-ws-label="Page label"');
+});
+
 test("generate prop with index within ancestor", () => {
   expect(
     generateWebstudioComponent({

@@ -45,6 +45,10 @@ import {
   type ScrollAnimation,
   type ViewAnimation,
 } from "@webstudio-is/sdk";
+import {
+  type AnimationRename,
+  getAnimationName,
+} from "@webstudio-is/project-build/runtime";
 import { newScrollAnimations } from "./new-scroll-animations";
 import { newViewAnimations } from "./new-view-animations";
 import {
@@ -67,7 +71,11 @@ const newAnimationsPerType: {
 type AnimationsSelectProps = {
   action?: ReactNode;
   value: AnimationAction;
-  onChange: ((value: unknown, isEphemeral: boolean) => void) &
+  onChange: ((
+    value: unknown,
+    isEphemeral: boolean,
+    rename?: AnimationRename
+  ) => void) &
     ((value: undefined, isEphemeral: true) => void);
   isAnimationEnabled: (
     enabled: [breakpointId: string, enabled: boolean][] | undefined,
@@ -234,10 +242,20 @@ export const AnimationsSelect = ({
     ...animations: (ScrollAnimation | ViewAnimation)[]
   ) => {
     const next = [...rows];
+    const names = new Set(
+      rows.map(({ animation }) => animation.name?.trim() ?? "")
+    );
     next.splice(
       index,
       deleteCount,
-      ...animations.map((animation) => ({ id: createId("nano"), animation }))
+      ...animations.map((animation) => {
+        let name = animation.name?.trim();
+        if (name) {
+          name = getAnimationName(name, names);
+          names.add(name);
+        }
+        return { id: createId("nano"), animation: { ...animation, name } };
+      })
     );
     commitRows(next);
   };
@@ -362,7 +380,16 @@ export const AnimationsSelect = ({
                   ...value,
                   animations: newAnimations,
                 };
-                onChange(newValue, isEphemeral);
+                const oldName = animation.name?.trim();
+                const newName = nextAnimation.name?.trim();
+                const rename =
+                  oldName &&
+                  newName &&
+                  oldName !== newName &&
+                  !newAnimations.some((entry) => entry.name?.trim() === oldName)
+                    ? { oldName, newName }
+                    : undefined;
+                onChange(newValue, isEphemeral, rename);
               };
 
               return (

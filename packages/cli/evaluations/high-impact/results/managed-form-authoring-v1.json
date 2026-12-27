@@ -1,0 +1,248 @@
+{
+  "schemaVersion": 3,
+  "kind": "high-impact-minimal-context-agent-evaluation-result",
+  "fixtureId": "managed-form-authoring-v1",
+  "outcome": "passed",
+  "cli": "source",
+  "provider": "openai",
+  "model": "gpt-5.6-luna",
+  "reasoningEffort": "low",
+  "commandSha256": "0ec1ed0b6d32ae9b92c6a4d7bc014c2024e18c300fe04c50424d7d75c2942507",
+  "exitCode": 0,
+  "metrics": {
+    "durationMs": 94601,
+    "tokens": {
+      "input": 1860288,
+      "cachedInput": 1774292,
+      "uncachedInput": 85996,
+      "cacheWriteInput": 0,
+      "output": 2787,
+      "reasoningOutput": 861,
+      "total": 1863075,
+      "cachedInputRate": 0.9538
+    },
+    "mcpCatalog": {
+      "responses": 1,
+      "totalResponseBytes": 83682,
+      "maxResponseBytes": 83682,
+      "latestToolCount": 212,
+      "latestResponseBytes": 83682,
+      "latestInputSchemaBytes": 38492,
+      "latestDescriptionBytes": 20747
+    },
+    "toolCalls": {
+      "total": 20,
+      "succeeded": 15,
+      "failed": 5,
+      "failuresByTool": {
+        "insert-component": 1,
+        "list-instances": 1,
+        "templates.get": 1,
+        "update-text": 2
+      },
+      "failuresByCode": {
+        "BAD_REQUEST": 1,
+        "MCP_TOOL_FAILED": 1,
+        "NOT_FOUND": 3
+      },
+      "issuesByCode": {},
+      "issuesByPath": {},
+      "durationsByTool": {
+        "audit": {
+          "count": 1,
+          "totalMs": 29,
+          "p95Ms": 29,
+          "maxMs": 29
+        },
+        "components.search": {
+          "count": 1,
+          "totalMs": 18,
+          "p95Ms": 18,
+          "maxMs": 18
+        },
+        "create-page": {
+          "count": 1,
+          "totalMs": 19,
+          "p95Ms": 19,
+          "maxMs": 19
+        },
+        "insert-component": {
+          "count": 4,
+          "totalMs": 178,
+          "p95Ms": 132,
+          "maxMs": 132
+        },
+        "insert-fragment": {
+          "count": 1,
+          "totalMs": 64,
+          "p95Ms": 64,
+          "maxMs": 64
+        },
+        "list-instances": {
+          "count": 2,
+          "totalMs": 36,
+          "p95Ms": 29,
+          "maxMs": 29
+        },
+        "meta.get-more-tools": {
+          "count": 1,
+          "totalMs": 2,
+          "p95Ms": 2,
+          "maxMs": 2
+        },
+        "meta.guide": {
+          "count": 1,
+          "totalMs": 21,
+          "p95Ms": 21,
+          "maxMs": 21
+        },
+        "templates.get": {
+          "count": 2,
+          "totalMs": 9,
+          "p95Ms": 7,
+          "maxMs": 7
+        },
+        "update-text": {
+          "count": 5,
+          "totalMs": 57,
+          "p95Ms": 15,
+          "maxMs": 15
+        },
+        "verify-page-responsive": {
+          "count": 1,
+          "totalMs": 10097,
+          "p95Ms": 10097,
+          "maxMs": 10097
+        }
+      },
+      "responseBytesByTool": {
+        "audit": {
+          "count": 1,
+          "totalBytes": 8711,
+          "p95Bytes": 8711,
+          "maxBytes": 8711
+        },
+        "components.search": {
+          "count": 1,
+          "totalBytes": 9048,
+          "p95Bytes": 9048,
+          "maxBytes": 9048
+        },
+        "create-page": {
+          "count": 1,
+          "totalBytes": 2050,
+          "p95Bytes": 2050,
+          "maxBytes": 2050
+        },
+        "insert-component": {
+          "count": 4,
+          "totalBytes": 8887,
+          "p95Bytes": 3181,
+          "maxBytes": 3181
+        },
+        "insert-fragment": {
+          "count": 1,
+          "totalBytes": 2549,
+          "p95Bytes": 2549,
+          "maxBytes": 2549
+        },
+        "list-instances": {
+          "count": 2,
+          "totalBytes": 18168,
+          "p95Bytes": 17889,
+          "maxBytes": 17889
+        },
+        "meta.get-more-tools": {
+          "count": 1,
+          "totalBytes": 48824,
+          "p95Bytes": 48824,
+          "maxBytes": 48824
+        },
+        "meta.guide": {
+          "count": 1,
+          "totalBytes": 14330,
+          "p95Bytes": 14330,
+          "maxBytes": 14330
+        },
+        "templates.get": {
+          "count": 2,
+          "totalBytes": 106997,
+          "p95Bytes": 106594,
+          "maxBytes": 106594
+        },
+        "update-text": {
+          "count": 5,
+          "totalBytes": 6777,
+          "p95Bytes": 2071,
+          "maxBytes": 2071
+        },
+        "verify-page-responsive": {
+          "count": 1,
+          "totalBytes": 12133,
+          "p95Bytes": 12133,
+          "maxBytes": 12133
+        }
+      },
+      "retries": 4,
+      "focusedReads": 2,
+      "broadReads": 0,
+      "dryRuns": 0,
+      "plannedMutations": 0,
+      "committedMutations": 8,
+      "verifications": 2,
+      "totalDurationMs": 10530,
+      "p50DurationMs": 15,
+      "p95DurationMs": 132,
+      "totalResponseBytes": 238474,
+      "p50ResponseBytes": 2483,
+      "p95ResponseBytes": 48824,
+      "maxResponseBytes": 106594,
+      "timeToFirstMutationMs": 44793,
+      "timeToFirstVerificationMs": 75876
+    }
+  },
+  "callSequence": [
+    "meta.guide",
+    "components.search",
+    "templates.get",
+    "templates.get",
+    "meta.get-more-tools",
+    "list-instances",
+    "create-page",
+    "insert-component",
+    "insert-component",
+    "insert-component",
+    "update-text",
+    "update-text",
+    "update-text",
+    "update-text",
+    "update-text",
+    "insert-component",
+    "insert-fragment",
+    "list-instances",
+    "audit",
+    "verify-page-responsive"
+  ],
+  "checks": {
+    "guidance": "passed",
+    "privacy": "passed",
+    "expressions": "passed",
+    "boundedReads": "passed",
+    "contactPage": "passed",
+    "formTemplateDiscovery": "passed",
+    "managedFormStructure": "passed",
+    "managedFormCount": "passed",
+    "managedFormFields": "passed",
+    "managedFormSubmit": "passed",
+    "feedbackCopy": "passed",
+    "feedbackBindings": "passed",
+    "formStateBinding": "passed",
+    "feedbackVisibility": "passed",
+    "actionResultBindings": "passed",
+    "formActionsPreserved": "passed",
+    "resourceActionsNotTriggered": "passed",
+    "audit": "passed",
+    "responsiveEvidence": "passed",
+    "usageCaptured": "passed"
+  }
+}

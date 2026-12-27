@@ -5,6 +5,7 @@
   "sortPackageJson": false,
   "ignorePatterns": [
     "pnpm-lock.yaml",
+    "**/__generated__/**",
     "packages/prisma-client/prisma/migrations/*/client",
     "packages/prisma-client/**/*.d.ts",
     "**/*.yml",
@@ -12,7 +13,6 @@
     "**/*.toml",
     "**/*.jsonc",
     "docs/**",
-    "packages/cli/templates/**",
-    "fixtures/**/__generated__/**"
+    "packages/cli/templates/**"
   ]
 }

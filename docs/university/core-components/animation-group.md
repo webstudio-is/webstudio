@@ -23,6 +23,8 @@ Choose between two animation trigger types:
 - **View-based** – Triggers when an element enters or exits the viewport. Ideal for entrance and exit animations that respond to element visibility.
 - **Scroll-based** – Progresses based on scroll position, perfect for scroll indicators.
 
+Switching Type keeps your animations and resets their Range start and Range end to the new type’s defaults.
+
 ### Axis
 
 Defines which scroll direction controls the animation:
@@ -241,6 +243,44 @@ In this pattern, the Animation Group animates custom properties ([CSS variables]
 Beyond accessing Style Panel capabilities, this pattern offers another major advantage: only a single Animation Group is needed for the entire composition. The Animation Group controls the _values_ of the CSS variables, not _where_ they’re applied. In contrast, the direct style pattern manages both values and their application (the group’s direct children).
 
 ## Examples
+
+### Control a custom animation
+
+Name the Animation Group in the Navigator and name an animation in its settings. Place an HTML Embed inside the group. Listen for `ws:animation` on `document` and use `event.detail.group`, `animation`, `progress`, and `active` to control your animation. The event starts at the animated element and bubbles to its parents. After adding your listener, dispatch `ws:animation:request` on `document` to receive the current state. Group names can repeat; use `event.detail.groupElement` to distinguish them. Progress is undefined when the animation is unavailable. Scripts run on canvas only when Run scripts on canvas is enabled.
+
+```html
+<div class="custom-square" style="width: 80px; height: 80px; background: coral"></div>
+
+<script>
+  (() => {
+    const groupName = "Hero";
+    const animationName = "Reveal";
+    const key = JSON.stringify([groupName, animationName, "custom-square"]);
+    const controllers = (window.customAnimationControllers ??= new Map());
+    controllers.get(key)?.abort();
+    const controller = new AbortController();
+    controllers.set(key, controller);
+
+    document.addEventListener(
+      "ws:animation",
+      (event) => {
+        const { group, animation, progress } = event.detail;
+        if (group !== groupName || animation !== animationName) {
+          return;
+        }
+
+        const square = event.target.querySelector(".custom-square");
+        if (square) {
+          square.style.transform = `translateX(${(progress ?? 0) * 300}px)`;
+        }
+      },
+      { signal: controller.signal }
+    );
+
+    document.dispatchEvent(new Event("ws:animation:request"));
+  })();
+</script>
+```
 
 ### Move a row sideways as you scroll down
 

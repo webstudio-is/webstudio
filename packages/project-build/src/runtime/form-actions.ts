@@ -1,13 +1,19 @@
-import { maxFormActions } from "@webstudio-is/sdk";
+import { isFormSubmission, maxFormActions } from "@webstudio-is/sdk";
 import type { BuilderState } from "../state/builder-state";
 import { applyBuilderPatchTransactions } from "../state/patch";
-import { throwBuilderRuntimeError } from "./errors";
+import {
+  throwBuilderRuntimeError,
+  throwBuilderValidationError,
+} from "./errors";
 import type { BuilderRuntimeMutation } from "./mutation";
+
+export const formActionExample = [{ dataSourceId: "resource-data-source-id" }];
 
 /** Check Form-owned props in a planned mutation, regardless of how they were authored. */
 const validateFormActionMutation = (
   state: BuilderState,
-  mutation: BuilderRuntimeMutation
+  mutation: BuilderRuntimeMutation,
+  operationId: string
 ) => {
   const propChanges = mutation.payload.filter(
     (change) => change.namespace === "props" && change.patches.length > 0
@@ -41,6 +47,25 @@ const validateFormActionMutation = (
         (prop) => prop !== undefined
       );
   for (const prop of changedProps) {
+    if (
+      (operationId === "instances.updateProps" ||
+        operationId === "instances.bindProps") &&
+      instances.get(prop.instanceId)?.component === "ResourceForm" &&
+      prop.name === "action" &&
+      (prop.type !== "json" || !isFormSubmission(prop.value))
+    ) {
+      return throwBuilderValidationError("Operation input is invalid.", [
+        {
+          code: "INVALID_FORM_ACTION",
+          path: [
+            operationId === "instances.updateProps" ? "updates" : "bindings",
+          ],
+          message: "Operation input is invalid.",
+          constraint: "form_action_json_array",
+          example: formActionExample,
+        },
+      ]);
+    }
     if (
       instances.get(prop.instanceId)?.component === "ResourceForm" &&
       prop.name === "action" &&

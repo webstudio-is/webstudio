@@ -16,7 +16,8 @@ import {
   type Styles,
   type WsComponentMeta,
 } from "@webstudio-is/sdk";
-import { findProp, getMediaAssetPropNames } from "./props";
+import { getMediaAssetPropNames } from "./props";
+import { findProp } from "./prop-utils";
 
 export type ContentModeCapabilities = {
   assetFolders?: Map<string, AssetFolder>;

@@ -26,6 +26,7 @@ import {
 } from "./font-assets-fixture";
 import { markdownBlogFixtureDocuments } from "./markdown-blog-fixture";
 import { getMcpTraceRequest, getMcpTraceResponse } from "./mcp-trace-proxy";
+import { getInstanceFingerprint } from "./evaluation-trace-contract";
 import { evaluateHighImpactOutcome, type EvaluationToolCall } from "./validate";
 
 const clone = <Value>(value: Value): Value => structuredClone(value);
@@ -786,7 +787,7 @@ describe("managed Form evaluation", () => {
     ).toBe("failed");
   });
 
-  test("accepts contact heading text inside an inline child", () => {
+  test("accepts contact heading and introduction text inside inline children", () => {
     const project = addManagedContactPage();
     const heading = project.instances.find(
       ({ id }) => id === "contact-heading"
@@ -798,12 +799,45 @@ describe("managed Form evaluation", () => {
       children: heading.children,
     });
     heading.children = [{ type: "id", value: "heading-text" }];
+    const intro = project.instances.find(({ id }) => id === "contact-intro")!;
+    project.instances.push({
+      id: "intro-text",
+      component: "ws:element",
+      tag: "span",
+      children: intro.children,
+    });
+    intro.children = [{ type: "id", value: "intro-text" }];
     const result = evaluateHighImpactOutcome({
       fixture: managedFormAuthoringFixture,
       project,
       toolCalls: managedFormCalls(),
     });
     expect(result.checks.contactPage).toBe("passed");
+  });
+
+  test("finds the requested heading regardless of instance storage order", () => {
+    const project = addManagedContactPage();
+    project.instances.unshift({
+      id: "empty-heading",
+      component: "ws:element",
+      tag: "h1",
+      children: [],
+    });
+    project.instances
+      .find(({ id }) => id === "contact-root")!
+      .children.push({
+        type: "id",
+        value: "empty-heading",
+      });
+    const check = () =>
+      evaluateHighImpactOutcome({
+        fixture: managedFormAuthoringFixture,
+        project,
+        toolCalls: managedFormCalls(),
+      }).checks.contactPage;
+    expect(check()).toBe("passed");
+    project.instances.find(({ id }) => id === "contact-heading")!.children = [];
+    expect(check()).toBe("failed");
   });
 
   test("accepts harmless formatting in unchanged Email expressions", () => {
@@ -1118,7 +1152,41 @@ describe("managed Form evaluation", () => {
 });
 
 describe("Form modes evaluation", () => {
-  test("recognizes labeled MCP instances and the native Element form tag", () => {
+  test.each([
+    [
+      "template",
+      [{ name: "templates.get", arguments: { inspectsFormTemplate: true } }],
+      "passed",
+    ],
+    [
+      "inserted instances",
+      ["mode-contact", "mode-search", "mode-native"].map((id) => ({
+        name: "inspect-instance",
+        arguments: { instanceFingerprint: getInstanceFingerprint(id) },
+      })),
+      "passed",
+    ],
+    [
+      "only one inserted instance",
+      Array.from({ length: 3 }, () => ({
+        name: "inspect-instance",
+        arguments: {
+          instanceFingerprint: getInstanceFingerprint("mode-contact"),
+        },
+      })),
+      "failed",
+    ],
+    [
+      "a failed instance inspection",
+      ["mode-contact", "mode-search", "mode-native"].map((id) => ({
+        name: "inspect-instance",
+        arguments: { instanceFingerprint: getInstanceFingerprint(id) },
+        isError: id === "mode-native",
+      })),
+      "failed",
+    ],
+    ["an unrelated template", [{ name: "templates.get" }], "failed"],
+  ])("checks discovery after inspecting %s", (_kind, inspections, expected) => {
     const project = clone(formModesAuthoringFixture.project);
     project.instances.push(
       {
@@ -1188,16 +1256,16 @@ describe("Form modes evaluation", () => {
           name: "components.search",
           arguments: { searchesForElement: true },
         },
-        { name: "templates.get" },
-        { name: "insert-component" },
-        { name: "insert-component" },
+        ...inspections,
+        { name: "insert-component", arguments: { insertsFormTemplate: true } },
+        { name: "insert-component", arguments: { insertsFormTemplate: true } },
         { name: "insert-component" },
       ],
     });
     expect(result.checks.resourceFormMode).toBe("passed");
     expect(result.checks.navigationFormMode).toBe("passed");
     expect(result.checks.nativeFormMode).toBe("passed");
-    expect(result.checks.formModesRegistryDiscovery).toBe("passed");
+    expect(result.checks.formModesRegistryDiscovery).toBe(expected);
   });
 });
 
@@ -2303,8 +2371,12 @@ describe("Form modes authoring evaluation", () => {
       name: "components.search",
       arguments: { searchesForElement: true },
     },
-    { name: "templates.get" },
-    ...Array.from({ length: 3 }, () => ({ name: "insert-component" })),
+    { name: "templates.get", arguments: { inspectsFormTemplate: true } },
+    ...Array.from({ length: 2 }, () => ({
+      name: "insert-component",
+      arguments: { insertsFormTemplate: true },
+    })),
+    { name: "insert-component" },
   ];
   test("accepts distinct Resource, navigation, and native forms", () => {
     const result = evaluateHighImpactOutcome({

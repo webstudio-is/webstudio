@@ -34,6 +34,7 @@ import {
 } from "./features/webstudio-component";
 import {
   registerComponentLibrary,
+  setPropOptions,
   $registeredComponents,
   subscribeResourceRequestPlan,
   $isPreviewMode,
@@ -165,6 +166,7 @@ const useElementsTree = (components: Components, instances: Instances) => {
       <ReactSdkContext.Provider
         value={{
           renderer: isPreviewMode ? "preview" : "canvas",
+          setPropOptions: isPreviewMode ? undefined : setPropOptions,
           isSafeMode,
           assetBaseUrl,
           assetUrlsByPath,

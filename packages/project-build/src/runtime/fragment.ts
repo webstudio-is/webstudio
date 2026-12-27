@@ -1,3 +1,4 @@
+import { getAncestorReference } from "./ancestor-reference";
 // Fragment utilities own extracting, copying, and conflict-checking portable
 // Webstudio fragments. Put serialization-style instance subtree cloning and
 // fragment asset/style/data remapping here, not live tree placement decisions.
@@ -1111,6 +1112,7 @@ export const insertWebstudioFragmentCopy = ({
     ) {
       continue;
     }
+    const remapAncestor = getAncestorReference(prop, fragmentInstances);
     const isResourceFormAction =
       prop.name === "action" &&
       fragmentInstances.get(prop.instanceId)?.component === "ResourceForm";
@@ -1119,6 +1121,9 @@ export const insertWebstudioFragmentCopy = ({
       propId: createId(),
       instanceId: newInstanceIds.get(prop.instanceId) ?? prop.instanceId,
     });
+    if (remapAncestor && prop.type === "string") {
+      prop.value = newInstanceIds.get(prop.value) ?? prop.value;
+    }
     if (prop.type === "expression") {
       prop.value = restoreExpressionVariables({
         expression: prop.value,

@@ -594,3 +594,50 @@ test("duplicateInstanceAfterItself does not mutate :root local styles or @keyfra
     )
   ).toBe(false);
 });
+
+test("copying a player into a Slot clears its old external link and leaves the original intact", () => {
+  const data = createWebstudioData();
+  data.instances.get("parent")!.component =
+    "@webstudio-is/sdk-components-animation:AnimateChildren";
+  data.instances.get("child")!.component = "Video";
+  data.instances.get("sibling")!.component = "Slot";
+  data.instances.get("sibling")!.children = [{ type: "id", value: "fragment" }];
+  data.instances.set("fragment", {
+    ...createInstance("fragment"),
+    component: "Fragment",
+  });
+  for (const [name, value] of [
+    ["group", "parent"],
+    ["animation", "Fade"],
+  ]) {
+    data.props.set(name, {
+      id: name,
+      type: "string",
+      name,
+      instanceId: "child",
+      value,
+    });
+  }
+  let count = 0;
+  const mutation = cloneInstance(
+    data,
+    { sourceInstanceId: "child", targetParentInstanceId: "fragment" },
+    { createId: () => "copy-" + count++ }
+  );
+  applyMutation(data, mutation);
+  expect(data.instances.get(mutation.result.instanceId)?.component).toBe(
+    "Video"
+  );
+  const duplicate = duplicateInstanceAfterItselfMutable({
+    data,
+    sourceInstanceId: "child",
+    parentInstanceId: "fragment",
+    projectId: "project-id",
+    createId: () => "copy-" + count++,
+  });
+  expect(duplicate && data.instances.get(duplicate)?.component).toBe("Video");
+  expect([...data.props.values()].map((prop) => prop.instanceId)).toEqual([
+    "child",
+    "child",
+  ]);
+});

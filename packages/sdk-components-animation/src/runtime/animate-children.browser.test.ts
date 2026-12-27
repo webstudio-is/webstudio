@@ -2399,7 +2399,7 @@ test("suppresses unconfigured animations under prefers-reduced-motion: reduce wh
     ).toBe("0.35");
 
     // Live switch reduce -> no-preference: unconfigured + wide variants activate; reduce-only cancels
-    setReducedMotion(false);
+    await act(async () => setReducedMotion(false));
     await waitForFrames(4);
 
     const normalAnimations = rendered.target.getAnimations();
@@ -2430,13 +2430,15 @@ test("suppresses unconfigured animations under prefers-reduced-motion: reduce wh
     const heroNormal = normalAnimations.find((item) =>
       item.id.includes("global-hero")
     )!;
-    expect(heroNormal.playState).toBe("paused");
+    await vi.waitFor(() => expect(heroNormal.playState).toBe("paused"), {
+      timeout: 3000,
+    });
     expect(
       (heroNormal.effect as KeyframeEffect).getKeyframes()[0].translate
     ).toBe("0px 80px");
 
     // Live switch no-preference -> reduce: running unconfigured animations cancel and reduce alternatives resume
-    setReducedMotion(true);
+    await act(async () => setReducedMotion(true));
     await waitForFrames(4);
 
     expect(
@@ -2724,6 +2726,64 @@ test.each([
       expect(scroller.scrollTop).toBe(endpoint);
       expect(animation.effect?.getComputedTiming().progress).toBe(expected);
       expect(Number(getComputedStyle(target).opacity)).toBe(expected ?? 0.375);
+    } finally {
+      await cleanup();
+    }
+  }
+);
+
+test.each(["var(--index)", "sibling-index()"])(
+  "timing-only rows preserve the styled %s range",
+  async (index) => {
+    const { scroller, target, onError, cleanup } = await renderScrollAnimation({
+      action: {
+        type: "scroll",
+        source: "nearest",
+        animations: [
+          { timing: {}, keyframes: [] },
+          {
+            timing: {
+              fill: "both",
+              rangeStart: [
+                "start",
+                { type: "unparsed", value: `calc(${index} * 50%)` },
+              ],
+            },
+            keyframes: opacityKeyframes,
+          },
+        ],
+      },
+    });
+    try {
+      scroller.scrollTop = 200;
+      await waitForFrames();
+      expect(onError).not.toHaveBeenCalled();
+      expect(Number(getComputedStyle(target).opacity)).toBeCloseTo(0.5, 2);
+    } finally {
+      await cleanup();
+    }
+  }
+);
+
+// The Firefox scroll-timeline polyfill cannot parse calc() in a view inset.
+test.runIf(CSS.supports("animation-timeline: view()"))(
+  "timing-only rows preserve the styled sibling-index() inset",
+  async () => {
+    const { scroller, target, onError, cleanup } = await renderViewAnimation({
+      action: {
+        type: "view",
+        insetStart: { type: "unparsed", value: "calc(sibling-index() * 50px)" },
+        animations: [
+          { timing: {}, keyframes: [] },
+          { timing: { fill: "both" }, keyframes: opacityKeyframes },
+        ],
+      },
+    });
+    try {
+      scroller.scrollTop = 200;
+      await waitForFrames();
+      expect(onError).not.toHaveBeenCalled();
+      expect(Number(getComputedStyle(target).opacity)).toBeCloseTo(0.5, 2);
     } finally {
       await cleanup();
     }

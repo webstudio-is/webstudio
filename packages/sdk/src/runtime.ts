@@ -38,6 +38,21 @@ export const getIndexWithinAncestorFromProps = (
 export const animationCanPlayOnCanvasProperty =
   "data-ws-animation-can-play-on-canvas";
 
+// Resolve against the authored order, before breakpoint filtering.
+export const getAnimationEntryIndex = (
+  entries: readonly { name?: string }[],
+  selection: unknown
+) => {
+  if (typeof selection !== "string" || !selection.trim()) {
+    return 0;
+  }
+  const name = selection.trim();
+  return Math.max(
+    0,
+    entries.findIndex((entry) => entry.name?.trim() === name)
+  );
+};
+
 export const resolveAnimationIterations = (
   iterations: number | "infinite" | undefined,
   hasDuration: boolean
@@ -216,4 +231,32 @@ export const createAnimationBreakpointMatcher = ({
   };
 
   return { isEnabled, resolveKeyframes };
+};
+
+// Keep older Groups editable without allowing more copies of a duplicate name.
+export const findDuplicateAnimationName = (
+  entries: readonly { name?: string }[],
+  previous: readonly { name?: string }[] = []
+) => {
+  const allowance = new Map<string, number>();
+  for (const entry of previous) {
+    const name = entry.name?.trim();
+    if (name) {
+      allowance.set(name, (allowance.get(name) ?? 0) + 1);
+    }
+  }
+  for (const [index, entry] of entries.entries()) {
+    const name = entry.name?.trim();
+    if (!name) {
+      continue;
+    }
+    const remaining = allowance.get(name) ?? 1;
+    if (remaining === 0) {
+      return {
+        index,
+        message: "An animation with this name already exists in this group.",
+      };
+    }
+    allowance.set(name, remaining - 1);
+  }
 };

@@ -32,6 +32,7 @@ import {
   $blockChildOutline,
   $textToolbar,
   $gridCellData,
+  $instancePropOptions,
   $registeredComponentMetas,
   $registeredTemplates,
   $modifierKeys,
@@ -360,6 +361,7 @@ export const createObjectPool = () => {
     new NanostoresSyncObject("resourcesState", $resourcesState),
     new NanostoresSyncObject("selectedPageHash", $selectedPageHash),
     new NanostoresSyncObject("pageNavigation", $pageNavigation),
+    new NanostoresSyncObject("instancePropOptions", $instancePropOptions),
     new NanostoresSyncObject("selectedInstanceSizes", $selectedInstanceSizes),
     new NanostoresSyncObject(
       "selectedInstanceRenderState",

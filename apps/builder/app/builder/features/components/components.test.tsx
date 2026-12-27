@@ -148,6 +148,21 @@ const clickDialogCard = (container: HTMLElement) => {
   });
 };
 
+test("inserts a standalone Lottie player from the Components panel", async () => {
+  setupRadixConflictProject();
+  const onClose = vi.fn();
+  const container = renderComponentsPanel(onClose);
+  const card = container.querySelector<HTMLElement>(
+    '[data-drag-component="Lottie"]'
+  );
+  expect(card).not.toBeNull();
+  await act(async () => card!.click());
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(
+    Array.from($instances.get().values(), ({ component }) => component)
+  ).toEqual(["Body", "Lottie"]);
+});
+
 describe("ComponentsPanel keyframe conflict handling", () => {
   test("keeps panel open on cancel, closes on confirmed insert, and does not close after unmount", async () => {
     // 1. Cancel keeps ComponentsPanel open

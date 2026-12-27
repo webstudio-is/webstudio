@@ -12,6 +12,7 @@ import {
 import {
   assetType,
   contentBlockSource as contentBlockSourceSchema,
+  findWritableContentBlockDocumentBindings,
   instanceFilterInput,
   type InputJsonSchema,
 } from "@webstudio-is/sdk";
@@ -42,6 +43,7 @@ import * as slot from "./slot";
 import * as designTokenImport from "./design-token-import";
 import * as audit from "./audit";
 import * as styles from "./styles";
+import { keyframesRenameInput } from "./style-utils";
 import * as tokenTransfer from "./token-transfer";
 import {
   getZodValidationIssues,
@@ -272,7 +274,8 @@ const runtimeOperation = <
           for (const policy of mutationPolicies) {
             policy.validate(
               state,
-              parsed as BuilderRuntimeMutation<Record<string, unknown>>
+              parsed as BuilderRuntimeMutation<Record<string, unknown>>,
+              id
             );
           }
         }
@@ -511,6 +514,15 @@ export const builderRuntimeOperations = [
       });
       return {
         source: inspected.source,
+        readwriteTextBindings: findWritableContentBlockDocumentBindings({
+          instances: state.instances ?? new Map(),
+          props: state.props ?? new Map(),
+          designedBlockInstanceId: input.blockInstanceId,
+        }).children.map(({ instanceId, childIndex, target }) => ({
+          instanceId,
+          childIndex,
+          frontmatterPath: [...target.frontmatterPath],
+        })),
         sessionStatus: inspected.sessionStatus,
         identity: inspected.identity,
         diagnostics: [...inspected.diagnostics],
@@ -1364,7 +1376,7 @@ export const builderRuntimeOperations = [
     api("extract-slot", "extractSharedSlot"),
     mutationContract({
       readNamespaces: ["instances", "props"],
-      writeNamespaces: ["instances"],
+      writeNamespaces: ["instances", "props"],
     }),
     slot.extractSharedSlotInput,
     ({ state, input, context }) => slot.extractSharedSlot(state, input, context)
@@ -1582,7 +1594,7 @@ export const builderRuntimeOperations = [
       retryOnConflict: true,
     }),
     props.replacePropTextInput,
-    ({ state, input }) => props.replacePropText(state, input)
+    ({ state, input, context }) => props.replacePropText(state, input, context)
   ),
   runtimeOperation(
     "instances.deleteProps",
@@ -2123,7 +2135,7 @@ export const builderRuntimeOperations = [
       readNamespaces: [...styleNamespaces, "breakpoints", "props"],
       writeNamespaces: ["styles", "props"],
     }),
-    styles.keyframesRenameInput,
+    keyframesRenameInput,
     ({ state, input }) => styles.renameGlobalKeyframes(state, input)
   ),
   runtimeOperation(

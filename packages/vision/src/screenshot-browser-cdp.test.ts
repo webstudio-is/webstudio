@@ -1215,12 +1215,12 @@ test("preserves a successful capture when Windows profile cleanup stays busy", a
 });
 
 test("ignores lifecycle readiness from child frames", async () => {
-  const socket = new FakeWebSocket(200, undefined, undefined, undefined, [
-    "child",
-  ]);
-
-  await expect(
-    captureBrowserScreenshot(
+  vi.useFakeTimers();
+  try {
+    const socket = new FakeWebSocket(200, undefined, undefined, undefined, [
+      "child",
+    ]);
+    const capture = captureBrowserScreenshot(
       {
         url: "https://example.com",
         output: "/tmp/current.png",
@@ -1229,14 +1229,22 @@ test("ignores lifecycle readiness from child frames", async () => {
         browserPath: "/usr/bin/chromium",
         waitUntil: "networkidle",
         waitForTimeout: 0,
-        timeout: 10,
+        timeout: 1000,
       },
       createDependencies({ socket })
-    )
-  ).rejects.toMatchObject({
-    code: "SCREENSHOT_TIMEOUT",
-    message: expect.stringContaining("Page did not reach networkidle"),
-  });
+    );
+    const result = capture.then(
+      () => undefined,
+      (error: unknown) => error
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await result).toMatchObject({
+      code: "SCREENSHOT_TIMEOUT",
+      message: expect.stringContaining("Page did not reach networkidle"),
+    });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("does not replay a form after an ambiguous browser failure", async () => {

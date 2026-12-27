@@ -3,16 +3,21 @@ import {
   type ElementRef,
   type ComponentProps,
   useEffect,
-  useId,
   useContext,
+  useMemo,
+  useRef,
 } from "react";
-import type { Atom } from "nanostores";
+import { mergeRefs } from "@react-aria/utils";
+import {
+  type PlayerProgressProps,
+  type PlayerSettings,
+  AnimationGroupContext,
+  resolveGroup,
+  subscribeToPlayback,
+} from "./player-progress";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 
 export const defaultTag = "video";
-
-// To avoid composing refs
-const videoIdAttribute = "data-ws-video-id";
 
 const READY_STATE = {
   HAVE_NOTHING: 0,
@@ -24,20 +29,21 @@ const READY_STATE = {
 
 export const Video = forwardRef<
   ElementRef<typeof defaultTag>,
-  ComponentProps<typeof defaultTag> & {
-    $progress?: Atom<number | undefined>;
-    $visible?: Atom<boolean>;
-    $timeline?: boolean;
-  } & {
-    // @todo: This builder-only prop should not be part of the runtime component.
-    $webstudio$canvasOnly$assetId?: string | undefined;
-  }
+  ComponentProps<typeof defaultTag> &
+    PlayerProgressProps &
+    PlayerSettings & {
+      // @todo: This builder-only prop should not be part of the runtime component.
+      $webstudio$canvasOnly$assetId?: string | undefined;
+    }
 >(
   (
     {
-      $progress,
-      $visible,
+      $progress: legacyProgress,
+      $visible: legacyVisible,
       $timeline,
+      group,
+      animation,
+      timeline,
       $webstudio$canvasOnly$assetId: _,
       children,
       src: srcProp,
@@ -45,10 +51,12 @@ export const Video = forwardRef<
     },
     ref
   ) => {
-    const id = useId();
-    const videoIdProps = {
-      [videoIdAttribute]: id,
-    };
+    const videoRef = useRef<HTMLVideoElement>(null);
+    const mergedRef = useMemo(() => mergeRefs(ref, videoRef), [ref]);
+    const ancestor = useContext(AnimationGroupContext);
+    const controller = legacyProgress
+      ? undefined
+      : resolveGroup(ancestor, group);
     const { videoLoader } = useContext(ReactSdkContext);
 
     // fallback to provided src
@@ -56,21 +64,19 @@ export const Video = forwardRef<
       srcProp && videoLoader ? videoLoader({ src: srcProp }) : srcProp;
 
     useEffect(() => {
-      if ($progress === undefined) {
+      if (!controller && !(legacyProgress && legacyVisible)) {
         return;
       }
 
-      if ($visible === undefined) {
+      const video = videoRef.current;
+      if (!video) {
         return;
       }
 
-      const video = document.querySelector(`[${videoIdAttribute}="${id}"]`);
-
-      if (video === null) {
-        return;
-      }
-
-      if (false === video instanceof HTMLVideoElement) {
+      const source = controller?.connect(video, animation);
+      const $progress = legacyProgress ?? source?.$progress;
+      const $visible = legacyVisible ?? source?.$visible;
+      if (!$progress || !$visible) {
         return;
       }
 
@@ -81,8 +87,9 @@ export const Video = forwardRef<
       });
       video.pause();
 
-      if ($timeline) {
-        return $progress.subscribe((progress) => {
+      if (legacyProgress ? $timeline : timeline) {
+        let progress = 0;
+        const seek = () => {
           if (video.readyState < READY_STATE.HAVE_METADATA) {
             return;
           }
@@ -92,6 +99,9 @@ export const Video = forwardRef<
           }
 
           if (video.seeking) {
+            if (controller) {
+              video.addEventListener("seeked", seek, { once: true });
+            }
             return;
           }
 
@@ -106,56 +116,61 @@ export const Video = forwardRef<
             duration = 60;
           }
 
-          video.currentTime = (progress ?? 0) * duration;
+          video.currentTime = progress * duration;
+        };
+        if (controller) {
+          video.addEventListener("loadedmetadata", seek);
+        }
+        const unsubscribe = $progress.subscribe((value) => {
+          progress = value ?? 0;
+          seek();
         });
+        return () => {
+          unsubscribe();
+          video.removeEventListener("loadedmetadata", seek);
+          video.removeEventListener("seeked", seek);
+        };
       }
 
-      let isPlaying = false;
-      let isVisible = false;
-
-      const unsubscribeVisible = $visible.subscribe((visible) => {
-        isVisible = visible;
-
-        // Seek video only if it's invisible to avoid jumps
-        if (isVisible === false && isPlaying === false && !video.loop) {
-          video.currentTime = 0;
-        }
-      });
-
-      const unsubscribeProgress = $progress.subscribe((progress) => {
-        if (
-          isPlaying &&
-          (progress === undefined || progress === 0 || progress === 1)
-        ) {
-          isPlaying = false;
-          video.pause();
-
-          // Seek video only if it's invisible to avoid jumps
-          if (isVisible === false && isPlaying === false && !video.loop) {
+      const unsubscribe = subscribeToPlayback({
+        $progress,
+        $visible,
+        legacy: Boolean(legacyProgress),
+        play: () => {
+          if (!video.ended) {
+            video.play().catch(() => {});
+          }
+        },
+        pause: () => video.pause(),
+        reset: () => {
+          if (!video.loop) {
             video.currentTime = 0;
           }
-
-          return;
-        }
-
-        if (!isPlaying) {
-          isPlaying = true;
-          if (!video.ended) {
-            video.play().catch(() => {
-              /**/
-            });
-          }
-        }
+        },
       });
-
       return () => {
-        unsubscribeProgress();
-        unsubscribeVisible();
+        unsubscribe();
+        if (controller) {
+          video.pause();
+        }
       };
-    }, [$progress, $timeline, $visible, id]);
+    }, [
+      legacyProgress,
+      $timeline,
+      legacyVisible,
+      controller,
+      src,
+      animation,
+      timeline,
+    ]);
 
     return (
-      <video src={src} {...props} {...videoIdProps} ref={ref}>
+      <video
+        src={src}
+        {...props}
+        autoPlay={controller ? false : props.autoPlay}
+        ref={mergedRef}
+      >
         {children}
       </video>
     );

@@ -445,7 +445,7 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "update-text",
     description:
-      'Update a text or expression child on an instance; mode must be "text" or "expression" when provided, never "replace"; editor tokens are limited to content-mode text',
+      'Update an existing text or expression child by index. For an empty instance, use set-text-content. Mode must be "text" or "expression" when provided, never "replace". Editor tokens are limited to content-mode text.',
     requiredOptions: ["instance", "child-index", "text", "json"],
     examples: [
       'webstudio update-text --instance instance-id --child-index 0 --text "Launch faster" --mode text --json',
@@ -455,7 +455,7 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "set-text-content",
     description:
-      'Replace all text content on an instance with operation "set", or remove it with operation "reset"',
+      'Use operation "set" to add text to an empty instance or replace all children, including nested elements, with text. Use "reset" to remove all children.',
     examples: [
       'MCP tool: set-text-content {"operation":"set","instanceId":"instance-id","text":"Launch faster","mode":"text"}',
       'MCP tool: set-text-content {"operation":"reset","instanceId":"instance-id"}',

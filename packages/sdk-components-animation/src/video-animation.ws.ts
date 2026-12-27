@@ -4,6 +4,7 @@ import { props } from "./__generated__/video-animation.props";
 import { div } from "@webstudio-is/sdk/normalize.css";
 
 export const meta: WsComponentMeta = {
+  deprecated: true,
   icon: PlayIcon,
   label: "Video Animation",
   contentModel: {

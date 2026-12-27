@@ -57,6 +57,7 @@ const fixtureToolNames = {
     "insert-fragment",
     "list-instances",
     "inspect-instance",
+    "set-text-content",
     "update-text",
     "update-styles",
     "audit",
@@ -86,6 +87,7 @@ const fixtureToolNames = {
     "list-instances",
     "inspect-instance",
     "update-props",
+    "set-text-content",
     "update-text",
     "update-styles",
     "audit",
@@ -194,7 +196,10 @@ export const createMinimalAgentTask = (
       : { inputs: fixture.agent.inputs }),
     guidance: {
       tool: "meta.guide",
-      arguments: fixture.agent.guidance,
+      arguments: {
+        taskScope: "focused-page-change",
+        ...fixture.agent.guidance,
+      },
       argumentBindings: { brief: "objective" },
       calls: 1,
       followReturnedWorkflow: true,

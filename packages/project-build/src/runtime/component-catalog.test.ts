@@ -17,6 +17,30 @@ import {
 import { createEmptyWebstudioFragment } from "./component-template";
 
 describe("component catalog", () => {
+  test.each(["general", "internal"] as const)(
+    "shows one %s component when its template has the same label",
+    (category) => {
+      const metas = new Map<string, ComponentCatalogMeta>([
+        ["Demo", { category, label: "Demo" }],
+      ]);
+      const templates = new Map<string, ComponentCatalogTemplate>([
+        [
+          "Demo",
+          {
+            category,
+            label: category === "internal" ? "Demo" : undefined,
+            template: createEmptyWebstudioFragment(),
+          },
+        ],
+      ]);
+      const options = { metas, templates, showInternal: true };
+      expect(listComponentCatalogItems(options)).toHaveLength(2);
+      expect(
+        listBuilderComponentPanelItems(options).get(category)
+      ).toHaveLength(1);
+    }
+  );
+
   test("hides uncategorized structural components unless they have content model", () => {
     expect(isComponentHiddenFromCatalog({})).toBe(true);
     expect(

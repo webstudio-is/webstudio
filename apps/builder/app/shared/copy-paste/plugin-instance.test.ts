@@ -1446,6 +1446,66 @@ describe("paste target", () => {
     ]);
   });
 
+  test("pasting a linked player outside its Group drops only the lost connection", async () => {
+    const metas = $registeredComponentMetas.get();
+    const props = $props.get();
+    const instances = $instances.get();
+    try {
+      $registeredComponentMetas.set(componentMetas);
+      $instances.set(
+        toMap([
+          createInstance("body0", "Body", [
+            { type: "id", value: "group" },
+            { type: "id", value: "target" },
+          ]),
+          createInstance(
+            "group",
+            "@webstudio-is/sdk-components-animation:AnimateChildren",
+            [
+              { type: "id", value: "player" },
+              { type: "id", value: "inside" },
+            ]
+          ),
+          createInstance("player", "Lottie", []),
+          createInstance("inside", "Box", []),
+          createInstance("target", "Box", []),
+        ])
+      );
+      $props.set(
+        toMap<Prop>(
+          ["group", "animation", "alt"].map((name, i) => ({
+            id: name,
+            type: "string",
+            name,
+            instanceId: "player",
+            value: ["group", "Fade", "Logo"][i],
+          }))
+        )
+      );
+      selectInstance(["player", "group", "body0"]);
+      const copied = (await instanceText.onCopy?.()) ?? "";
+      for (const [target, selector, expected] of [
+        ["inside", ["inside", "group", "body0"], ["alt", "animation", "group"]],
+        ["target", ["target", "body0"], ["alt"]],
+      ] as const) {
+        selectInstance([...selector]);
+        expect(await instanceText.onPaste?.(copied)).toEqual(pasteHandled);
+        const id = $instances.get().get(target)?.children[0]?.value;
+        expect(id).toBeDefined();
+        expect(
+          [...$props.get().values()]
+            .filter((prop) => prop.instanceId === id)
+            .map((prop) => prop.name)
+            .sort()
+        ).toEqual(expected);
+      }
+    } finally {
+      $registeredComponentMetas.set(metas);
+      $instances.set(instances);
+      $props.set(props);
+    }
+  });
+
   test("copies shared slot child and pastes independent copy outside", async () => {
     $instances.set(
       toMap([

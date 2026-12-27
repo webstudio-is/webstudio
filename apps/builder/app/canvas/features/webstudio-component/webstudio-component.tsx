@@ -36,6 +36,7 @@ import {
 import { indexProperty, tagProperty } from "@webstudio-is/sdk/runtime";
 import {
   idAttribute,
+  instanceLabelAttribute,
   componentAttribute,
   showAttribute,
   selectorIdAttribute,
@@ -828,6 +829,9 @@ const WebstudioComponentCanvasInner = forwardRef<
     [selectorIdAttribute]: instanceSelector.join(","),
     [componentAttribute]: instance.component,
     [idAttribute]: instance.id,
+    ...(metas.get(instance.component)?.includeInstanceLabel
+      ? { [instanceLabelAttribute]: instance.label }
+      : {}),
     [editablePlaceholderAttribute]: getEditableComponentPlaceholder(
       instance,
       instanceSelector,
@@ -1012,6 +1016,7 @@ const WebstudioComponentPreviewInner = forwardRef<
   WebstudioComponentProps
 >(({ instance, instanceSelector, components, ...restProps }, ref) => {
   const instances = useStore($instances);
+  const metas = useStore($registeredComponentMetas);
   const dataSources = useStore($dataSources);
   const allProps = useStore($props);
   const resolvedInstance = resolveManagedFormErrorSlot(
@@ -1036,6 +1041,9 @@ const WebstudioComponentPreviewInner = forwardRef<
       resourcesState,
     }),
     [idAttribute]: instance.id,
+    ...(metas.get(instance.component)?.includeInstanceLabel
+      ? { [instanceLabelAttribute]: instance.label }
+      : {}),
     [componentAttribute]: instance.component,
     [selectorIdAttribute]: instanceSelector.join(","),
   };

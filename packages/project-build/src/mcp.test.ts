@@ -41,6 +41,10 @@ import {
   type ProjectSessionScreenshotInput,
 } from "./mcp";
 import { getComponentTemplates } from "./runtime/component-templates";
+import {
+  flattenBuilderComponentPanelItems,
+  listBuilderComponentPanelItems,
+} from "./runtime/component-catalog";
 import { insertFragmentInput } from "./runtime/components";
 import { createEmptyWebstudioFragment } from "./runtime/component-template";
 import {
@@ -5341,8 +5345,12 @@ describe("project session mcp adapter", () => {
         matchedBy: "explicit-workflow",
       },
       recipe: {
+        targetDiscovery: {
+          tool: "inspect-instance",
+          onlyIfTargetUnknown: true,
+          input: { instanceId: "<block-instance-id>", include: ["children"] },
+        },
         executionOrder: [
-          { tool: "inspect-instance", calls: 1 },
           { tool: "connect-content-block-source", calls: 1 },
           { tool: "inspect-content-block-source", calls: 1 },
           {
@@ -5355,6 +5363,8 @@ describe("project session mcp adapter", () => {
           { tool: "audit", calls: 1 },
         ],
         connectSource: {
+          blockInstanceId: expect.any(String),
+          renderScope: expect.any(String),
           source: { type: "asset", assetId: "<md-or-mdx-asset-id>" },
         },
         designedTextBinding: {
@@ -5460,8 +5470,18 @@ describe("project session mcp adapter", () => {
             tool: "upload-assets",
             input: {
               assetsDir: ".webstudio/assets",
-              assetFields: ["name", "type", "format", "meta"],
-              excludedAssetFields: ["path"],
+              assets: [
+                {
+                  name: "<filename>.woff2",
+                  type: "font",
+                  format: "woff2",
+                  meta: {
+                    family: "<font-family>",
+                    style: "normal",
+                    weight: 400,
+                  },
+                },
+              ],
             },
           },
           audit: { tool: "audit", input: {} },
@@ -6229,15 +6249,9 @@ describe("project session mcp adapter", () => {
         }),
       })
     );
-    expect(videoAnimationDetails.structuredContent.data).toEqual(
-      expect.objectContaining({
-        component: "@webstudio-is/sdk-components-animation:VideoAnimation",
-        hasTemplate: true,
-        props: expect.objectContaining({
-          timeline: expect.objectContaining({ type: "boolean" }),
-        }),
-      })
-    );
+    expect(videoAnimationDetails.structuredContent.data).toMatchObject({
+      found: false,
+    });
     expect(selectDetails.structuredContent.data).toEqual(
       expect.objectContaining({
         component: "@webstudio-is/sdk-components-react-radix:Select",
@@ -6350,6 +6364,23 @@ describe("project session mcp adapter", () => {
       expect.objectContaining({
         found: true,
         name: "template:form",
+        recipe: {
+          insert: {
+            tool: "insert-component",
+            input: {
+              component: "form",
+              parentInstanceId: "<parent-instance-id>",
+            },
+          },
+          discoverChildren: {
+            tool: "list-instances",
+            input: {
+              rootInstanceId: "<insert.rootInstanceIds[0]>",
+              limit: 100,
+              verbose: true,
+            },
+          },
+        },
         meta: expect.objectContaining({
           source: "template",
           component: "form",
@@ -9321,6 +9352,17 @@ describe("project session mcp adapter", () => {
     const server = await createProjectSessionMcpServer({
       operations: [
         ...publicMcpOperations,
+        publicOperation({
+          command: "upload-assets",
+          id: "assets.upload",
+          description: "Upload assets",
+          inputSchema: getTestInputSchema(
+            z.object({
+              assets: z.array(z.object({ name: z.string() })),
+              assetsDir: z.string().optional(),
+            })
+          ),
+        }),
         setTextContentOperation,
         listCssVariablesOperation,
         defineCssVariablesOperation,
@@ -9352,6 +9394,20 @@ describe("project session mcp adapter", () => {
         "For any multi-step authoring task"
       );
       const listedTools = await client.listTools();
+      expect(
+        listedTools.tools.find(({ name }) => name === "upload-assets")
+          ?.inputSchema.properties
+      ).toMatchObject({
+        assetsDir: { type: "string" },
+      });
+      expect(
+        listedTools.tools.find(({ name }) => name === "templates.get")
+          ?.inputSchema.properties
+      ).toEqual({
+        template: { type: "string" },
+        component: { type: "string" },
+        name: { type: "string" },
+      });
       expect(
         listedTools.tools.find(({ name }) => name === "list-pages")?.annotations
       ).toEqual({ readOnlyHint: true, openWorldHint: false });
@@ -9491,12 +9547,6 @@ describe("project session mcp adapter", () => {
       });
       expect(
         getSchemaProperties(
-          listedTools.tools.find(({ name }) => name === "list-instances")
-            ?.inputSchema
-        ).maxDepth
-      ).toBeUndefined();
-      expect(
-        getSchemaProperties(
           listedTools.tools.find(({ name }) => name === "publish")?.inputSchema
         )
       ).toEqual({});
@@ -9549,6 +9599,20 @@ describe("project session mcp adapter", () => {
         listedTools.tools.every(({ name }) => /^[a-zA-Z0-9_]+$/.test(name))
       ).toBe(true);
 
+      expect(
+        listedTools.tools.find(({ name }) => name === "templates_get")
+          ?.inputSchema.properties
+      ).toMatchObject({
+        template: { type: "string" },
+      });
+      const template = await client.callTool({
+        name: "templates_get",
+        arguments: { template: "template:form" },
+      });
+      expect(template.structuredContent).toMatchObject({
+        ok: true,
+        data: { found: true, name: "template:form" },
+      });
       await client.callTool({ name: "list_pages", arguments: {} });
 
       expect(executeOperation).toHaveBeenCalledWith(
@@ -11947,7 +12011,7 @@ test("round-trips Global Root @keyframes per-stop animation-timing-function and 
   });
 });
 
-test("supports reduced-motion breakpoint, Global Root @keyframes replacement, and reduce-only Animation Group enabled tuples through public MCP tools", async () => {
+const createAnimationMcp = (assets: BuilderState["assets"] = new Map()) => {
   let state: BuilderState = {
     pages: {
       homePageId: "home",
@@ -11983,7 +12047,7 @@ test("supports reduced-motion breakpoint, Global Root @keyframes replacement, an
     props: new Map(),
     dataSources: new Map(),
     resources: new Map(),
-    assets: new Map(),
+    assets,
     breakpoints: new Map([["base", { id: "base", label: "Base" }]]),
     styleSources: new Map(),
     styleSourceSelections: new Map(),
@@ -12000,6 +12064,8 @@ test("supports reduced-motion breakpoint, Global Root @keyframes replacement, an
       "update-styles",
       "update-props",
       "inspect-instance",
+      "insert-component",
+      "delete-props",
     ].map((command) => [
       command,
       runtimeOperationContracts.find((entry) => entry.command === command)!,
@@ -12053,6 +12119,320 @@ test("supports reduced-motion breakpoint, Global Root @keyframes replacement, an
     },
   });
 
+  return adapter;
+};
+
+test("reports unsupported source discovery on hosts without a component reader", async () => {
+  const adapter = createAnimationMcp();
+  await expect(
+    adapter.callTool({
+      name: "components.get",
+      input: { component: "Lottie", source: { assetId: "asset" } },
+    })
+  ).rejects.toMatchObject({ code: "UNSUPPORTED_COMPONENT_SOURCE" });
+});
+
+test("MCP rejects duplicate animation names inside a Group without blocking unnamed entries", async () => {
+  const adapter = createAnimationMcp();
+  const update = (names: string[]) =>
+    adapter.callTool({
+      name: "update-props",
+      input: {
+        updates: [
+          {
+            instanceId: "anim-group",
+            name: "action",
+            type: "animationAction",
+            value: {
+              type: "view",
+              animations: names.map((name) => ({ name })),
+            },
+          },
+        ],
+      },
+    });
+  await expect(
+    parseWebstudioJsxFragment(
+      '<AnimateChildren action={{type:"view",animations:[{name:"Fade"},{name:"Fade"}]}}><div /></AnimateChildren>'
+    )
+  ).rejects.toThrow(
+    "An animation with this name already exists in this group."
+  );
+  await update(["Fade", "Fade 2", "", ""]);
+  await expect(update(["Fade", " Fade "])).rejects.toMatchObject({
+    issues: [
+      expect.objectContaining({
+        code: "DUPLICATE_ANIMATION_NAME",
+        path: ["updates", "0", "value", "animations", "1", "name"],
+      }),
+    ],
+  });
+});
+
+test("keeps saved Video Animation wrappers available outside the picker", () => {
+  const templates = getComponentTemplates();
+  const panel = listBuilderComponentPanelItems({
+    metas: componentMetas,
+    templates,
+    showDeprecatedSection: true,
+  });
+  const legacy = "@webstudio-is/sdk-components-animation:VideoAnimation";
+  expect(
+    flattenBuilderComponentPanelItems(panel).map(({ name }) => name)
+  ).not.toContain(legacy);
+  expect(componentMetas.get(legacy)?.props?.timeline.type).toBe("boolean");
+  expect(
+    templates.get(legacy)?.template.instances.map(({ component }) => component)
+  ).toEqual([legacy, "Video"]);
+});
+
+test("offers a standalone Video with native playback controls", async () => {
+  const panel = flattenBuilderComponentPanelItems(
+    listBuilderComponentPanelItems({
+      metas: componentMetas,
+      templates: getComponentTemplates(),
+    })
+  );
+  expect(panel.filter(({ name }) => name === "Video")).toHaveLength(1);
+  const adapter = createAnimationMcp();
+  const details = await adapter.callTool({
+    name: "components.get",
+    input: { component: "Video" },
+  });
+  expect(details.structuredContent.data).toMatchObject({
+    found: true,
+    standaloneInsertable: true,
+    hasTemplate: true,
+  });
+  expect(getComponentTemplates().get("Video")?.template.props).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: "controls", value: true }),
+    ])
+  );
+});
+
+test("inserts Lottie and round-trips its source and playback settings through MCP", async () => {
+  const panelItems = flattenBuilderComponentPanelItems(
+    listBuilderComponentPanelItems({
+      metas: componentMetas,
+      templates: getComponentTemplates(),
+    })
+  );
+  expect(panelItems.filter(({ name }) => name === "Lottie")).toHaveLength(1);
+  const adapter = createAnimationMcp(
+    new Map(
+      ["lottie", "json", "pdf"].map((format) => [
+        format,
+        {
+          id: format,
+          projectId: "project-1",
+          type: "file" as const,
+          size: 100,
+          name: "file." + format,
+          format,
+          meta: {},
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+      ])
+    )
+  );
+  const details = await adapter.callTool({
+    name: "components.get",
+    input: { component: "Lottie" },
+  });
+  expect(details.structuredContent.data).toMatchObject({
+    found: true,
+    standaloneInsertable: true,
+    animationUsage: expect.stringContaining(
+      "Set animation to the name of an animation in that group."
+    ),
+    props: {
+      src: { control: "file", accept: ".json,.lottie" },
+      autoplay: { defaultValue: true },
+      loop: { defaultValue: true },
+      speed: { defaultValue: 1 },
+      direction: { defaultValue: "forward" },
+      fit: { defaultValue: "contain" },
+      animationId: { control: "select" },
+      player: {
+        label: "Player",
+        type: "string",
+        options: ["Auto", "Lightweight", "Full"],
+        defaultValue: "Full",
+      },
+      group: {
+        control: "select",
+        defaultValue: "none",
+        label: "Group",
+      },
+      animation: { control: "select", label: "Animation" },
+      timeline: { type: "boolean" },
+      startFrame: { type: "number" },
+      endFrame: { type: "number" },
+    },
+  });
+  const inserted = await adapter.callTool({
+    name: "insert-component",
+    input: { component: "Lottie", parentInstanceId: "anim-group" },
+  });
+  const [instanceId] = (
+    inserted.structuredContent.data as { rootInstanceIds: string[] }
+  ).rootInstanceIds;
+  const inspect = async () =>
+    (
+      await adapter.callTool({
+        name: "inspect-instance",
+        input: { instanceId, include: ["props"] },
+      })
+    ).structuredContent.data;
+  expect(await inspect()).toMatchObject({
+    props: expect.arrayContaining([
+      expect.objectContaining({ name: "player", value: "Auto" }),
+    ]),
+  });
+  await expect(
+    adapter.callTool({
+      name: "update-props",
+      input: {
+        updates: [
+          { instanceId, name: "group", type: "string", value: "missing" },
+        ],
+      },
+    })
+  ).rejects.toThrow(
+    "Choose an Animation Group above the player without crossing a Slot."
+  );
+  const settings = {
+    player: "Lightweight",
+    animationId: "logo",
+    group: "anim-group",
+    animation: "Intro",
+    timeline: true,
+    alt: "Company logo",
+    autoplay: false,
+    loop: false,
+    speed: 2,
+    direction: "reverse",
+    fit: "cover",
+    startFrame: 5,
+    endFrame: 20,
+  };
+  const updates = Object.entries(settings).map(([name, value]) => ({
+    instanceId,
+    name,
+    type: typeof value,
+    value,
+  }));
+  const setSource = (value: string, type = "asset") =>
+    adapter.callTool({
+      name: "update-props",
+      input: { updates: [{ instanceId, name: "src", type, value }] },
+    });
+  const setAnimations = (
+    names: string[],
+    rename?: { oldName: string; newName: string }
+  ) =>
+    adapter.callTool({
+      name: "update-props",
+      input: {
+        updates: [
+          {
+            type: "animationAction",
+            name: "action",
+            instanceId: "anim-group",
+            value: {
+              type: "view",
+              animations: names.map((name) => ({ name })),
+            },
+            rename,
+          },
+        ],
+      },
+    });
+  await setAnimations(["Intro", "Hold"]);
+  await adapter.callTool({ name: "update-props", input: { updates } });
+  for (const [type, value] of [
+    ["asset", "lottie"],
+    ["asset", "json"],
+    ["string", "https://example.com/logo.lottie"],
+  ]) {
+    await setSource(value, type);
+    const result = await inspect();
+    expect(result).toMatchObject({
+      props: expect.arrayContaining([
+        expect.objectContaining({ name: "src", type, value }),
+        ...updates
+          .filter(({ name }) => name !== "alt")
+          .map(({ name, type, value }) =>
+            expect.objectContaining({ name, type, value })
+          ),
+      ]),
+    });
+    if (type === "asset") {
+      expect(result).toMatchObject({
+        props: expect.arrayContaining([
+          expect.objectContaining({ name: "alt", type: "asset", value }),
+        ]),
+      });
+    } else {
+      expect(result).not.toMatchObject({
+        props: expect.arrayContaining([
+          expect.objectContaining({ name: "alt" }),
+        ]),
+      });
+    }
+  }
+  await adapter.callTool({
+    name: "update-props",
+    input: {
+      updates: [{ instanceId, name: "player", type: "string", value: "Full" }],
+    },
+  });
+  expect(await inspect()).toMatchObject({
+    props: expect.arrayContaining([
+      expect.objectContaining({ name: "player", value: "Full" }),
+    ]),
+  });
+  await setAnimations(["Hold", "Reveal"], {
+    oldName: "Intro",
+    newName: "Reveal",
+  });
+  expect(await inspect()).toMatchObject({
+    props: expect.arrayContaining([
+      expect.objectContaining({ name: "animation", value: "Reveal" }),
+    ]),
+  });
+  await expect(
+    setAnimations(["Hold", "Outro"], { oldName: "Missing", newName: "Outro" })
+  ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  expect(await inspect()).toMatchObject({
+    props: expect.arrayContaining([
+      expect.objectContaining({ name: "animation", value: "Reveal" }),
+    ]),
+  });
+  await expect(setSource("pdf")).rejects.toBeInstanceOf(BuilderRuntimeError);
+  const deletions = [{ instanceId, name: "animationId" }];
+  const plan = await adapter.callTool({
+    name: "delete-props",
+    input: { deletions, dryRun: true },
+  });
+  await adapter.callTool({
+    name: "delete-props",
+    input: {
+      deletions,
+      confirmDestructive: true,
+      confirmationToken: plan.structuredContent.meta.confirmation?.token,
+    },
+  });
+  expect(await inspect()).toMatchObject({
+    props: expect.not.arrayContaining([
+      expect.objectContaining({ name: "animationId" }),
+    ]),
+  });
+});
+
+test("supports reduced-motion breakpoint, Global Root @keyframes replacement, and reduce-only Animation Group enabled tuples through public MCP tools", async () => {
+  const adapter = createAnimationMcp();
   const listed = await adapter.callTool({
     name: "list-breakpoints",
     input: {},

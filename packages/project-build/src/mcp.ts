@@ -1,3 +1,4 @@
+import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 import {
   builderNamespaces,
   pageCopyNamespaces,
@@ -5,6 +6,7 @@ import {
   type BuilderNamespace,
 } from "./contracts/namespaces";
 import {
+  elementComponent,
   getInputJsonSchemaMetadata,
   getInputJsonSchemaProperties,
   getFileExtension,
@@ -90,6 +92,7 @@ import {
   parseComponentEdge,
 } from "./runtime/components";
 import { getInputSchemaMetadata } from "./contracts/input-schema";
+import { formActionExample } from "./runtime/form-actions";
 import { insertCollectionInput } from "./runtime/collection";
 import {
   isComponentAvailableForDocumentType,
@@ -635,9 +638,23 @@ const insertCollectionMcpInput = insertCollectionInput
     "Create a Collection, bind its complete iterable, and insert one repeated-item Webstudio JSX fragment atomically. Internal item parameters are generated automatically."
   );
 
+const componentSource = z.union([
+  z.strictObject({
+    assetId: z.string().min(1),
+    animationId: z.string().optional(),
+  }),
+  z.strictObject({ url: z.url(), animationId: z.string().optional() }),
+]);
+export type ComponentSource = z.infer<typeof componentSource>;
+
+export class UnsupportedComponentSourceError extends Error {
+  readonly code = "UNSUPPORTED_COMPONENT_SOURCE";
+}
+
 const componentInputSchema = {
   ...emptyInputSchema,
   properties: {
+    source: getInputSchemaMetadata(componentSource).inputJsonSchema,
     component: {
       type: "string",
       description:
@@ -2682,6 +2699,21 @@ export const mcpArgumentExamples: Record<
           type: "string",
           value: "Describe your project",
         },
+      ],
+    },
+    {
+      updates: [
+        {
+          instanceId: "form-id",
+          name: "action",
+          type: "json",
+          value: formActionExample,
+        },
+      ],
+    },
+    {
+      updates: [
+        { instanceId: "form-id", name: "action", type: "json", value: [] },
       ],
     },
   ],
@@ -5743,11 +5775,20 @@ const getComponentStateUsage = (
     .join(", ")}.`;
 };
 
+const playerGuidance =
+  "Set group on Video or Lottie to none, nearest, or an ancestor Animation Group instance ID. Set animation to the name of an animation in that group. Turn Timeline on to follow its progress, or off to play and pause.";
+
 const animationComponentGuidanceByComponent = new Map<string, string>([
+  ["Video", playerGuidance],
+  [
+    "Lottie",
+    `${playerGuidance} To check which player Auto will use for a Lottie file, call components.get with the file as source. For a .lottie file with multiple animations, include animationId in source to check a specific animation. The Player description reports the selection and, when available, the compatibility reason.`,
+  ],
   [
     "@webstudio-is/sdk-components-animation:AnimateChildren",
     [
       "Animation Group is the root animation controller. Put the instances to animate directly inside it, or put Text Animation, Stagger Animation, or Video Animation directly inside it.",
+      playerGuidance,
       'Set the action prop to an animationAction. Use type:"view" for visibility-driven entry/exit animations and type:"scroll" for scroll-progress animations.',
       "For view actions, common settings are axis, subject, insetStart, insetEnd, isPinned, debug, and animations. Use subject only when another element should drive progress.",
       "For scroll actions, common settings are axis, source (nearest, root, or closest), isPinned, debug, and animations.",
@@ -6187,6 +6228,26 @@ const getTemplateDetails = (input: unknown) => {
     found: true,
     ...item,
     template: template?.template,
+    recipe: {
+      insert: {
+        tool: "insert-component",
+        input: {
+          component: item.meta.insert.component,
+          ...(item.meta.insert.component === elementComponent
+            ? { tag: item.meta.insert.firstInstance.tag }
+            : {}),
+          parentInstanceId: "<parent-instance-id>",
+        },
+      },
+      discoverChildren: {
+        tool: "list-instances",
+        input: {
+          rootInstanceId: "<insert.rootInstanceIds[0]>",
+          limit: 100,
+          verbose: true,
+        },
+      },
+    },
     usage: `Use insert-component with component "${item.meta.insert.component}" when you want Webstudio to insert this registered template automatically. The files entry is the shadcn-compatible registry:file representation of the same template payload.${formUsage}`,
   };
 };
@@ -6755,6 +6816,14 @@ const findComponents = async (
   return {
     usage:
       "Search results are ranked, compact, and paged. Standalone/template roots are ranked before child parts. Multi-word searches match any meaningful token. Prefer insert-fragment for authored/styled sections. Use insert-component with insertWith/component only when inserting one standalone template/component. For component details, call components.get with component. For registry-only template results, call templates.get with the returned template id.",
+    ...(pagedComponents[0]?.template === undefined
+      ? {}
+      : {
+          inspectTemplate: {
+            tool: "templates.get",
+            input: { template: pagedComponents[0].template },
+          },
+        }),
     query: brief,
     count: pagedComponents.length,
     totalCount: components.length,
@@ -6771,7 +6840,7 @@ const findComponents = async (
   };
 };
 
-const getComponentDetails = (component: string) => {
+const getComponentDetails = (component: string, choices?: PropOptions) => {
   const templates = getComponentTemplates();
   const entry = getComponentSummaryEntry({
     component,
@@ -6821,13 +6890,33 @@ const getComponentDetails = (component: string) => {
         'Component id was not found in the known registry. Do not insert a guessed component id; use components.search, components.list, or templates.list to discover the exact id. For a native HTML element, use component "ws:element" with its "tag" property instead of inventing an id such as "ws:div".',
     };
   }
+  const props = { ...meta.props };
+  for (const [name, choice] of Object.entries(choices ?? {})) {
+    let prop = props[name];
+    if (prop && choice.description) {
+      prop = {
+        ...prop,
+        description: [prop.description, choice.description]
+          .filter(Boolean)
+          .join(" "),
+      };
+      props[name] = prop;
+    }
+    if (prop?.control === "select" && prop.options.length === 0) {
+      props[name] = {
+        ...prop,
+        options: choice.options,
+        defaultValue: choice.value,
+      };
+    }
+  }
   return {
     found: true,
     ...entry,
     description: meta.description,
     contentModel: meta.contentModel,
     initialProps: meta.initialProps ?? [],
-    props: meta.props ?? {},
+    props,
     states: meta.states ?? [],
     stateUsage,
     animationUsage,
@@ -7210,8 +7299,12 @@ const metaGoalGuides = [
       "Reload the connected source, inspect the saved frontmatter and diagnostics, then run audit. Confirm each requested header value is still a direct writable binding and remains outside the MDX body.",
     ],
     recipe: {
+      targetDiscovery: {
+        tool: "inspect-instance",
+        onlyIfTargetUnknown: true,
+        input: { instanceId: "<block-instance-id>", include: ["children"] },
+      },
       executionOrder: [
-        { tool: "inspect-instance", calls: 1 },
         { tool: "connect-content-block-source", calls: 1 },
         { tool: "inspect-content-block-source", calls: 1 },
         {
@@ -7224,6 +7317,8 @@ const metaGoalGuides = [
         { tool: "audit", calls: 1 },
       ],
       connectSource: {
+        blockInstanceId: "<block-instance-id>",
+        renderScope: "<stable-occurrence-key>",
         source: { type: "asset", assetId: "<md-or-mdx-asset-id>" },
       },
       designedTextBinding: {
@@ -7380,8 +7475,14 @@ const metaGoalGuides = [
         tool: "upload-assets",
         input: {
           assetsDir: ".webstudio/assets",
-          assetFields: ["name", "type", "format", "meta"],
-          excludedAssetFields: ["path"],
+          assets: [
+            {
+              name: "<filename>.woff2",
+              type: "font",
+              format: "woff2",
+              meta: { family: "<font-family>", style: "normal", weight: 400 },
+            },
+          ],
         },
       },
       audit: { tool: "audit", input: {} },
@@ -8193,6 +8294,13 @@ const getSdkInputSchema = (
 };
 
 const sdkDetailedInputToolNames = new Set([
+  "update-text",
+  "templates.get",
+  "inspect-instance",
+  "insert-component",
+  "list-instances",
+  "upload-assets",
+  "upload-asset",
   "meta.index",
   "meta.guide",
   "meta.get-more-tools",
@@ -8218,7 +8326,7 @@ const toSdkTool = (tool: ProjectSessionMcpTool): SdkTool => {
     description: tool.description,
     inputSchema: getSdkInputSchema(
       tool.inputSchema,
-      sdkDetailedInputToolNames.has(tool.name)
+      sdkDetailedInputToolNames.has(tool.annotations.command)
     ),
     ...(annotations === undefined ? {} : { annotations }),
   };
@@ -8957,6 +9065,11 @@ type ProjectSessionMcpCoreOptions<Command extends string> = {
   importProject?: ImportProject;
   copyPage?: CopyPage;
   downloadAsset?: DownloadAsset;
+  resolveComponentOptions?: (
+    component: string,
+    source: ComponentSource,
+    signal?: AbortSignal
+  ) => Promise<PropOptions | undefined>;
   captureScreenshot?: CaptureScreenshot;
   capturePageScreenshots?: CapturePageScreenshots;
   diffScreenshots?: DiffScreenshots;
@@ -8993,6 +9106,7 @@ export const createProjectSessionMcpCore = <Command extends string = string>({
   executeOperation,
   importProject,
   copyPage,
+  resolveComponentOptions,
   downloadAsset,
   captureScreenshot,
   capturePageScreenshots,
@@ -9438,7 +9552,19 @@ export const createProjectSessionMcpCore = <Command extends string = string>({
         return toMetaResult(await findComponents(input, "components.search"));
       }
       if (name === "components.get") {
-        return toMetaResult(getComponentDetails(getComponentInput(input)));
+        const component = getComponentInput(input);
+        if (!isRecord(input) || input.source === undefined) {
+          return toMetaResult(getComponentDetails(component));
+        }
+        if (!resolveComponentOptions) {
+          throw new UnsupportedComponentSourceError();
+        }
+        const choices = await resolveComponentOptions(
+          component,
+          componentSource.parse(input.source),
+          signal
+        );
+        return toMetaResult(getComponentDetails(component, choices));
       }
       if (name === "templates.list") {
         return toMetaResult(
@@ -10141,6 +10267,7 @@ export const createProjectSessionMcpServer = async <
   executeOperation,
   importProject,
   copyPage,
+  resolveComponentOptions,
   captureScreenshot,
   capturePageScreenshots,
   diffScreenshots,
@@ -10215,6 +10342,7 @@ export const createProjectSessionMcpServer = async <
     executeOperation,
     importProject,
     copyPage,
+    resolveComponentOptions,
     captureScreenshot,
     capturePageScreenshots,
     diffScreenshots,

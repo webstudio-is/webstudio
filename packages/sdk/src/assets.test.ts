@@ -41,6 +41,23 @@ test("hashes asset content with SHA-256", async () => {
   );
 });
 
+test("recognizes dotLottie files for upload and asset selection", () => {
+  expect(validateFileName("animation.lottie")).toEqual({
+    extension: "lottie",
+    mimeType: "application/zip+dotlottie",
+  });
+  expect(detectAssetType("animation.lottie")).toBe("file");
+  expect(acceptToMimePatterns(".json,.lottie")).toEqual(
+    new Set(["application/json", "application/zip+dotlottie"])
+  );
+  expect(
+    doesAssetMatchMimePatterns(
+      { type: "file", format: "lottie", name: "animation.lottie" },
+      acceptToMimePatterns(".json,.lottie")
+    )
+  ).toBe(true);
+});
+
 test("rejects a font format stored as a generic file", () => {
   expect(
     asset.safeParse({
