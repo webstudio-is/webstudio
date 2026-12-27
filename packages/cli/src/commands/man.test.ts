@@ -307,6 +307,16 @@ test("prints mcp manual as json", () => {
         },
       ],
     },
+    {
+      updates: [
+        {
+          instanceId: "form-id",
+          name: "action",
+          type: "json",
+          value: [{ dataSourceId: "resource-data-source-id" }],
+        },
+      ],
+    },
   ]);
   expect(output.mcpArgumentExamples["bind-props"]).toEqual([
     {
