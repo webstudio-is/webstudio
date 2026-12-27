@@ -2711,6 +2711,11 @@ export const mcpArgumentExamples: Record<
         },
       ],
     },
+    {
+      updates: [
+        { instanceId: "form-id", name: "action", type: "json", value: [] },
+      ],
+    },
   ],
   "bind-props": [
     {
@@ -6811,6 +6816,14 @@ const findComponents = async (
   return {
     usage:
       "Search results are ranked, compact, and paged. Standalone/template roots are ranked before child parts. Multi-word searches match any meaningful token. Prefer insert-fragment for authored/styled sections. Use insert-component with insertWith/component only when inserting one standalone template/component. For component details, call components.get with component. For registry-only template results, call templates.get with the returned template id.",
+    ...(pagedComponents[0]?.template === undefined
+      ? {}
+      : {
+          inspectTemplate: {
+            tool: "templates.get",
+            input: { template: pagedComponents[0].template },
+          },
+        }),
     query: brief,
     count: pagedComponents.length,
     totalCount: components.length,

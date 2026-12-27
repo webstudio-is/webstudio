@@ -307,6 +307,12 @@ test("discovers, commits, and reads back the new Form through MCP", async () => 
       mode: { enum: ["text", "expression"] },
       expressionBindingMode: { enum: ["read", "readwrite"] },
     });
+    const clearAction = {
+      instanceId: "form-id",
+      name: "action",
+      type: "json",
+      value: [],
+    };
     const details = await call("meta.get-more-tools", {
       tools: ["update-props"],
     });
@@ -323,6 +329,7 @@ test("discovers, commits, and reads back the new Form through MCP", async () => 
               },
             ],
           },
+          { updates: [clearAction] },
         ]),
       },
     ]);
@@ -336,9 +343,15 @@ test("discovers, commits, and reads back the new Form through MCP", async () => 
       }>
     ).find(({ template }) => template === "template:form");
     expect(component?.component).toBe("form");
-    const template = await call("templates.get", {
-      template: component?.template,
+    const inspectTemplate = discovered.data.inspectTemplate as {
+      tool: string;
+      input: { template: string };
+    };
+    expect(inspectTemplate).toEqual({
+      tool: "templates.get",
+      input: { template: component?.template },
     });
+    const template = await call(inspectTemplate.tool, inspectTemplate.input);
     expect(template.data).toMatchObject({
       found: true,
       name: "template:form",
@@ -839,6 +852,15 @@ test("discovers, commits, and reads back the new Form through MCP", async () => 
       expect.arrayContaining([
         expect.objectContaining({ name: "action", value: remainingActions }),
       ])
+    );
+
+    await call("update-props", {
+      updates: [{ ...clearAction, instanceId: form?.id }],
+    });
+    await call("refresh");
+    const cleared = await call("inspect-instance", { instanceId: form?.id });
+    expect(cleared.data.props).toContainEqual(
+      expect.objectContaining({ name: "action", type: "json", value: [] })
     );
 
     const statusInstances = await call("list-instances", { pagePath: "/" });
