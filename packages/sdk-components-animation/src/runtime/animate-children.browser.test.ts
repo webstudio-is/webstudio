@@ -2399,7 +2399,7 @@ test("suppresses unconfigured animations under prefers-reduced-motion: reduce wh
     ).toBe("0.35");
 
     // Live switch reduce -> no-preference: unconfigured + wide variants activate; reduce-only cancels
-    setReducedMotion(false);
+    await act(async () => setReducedMotion(false));
     await waitForFrames(4);
 
     const normalAnimations = rendered.target.getAnimations();
@@ -2430,13 +2430,15 @@ test("suppresses unconfigured animations under prefers-reduced-motion: reduce wh
     const heroNormal = normalAnimations.find((item) =>
       item.id.includes("global-hero")
     )!;
-    expect(heroNormal.playState).toBe("paused");
+    await vi.waitFor(() => expect(heroNormal.playState).toBe("paused"), {
+      timeout: 3000,
+    });
     expect(
       (heroNormal.effect as KeyframeEffect).getKeyframes()[0].translate
     ).toBe("0px 80px");
 
     // Live switch no-preference -> reduce: running unconfigured animations cancel and reduce alternatives resume
-    setReducedMotion(true);
+    await act(async () => setReducedMotion(true));
     await waitForFrames(4);
 
     expect(
