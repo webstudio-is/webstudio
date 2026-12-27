@@ -1,12 +1,12 @@
-import { PlayIcon } from "@webstudio-is/icons/svg";
+import { RiveIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
 import { props } from "./__generated__/rive.props";
 import { playerProps } from "./player-meta";
 
-// Picker icon and wording are placeholders pending review in PR #6816.
+// Picker wording is a placeholder pending review in PR #6816.
 export const meta: WsComponentMeta = {
-  icon: PlayIcon,
+  icon: RiveIcon,
   category: "media",
   label: "Rive",
   description: "Play an interactive animation from a Rive file.",
