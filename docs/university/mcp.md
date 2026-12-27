@@ -1348,6 +1348,23 @@ source of truth. For tools with no required arguments, pass `{}`.
 }
 ```
 
+```json
+{
+  "updates": [
+    {
+      "instanceId": "form-id",
+      "name": "action",
+      "type": "json",
+      "value": [
+        {
+          "dataSourceId": "resource-data-source-id"
+        }
+      ]
+    }
+  ]
+}
+```
+
 ### bind-props
 
 ```json

@@ -6,6 +6,7 @@ import {
   type BuilderNamespace,
 } from "./contracts/namespaces";
 import {
+  elementComponent,
   getInputJsonSchemaMetadata,
   getInputJsonSchemaProperties,
   getFileExtension,
@@ -91,6 +92,7 @@ import {
   parseComponentEdge,
 } from "./runtime/components";
 import { getInputSchemaMetadata } from "./contracts/input-schema";
+import { formActionExample } from "./runtime/form-actions";
 import { insertCollectionInput } from "./runtime/collection";
 import {
   isComponentAvailableForDocumentType,
@@ -2696,6 +2698,16 @@ export const mcpArgumentExamples: Record<
           name: "placeholder",
           type: "string",
           value: "Describe your project",
+        },
+      ],
+    },
+    {
+      updates: [
+        {
+          instanceId: "form-id",
+          name: "action",
+          type: "json",
+          value: formActionExample,
         },
       ],
     },
@@ -6211,6 +6223,26 @@ const getTemplateDetails = (input: unknown) => {
     found: true,
     ...item,
     template: template?.template,
+    recipe: {
+      insert: {
+        tool: "insert-component",
+        input: {
+          component: item.meta.insert.component,
+          ...(item.meta.insert.component === elementComponent
+            ? { tag: item.meta.insert.firstInstance.tag }
+            : {}),
+          parentInstanceId: "<parent-instance-id>",
+        },
+      },
+      discoverChildren: {
+        tool: "list-instances",
+        input: {
+          rootInstanceId: "<insert.rootInstanceIds[0]>",
+          limit: 100,
+          verbose: true,
+        },
+      },
+    },
     usage: `Use insert-component with component "${item.meta.insert.component}" when you want Webstudio to insert this registered template automatically. The files entry is the shadcn-compatible registry:file representation of the same template payload.${formUsage}`,
   };
 };
@@ -7254,8 +7286,12 @@ const metaGoalGuides = [
       "Reload the connected source, inspect the saved frontmatter and diagnostics, then run audit. Confirm each requested header value is still a direct writable binding and remains outside the MDX body.",
     ],
     recipe: {
+      targetDiscovery: {
+        tool: "inspect-instance",
+        onlyIfTargetUnknown: true,
+        input: { instanceId: "<block-instance-id>", include: ["children"] },
+      },
       executionOrder: [
-        { tool: "inspect-instance", calls: 1 },
         { tool: "connect-content-block-source", calls: 1 },
         { tool: "inspect-content-block-source", calls: 1 },
         {
@@ -7268,6 +7304,8 @@ const metaGoalGuides = [
         { tool: "audit", calls: 1 },
       ],
       connectSource: {
+        blockInstanceId: "<block-instance-id>",
+        renderScope: "<stable-occurrence-key>",
         source: { type: "asset", assetId: "<md-or-mdx-asset-id>" },
       },
       designedTextBinding: {
@@ -7424,8 +7462,14 @@ const metaGoalGuides = [
         tool: "upload-assets",
         input: {
           assetsDir: ".webstudio/assets",
-          assetFields: ["name", "type", "format", "meta"],
-          excludedAssetFields: ["path"],
+          assets: [
+            {
+              name: "<filename>.woff2",
+              type: "font",
+              format: "woff2",
+              meta: { family: "<font-family>", style: "normal", weight: 400 },
+            },
+          ],
         },
       },
       audit: { tool: "audit", input: {} },
@@ -8237,6 +8281,12 @@ const getSdkInputSchema = (
 };
 
 const sdkDetailedInputToolNames = new Set([
+  "templates.get",
+  "inspect-instance",
+  "insert-component",
+  "list-instances",
+  "upload-assets",
+  "upload-asset",
   "meta.index",
   "meta.guide",
   "meta.get-more-tools",
@@ -8262,7 +8312,7 @@ const toSdkTool = (tool: ProjectSessionMcpTool): SdkTool => {
     description: tool.description,
     inputSchema: getSdkInputSchema(
       tool.inputSchema,
-      sdkDetailedInputToolNames.has(tool.name)
+      sdkDetailedInputToolNames.has(tool.annotations.command)
     ),
     ...(annotations === undefined ? {} : { annotations }),
   };

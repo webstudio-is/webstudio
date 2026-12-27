@@ -7,6 +7,8 @@ import {
 } from "./errors";
 import type { BuilderRuntimeMutation } from "./mutation";
 
+export const formActionExample = [{ dataSourceId: "resource-data-source-id" }];
+
 /** Check Form-owned props in a planned mutation, regardless of how they were authored. */
 const validateFormActionMutation = (
   state: BuilderState,
@@ -60,7 +62,7 @@ const validateFormActionMutation = (
           ],
           message: "Operation input is invalid.",
           constraint: "form_action_json_array",
-          example: [{ dataSourceId: "resource-data-source-id" }],
+          example: formActionExample,
         },
       ]);
     }

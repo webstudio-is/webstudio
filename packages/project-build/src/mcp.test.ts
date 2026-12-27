@@ -5345,8 +5345,12 @@ describe("project session mcp adapter", () => {
         matchedBy: "explicit-workflow",
       },
       recipe: {
+        targetDiscovery: {
+          tool: "inspect-instance",
+          onlyIfTargetUnknown: true,
+          input: { instanceId: "<block-instance-id>", include: ["children"] },
+        },
         executionOrder: [
-          { tool: "inspect-instance", calls: 1 },
           { tool: "connect-content-block-source", calls: 1 },
           { tool: "inspect-content-block-source", calls: 1 },
           {
@@ -5359,6 +5363,8 @@ describe("project session mcp adapter", () => {
           { tool: "audit", calls: 1 },
         ],
         connectSource: {
+          blockInstanceId: expect.any(String),
+          renderScope: expect.any(String),
           source: { type: "asset", assetId: "<md-or-mdx-asset-id>" },
         },
         designedTextBinding: {
@@ -5464,8 +5470,18 @@ describe("project session mcp adapter", () => {
             tool: "upload-assets",
             input: {
               assetsDir: ".webstudio/assets",
-              assetFields: ["name", "type", "format", "meta"],
-              excludedAssetFields: ["path"],
+              assets: [
+                {
+                  name: "<filename>.woff2",
+                  type: "font",
+                  format: "woff2",
+                  meta: {
+                    family: "<font-family>",
+                    style: "normal",
+                    weight: 400,
+                  },
+                },
+              ],
             },
           },
           audit: { tool: "audit", input: {} },
@@ -6348,6 +6364,23 @@ describe("project session mcp adapter", () => {
       expect.objectContaining({
         found: true,
         name: "template:form",
+        recipe: {
+          insert: {
+            tool: "insert-component",
+            input: {
+              component: "form",
+              parentInstanceId: "<parent-instance-id>",
+            },
+          },
+          discoverChildren: {
+            tool: "list-instances",
+            input: {
+              rootInstanceId: "<insert.rootInstanceIds[0]>",
+              limit: 100,
+              verbose: true,
+            },
+          },
+        },
         meta: expect.objectContaining({
           source: "template",
           component: "form",
@@ -9319,6 +9352,17 @@ describe("project session mcp adapter", () => {
     const server = await createProjectSessionMcpServer({
       operations: [
         ...publicMcpOperations,
+        publicOperation({
+          command: "upload-assets",
+          id: "assets.upload",
+          description: "Upload assets",
+          inputSchema: getTestInputSchema(
+            z.object({
+              assets: z.array(z.object({ name: z.string() })),
+              assetsDir: z.string().optional(),
+            })
+          ),
+        }),
         setTextContentOperation,
         listCssVariablesOperation,
         defineCssVariablesOperation,
@@ -9350,6 +9394,20 @@ describe("project session mcp adapter", () => {
         "For any multi-step authoring task"
       );
       const listedTools = await client.listTools();
+      expect(
+        listedTools.tools.find(({ name }) => name === "upload-assets")
+          ?.inputSchema.properties
+      ).toMatchObject({
+        assetsDir: { type: "string" },
+      });
+      expect(
+        listedTools.tools.find(({ name }) => name === "templates.get")
+          ?.inputSchema.properties
+      ).toEqual({
+        template: { type: "string" },
+        component: { type: "string" },
+        name: { type: "string" },
+      });
       expect(
         listedTools.tools.find(({ name }) => name === "list-pages")?.annotations
       ).toEqual({ readOnlyHint: true, openWorldHint: false });
@@ -9489,12 +9547,6 @@ describe("project session mcp adapter", () => {
       });
       expect(
         getSchemaProperties(
-          listedTools.tools.find(({ name }) => name === "list-instances")
-            ?.inputSchema
-        ).maxDepth
-      ).toBeUndefined();
-      expect(
-        getSchemaProperties(
           listedTools.tools.find(({ name }) => name === "publish")?.inputSchema
         )
       ).toEqual({});
@@ -9547,6 +9599,20 @@ describe("project session mcp adapter", () => {
         listedTools.tools.every(({ name }) => /^[a-zA-Z0-9_]+$/.test(name))
       ).toBe(true);
 
+      expect(
+        listedTools.tools.find(({ name }) => name === "templates_get")
+          ?.inputSchema.properties
+      ).toMatchObject({
+        template: { type: "string" },
+      });
+      const template = await client.callTool({
+        name: "templates_get",
+        arguments: { template: "template:form" },
+      });
+      expect(template.structuredContent).toMatchObject({
+        ok: true,
+        data: { found: true, name: "template:form" },
+      });
       await client.callTool({ name: "list_pages", arguments: {} });
 
       expect(executeOperation).toHaveBeenCalledWith(
