@@ -6233,15 +6233,9 @@ describe("project session mcp adapter", () => {
         }),
       })
     );
-    expect(videoAnimationDetails.structuredContent.data).toEqual(
-      expect.objectContaining({
-        component: "@webstudio-is/sdk-components-animation:VideoAnimation",
-        hasTemplate: true,
-        props: expect.objectContaining({
-          timeline: expect.objectContaining({ type: "boolean" }),
-        }),
-      })
-    );
+    expect(videoAnimationDetails.structuredContent.data).toMatchObject({
+      found: false,
+    });
     expect(selectDetails.structuredContent.data).toEqual(
       expect.objectContaining({
         component: "@webstudio-is/sdk-components-react-radix:Select",
@@ -12107,6 +12101,48 @@ test("MCP rejects duplicate animation names inside a Group without blocking unna
       }),
     ],
   });
+});
+
+test("keeps saved Video Animation wrappers available outside the picker", () => {
+  const templates = getComponentTemplates();
+  const panel = listBuilderComponentPanelItems({
+    metas: componentMetas,
+    templates,
+    showDeprecatedSection: true,
+  });
+  const legacy = "@webstudio-is/sdk-components-animation:VideoAnimation";
+  expect(
+    flattenBuilderComponentPanelItems(panel).map(({ name }) => name)
+  ).not.toContain(legacy);
+  expect(componentMetas.get(legacy)?.props?.timeline.type).toBe("boolean");
+  expect(
+    templates.get(legacy)?.template.instances.map(({ component }) => component)
+  ).toEqual([legacy, "Video"]);
+});
+
+test("offers a standalone Video with native playback controls", async () => {
+  const panel = flattenBuilderComponentPanelItems(
+    listBuilderComponentPanelItems({
+      metas: componentMetas,
+      templates: getComponentTemplates(),
+    })
+  );
+  expect(panel.filter(({ name }) => name === "Video")).toHaveLength(1);
+  const adapter = createAnimationMcp();
+  const details = await adapter.callTool({
+    name: "components.get",
+    input: { component: "Video" },
+  });
+  expect(details.structuredContent.data).toMatchObject({
+    found: true,
+    standaloneInsertable: true,
+    hasTemplate: true,
+  });
+  expect(getComponentTemplates().get("Video")?.template.props).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: "controls", value: true }),
+    ])
+  );
 });
 
 test("inserts Lottie and round-trips its source and playback settings through MCP", async () => {
