@@ -3,9 +3,11 @@ import {
   type ElementRef,
   type ComponentProps,
   useEffect,
-  useId,
   useContext,
+  useMemo,
+  useRef,
 } from "react";
+import { mergeRefs } from "@react-aria/utils";
 import {
   type PlayerProgressProps,
   type PlayerSettings,
@@ -16,9 +18,6 @@ import {
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 
 export const defaultTag = "video";
-
-// To avoid composing refs
-const videoIdAttribute = "data-ws-video-id";
 
 const READY_STATE = {
   HAVE_NOTHING: 0,
@@ -52,14 +51,12 @@ export const Video = forwardRef<
     },
     ref
   ) => {
-    const id = useId();
+    const videoRef = useRef<HTMLVideoElement>(null);
+    const mergedRef = useMemo(() => mergeRefs(ref, videoRef), [ref]);
     const ancestor = useContext(AnimationGroupContext);
     const controller = legacyProgress
       ? undefined
       : resolveGroup(ancestor, group);
-    const videoIdProps = {
-      [videoIdAttribute]: id,
-    };
     const { videoLoader } = useContext(ReactSdkContext);
 
     // fallback to provided src
@@ -71,13 +68,8 @@ export const Video = forwardRef<
         return;
       }
 
-      const video = document.querySelector(`[${videoIdAttribute}="${id}"]`);
-
-      if (video === null) {
-        return;
-      }
-
-      if (false === video instanceof HTMLVideoElement) {
+      const video = videoRef.current;
+      if (!video) {
         return;
       }
 
@@ -166,7 +158,6 @@ export const Video = forwardRef<
       legacyProgress,
       $timeline,
       legacyVisible,
-      id,
       controller,
       src,
       animation,
@@ -178,8 +169,7 @@ export const Video = forwardRef<
         src={src}
         {...props}
         autoPlay={controller ? false : props.autoPlay}
-        {...videoIdProps}
-        ref={ref}
+        ref={mergedRef}
       >
         {children}
       </video>

@@ -5,7 +5,7 @@
   "sortPackageJson": false,
   "ignorePatterns": [
     "pnpm-lock.yaml",
-    "packages/sdk-components-react/src/__generated__/lottie-validator.js",
+    "**/__generated__/**",
     "packages/prisma-client/prisma/migrations/*/client",
     "packages/prisma-client/**/*.d.ts",
     "**/*.yml",
@@ -13,7 +13,6 @@
     "**/*.toml",
     "**/*.jsonc",
     "docs/**",
-    "packages/cli/templates/**",
-    "fixtures/**/__generated__/**"
+    "packages/cli/templates/**"
   ]
 }

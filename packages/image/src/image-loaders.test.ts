@@ -1,5 +1,20 @@
 import { describe, test, expect } from "vitest";
-import { wsImageLoader } from "./image-loaders";
+import { wsImageLoader, wsVideoLoader } from "./image-loaders";
+
+test.each([
+  ["movie.mp4", "/cgi/video/movie.mp4"],
+  ["/cgi/asset/my%20movie.webm", "/cgi/video/my%20movie.webm"],
+])("loads video asset %s through the video endpoint", (src, expected) => {
+  expect(wsVideoLoader({ src })).toBe(expected);
+});
+
+test.each([
+  "https://cdn.example.com/my%20movie.mp4?quality=hd&lang=en#t=10",
+  "//cdn.example.com/movie.webm",
+  "/videos/movie.mp4",
+])("preserves direct video URL %s", (src) => {
+  expect(wsVideoLoader({ src })).toBe(src);
+});
 
 const decodePathFragment = (fragment: string) => {
   return decodeURIComponent(fragment);

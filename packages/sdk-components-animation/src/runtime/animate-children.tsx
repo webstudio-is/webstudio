@@ -1047,7 +1047,6 @@ const Animate = ({
     }
 
     if (groupElement) {
-      const sampleTargets: Array<(force?: boolean) => void> = [];
       for (const [target, animations] of eventTargets) {
         const previous: Array<number | undefined | null> = [];
         let lastFrame: number | null = null;
@@ -1086,7 +1085,6 @@ const Animate = ({
         // The first sample must include unavailable progress too.
         previous.length = action.animations.length;
         previous.fill(null);
-        sampleTargets.push(sample);
         samples.set(target, sample);
         disposables.push(() => samples.delete(target));
         if (animations.length === 0) {
@@ -1109,8 +1107,8 @@ const Animate = ({
         });
       }
       const requestState = () => {
-        for (const sample of sampleTargets) {
-          sample(true);
+        for (const target of eventTargets.keys()) {
+          samples.get(target)?.(true);
         }
       };
       document.addEventListener("ws:animation:request", requestState);

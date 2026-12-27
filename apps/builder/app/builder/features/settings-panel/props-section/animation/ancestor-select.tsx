@@ -1,4 +1,5 @@
 import { Select } from "@webstudio-is/design-system";
+import { getInstancePath } from "@webstudio-is/project-build/runtime";
 import {
   $hoveredInstanceSelector,
   $registeredComponentMetas,
@@ -9,20 +10,14 @@ import { getInstanceLabel } from "~/builder/shared/instance-label";
 export const getAncestors = (selected: string[]) => {
   const instances = $instances.get();
   const metas = $registeredComponentMetas.get();
-  return selected.slice(1).flatMap((instanceId, index) => {
-    const instance = instances.get(instanceId);
-    if (!instance || !metas.has(instance.component)) {
-      return [];
-    }
-    return [
-      {
-        instanceId,
-        selector: selected.slice(index + 1),
-        label: getInstanceLabel(instance),
-        component: instance.component,
-      },
-    ];
-  });
+  return (getInstancePath(selected.slice(1), instances) ?? [])
+    .filter(({ instance }) => metas.has(instance.component))
+    .map(({ instance, instanceSelector }) => ({
+      instanceId: instance.id,
+      selector: instanceSelector,
+      label: getInstanceLabel(instance),
+      component: instance.component,
+    }));
 };
 
 export const AncestorSelect = ({

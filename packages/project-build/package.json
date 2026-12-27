@@ -60,7 +60,7 @@
   ],
   "scripts": {
     "generate-docs": "node scripts/generate-docs.mjs && oxfmt src/docs.generated.ts",
-    "generate-runtime-operation-contracts": "tsx --import ../../scripts/register-react-global.ts --conditions=webstudio scripts/generate-runtime-operation-contracts.ts && oxfmt src/contracts/__generated__/runtime-operation-contracts.ts",
+    "generate-runtime-operation-contracts": "tsx --import ../../scripts/register-react-global.ts --conditions=webstudio scripts/generate-runtime-operation-contracts.ts && oxfmt --config ../../.oxfmt-generated.mjs src/contracts/__generated__/runtime-operation-contracts.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

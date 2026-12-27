@@ -1,6 +1,12 @@
 import { AnimationGroupContext } from "./player-progress";
+import { wsVideoLoader } from "@webstudio-is/image";
+import {
+  defaultReactSdkContext,
+  ReactSdkContext,
+} from "@webstudio-is/react-sdk/runtime";
 import { cleanup, render } from "@testing-library/react";
 import { atom } from "nanostores";
+import { createRef } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Video } from "./video";
 
@@ -8,6 +14,51 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
+
+test("connects playback and forwards the Video ref inside a shadow root", () => {
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const host = document.createElement("div");
+  document.body.append(host);
+  const mount = document.createElement("div");
+  host.attachShadow({ mode: "open" }).append(mount);
+  const ref = createRef<HTMLVideoElement>();
+  const { unmount } = render(
+    <Video ref={ref} $progress={atom(0.5)} $visible={atom(true)} />,
+    { container: mount }
+  );
+  expect(ref.current).toBe(mount.querySelector("video"));
+  expect(play).toHaveBeenCalled();
+  unmount();
+  host.remove();
+});
+
+test.each(["preview", undefined] as const)(
+  "plays a standalone video from its direct URL (renderer %s)",
+  async (renderer) => {
+    const url = new URL(
+      "../../../fixtures/webstudio-features/public/assets/webm-example_2r_6VmRBjhAy3ldaqz0gk.webm",
+      import.meta.url
+    );
+    url.searchParams.set("quality", "hd");
+    const context = renderer
+      ? { ...defaultReactSdkContext, renderer, videoLoader: wsVideoLoader }
+      : defaultReactSdkContext;
+    const { container } = render(
+      <ReactSdkContext.Provider value={context}>
+        <Video src={url.href} controls playsInline muted preload="metadata" />
+      </ReactSdkContext.Provider>
+    );
+    const video = container.querySelector("video")!;
+    expect(video.src).toBe(url.href);
+    expect(video.controls).toBe(true);
+    expect(video.playsInline).toBe(true);
+    expect(video.paused).toBe(true);
+    await video.play();
+    await vi.waitFor(() => expect(video.currentTime).toBeGreaterThan(0));
+    video.pause();
+  }
+);
 
 test.each([undefined, 0, 1])(
   "preserves Video Animation startup at %s and resets only when hidden",
