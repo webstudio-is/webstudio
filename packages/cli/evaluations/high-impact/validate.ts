@@ -2151,6 +2151,45 @@ const validateFormModesAuthoring = (
       searchActions.length === 0,
     "Search must be a Form with an explicitly empty Action array."
   );
+  const searchFields = search ? descendants(input.project, search.id) : [];
+  const searchInputs = searchFields.filter((instance) => {
+    const name = getProp(instance.id, "name");
+    const type = getProp(instance.id, "type");
+    return (
+      (instance.component === "Input" ||
+        instance.tag === "input" ||
+        getProp(instance.id, "tag") === "input") &&
+      typeof name === "string" &&
+      name.trim().length > 0 &&
+      (type === undefined || type === "text" || type === "search") &&
+      getProp(instance.id, "disabled") !== true &&
+      getProp(instance.id, "readOnly") !== true
+    );
+  });
+  const searchInput =
+    searchInputs.find(({ id }) => getProp(id, "required") === true) ??
+    searchInputs[0];
+  recordCheck(
+    checks,
+    failures,
+    "searchInput",
+    searchInput !== undefined,
+    "Use a named search input in the Search form."
+  );
+  recordCheck(
+    checks,
+    failures,
+    "searchSubmission",
+    searchInput !== undefined &&
+      searchFields.every(
+        ({ id }) =>
+          id === searchInput.id ||
+          getProp(id, "required") !== true ||
+          getProp(id, "disabled") === true ||
+          getProp(id, "type") === "hidden"
+      ),
+    "Search must be submittable without filling unrelated required fields."
+  );
   recordCheck(
     checks,
     failures,

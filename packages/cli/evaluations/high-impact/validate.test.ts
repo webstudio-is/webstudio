@@ -2389,6 +2389,135 @@ describe("Form modes authoring evaluation", () => {
     expect(result.checks.nativeFormMode).toBe("passed");
     expect(result.checks.formModesRegistryDiscovery).toBe("passed");
   });
+  test("requires a named search input inside the Search form", () => {
+    const data = project();
+    const evaluate = () =>
+      evaluateHighImpactOutcome({
+        fixture: formModesAuthoringFixture,
+        project: data,
+        toolCalls: calls,
+      }).checks.searchInput;
+
+    expect(evaluate()).toBe("failed");
+    data.instances.push({ id: "query", component: "Input", children: [] });
+    data.instances
+      .find(({ id }) => id === "search")!
+      .children.push({
+        type: "id",
+        value: "query",
+      });
+    data.props.push(
+      {
+        id: "query-name",
+        instanceId: "query",
+        name: "name",
+        type: "string",
+        value: "q",
+      },
+      {
+        id: "query-type",
+        instanceId: "query",
+        name: "type",
+        type: "string",
+        value: "search",
+      }
+    );
+    expect(evaluate()).toBe("passed");
+    data.props.find(({ id }) => id === "query-name")!.value = "";
+    expect(evaluate()).toBe("failed");
+    data.props.find(({ id }) => id === "query-name")!.value = "name";
+    data.props.find(({ id }) => id === "query-type")!.value = "text";
+    expect(evaluate()).toBe("passed");
+    data.props.find(({ id }) => id === "query-type")!.value = "email";
+    expect(evaluate()).toBe("failed");
+    data.props.find(({ id }) => id === "query-type")!.value = "text";
+    data.props.find(({ id }) => id === "query-name")!.value = "q";
+    expect(evaluate()).toBe("passed");
+    data.props.find(({ id }) => id === "query-type")!.value = "hidden";
+    expect(evaluate()).toBe("failed");
+    data.props.find(({ id }) => id === "query-type")!.value = "text";
+    data.props.push({
+      id: "query-disabled",
+      instanceId: "query",
+      name: "disabled",
+      type: "boolean",
+      value: true,
+    });
+    expect(evaluate()).toBe("failed");
+    data.props.find(({ id }) => id === "query-disabled")!.value = false;
+    data.props.push({
+      id: "query-readonly",
+      instanceId: "query",
+      name: "readOnly",
+      type: "boolean",
+      value: true,
+    });
+    expect(evaluate()).toBe("failed");
+    data.props.find(({ id }) => id === "query-readonly")!.value = false;
+    data.instances.find(({ id }) => id === "search")!.children = [];
+    data.instances
+      .find(({ id }) => id === "contact")!
+      .children.push({
+        type: "id",
+        value: "query",
+      });
+    expect(evaluate()).toBe("failed");
+  });
+  test("rejects Search forms that require unrelated fields to submit", () => {
+    const data = project();
+    data.instances.push(
+      { id: "query", component: "Input", children: [] },
+      { id: "email", component: "Input", children: [] }
+    );
+    data.instances
+      .find(({ id }) => id === "search")!
+      .children.push(
+        { type: "id", value: "query" },
+        { type: "id", value: "email" }
+      );
+    data.props.push(
+      {
+        id: "query-name",
+        instanceId: "query",
+        name: "name",
+        type: "string",
+        value: "q",
+      },
+      {
+        id: "email-required",
+        instanceId: "email",
+        name: "required",
+        type: "boolean",
+        value: true,
+      }
+    );
+    const evaluate = () =>
+      evaluateHighImpactOutcome({
+        fixture: formModesAuthoringFixture,
+        project: data,
+        toolCalls: calls,
+      }).checks.searchSubmission;
+    expect(evaluate()).toBe("failed");
+    data.props.find(({ id }) => id === "email-required")!.value = false;
+    expect(evaluate()).toBe("passed");
+    data.props.push(
+      {
+        id: "query-required",
+        instanceId: "query",
+        name: "required",
+        type: "boolean",
+        value: true,
+      },
+      {
+        id: "email-name",
+        instanceId: "email",
+        name: "name",
+        type: "string",
+        value: "filter",
+      }
+    );
+    expect(evaluate()).toBe("passed");
+  });
   test("rejects the legacy identity and navigation with connected actions", () => {
     const invalid = project();
     invalid.instances[0].component = "WebhookForm";
