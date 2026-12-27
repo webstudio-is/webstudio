@@ -7,6 +7,7 @@ import { boundedIdentifierPattern, isPlainRecord } from "../../src/type-utils";
 import type { McpCatalogObservation } from "./evaluation-metrics";
 import {
   getAssetQueryContractFingerprints,
+  getInstanceFingerprint,
   getPageSettingsContractFingerprint,
 } from "./evaluation-trace-contract";
 
@@ -21,6 +22,7 @@ export type BoundedMcpCall = {
     searchesForElement?: true;
     inspectsFormTemplate?: true;
     insertsFormTemplate?: true;
+    instanceFingerprint?: string;
     viewport?: { width: number; height: number };
     viewports?: Array<{ width: number; height: number }>;
     dryRun?: true;
@@ -148,6 +150,12 @@ export const getMcpTraceRequest = (
   };
   if (isPlainRecord(params.arguments)) {
     const args: NonNullable<BoundedMcpCall["arguments"]> = {};
+    if (params.name === "inspect-instance") {
+      const fingerprint = getInstanceFingerprint(params.arguments.instanceId);
+      if (fingerprint !== undefined) {
+        args.instanceFingerprint = fingerprint;
+      }
+    }
     if (
       params.name === "components.search" &&
       typeof params.arguments.brief === "string"

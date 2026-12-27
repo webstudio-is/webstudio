@@ -6,8 +6,24 @@ import {
   getMcpTraceRequest,
   getMcpTraceResponse,
 } from "./mcp-trace-proxy";
+import { getInstanceFingerprint } from "./evaluation-trace-contract";
 
 describe("bounded MCP tracing", () => {
+  test("fingerprints an inspected instance without retaining its id", () => {
+    const request = getMcpTraceRequest({
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "inspect-instance",
+        arguments: { instanceId: "instance-123", private: "sensitive" },
+      },
+    });
+    expect(request?.call.arguments).toEqual({
+      instanceFingerprint: getInstanceFingerprint("instance-123"),
+    });
+    expect(JSON.stringify(request)).not.toContain("instance-123");
+    expect(JSON.stringify(request)).not.toContain("sensitive");
+  });
   test("retains only bounded evidence for Form template discovery and insertion", () => {
     expect(
       getMcpTraceRequest({

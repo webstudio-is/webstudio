@@ -194,7 +194,10 @@ export const createMinimalAgentTask = (
       : { inputs: fixture.agent.inputs }),
     guidance: {
       tool: "meta.guide",
-      arguments: fixture.agent.guidance,
+      arguments: {
+        taskScope: "focused-page-change",
+        ...fixture.agent.guidance,
+      },
       argumentBindings: { brief: "objective" },
       calls: 1,
       followReturnedWorkflow: true,

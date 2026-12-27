@@ -6,6 +6,7 @@ import { authenticatedPageFixture } from "./fixtures";
 import { designInputFixture } from "./fixtures";
 import {
   fontAssetsFixture,
+  highImpactFixtures,
   mdxArticleFixture,
   markdownBlogFixture,
   markdownReferencesDiscoveryFixture,
@@ -18,6 +19,16 @@ import {
 } from "./agent-runner";
 
 describe("high-impact agent runner", () => {
+  test.each(highImpactFixtures)(
+    "provides a supported guidance scope for $id",
+    (fixture) => {
+      const task = createMinimalAgentTask(fixture, {
+        kind: "source",
+        repositoryRoot: "/repo",
+      });
+      expect(task.guidance.arguments.taskScope).toBe("focused-page-change");
+    }
+  );
   test("serializes fixture contracts without embedding project state", () => {
     const root = resolve(import.meta.dirname, "../../../..");
     const target = { kind: "source", repositoryRoot: root } as const;
@@ -67,6 +78,7 @@ describe("high-impact agent runner", () => {
       tool: "meta.guide",
       arguments: {
         workflow: "font-assets",
+        taskScope: "focused-page-change",
       },
       argumentBindings: { brief: "objective" },
       calls: 1,
@@ -77,6 +89,7 @@ describe("high-impact agent runner", () => {
       tool: "meta.guide",
       arguments: {
         workflow: "content-block-source",
+        taskScope: "focused-page-change",
       },
       argumentBindings: { brief: "objective" },
       calls: 1,
@@ -94,6 +107,7 @@ describe("high-impact agent runner", () => {
       tool: "meta.guide",
       arguments: {
         workflow: "markdown-blog",
+        taskScope: "focused-page-change",
       },
       argumentBindings: { brief: "objective" },
       calls: 1,
@@ -128,6 +142,7 @@ describe("high-impact agent runner", () => {
       tool: "meta.guide",
       arguments: {
         workflow: "markdown-blog",
+        taskScope: "focused-page-change",
       },
       argumentBindings: { brief: "objective" },
       calls: 1,
