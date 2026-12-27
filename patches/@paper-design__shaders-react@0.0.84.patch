@@ -1,0 +1,81 @@
+diff --git a/dist/shader-mount.js b/dist/shader-mount.js
+index 956aa8b6658e013ce78e4a75727ef98fce533816..5670931b5b3bb05c68fbf28916a13ff7ca678263 100644
+--- a/dist/shader-mount.js
++++ b/dist/shader-mount.js
+@@ -4,6 +4,7 @@
+  * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ 
+ "use client";
++// Modified by Webstudio to report async errors and cancel stale initialization.
+ import { useEffect, useRef, forwardRef, useState } from "react";
+ import {
+   ShaderMount as ShaderMountVanilla,
+@@ -51,8 +52,7 @@ async function processUniforms(uniformsProp) {
+           resolve();
+         };
+         img.onerror = () => {
+-          console.error(`Could not set uniforms. Failed to load image at ${url}`);
+-          reject();
++          reject(new Error(`Could not load the image for ${key}.`));
+         };
+         img.src = url;
+       });
+@@ -73,6 +73,8 @@ async function processUniforms(uniformsProp) {
+ const ShaderMount = forwardRef(
+   function ShaderMountImpl({
+     fragmentShader,
++    onShaderError,
++    onShaderReady,
+     uniforms: uniformsProp,
+     webGlContextAttributes,
+     speed = 0,
+@@ -90,9 +92,10 @@ const ShaderMount = forwardRef(
+     const shaderMountRef = useRef(null);
+     const webGlContextAttributesRef = useRef(webGlContextAttributes);
+     useEffect(() => {
++      let stale = false;
+       const initShader = async () => {
+         const uniforms = await processUniforms(uniformsProp);
+-        if (divRef.current && !shaderMountRef.current) {
++        if (!stale && divRef.current && !shaderMountRef.current) {
+           shaderMountRef.current = new ShaderMountVanilla(
+             divRef.current,
+             fragmentShader,
+@@ -105,10 +108,14 @@ const ShaderMount = forwardRef(
+             mipmaps
+           );
+           setIsInitialized(true);
++          onShaderReady(shaderMountRef.current);
+         }
+       };
+-      initShader();
++      initShader().catch((error) => {
++        if (!stale) onShaderError(error);
++      });
+       return () => {
++        stale = true;
+         shaderMountRef.current?.dispose();
+         shaderMountRef.current = null;
+       };
+@@ -116,16 +123,19 @@ const ShaderMount = forwardRef(
+     useEffect(() => {
+       let isStale = false;
+       const updateUniforms = async () => {
++        if (!shaderMountRef.current) return;
+         const uniforms = await processUniforms(uniformsProp);
+         if (!isStale) {
+           shaderMountRef.current?.setUniforms(uniforms);
+         }
+       };
+-      updateUniforms();
++      updateUniforms().catch((error) => {
++        if (!isStale) onShaderError(error);
++      });
+       return () => {
+         isStale = true;
+       };
+-    }, [uniformsProp, isInitialized]);
++    }, [uniformsProp]);
+     useEffect(() => {
+       shaderMountRef.current?.setSpeed(speed);
+     }, [speed, isInitialized]);

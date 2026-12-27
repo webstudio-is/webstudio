@@ -34,6 +34,7 @@ export { RadioButton } from "./radio-button";
 export { Checkbox } from "./checkbox";
 export { Lottie } from "./lottie/lottie";
 export { Rive } from "./rive/rive";
+export { Shader } from "./shader";
 export { Vimeo } from "./vimeo";
 export { YouTube } from "./youtube";
 export { VimeoPreviewImage } from "./vimeo-preview-image";

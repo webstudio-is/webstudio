@@ -91,7 +91,8 @@
     "build:stories": "tsx --conditions=webstudio src/generate-stories.ts && oxfmt --config ../../.oxfmt-generated.mjs \"src/__generated__/*.stories.tsx\"",
     "dts": "tsc --project tsconfig.dts.json",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "generate:shader": "node scripts/generate-shader.mjs"
   },
   "peerDependencies": {
     "react": "18.3.0-canary-14898b6a9-20240318",
@@ -129,6 +130,7 @@
     "shiki": "4.4.1"
   },
   "devDependencies": {
+    "@paper-design/shaders-react": "0.0.84",
     "@lottie-animation-community/lottie-specs": "0.3.2",
     "@testing-library/dom": "^10.4.0",
     "@testing-library/react": "^16.2.0",

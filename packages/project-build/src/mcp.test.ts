@@ -12686,6 +12686,60 @@ test("inserts a Rive player, connects a named animation, and binds its number th
   });
 });
 
+test("inserts Shader and preserves source, uniforms and group settings through MCP", async () => {
+  const adapter = createAnimationMcp(new Map());
+  const details = await adapter.callTool({
+    name: "components.get",
+    input: { component: "Shader" },
+  });
+  expect(details.structuredContent.data).toMatchObject({
+    found: true,
+    standaloneInsertable: true,
+    props: {
+      code: { control: "code" },
+      uniforms: { language: "json" },
+      group: { control: "select" },
+      timeline: { type: "boolean" },
+    },
+  });
+  const result = await adapter.callTool({
+    name: "insert-component",
+    input: { component: "Shader", parentInstanceId: "anim-group" },
+  });
+  const [instanceId] = (
+    result.structuredContent.data as { rootInstanceIds: string[] }
+  ).rootInstanceIds;
+  const settings = {
+    code: "#version 300 es\ninvalid code",
+    uniforms: '{"amount":0}',
+    group: "nearest",
+    timeline: true,
+    uniform: "amount",
+    startValue: 20,
+    endValue: 80,
+    speed: 2,
+  };
+  const updates = Object.entries(settings).map(([name, value]) => ({
+    instanceId,
+    name,
+    type: typeof value,
+    value,
+  }));
+  await adapter.callTool({ name: "update-props", input: { updates } });
+  const inspection = await adapter.callTool({
+    name: "inspect-instance",
+    input: { instanceId, include: ["props"] },
+  });
+  expect(inspection.structuredContent.data).toMatchObject({
+    props: expect.arrayContaining([
+      ...updates.map(({ name, type, value }) =>
+        expect.objectContaining({ name, type, value })
+      ),
+      expect.objectContaining({ name: "animation", type: "string" }),
+    ]),
+  });
+});
+
 test("inserts Lottie and round-trips its source and playback settings through MCP", async () => {
   const panelItems = flattenBuilderComponentPanelItems(
     listBuilderComponentPanelItems({

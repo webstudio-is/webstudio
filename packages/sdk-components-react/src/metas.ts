@@ -33,6 +33,7 @@ export { meta as RadioButton } from "./radio-button.ws";
 export { meta as Checkbox } from "./checkbox.ws";
 export { meta as Lottie } from "./lottie/lottie.ws";
 export { meta as Rive } from "./rive/rive.ws";
+export { meta as Shader } from "./shader.ws";
 export { meta as Vimeo } from "./vimeo.ws";
 export { meta as YouTube } from "./youtube.ws";
 export { meta as VimeoPreviewImage } from "./vimeo-preview-image.ws";

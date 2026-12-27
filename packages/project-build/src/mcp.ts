@@ -5796,7 +5796,7 @@ const getComponentStateUsage = (
 };
 
 const playerGuidance =
-  "Set group on Video or Lottie to none, nearest, or an ancestor Animation Group instance ID. Set animation to the name of an animation in that group. Turn Timeline on to follow its progress, or off to play and pause.";
+  "Set group on Video, Lottie, or Shader to none, nearest, or an ancestor Animation Group instance ID. Set animation to the name of an animation in that group. Turn Timeline on to follow its progress, or off to play and pause.";
 
 const missingPropertyGuidance =
   "If the Builder shows “This property is not available in the selected file.”, inspect the current source with components.get and compare the saved property path with the returned properties before changing the row.";
@@ -5807,6 +5807,10 @@ const animationComponentGuidanceByComponent = new Map<string, string>([
     `Inspect a .riv file with components.get using source.assetId or source.url. Include source.artboard and source.stateMachine to discover modelProperties and stateMachineInputs. Use update-props or bind-props to set property rows; each row can select its own group and animation. Number and color ranges use start and end. Set group and animation on Rive to play and pause it with an Animation Group. The older Timeline and Number controls remain available for saved settings. Leave controls enabled to let visitors pause playback. ${missingPropertyGuidance}`,
   ],
   ["Video", playerGuidance],
+  [
+    "Shader",
+    `${playerGuidance} Set code to a complete GLSL ES 3.00 fragment shader with #version 300 es, float precision, an out vec4 and main(). Use gl_FragCoord.xy / u_resolution, u_time in seconds and u_pixelRatio. Set uniforms to a JSON string mapping names to floats, booleans, vectors, matrices or image URLs. With timeline enabled, uniform names the float mapped from startValue to endValue and u_time stays at zero.`,
+  ],
   [
     "Lottie",
     `${playerGuidance} To check which player Auto will use for a Lottie file, call components.get with the file as source. For a .lottie file with multiple animations, include animationId in source to check a specific animation. The Player description reports the selection and, when available, the compatibility reason. Include source.stateMachine to inspect inputs. Check inputs and slots separately. ${missingPropertyGuidance}`,

@@ -323,6 +323,19 @@ const renderProperty = (
     );
   }
 
+  if (component === "Shader") {
+    const timeline =
+      targetPropValues.get("group") &&
+      targetPropValues.get("group") !== "none" &&
+      targetPropValues.get("timeline");
+    if (
+      timeline
+        ? propName === "speed"
+        : ["uniform", "startValue", "endValue"].includes(propName)
+    ) {
+      return;
+    }
+  }
   const control = renderControl({
     key: propName,
     instanceId: targetInstanceId,

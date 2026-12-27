@@ -712,6 +712,10 @@ Commands:
 
 - MCP tool: update-styles {"updates":"styles.json contents"}
 
+## Add a custom shader
+
+Use `components.get` for `Shader`, then `insert-component` under the target instance. Set `code` to a complete GLSL ES 3.00 fragment shader with `#version 300 es`, precision, an `out vec4` and `main()`. Set `uniforms` to a JSON string containing the shader inputs. Use `u_resolution` for pixel size and `u_time` for seconds. To drive a float with a group, use `update-props` to set `group`, `animation`, `timeline: true`, `uniform`, `startValue` and `endValue`. The clock stays at zero while scrubbing.
+
 ## Create and use keyframe animations
 
 Prefer standard CSS strings in `update-styles` instead of hand-writing JSON `StyleValue` objects (use structured typed `StyleValue` JSON when setting or toggling `hidden: true` on `@keyframes` or individual `animation*` `layers` items).

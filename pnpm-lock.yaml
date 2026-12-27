@@ -17,6 +17,12 @@ overrides:
   '@codemirror/view': 6.36.4
 
 patchedDependencies:
+  '@paper-design/shaders-react@0.0.84':
+    hash: td2fyxhfzeps5yd7vh7fijima4
+    path: patches/@paper-design__shaders-react@0.0.84.patch
+  '@paper-design/shaders@0.0.84':
+    hash: xxmx23ifrbcn65arudog3kvoui
+    path: patches/@paper-design__shaders@0.0.84.patch
   '@radix-ui/react-scroll-area@1.0.5':
     hash: 5y6bqj6dymxto7bikr5opyo7lm
     path: patches/@radix-ui__react-scroll-area@1.0.5.patch
@@ -2888,6 +2894,9 @@ importers:
       '@lottie-animation-community/lottie-specs':
         specifier: 0.3.2
         version: 0.3.2
+      '@paper-design/shaders-react':
+        specifier: 0.0.84
+        version: 0.0.84(patch_hash=td2fyxhfzeps5yd7vh7fijima4)(@types/react@18.2.79)(react@18.3.0-canary-14898b6a9-20240318)
       '@testing-library/dom':
         specifier: ^10.4.0
         version: 10.4.0
@@ -5937,6 +5946,18 @@ packages:
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [win32]
+
+  '@paper-design/shaders-react@0.0.84':
+    resolution: {integrity: sha512-Lq7OsitcVnDpZAFzZN3SPWYI9vfuQFsj9o7vmHPWDOLOmiwTFYyGOx7+yngc9+M2zjohn5nNME/SVdbXLIxVrw==}
+    peerDependencies:
+      '@types/react': ^18.2.70
+      react: 18.3.0-canary-14898b6a9-20240318
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+
+  '@paper-design/shaders@0.0.84':
+    resolution: {integrity: sha512-Ujcxv+nMB6Mvp7Ew3fRWU/QtEXSxR4KOZTKrgMkVV7Q66EEuDlhpFasbMcmIs9Qd2mzfnIGDxpYCTS0Q1gdQxA==}
 
   '@parcel/watcher-android-arm64@2.5.0':
     resolution: {integrity: sha512-qlX4eS28bUcQCdribHkg/herLe+0A9RyYC+mm2PXpncit8z5b3nSqGVzMNR3CmtAOgRutiZ02eIJJgP/b1iEFQ==}
@@ -15984,6 +16005,15 @@ snapshots:
 
   '@oxlint/binding-win32-x64-msvc@1.73.0':
     optional: true
+
+  '@paper-design/shaders-react@0.0.84(patch_hash=td2fyxhfzeps5yd7vh7fijima4)(@types/react@18.2.79)(react@18.3.0-canary-14898b6a9-20240318)':
+    dependencies:
+      '@paper-design/shaders': 0.0.84(patch_hash=xxmx23ifrbcn65arudog3kvoui)
+      react: 18.3.0-canary-14898b6a9-20240318
+    optionalDependencies:
+      '@types/react': 18.2.79
+
+  '@paper-design/shaders@0.0.84(patch_hash=xxmx23ifrbcn65arudog3kvoui)': {}
 
   '@parcel/watcher-android-arm64@2.5.0':
     optional: true

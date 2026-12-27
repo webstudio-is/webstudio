@@ -68,6 +68,7 @@ export type CodeEditorLanguage =
   | "html"
   | "json"
   | "markdown"
+  | "glsl"
   | "css-properties";
 
 const getHtmlExtensions = () => [
@@ -191,6 +192,16 @@ export const CodeEditor = forwardRef<
 
     if (lang === "json") {
       return getJsonExtensions();
+    }
+
+    if (lang === "glsl") {
+      return [
+        highlightActiveLine(),
+        highlightSpecialChars(),
+        bracketMatching(),
+        closeBrackets(),
+        keymap.of(closeBracketsKeymap),
+      ];
     }
 
     if (lang === "css-properties") {

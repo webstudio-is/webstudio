@@ -1,0 +1,66 @@
+diff --git a/dist/shader-mount.js b/dist/shader-mount.js
+index 8dbf661edce1785ade6b78ca71602c4e8450be02..754b6c4d6813bb37b3a3bf01509f7460cf5f422e 100644
+--- a/dist/shader-mount.js
++++ b/dist/shader-mount.js
+@@ -4,6 +4,7 @@
+  * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ 
+ import { vertexShaderSource } from "./vertex-shader.js";
++// Modified by Webstudio to surface compiler diagnostics and release failed mounts.
+ const DEFAULT_MAX_PIXEL_COUNT = 1920 * 1080 * 4;
+ class ShaderMount {
+   parentElement;
+@@ -68,11 +69,17 @@ class ShaderMount {
+       ...webGlContextAttributes
+     });
+     if (!gl) {
++      canvasElement.remove();
+       throw new Error("Paper Shaders: WebGL is not supported in this browser");
+     }
+     this.gl = gl;
+     this.gl.pixelStorei(this.gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+-    this.initProgram();
++    try {
++      this.initProgram();
++    } catch (error) {
++      this.dispose();
++      throw error;
++    }
+     this.setupPositionAttribute();
+     this.setupUniforms();
+     this.setUniformValues(this.providedUniforms);
+@@ -86,7 +93,7 @@ class ShaderMount {
+   }
+   initProgram = () => {
+     const program = createProgram(this.gl, vertexShaderSource, this.fragmentShader);
+-    if (!program) return;
++    if (!program) throw new Error("Unable to create the shader program.");
+     this.program = program;
+     this.gl.useProgram(program);
+   };
+@@ -439,9 +446,9 @@ function createShader(gl, type, source) {
+   gl.shaderSource(shader, source);
+   gl.compileShader(shader);
+   if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+-    console.error("An error occurred compiling the shaders: " + gl.getShaderInfoLog(shader));
++    const error = new Error(gl.getShaderInfoLog(shader) || "Could not compile the shader.");
+     gl.deleteShader(shader);
+-    return null;
++    throw error;
+   }
+   return shader;
+ }
+@@ -461,11 +468,11 @@ function createProgram(gl, vertexShaderSource2, fragmentShaderSource) {
+   gl.attachShader(program, fragmentShader);
+   gl.linkProgram(program);
+   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+-    console.error("Unable to initialize the shader program: " + gl.getProgramInfoLog(program));
++    const error = new Error(gl.getProgramInfoLog(program) || "Could not link the shader.");
+     gl.deleteProgram(program);
+     gl.deleteShader(vertexShader);
+     gl.deleteShader(fragmentShader);
+-    return null;
++    throw error;
+   }
+   gl.detachShader(program, vertexShader);
+   gl.detachShader(program, fragmentShader);

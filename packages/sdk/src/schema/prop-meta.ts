@@ -68,6 +68,7 @@ const code = z.object({
     z.literal("html"),
     z.literal("json"),
     z.literal("markdown"),
+    z.literal("glsl"),
   ]),
   defaultValue: z.string().optional(),
 });
