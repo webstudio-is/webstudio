@@ -786,7 +786,7 @@ describe("managed Form evaluation", () => {
     ).toBe("failed");
   });
 
-  test("accepts contact heading text inside an inline child", () => {
+  test("accepts contact heading and introduction text inside inline children", () => {
     const project = addManagedContactPage();
     const heading = project.instances.find(
       ({ id }) => id === "contact-heading"
@@ -798,6 +798,14 @@ describe("managed Form evaluation", () => {
       children: heading.children,
     });
     heading.children = [{ type: "id", value: "heading-text" }];
+    const intro = project.instances.find(({ id }) => id === "contact-intro")!;
+    project.instances.push({
+      id: "intro-text",
+      component: "ws:element",
+      tag: "span",
+      children: intro.children,
+    });
+    intro.children = [{ type: "id", value: "intro-text" }];
     const result = evaluateHighImpactOutcome({
       fixture: managedFormAuthoringFixture,
       project,

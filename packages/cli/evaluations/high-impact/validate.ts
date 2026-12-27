@@ -645,7 +645,7 @@ const validateManagedFormAuthoring = (
     (instance) =>
       instance.tag === "p" &&
       formDescendants.some(({ id }) => id === instance.id) === false &&
-      renderedTextOf([instance]).trim().length > 0
+      renderedTextOf(descendants(input.project, instance.id)).trim().length > 0
   );
   const formState = input.project.dataSources.find(
     (dataSource) =>
