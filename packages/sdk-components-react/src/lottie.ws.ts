@@ -35,7 +35,7 @@ export const meta: WsComponentMeta = {
       ...props.player,
       label: "Player",
       description:
-        "Auto chooses a player for the animation. Lightweight downloads less data. Choose Full if the animation doesn’t look right.",
+        "Auto selects a player based on the animation. Lightweight downloads about 80 KB, but may not support features such as expressions. Full downloads about 675 KB and supports more animation features. Try Full if the animation doesn’t look right. Sizes are compressed and exclude the animation file.",
     },
     alt: {
       ...props.alt,
