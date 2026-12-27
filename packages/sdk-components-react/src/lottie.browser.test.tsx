@@ -6,6 +6,13 @@ import {
   defaultReactSdkContext,
   ReactSdkContext,
 } from "@webstudio-is/react-sdk/runtime";
+import bouncyBall from "./fixtures/lottie/bouncy-ball.json?raw";
+import ellipse from "./fixtures/lottie/ellipse.json?raw";
+import fill from "./fixtures/lottie/fill.json?raw";
+import layerOrder from "./fixtures/lottie/layer-order.json?raw";
+import circle from "./fixtures/lottie/precomp-circle.json?raw";
+import star from "./fixtures/lottie/precomp-star-comp.json?raw";
+import outline from "./fixtures/lottie/star.json?raw";
 import { Lottie } from "./lottie";
 import { Video } from "./video";
 import { AnimationGroupContext } from "./player-progress";
@@ -41,7 +48,7 @@ const animation = (first: string, last: string) =>
 const red = [255, 0, 0, 255];
 const blue = [0, 0, 255, 255];
 const json = animation("#ff0000", "#0000ff");
-const archive = () =>
+const archive = (first = json, second = animation("#0000ff", "#ff0000")) =>
   zipSync({
     "manifest.json": strToU8(
       JSON.stringify({
@@ -49,8 +56,8 @@ const archive = () =>
         animations: [{ id: "one" }, { id: "two" }],
       })
     ),
-    "a/one.json": strToU8(json),
-    "a/two.json": strToU8(animation("#0000ff", "#ff0000")),
+    "a/one.json": strToU8(first),
+    "a/two.json": strToU8(second),
   });
 const urls: string[] = [];
 const source = (data: string | Uint8Array) => {
@@ -61,12 +68,12 @@ const source = (data: string | Uint8Array) => {
   urls.push(url);
   return url;
 };
-const pixel = (index = 0, x = 0.5) => {
+const pixel = (index = 0, x = 0.5, y = 0.5) => {
   const canvas = document.querySelectorAll("canvas")[index];
   return Array.from(
     canvas
       .getContext("2d")!
-      .getImageData(canvas.width * x, canvas.height / 2, 1, 1).data
+      .getImageData(canvas.width * x, canvas.height * y, 1, 1).data
   );
 };
 
@@ -336,6 +343,79 @@ test("the lightweight player applies frame ranges and reverse playback", async (
   );
   await waitFor(() => expect(pixel()).toEqual(blue));
 });
+
+// These exports are 512px square. With fit="none" Lightweight uses a native
+// canvas while Full renders in the 640px wrapper.
+const exported = {
+  player: "Auto",
+  autoplay: false,
+  fit: "none",
+  style: { width: 640, height: 640 },
+} as const;
+const canvasWidth = { Lightweight: 512, Full: 640 };
+const clear = [0, 0, 0, 0];
+const yellow = [255, 250, 72, 255];
+const indigo = [50, 80, 176, 255];
+
+test.each([
+  ["ellipse stroke", "Lightweight", ellipse, yellow, clear],
+  // Lightweight rounds the green channel down by one compared to Full.
+  [
+    "filled path",
+    "Lightweight",
+    fill,
+    clear,
+    [255, expect.closeTo(250, -1), 71, 255],
+  ],
+  ["overlapping layers", "Lightweight", layerOrder, indigo, [240, 29, 10, 255]],
+  ["star outline", "Full", outline, [255, 250, 71, 255], clear],
+] as const)(
+  "Auto draws the exported %s with %s",
+  async (_, player, data, left, middle) => {
+    render(<Lottie {...exported} src={source(data)} />);
+    await waitFor(() => {
+      expect(document.querySelector("canvas")?.width).toBe(canvasWidth[player]);
+      expect(pixel(0, 0.25)).toEqual(left);
+      expect(pixel()).toEqual(middle);
+    });
+  }
+);
+
+test.each([
+  ["bouncing ball", "Lightweight", bouncyBall, 0.5, [181, 48, 70, 255], 0],
+  ["fading circle", "Lightweight", circle, 0.5, indigo, 85],
+  [
+    "nested star in an archive",
+    "Full",
+    archive(ellipse, star),
+    0.3,
+    yellow,
+    0,
+    "two",
+  ],
+] as const)(
+  "Auto seeks the exported %s with %s",
+  async (_, player, data, position, color, alpha, animationId?: string) => {
+    const src = source(data);
+    const view = (startFrame: number) => (
+      <Lottie
+        {...exported}
+        src={src}
+        animationId={animationId}
+        startFrame={startFrame}
+      />
+    );
+    const { rerender } = render(view(30));
+    await waitFor(() => {
+      expect(document.querySelector("canvas")?.width).toBe(canvasWidth[player]);
+      expect(pixel(0, position, position)).toEqual(color);
+    });
+    rerender(view(50));
+    await waitFor(() =>
+      expect(pixel(0, position, position)[3]).toBeCloseTo(alpha, -1)
+    );
+  }
+);
 
 const center = { a: 0, k: [16, 16] };
 const size = { a: 0, k: [28, 28] };

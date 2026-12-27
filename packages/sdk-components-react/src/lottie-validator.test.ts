@@ -86,6 +86,25 @@ test("routes scalar keyframes with multiple values to Full", () => {
   ).toBe(false);
 });
 
+const arrayEasing = { i: { x: [1], y: [1] }, o: { x: [0], y: [0] } };
+const first = { t: 0, s: [0], ...arrayEasing };
+const middle = { t: 15, s: [45], ...arrayEasing };
+const last = { t: 30, s: [90] };
+test.each([
+  ["missing first timing", [{ t: 0, s: [0] }, middle, last]],
+  ["missing middle timing", [first, { t: 15, s: [45] }, last]],
+  ["a missing easing array", [{ ...first, i: { x: [1] } }, last]],
+  ["an empty easing array", [{ ...first, i: { x: [], y: [1] } }, last]],
+  ["nonuniform easing arrays", [{ ...first, o: { x: [0, 1], y: [0] } }, last]],
+  ["an incomplete terminal value", [first, middle, { t: 30 }]],
+  ["a terminal extension", [first, { ...last, futureFeature: true }]],
+] as const)("routes keyframes with %s to Full", (_, k) => {
+  const ks = { ...transform, r: { a: 1, k } };
+  expect(
+    supportsLightweight({ ...animation, layers: [{ ...layer, ks }] })
+  ).toBe(false);
+});
+
 test("routes layers without a start time to Full", () => {
   const { st: _, ...untimed } = layer;
   expect(supportsLightweight({ ...animation, layers: [untimed] })).toBe(false);

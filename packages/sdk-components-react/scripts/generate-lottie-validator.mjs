@@ -36,7 +36,7 @@ const metadata = {
 // Only select Lightweight for versions verified with both renderers.
 composition.animation.required = ["v"];
 close(composition.animation, {
-  v: { enum: ["5.5.7", "5.7.1", "5.7.4"] },
+  v: { enum: ["5.5.2", "5.5.7", "5.7.1", "5.7.4"] },
   mn: text,
   meta: { type: "object" },
   ddd: zero,
@@ -111,22 +111,35 @@ for (const key of ["i", "o", "v"]) {
   }
 }
 
-// Without a hold, interpolation reads both easing handles. Apply the same
-// rule to the final keyframe because the schema cannot identify it by index.
-properties["base-keyframe"].anyOf = [
-  { required: ["h"], properties: { h: { const: 1 } } },
-  { required: ["i", "o"] },
-];
-for (const coordinate of Object.values(
-  properties["easing-handle"].properties
-)) {
-  coordinate.oneOf = coordinate.oneOf.filter(({ type }) => type === "number");
-}
+// Lightweight reads the easing handles as either four numbers or four arrays.
+// Single-item arrays give all dimensions the same easing curve.
+schema.$defs.timed = {
+  anyOf: [
+    { required: ["h"], properties: { h: { const: 1 }, i: false, o: false } },
+    ...["number", "array"].map((type) => {
+      const coordinate = { type, maxItems: 1 };
+      const handle = { properties: { x: coordinate, y: coordinate } };
+      return { required: ["i", "o"], properties: { i: handle, o: handle } };
+    }),
+  ],
+};
+const timed = { $ref: "#/$defs/timed" };
+const terminal = { properties: { h: false, i: false, o: false } };
+// A final keyframe needs no outgoing timing. Recognize it only in short
+// sequences, with the original items schema still checking every value.
+schema.$defs.keyframeTiming = {
+  minItems: 2,
+  anyOf: [
+    { items: timed },
+    { prefixItems: [timed, terminal], items: false },
+    { prefixItems: [timed, timed, terminal], items: false },
+  ],
+};
 for (const name of ["scalar", "vector", "color", "position"]) {
   const property = properties[name + "-property"];
   property.required = ["a", "k"];
   const [fixed, animated] = property.oneOf;
-  animated.properties.k.minItems = 2;
+  animated.properties.k.$ref = "#/$defs/keyframeTiming";
   if (name === "scalar") {
     animated.properties.k.items.properties = { s: { maxItems: 1 } };
   } else if (name === "vector" || name === "position") {
