@@ -1889,8 +1889,12 @@ test.each([
     expect(captureScreenshot).toHaveBeenCalledWith(
       expect.objectContaining({
         url: "http://127.0.0.1:5177/design-system",
-        timeout: 45_000,
+        reportedTimeout: 45_000,
       })
+    );
+    expect(captureScreenshot.mock.calls[0]?.[0].timeout).toBeGreaterThan(0);
+    expect(captureScreenshot.mock.calls[0]?.[0].timeout).toBeLessThanOrEqual(
+      45_000
     );
     expect(createCaptureSession).not.toHaveBeenCalled();
   }
