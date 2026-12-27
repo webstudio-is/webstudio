@@ -32,6 +32,8 @@ test("exposes only authored component content in Content mode", () => {
       "RichTextLink.download",
       "RichTextLink.href",
       "RichTextLink.target",
+      "Rive.alt",
+      "Rive.src",
       "Textarea.aria-label",
       "Textarea.placeholder",
       "Time.datetime",

@@ -26,13 +26,13 @@ Notes:
 
 ## Inspect a Rive artboard
 
-Call `components.get` with the uploaded asset and an optional artboard.
+Commands:
 
-```json
-{"component":"Rive","source":{"assetId":"ASSET_ID","artboard":"Gauge"}}
-```
+- MCP tool: components.get {"component":"Rive","source":{"assetId":"ASSET_ID","artboard":"Gauge"}}
 
-Read `props.stateMachine.options` and `props.number.options`. Use the exact property path, including any nested View Model names, when configuring the player.
+Notes:
+
+- Read `props.stateMachine.options` and `props.number.options`. Use the exact property path, including any nested View Model names, when configuring the player.
 
 ## Identify current token
 

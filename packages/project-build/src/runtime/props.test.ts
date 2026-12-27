@@ -127,7 +127,7 @@ test("does not invalidate props when text replacement finds no matches", () => {
   });
 });
 
-test.each(["Image", "Lottie"])(
+test.each(["Image", "Lottie", "Rive"])(
   "keeps %s Alt when replacing an older shadowed source",
   (component) => {
     const instance = { ...image, component };
@@ -149,7 +149,7 @@ test.each(["Image", "Lottie"])(
   }
 );
 
-test.each(["Image", "Lottie"])(
+test.each(["Image", "Lottie", "Rive"])(
   "clears %s Alt when a source and only a shadowed Alt match",
   (component) => {
     const instance = { ...image, component };
@@ -1011,7 +1011,7 @@ describe("updateProps", () => {
     }
   );
 
-  test.each(["Image", "Lottie"])(
+  test.each(["Image", "Lottie", "Rive"])(
     "only resets %s Alt when the final source changes and no Alt is supplied",
     (component) => {
       const source = prop("src", { type: "asset", value: "old" });
