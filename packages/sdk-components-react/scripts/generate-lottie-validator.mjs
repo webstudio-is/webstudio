@@ -40,9 +40,15 @@ close(composition.animation, {
   mn: text,
   meta: { type: "object" },
   ddd: zero,
-  slots: false,
-  assets: { maxItems: 0 },
 });
+// Replace the original unions so Ajv can omit the unreachable asset,
+// slot and mask validators from the browser bundle.
+const emptyList = { type: "array", maxItems: 0 };
+Object.assign(composition.animation.allOf[1].properties, {
+  slots: false,
+  assets: emptyList,
+});
+layers["visual-layer"].allOf[1].properties.masksProperties = emptyList;
 helpers["slottable-object"].properties.sid = false;
 // lottie_light_canvas subtracts st for visibility, reads radius and traverses
 // group contents directly, even though these fields are optional in the spec.
@@ -68,8 +74,10 @@ const fixed = (value) => ({
     l: integer,
   },
 });
-helpers.transform.allOf[0].properties.sk = fixed(0);
-helpers.transform.allOf[0].properties.sa = fixed(0);
+schema.$defs.fixedZero = fixed(0);
+const fixedZero = { $ref: "#/$defs/fixedZero" };
+helpers.transform.allOf[0].properties.sk = fixedZero;
+helpers.transform.allOf[0].properties.sa = fixedZero;
 helpers.transform.allOf[0].dependentRequired = { sk: ["sa"], sa: ["sk"] };
 
 const restrict = (category, union, accepted, fields) => {
@@ -91,7 +99,6 @@ restrict("layers", "all-layers", ["solid-layer", "shape-layer"], {
   sr: { const: 1 },
   tt: false,
   tp: false,
-  masksProperties: { maxItems: 0 },
   hasMask: { const: false },
 });
 restrict(
@@ -110,7 +117,7 @@ Object.assign(shapes.stroke.properties, {
 shapes.stroke.allOf.push({
   anyOf: [
     { properties: { lc: { const: 2 }, lj: { const: 2 } } },
-    { required: ["w", "o"], properties: { w: fixed(0), o: fixed(0) } },
+    { required: ["w", "o"], properties: { w: fixedZero, o: fixedZero } },
   ],
 });
 
@@ -118,34 +125,23 @@ shapes.stroke.allOf.push({
 // its properties. Split positions legitimately have x and y, expressions do not.
 const layerTransform = layers["visual-layer"].allOf[1].properties.ks;
 close(layerTransform, {
-  rx: fixed(0),
-  ry: fixed(0),
-  rz: fixed(0),
+  rx: fixedZero,
+  ry: fixedZero,
+  rz: fixedZero,
   or: fixed([0, 0, 0]),
 });
-layerTransform.allOf = [
-  {
-    if: { required: ["rx"] },
-    then: {
-      required: ["rx", "ry", "rz", "or", "p"],
-      properties: {
-        r: false,
-        p: {
-          required: ["s", "x", "y"],
-          properties: { s: { const: true }, z: false },
-        },
-      },
-    },
-    else: { properties: { ry: false, rz: false, or: false } },
-  },
-];
 layers["visual-layer"].allOf.push({
   if: { required: ["ddd"], properties: { ddd: { const: 1 } } },
   then: {
     properties: {
       ks: {
-        required: ["rx", "ry", "rz", "or", "a", "s"],
+        required: ["rx", "ry", "rz", "or", "a", "s", "p"],
         properties: {
+          r: false,
+          p: {
+            required: ["s", "x", "y"],
+            properties: { s: { const: true }, z: false },
+          },
           a: {
             properties: {
               a: zero,
@@ -175,10 +171,11 @@ layers["visual-layer"].allOf.push({
       },
     },
   },
-});
-layers["visual-layer"].allOf.push({
-  if: { properties: { ks: { required: ["rx"] } } },
-  then: { required: ["ddd"], properties: { ddd: { const: 1 } } },
+  else: {
+    properties: {
+      ks: { properties: { rx: false, ry: false, rz: false, or: false } },
+    },
+  },
 });
 close(values.bezier);
 values.vector.minItems = 1;

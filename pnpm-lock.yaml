@@ -2833,6 +2833,9 @@ importers:
       decode-named-character-reference:
         specifier: 1.0.2
         version: 1.0.2
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
       github-slugger:
         specifier: 2.0.0
         version: 2.0.0
@@ -2915,9 +2918,6 @@ importers:
       esbuild:
         specifier: 0.25.3
         version: 0.25.3
-      fflate:
-        specifier: 0.8.3
-        version: 0.8.3
       nanostores:
         specifier: ^0.11.3
         version: 0.11.3

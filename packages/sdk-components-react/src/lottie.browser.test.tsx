@@ -630,6 +630,55 @@ test("Auto draws a plain round stroke with Lightweight", async () => {
   expect(pixel()[3]).toBe(0);
 });
 
+test("Auto keeps the first visible frame of a zero-duration export", async () => {
+  // Lightweight can display the poster even when Full renders a blank canvas.
+  const data = { ...JSON.parse(json), op: 0 };
+  render(
+    <Lottie player="Auto" src={source(JSON.stringify(data))} autoplay={false} />
+  );
+  await waitFor(() => expect(pixel()).toEqual(red));
+});
+
+test.each([
+  ["1.0", "animations", "toggle.json.dark", "toggle.json.dark.json"],
+  ["2", "a", "toggle.json.dark", "toggle.json.dark.json"],
+  ["1.0", "animations", "toggle", "toggle"],
+  ["2", "a", "toggle", "toggle"],
+  ["1.0", "animations", "toggle.dark", "toggle.json.dark", "toggle.dark.json"],
+  ["2", "a", "toggle.dark", "toggle.dark.json", "toggle.json.dark"],
+  ["2", "a", "toggle.dark", "toggle.json.dark"],
+])(
+  "Auto selects the version %s entry in %s for %s from %s",
+  async (version, folder, id, entry, earlier?: string) => {
+    const src = source(
+      zipSync({
+        "manifest.json": strToU8(
+          JSON.stringify({ version, animations: [{ id: "unused" }, { id }] })
+        ),
+        [`${folder}/unused.json`]: strToU8("invalid"),
+        ...(earlier && {
+          [`${folder}/${earlier}`]: strToU8(animation("#0000ff", "#ff0000")),
+        }),
+        [`${folder}/${entry}`]: strToU8(json),
+      })
+    );
+    render(
+      <Lottie
+        player="Auto"
+        src={src}
+        animationId={id}
+        autoplay={false}
+        fit="none"
+        style={{ width: 96, height: 96 }}
+      />
+    );
+    await waitFor(() => {
+      expect(document.querySelector("canvas")?.width).toBe(32);
+      expect(pixel()).toEqual(red);
+    });
+  }
+);
+
 test("Auto displays a solid layer without a start time", async () => {
   const data = JSON.parse(json);
   delete data.layers[0].st;

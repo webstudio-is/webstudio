@@ -29,36 +29,44 @@ export const decodeLottieData = (bytes: ArrayBuffer): Data => {
 
 export class LottieArchiveInspectionError extends Error {}
 
-export const inspectLottieData = async ({
+type LottieSource = {
+  data: Data | Promise<Data>;
+  signal: AbortSignal;
+  animationId?: string;
+};
+
+export const readLottieAnimation = async ({
   data,
   signal,
   animationId,
-  validator,
-}: {
-  data: Data;
-  signal: AbortSignal;
-  animationId?: string;
-  validator?: typeof import("./__generated__/lottie-validator.js").default;
-}) => {
-  const supportsLightweight =
-    validator ?? (await import("./__generated__/lottie-validator.js")).default;
+  inlineAssets,
+}: LottieSource & { inlineAssets: boolean }): Promise<LottieAnimation> => {
+  const source = await data;
   signal.throwIfAborted();
-  let animation: LottieAnimation = { data };
-  if (data instanceof ArrayBuffer) {
-    const { readLottieArchive } =
-      await import("@webstudio-is/sdk-components-react/lottie-archive");
-    try {
-      animation = await readLottieArchive({
-        source: data,
-        signal,
-        animationId,
-        inlineAssets: false,
-      });
-    } catch (error) {
-      signal.throwIfAborted();
-      throw new LottieArchiveInspectionError("", { cause: error });
-    }
+  if (!(source instanceof ArrayBuffer)) {
+    return { data: source };
   }
+  const { readLottieArchive } =
+    await import("@webstudio-is/sdk-components-react/lottie-archive");
+  try {
+    return await readLottieArchive({
+      source,
+      signal,
+      animationId,
+      inlineAssets,
+    });
+  } catch (error) {
+    signal.throwIfAborted();
+    throw new LottieArchiveInspectionError("", { cause: error });
+  }
+};
+
+export const inspectLottieData = async (source: LottieSource) => {
+  const [animation, { default: supportsLightweight }] = await Promise.all([
+    readLottieAnimation({ ...source, inlineAssets: false }),
+    import("./__generated__/lottie-validator.js"),
+  ]);
+  source.signal.throwIfAborted();
   const supported = supportsLightweight(animation.data);
   return { animation, supported, errors: supportsLightweight.errors };
 };
