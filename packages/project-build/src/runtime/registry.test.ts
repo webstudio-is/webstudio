@@ -308,6 +308,23 @@ test.each(["Image", "Lottie"])(
   }
 );
 
+test("viewers can inspect stored readwrite modes without permission to edit frontmatter", () => {
+  const inspect = getBuilderRuntimeOperation("contentBlocks.inspectSource");
+  expect(inspect.permit).toBe("view");
+  expect(inspect.outputJsonSchema.required).not.toContain(
+    "readwriteTextBindings"
+  );
+  expect(
+    inspect.outputJsonSchema.properties?.readwriteTextBindings
+  ).toMatchObject({
+    type: "array",
+    items: { required: ["instanceId", "childIndex", "frontmatterPath"] },
+  });
+  expect(
+    getBuilderRuntimeOperation("contentBlocks.updateFrontmatter").permit
+  ).toBe("edit");
+});
+
 test("fragment insertion is available to Content mode editors", () => {
   expect(getBuilderRuntimeOperation("instances.insertFragment").permit).toBe(
     "edit"

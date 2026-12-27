@@ -293,6 +293,82 @@ describe("Content Block source", () => {
     });
   });
 
+  test("scopes writable designed text to one block outside its body and templates", () => {
+    const document = encodeDataSourceVariable("document-id");
+    const direct = {
+      type: "expression",
+      value: `${document}.frontmatter.author.name`,
+      mode: "readwrite",
+    } as const;
+    const title: Instance = {
+      type: "instance",
+      id: "title",
+      component: "Heading",
+      children: [
+        { ...direct, mode: "read" },
+        direct,
+        { ...direct, value: `${direct.value} ?? "Guest"` },
+      ],
+    };
+    const body: Instance = {
+      ...title,
+      id: "body",
+      component: blockBodyComponent,
+    };
+    const template: Instance = {
+      ...title,
+      id: "template",
+      component: blockTemplateComponent,
+    };
+    const nested: Instance = {
+      ...title,
+      id: "nested",
+      component: blockComponent,
+    };
+    const other: Instance = { ...nested, id: "other" };
+    const contentBlock: Instance = {
+      ...block,
+      children: [title, body, template, nested].map(({ id }) => ({
+        type: "id",
+        value: id,
+      })),
+    };
+    const instances = new Map(
+      [contentBlock, title, body, template, nested, other].map((instance) => [
+        instance.id,
+        instance,
+      ])
+    );
+    const props = new Map<string, Prop>();
+    for (const { id } of [contentBlock, nested, other]) {
+      props.set(id, sourceProp({ instanceId: id, id }));
+      props.set(id + "-document", {
+        id: id + "-document",
+        instanceId: id,
+        name: "document",
+        type: "parameter",
+        value: "document-id",
+      });
+    }
+    const inspect = () =>
+      findWritableContentBlockDocumentBindings({
+        instances,
+        props,
+        designedBlockInstanceId: block.id,
+      }).children;
+    expect(inspect()).toEqual([
+      expect.objectContaining({ instanceId: title.id, childIndex: 1 }),
+    ]);
+    instances.delete(body.id);
+    expect(inspect()).toEqual([]);
+    expect(
+      findWritableContentBlockDocumentBindings({
+        instances,
+        props,
+      }).children.map(({ instanceId }) => instanceId)
+    ).toEqual([title.id, nested.id, other.id]);
+  });
+
   test("keeps the source optional for existing Content Blocks", () => {
     expect(
       getContentBlockSourceIntegrityIssues({

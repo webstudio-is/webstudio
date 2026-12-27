@@ -39,6 +39,30 @@ export const runtimeOperationContractData = [
         source: {
           type: "string",
         },
+        readwriteTextBindings: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              instanceId: {
+                type: "string",
+              },
+              childIndex: {
+                type: "integer",
+                minimum: 0,
+                maximum: 9007199254740991,
+              },
+              frontmatterPath: {
+                minItems: 1,
+                type: "array",
+                items: {
+                  type: "string",
+                },
+              },
+            },
+            required: ["instanceId", "childIndex", "frontmatterPath"],
+          },
+        },
         sessionStatus: {
           type: "string",
           enum: ["saved", "pending", "saving", "failed", "conflicting"],

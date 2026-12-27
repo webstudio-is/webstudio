@@ -401,9 +401,12 @@ export const findWritableContentBlockDocumentBindings = ({
   instances,
   props,
   compatibility,
+  designedBlockInstanceId,
 }: {
   instances: Pick<Instances, "get" | "values">;
   props: Pick<Props, "values">;
+  /** Inspect only the persistent design outside this block's document body. */
+  designedBlockInstanceId?: Instance["id"];
   /** Migrates compatible bindings created before explicit modes and sources existed. */
   compatibility?: "legacy";
 }): WritableContentBlockDocumentBindings => {
@@ -418,9 +421,16 @@ export const findWritableContentBlockDocumentBindings = ({
     children: Array<WritableContentBlockDocumentBindings["children"][number]>;
     props: Array<WritableContentBlockDocumentBindings["props"][number]>;
   } = { children: [], props: [] };
-  for (const block of instances.values()) {
+  const blocks =
+    designedBlockInstanceId === undefined
+      ? instances.values()
+      : [instances.get(designedBlockInstanceId)];
+  for (const block of blocks) {
     if (
-      block.component !== blockComponent ||
+      block?.component !== blockComponent ||
+      (designedBlockInstanceId !== undefined &&
+        getContentBlockBodyContainer({ blockInstance: block, instances })
+          ?.component !== blockBodyComponent) ||
       (isLegacyMigration === false &&
         getContentBlockSource({
           blockInstanceId: block.id,
@@ -445,6 +455,8 @@ export const findWritableContentBlockDocumentBindings = ({
       if (
         instance === undefined ||
         visiting.has(instanceId) ||
+        (designedBlockInstanceId !== undefined &&
+          instance.component === blockBodyComponent) ||
         instance.component === blockTemplateComponent ||
         (instance.component === blockComponent && instance.id !== block.id)
       ) {

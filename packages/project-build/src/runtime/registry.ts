@@ -12,6 +12,7 @@ import {
 import {
   assetType,
   contentBlockSource as contentBlockSourceSchema,
+  findWritableContentBlockDocumentBindings,
   instanceFilterInput,
   type InputJsonSchema,
 } from "@webstudio-is/sdk";
@@ -513,6 +514,15 @@ export const builderRuntimeOperations = [
       });
       return {
         source: inspected.source,
+        readwriteTextBindings: findWritableContentBlockDocumentBindings({
+          instances: state.instances ?? new Map(),
+          props: state.props ?? new Map(),
+          designedBlockInstanceId: input.blockInstanceId,
+        }).children.map(({ instanceId, childIndex, target }) => ({
+          instanceId,
+          childIndex,
+          frontmatterPath: [...target.frontmatterPath],
+        })),
         sessionStatus: inspected.sessionStatus,
         identity: inspected.identity,
         diagnostics: [...inspected.diagnostics],

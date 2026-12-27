@@ -95,7 +95,9 @@ describe("high-impact fixture API", () => {
         [cli, command, JSON.stringify(input)],
         { cwd: projectDirectory, env }
       );
-      expect(JSON.parse(result.stdout)).toMatchObject({ ok: true });
+      const output = JSON.parse(result.stdout);
+      expect(output).toMatchObject({ ok: true });
+      return output.data;
     };
     try {
       await execFileAsync(
@@ -148,6 +150,22 @@ describe("high-impact fixture API", () => {
           headerIds.has(instance.id)
         )
       );
+      await run("update-text", {
+        instanceId: "article-author",
+        childIndex: 0,
+        mode: "expression",
+        expressionBindingMode: "readwrite",
+        text: "document.frontmatter.author.name",
+      });
+      await run("reload-content-block-source", occurrence);
+      const inspected = await run("inspect-content-block-source", occurrence);
+      expect(inspected.readwriteTextBindings).toEqual([
+        {
+          instanceId: "article-author",
+          childIndex: 0,
+          frontmatterPath: ["author", "name"],
+        },
+      ]);
     } finally {
       await api.close();
       await rm(directory, { recursive: true, force: true });
