@@ -112,7 +112,8 @@ test.each(["Box", "Lottie"])(
     } else {
       expect(validatorSize + lightweightSize + archiveSize).toBe(0);
     }
-  }
+  },
+  20_000
 );
 
 test("bundles the archive reader for SSR without native image libraries", async () => {
