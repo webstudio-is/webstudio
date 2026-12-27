@@ -6,6 +6,8 @@ import { authenticatedPageFixture } from "./fixtures";
 import { designInputFixture } from "./fixtures";
 import {
   fontAssetsFixture,
+  managedFormAuthoringFixture,
+  formModesAuthoringFixture,
   highImpactFixtures,
   mdxArticleFixture,
   markdownBlogFixture,
@@ -19,6 +21,15 @@ import {
 } from "./agent-runner";
 
 describe("high-impact agent runner", () => {
+  test.each([managedFormAuthoringFixture, formModesAuthoringFixture])(
+    "can populate empty elements and edit existing text in $id",
+    (fixture) => {
+      expect(getFixtureToolNames(fixture)).toEqual(
+        expect.arrayContaining(["set-text-content", "update-text"])
+      );
+    }
+  );
+
   test("uses visual guidance for the design-reference task", () => {
     const task = createMinimalAgentTask(designInputFixture, {
       kind: "source",

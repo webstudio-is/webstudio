@@ -8281,6 +8281,7 @@ const getSdkInputSchema = (
 };
 
 const sdkDetailedInputToolNames = new Set([
+  "update-text",
   "templates.get",
   "inspect-instance",
   "insert-component",

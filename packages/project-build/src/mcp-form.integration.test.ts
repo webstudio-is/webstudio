@@ -33,6 +33,7 @@ const operationCommands = new Set([
   "create-resource",
   "update-resource",
   "update-props",
+  "update-text",
   "bind-props",
   "update-styles",
   "get-project-settings",
@@ -298,6 +299,13 @@ test("discovers, commits, and reads back the new Form through MCP", async () => 
           ]),
         },
       },
+    });
+    expect(
+      tools.tools.find(({ name }) => name === "update-text")?.inputSchema
+        .properties
+    ).toMatchObject({
+      mode: { enum: ["text", "expression"] },
+      expressionBindingMode: { enum: ["read", "readwrite"] },
     });
     const details = await call("meta.get-more-tools", {
       tools: ["update-props"],
