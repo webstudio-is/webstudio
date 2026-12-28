@@ -1,4 +1,4 @@
-import { playerPropertyFields, playerProps } from "../player-meta";
+import { playerObject, playerProps, playerSelect } from "../player-meta";
 import { LottieIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
@@ -61,36 +61,9 @@ export const meta: WsComponentMeta = {
       accept: ".json,.lottie",
       contentMode: true,
     },
-    stateMachine: {
-      label: "State machine",
-      type: "string",
-      control: "select",
-      required: false,
-      options: [],
-    },
-    inputs: {
-      label: "Inputs",
-      type: "object",
-      control: "object",
-      required: false,
-      properties: {},
-      rowFields: playerPropertyFields,
-    },
-    slots: {
-      label: "Slots",
-      type: "object",
-      control: "object",
-      required: false,
-      properties: {},
-      rowFields: playerPropertyFields,
-    },
-    animationId: {
-      label: "Animation",
-      type: "string",
-      control: "select",
-      required: false,
-      options: [],
-      contentMode: true,
-    },
+    stateMachine: playerSelect("State machine"),
+    inputs: playerObject("Inputs"),
+    slots: playerObject("Slots"),
+    animationId: { ...playerSelect("Animation"), contentMode: true },
   },
 };

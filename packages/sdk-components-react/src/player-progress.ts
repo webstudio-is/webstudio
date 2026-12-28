@@ -1,4 +1,7 @@
-import { getPropRowField, getObjectPropPath } from "@webstudio-is/sdk/runtime";
+import {
+  getObjectPropField,
+  getObjectPropPath,
+} from "@webstudio-is/sdk/runtime";
 import { createContext } from "react";
 import type { ReadableAtom } from "nanostores";
 import { playerPropertyFields } from "./player-meta";
@@ -124,21 +127,20 @@ export type PlayerProperty = {
 // Consume only declared fields so other attributes reach the wrapper.
 export const takePlayerProperties = (
   props: object,
-  source: string | NonNullable<Parameters<typeof getPropRowField>[1]>,
-  nameFromPath: (path: string[]) => string | undefined = (path) =>
-    path.length === 1 ? path[0] : undefined
+  namespace: string,
+  {
+    includeValue = false,
+    nameFromPath = (path) => (path.length === 1 ? path[0] : undefined),
+  }: {
+    includeValue?: boolean;
+    nameFromPath?: (path: string[]) => string | undefined;
+  } = {}
 ) => {
-  const row =
-    typeof source === "string"
-      ? {
-          namespace: source,
-          fields: ["path", "object", ...playerPropertyFields],
-        }
-      : source;
+  const meta = { rowFields: playerPropertyFields };
   const rows = new Map<string, PlayerProperty>();
   for (const [key, value] of Object.entries(props)) {
-    const field = getPropRowField(key, row);
-    if (!field) {
+    const field = getObjectPropField(key, namespace, meta);
+    if (!field || (!includeValue && field.field === "value")) {
       continue;
     }
     Reflect.deleteProperty(props, key);

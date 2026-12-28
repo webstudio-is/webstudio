@@ -29,7 +29,6 @@ import {
   applyRiveProperty,
   type PropertyState,
 } from "./rive-progress";
-import { rivePropertyRow, riveInputRow } from "./constants";
 import {
   riveInputTypes,
   getRiveOptions,
@@ -508,10 +507,14 @@ export const Rive = forwardRef<
     ref
   ) => {
     const { renderer } = useContext(ReactSdkContext);
-    const rows = takePlayerProperties(props, rivePropertyRow, (path) =>
-      path.some((key) => key.includes("/")) ? undefined : path.join("/")
-    );
-    const inputs = takePlayerProperties(props, riveInputRow);
+    const rows = takePlayerProperties(props, "modelProperties", {
+      includeValue: true,
+      nameFromPath: (path) =>
+        path.some((key) => key.includes("/")) ? undefined : path.join("/"),
+    });
+    const inputs = takePlayerProperties(props, "stateMachineInputs", {
+      includeValue: true,
+    });
     return (
       <div
         {...props}

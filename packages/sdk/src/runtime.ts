@@ -21,13 +21,7 @@ export * from "./json-ld";
 
 // Repeated fields are normal props named <namespace>-<row ID>-<field>.
 // A declared namespace can contain hyphens, as can the NanoID itself.
-export const getPropRowField = (
-  name: string,
-  row?: {
-    namespace: string;
-    fields?: readonly string[];
-  }
-) => {
+export const getPropRowField = (name: string, row?: { namespace: string }) => {
   const namespace = row?.namespace ?? name.slice(0, name.indexOf("-"));
   if (!namespace || !name.startsWith(namespace + "-")) {
     return;
@@ -35,7 +29,7 @@ export const getPropRowField = (
   const match = /^([a-zA-Z0-9_-]+-)([a-zA-Z]+)$/.exec(
     name.slice(namespace.length + 1)
   );
-  if (match && (!row?.fields || row.fields.includes(match[2]))) {
+  if (match) {
     return { prefix: namespace + "-" + match[1], namespace, field: match[2] };
   }
 };
