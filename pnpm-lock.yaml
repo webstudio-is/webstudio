@@ -2809,6 +2809,9 @@ importers:
       '@rive-app/canvas':
         specifier: 2.61.0
         version: 2.61.0
+      '@rive-app/webgl2':
+        specifier: 2.61.0
+        version: 2.61.0
       '@shikijs/langs':
         specifier: 4.4.1
         version: 4.4.1
@@ -7015,6 +7018,9 @@ packages:
 
   '@rive-app/canvas@2.61.0':
     resolution: {integrity: sha512-a1d3cMYO811NdU4JBT+G/IHlhbzkM5v43tyYc3gfz16sbXqhrO8+fV3dR6UHNceUR1m81klZLqjnnEI+vit6IQ==}
+
+  '@rive-app/webgl2@2.61.0':
+    resolution: {integrity: sha512-2MTMdgCmTjAey/0/H1wVadP/+mQDBYcUkqcGPtvPPz5PL6HPrqefFAB0TlphaBdqGh8rVa4Ak+otIT/+ixAeyg==}
 
   '@rolldown/binding-android-arm-eabi@1.2.13':
     resolution: {integrity: sha512-Vu/NICrgdRvUOeaJZIyB2FP63s6fO/4ud5l8dXmxDx9yDyn+mN0y+gsvsVviSli+T361Aqo0h46EuMoobrwawA==}
@@ -17453,6 +17459,8 @@ snapshots:
       '@rgba-image/create-image': 0.1.1
 
   '@rive-app/canvas@2.61.0': {}
+
+  '@rive-app/webgl2@2.61.0': {}
 
   '@rolldown/binding-android-arm-eabi@1.2.13':
     optional: true

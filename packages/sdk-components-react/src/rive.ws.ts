@@ -31,6 +31,7 @@ export const meta: WsComponentMeta = {
     "value",
     "startValue",
     "endValue",
+    "renderer",
   ],
   props: {
     ...props,
@@ -111,5 +112,15 @@ export const meta: WsComponentMeta = {
     value: { ...props.value, label: "Value", description: undefined },
     startValue: { ...props.startValue, label: "Start value" },
     endValue: { ...props.endValue, label: "End value" },
+    renderer: {
+      label: "Renderer",
+      type: "string",
+      control: "select",
+      required: false,
+      options: ["Canvas", "WebGL2"],
+      defaultValue: "Canvas",
+      description:
+        "Canvas downloads about 1.4 MB (gzip) but may not render features such as artboard paints. WebGL2 downloads about 1.7 MB, renders more features, and requires WebGL2. GPU Canvas content is not supported. Using both on a page downloads both. Sizes exclude the Rive file.",
+    },
   },
 };

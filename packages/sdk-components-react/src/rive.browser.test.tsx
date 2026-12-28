@@ -9,6 +9,10 @@ import {
 } from "@webstudio-is/react-sdk/runtime";
 import { atom } from "nanostores";
 import { Rive as RuntimePlayer, StateMachineInput } from "@rive-app/canvas";
+import {
+  Rive as WebGLRuntimePlayer,
+  StateMachineInput as WebGLStateMachineInput,
+} from "@rive-app/webgl2";
 import { AnimationGroupContext } from "./player-progress";
 import { Rive } from "./rive";
 
@@ -26,8 +30,57 @@ const hostedFont = new URL(
   "../../../fixtures/webstudio-features/public/assets/cabinsketch-bold_TLCbytfxf8ENHwZ6ze3Jj.ttf",
   import.meta.url
 ).href;
+const artboardPaint = new URL(
+  "./fixtures/rive/paint_artboard_bind.riv",
+  import.meta.url
+).href;
 
 afterEach(cleanup);
+
+test("switches between Canvas and WebGL2 without leaking the renderer prop", async () => {
+  const resize = vi.spyOn(
+    RuntimePlayer.prototype,
+    "resizeDrawingSurfaceToCanvas"
+  );
+  const view = render(
+    <Rive src={artboardPaint} style={{ width: 100, height: 100 }} />
+  );
+  try {
+    await waitFor(() => expect(resize).toHaveBeenCalled());
+    const canvas = view.container.querySelector("canvas")!;
+    expect(canvas.getContext("2d")!.getImageData(25, 50, 1, 1).data[3]).toBe(0);
+    expect(view.container.firstElementChild?.hasAttribute("renderer")).toBe(
+      false
+    );
+    view.rerender(
+      <Rive
+        src={artboardPaint}
+        renderer="WebGL2"
+        style={{ width: 100, height: 100 }}
+      />
+    );
+    await waitFor(() => {
+      const current = view.container.querySelector("canvas")!;
+      expect(current).not.toBe(canvas);
+      const pixels = current.getContext("2d")!;
+      expect(pixels.getImageData(25, 50, 1, 1).data[0]).toBe(255);
+      expect(pixels.getImageData(75, 50, 1, 1).data[2]).toBe(255);
+    });
+    resize.mockClear();
+    view.rerender(
+      <Rive src={artboardPaint} style={{ width: 100, height: 100 }} />
+    );
+    await waitFor(() => expect(resize).toHaveBeenCalled());
+    const restored = view.container.querySelector("canvas")!;
+    expect(restored).not.toBe(canvas);
+    expect(restored.getContext("2d")!.getImageData(25, 50, 1, 1).data[3]).toBe(
+      0
+    );
+  } finally {
+    view.unmount();
+    resize.mockRestore();
+  }
+});
 
 test("downloads a hosted font before starting playback and reports missing hosted bytes", async () => {
   const request = globalThis.fetch;
@@ -208,71 +261,79 @@ test("resumes a connected number at the current position and releases replaced p
   }
 });
 
-test("drives two Rive numbers from separate animation entries", async () => {
-  const first = atom<number | undefined>(0.25);
-  const second = atom<number | undefined>(0.75);
-  const group = {
-    connect: (_element: Element, name?: string) => ({
-      $progress: name === "first" ? first : second,
-      $visible: atom(true),
-    }),
-  };
-  const play = vi.spyOn(RuntimePlayer.prototype, "play");
-  try {
-    const view = render(
-      <AnimationGroupContext.Provider value={group}>
-        <Rive
-          src={source}
-          artboard="artboard-1"
-          {...Object.fromEntries(
-            projectObjectProps({
-              metas: meta.props,
-              values: new Map<string, unknown>([
-                ["rive-a-name", "num"],
-                ["rive-a-group", "nearest"],
-                ["rive-a-animation", "first"],
-                ["rive-a-start", 0],
-                ["rive-a-end", 100],
-                ["modelProperties-b-path", ["map-range-num"]],
-                ["modelProperties-b-group", "nearest"],
-                ["modelProperties-b-animation", "second"],
-                ["modelProperties-b-start", 0],
-                ["modelProperties-b-end", 100],
-              ]),
-              render: Object.fromEntries,
-            })
-          )}
-        />
-      </AnimationGroupContext.Provider>
-    );
-    const values = () => {
-      const instance = play.mock.contexts.at(-1);
-      if (!(instance instanceof RuntimePlayer)) {
-        return;
-      }
-      return [
-        instance.viewModelInstance?.number("num")?.value,
-        instance.viewModelInstance?.number("map-range-num")?.value,
-      ];
+test.each(["Canvas", "WebGL2"] as const)(
+  "drives two Rive numbers from separate animation entries with %s",
+  async (renderer) => {
+    const first = atom<number | undefined>(0.25);
+    const second = atom<number | undefined>(0.75);
+    const group = {
+      connect: (_element: Element, name?: string) => ({
+        $progress: name === "first" ? first : second,
+        $visible: atom(true),
+      }),
     };
-    await waitFor(() => expect(values()).toEqual([25, 75]));
-    fireEvent.click(await view.findByRole("button", { name: "Pause" }));
-    await view.findByRole("button", { name: "Play" });
-    first.set(1);
-    second.set(0);
-    expect(values()).toEqual([25, 75]);
-    fireEvent.click(view.getByRole("button", { name: "Play" }));
-    await waitFor(() => expect(values()).toEqual([100, 0]));
-    first.set(undefined);
-    second.set(undefined);
-    expect((play.mock.contexts.at(-1) as RuntimePlayer).isPlaying).toBe(true);
-    view.unmount();
-    expect(first.lc).toBe(0);
-    expect(second.lc).toBe(0);
-  } finally {
-    play.mockRestore();
+    const PlayerClass =
+      renderer === "Canvas" ? RuntimePlayer : WebGLRuntimePlayer;
+    const play = vi.spyOn(PlayerClass.prototype, "play");
+    try {
+      const view = render(
+        <AnimationGroupContext.Provider value={group}>
+          <Rive
+            src={source}
+            renderer={renderer}
+            artboard="artboard-1"
+            {...Object.fromEntries(
+              projectObjectProps({
+                metas: meta.props,
+                values: new Map<string, unknown>([
+                  ["rive-a-name", "num"],
+                  ["rive-a-group", "nearest"],
+                  ["rive-a-animation", "first"],
+                  ["rive-a-start", 0],
+                  ["rive-a-end", 100],
+                  ["modelProperties-b-path", ["map-range-num"]],
+                  ["modelProperties-b-group", "nearest"],
+                  ["modelProperties-b-animation", "second"],
+                  ["modelProperties-b-start", 0],
+                  ["modelProperties-b-end", 100],
+                ]),
+                render: Object.fromEntries,
+              })
+            )}
+          />
+        </AnimationGroupContext.Provider>
+      );
+      const values = () => {
+        const instance = play.mock.contexts.at(-1);
+        if (!(instance instanceof PlayerClass)) {
+          return;
+        }
+        return [
+          instance.viewModelInstance?.number("num")?.value,
+          instance.viewModelInstance?.number("map-range-num")?.value,
+        ];
+      };
+      await waitFor(() => expect(values()).toEqual([25, 75]));
+      fireEvent.click(await view.findByRole("button", { name: "Pause" }));
+      await view.findByRole("button", { name: "Play" });
+      first.set(1);
+      second.set(0);
+      expect(values()).toEqual([25, 75]);
+      fireEvent.click(view.getByRole("button", { name: "Play" }));
+      await waitFor(() => expect(values()).toEqual([100, 0]));
+      first.set(undefined);
+      second.set(undefined);
+      expect(
+        (play.mock.contexts.at(-1) as { isPlaying: boolean }).isPlaying
+      ).toBe(true);
+      view.unmount();
+      expect(first.lc).toBe(0);
+      expect(second.lc).toBe(0);
+    } finally {
+      play.mockRestore();
+    }
   }
-});
+);
 
 test("drives Rive numbers from different ancestor groups", async () => {
   const outer = atom<number | undefined>(0.2);
@@ -477,81 +538,92 @@ test("switches the rendered artboard and restores it on reverse and removal", as
   expect(progress.lc).toBe(0);
 });
 
-test("updates and animates legacy state-machine inputs, restores removed values and releases replaced players", async () => {
-  const src = new URL(
-    "./fixtures/rive/runtime_nested_inputs.riv",
-    import.meta.url
-  ).href;
-  const progress = atom<number | undefined>(0.25);
-  const group = {
-    connect: () => ({ $progress: progress, $visible: atom(true) }),
-  };
-  const play = vi.spyOn(RuntimePlayer.prototype, "play");
-  const fire = vi.spyOn(StateMachineInput.prototype, "fire");
-  const configure = (connected = true, artboard = "CircleOuter") => (
-    <AnimationGroupContext.Provider value={group}>
-      <Rive
-        src={src}
-        artboard={artboard}
-        style={{ width: 200, height: 200 }}
-        {...Object.fromEntries(
-          projectObjectProps({
-            metas: meta.props,
-            values: new Map<string, unknown>(
-              connected
-                ? [
-                    ["stateMachineInputs-b-path", ["CircleOuterState"]],
-                    ["stateMachineInputs-b-value", true],
-                    ["stateMachineInputs-c-path", ["CircleOuterTrigger"]],
-                    ["stateMachineInputs-c-group", "nearest"],
-                    ["stateMachineInputs-c-start", 0.5],
-                    ["stateMachineInputs-a-path", ["CircleOuterNumber"]],
-                    ["stateMachineInputs-a-group", "nearest"],
-                    ["stateMachineInputs-a-start", 0],
-                    ["stateMachineInputs-a-end", 100],
-                  ]
-                : []
-            ),
-            render: Object.fromEntries,
-          })
-        )}
-      />
-    </AnimationGroupContext.Provider>
-  );
-  try {
-    const view = render(configure());
-    const currentPlayer = () =>
-      play.mock.contexts.at(-1) as RuntimePlayer | undefined;
-    const inputValues = () =>
-      currentPlayer()
-        ?.stateMachineInputs("CircleStateMachine")
-        ?.map(({ value }) => value);
-    await waitFor(() => expect(inputValues()).toEqual([25, undefined, true]));
-    expect(
-      view.container.querySelector("[stateMachineInputs-a-path]")
-    ).toBeNull();
-    expect(fire).not.toHaveBeenCalled();
-    progress.set(0.75);
-    await waitFor(() => expect(inputValues()?.[0]).toBe(75));
-    expect(fire).toHaveBeenCalledTimes(1);
-    view.rerender(configure(false));
-    await waitFor(() => expect(inputValues()).toEqual([0, undefined, false]));
-    expect(progress.lc).toBe(0);
-    view.rerender(configure());
-    await waitFor(() => expect(inputValues()?.[0]).toBe(75));
-    const previous = currentPlayer();
-    view.rerender(configure(true, "MainArtboard"));
-    await waitFor(() => expect(currentPlayer()).not.toBe(previous));
-    expect(
-      currentPlayer()
-        ?.stateMachineInputs("MainStateMachine")
-        ?.map(({ name }) => name)
-    ).toEqual(["MainBool"]);
-    expect(progress.lc).toBe(0);
-    view.unmount();
-    expect(progress.lc).toBe(0);
-  } finally {
-    play.mockRestore();
-    fire.mockRestore();
+test.each(["Canvas", "WebGL2"] as const)(
+  "updates legacy inputs and releases replaced %s players",
+  async (renderer) => {
+    const src = new URL(
+      "./fixtures/rive/runtime_nested_inputs.riv",
+      import.meta.url
+    ).href;
+    const progress = atom<number | undefined>(0.25);
+    const group = {
+      connect: () => ({ $progress: progress, $visible: atom(true) }),
+    };
+    const PlayerClass =
+      renderer === "Canvas" ? RuntimePlayer : WebGLRuntimePlayer;
+    const InputClass =
+      renderer === "Canvas" ? StateMachineInput : WebGLStateMachineInput;
+    const play = vi.spyOn(PlayerClass.prototype, "play");
+    const fire = vi.spyOn(InputClass.prototype, "fire");
+    const configure = (connected = true, artboard = "CircleOuter") => (
+      <AnimationGroupContext.Provider value={group}>
+        <Rive
+          src={src}
+          renderer={renderer}
+          artboard={artboard}
+          style={{ width: 200, height: 200 }}
+          {...Object.fromEntries(
+            projectObjectProps({
+              metas: meta.props,
+              values: new Map<string, unknown>(
+                connected
+                  ? [
+                      ["stateMachineInputs-b-path", ["CircleOuterState"]],
+                      ["stateMachineInputs-b-value", true],
+                      ["stateMachineInputs-c-path", ["CircleOuterTrigger"]],
+                      ["stateMachineInputs-c-group", "nearest"],
+                      ["stateMachineInputs-c-start", 0.5],
+                      ["stateMachineInputs-a-path", ["CircleOuterNumber"]],
+                      ["stateMachineInputs-a-group", "nearest"],
+                      ["stateMachineInputs-a-start", 0],
+                      ["stateMachineInputs-a-end", 100],
+                    ]
+                  : []
+              ),
+              render: Object.fromEntries,
+            })
+          )}
+        />
+      </AnimationGroupContext.Provider>
+    );
+    try {
+      const view = render(configure());
+      const currentPlayer = () =>
+        play.mock.contexts.at(-1) as
+          | RuntimePlayer
+          | WebGLRuntimePlayer
+          | undefined;
+      const inputValues = () =>
+        currentPlayer()
+          ?.stateMachineInputs("CircleStateMachine")
+          ?.map(({ value }) => value);
+      await waitFor(() => expect(inputValues()).toEqual([25, undefined, true]));
+      expect(
+        view.container.querySelector("[stateMachineInputs-a-path]")
+      ).toBeNull();
+      expect(fire).not.toHaveBeenCalled();
+      progress.set(0.75);
+      await waitFor(() => expect(inputValues()?.[0]).toBe(75));
+      expect(fire).toHaveBeenCalledTimes(1);
+      view.rerender(configure(false));
+      await waitFor(() => expect(inputValues()).toEqual([0, undefined, false]));
+      expect(progress.lc).toBe(0);
+      view.rerender(configure());
+      await waitFor(() => expect(inputValues()?.[0]).toBe(75));
+      const previous = currentPlayer();
+      view.rerender(configure(true, "MainArtboard"));
+      await waitFor(() => expect(currentPlayer()).not.toBe(previous));
+      expect(
+        currentPlayer()
+          ?.stateMachineInputs("MainStateMachine")
+          ?.map(({ name }) => name)
+      ).toEqual(["MainBool"]);
+      expect(progress.lc).toBe(0);
+      view.unmount();
+      expect(progress.lc).toBe(0);
+    } finally {
+      play.mockRestore();
+      fire.mockRestore();
+    }
   }
-});
+);

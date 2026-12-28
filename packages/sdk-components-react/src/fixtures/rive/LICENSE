@@ -29,3 +29,6 @@ Copyright (c) 2021 Rive, under the same MIT License above.
 
 runtime_nested_inputs.riv is from the same rive-runtime asset directory at commit
 aa6a79ac4b6c8af2122984f33c6d964d3d5b0958, under the MIT License above.
+
+paint_artboard_bind.riv is from the same directory at commit
+9b33a769e8f1ce561fbc1a2f0099f9c1a3ec631d, under the MIT License above.

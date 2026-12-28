@@ -102,6 +102,7 @@
     "@lottiefiles/dotlottie-web": "0.85.0",
     "@react-aria/utils": "^3.27.0",
     "@rive-app/canvas": "2.61.0",
+    "@rive-app/webgl2": "2.61.0",
     "@shikijs/langs": "4.4.1",
     "@shikijs/themes": "4.4.1",
     "@webstudio-is/content-engine": "workspace:*",

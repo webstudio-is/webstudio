@@ -12215,6 +12215,18 @@ test("offers a standalone Video with native playback controls", async () => {
 
 test("inserts a Rive player, connects a named animation, and binds its number through MCP", async () => {
   const mcp = createAnimationMcp();
+  const details = await mcp.callTool({
+    name: "components.get",
+    input: { component: "Rive" },
+  });
+  expect(details.structuredContent.data).toMatchObject({
+    props: {
+      renderer: {
+        defaultValue: "Canvas",
+        options: ["Canvas", "WebGL2"],
+      },
+    },
+  });
   const inserted = await mcp.callTool({
     name: "insert-component",
     input: { component: "Rive", parentInstanceId: "anim-group" },
@@ -12239,6 +12251,7 @@ test("inserts a Rive player, connects a named animation, and binds its number th
           value: "https://example.com/gauge.riv",
         },
         { instanceId, name: "group", type: "string", value: "nearest" },
+        { instanceId, name: "renderer", type: "string", value: "WebGL2" },
         { instanceId, name: "timeline", type: "boolean", value: true },
         { instanceId, name: "rive-a-name", type: "string", value: "width" },
         {
@@ -12361,6 +12374,7 @@ test("inserts a Rive player, connects a named animation, and binds its number th
         type: "expression",
       }),
       expect.objectContaining({ name: "animation", value: "Gauge" }),
+      expect.objectContaining({ name: "renderer", value: "WebGL2" }),
       expect.objectContaining({ name: "number", value: "level" }),
       expect.objectContaining({ name: "value", type: "expression" }),
       expect.objectContaining({ name: "startValue", value: 20 }),

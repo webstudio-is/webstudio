@@ -1047,6 +1047,22 @@ test("adds, connects and removes Rive properties independently", async () => {
           prop.value[0] === "enabled"
       )
     ).toBe(true);
+    await act(async () => userEvent.keyboard("{Escape}"));
+    const rendererLabel = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Renderer"
+    )!;
+    expect(rendererLabel).toBeTruthy();
+    await act(async () => userEvent.hover(rendererLabel));
+    await expect
+      .poll(() => document.querySelector('[role="tooltip"]')?.textContent)
+      .toContain("1.4 MB");
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(
+      "1.7 MB"
+    );
+    await choose("Canvas", "WebGL2", container);
+    expect(rows().find((prop) => prop.name === "renderer")?.value).toBe(
+      "WebGL2"
+    );
   } finally {
     act(() => root.unmount());
     container.remove();

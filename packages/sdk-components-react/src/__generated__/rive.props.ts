@@ -59,6 +59,12 @@ export const props: Record<string, PropMeta> = {
   },
   group: { required: false, control: "text", type: "string" },
   number: { required: false, control: "text", type: "string" },
+  renderer: {
+    required: false,
+    control: "radio",
+    type: "string",
+    options: ["Canvas", "WebGL2"],
+  },
   src: {
     required: false,
     control: "text",

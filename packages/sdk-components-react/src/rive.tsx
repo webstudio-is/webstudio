@@ -44,6 +44,7 @@ const selectionErrorMessage =
   "The selected artboard, state machine, or number is unavailable in this file.";
 
 type Playback = PlayerSettings & {
+  renderer?: "Canvas" | "WebGL2";
   artboard?: string;
   stateMachine?: string;
   fit?:
@@ -82,6 +83,7 @@ type PlayerProps = ConfiguredPlayback & { loaded: Source; selector?: string };
 
 const Player = ({
   loaded,
+  renderer: riveRenderer = "Canvas",
   artboard,
   stateMachine,
   fit = "contain",
@@ -154,6 +156,7 @@ const Player = ({
     const instance = new loaded.Rive({
       canvas,
       riveFile: loaded.source,
+      useOffscreenRenderer: riveRenderer === "WebGL2",
       artboard,
       stateMachine: selectedMachine,
       autoplay: false,
@@ -196,7 +199,14 @@ const Player = ({
       active = false;
       instance.cleanup();
     };
-  }, [loaded, artboard, selectedMachine, invalidSelection, failed]);
+  }, [
+    loaded,
+    artboard,
+    selectedMachine,
+    invalidSelection,
+    failed,
+    riveRenderer,
+  ]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -401,6 +411,7 @@ const Player = ({
 
 const SourcePlayer = ({
   src,
+  renderer: riveRenderer = "Canvas",
   ...props
 }: ConfiguredPlayback & { src: string; selector?: string }) => {
   const { renderer } = useContext(ReactSdkContext);
@@ -413,8 +424,12 @@ const SourcePlayer = ({
     const { signal } = controller;
     let resource: Source | undefined;
     const load = async () => {
-      const [runtime, response] = await Promise.all([
-        import("./rive-player"),
+      const [loadRiveFile, response] = await Promise.all([
+        riveRenderer === "WebGL2"
+          ? import("./rive-full-player").then(
+              (runtime) => runtime.loadFullRiveFile
+            )
+          : import("./rive-player").then((runtime) => runtime.loadRiveFile),
         fetch(src, { signal }),
       ]);
       if (!response.ok) {
@@ -422,7 +437,7 @@ const SourcePlayer = ({
       }
       const bytes = await response.arrayBuffer();
       signal.throwIfAborted();
-      resource = await runtime.loadRiveFile(bytes, signal);
+      resource = await loadRiveFile(bytes, signal);
       if (signal.aborted) {
         resource.source.cleanup();
       } else {
@@ -439,7 +454,7 @@ const SourcePlayer = ({
       controller.abort();
       resource?.source.cleanup();
     };
-  }, [src]);
+  }, [src, riveRenderer]);
   if (loaded === "error") {
     return renderer === "canvas" ? loadErrorMessage : null;
   }
@@ -448,6 +463,7 @@ const SourcePlayer = ({
       key={JSON.stringify([props.artboard, props.stateMachine])}
       {...props}
       loaded={loaded}
+      renderer={riveRenderer}
     />
   ) : null;
 };
@@ -467,6 +483,7 @@ export const Rive = forwardRef<
     {
       src,
       alt,
+      renderer: riveRenderer = "Canvas",
       artboard,
       stateMachine,
       fit,
@@ -506,8 +523,9 @@ export const Rive = forwardRef<
       >
         {src ? (
           <SourcePlayer
-            key={src}
+            key={JSON.stringify([src, riveRenderer])}
             src={src}
+            renderer={riveRenderer}
             artboard={artboard}
             stateMachine={stateMachine}
             fit={fit}
