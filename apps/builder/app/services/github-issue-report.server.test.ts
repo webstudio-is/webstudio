@@ -97,9 +97,16 @@ describe("GitHub issue reports", () => {
         ? Response.json({
             items: [
               {
+                number: 6019,
+                html_url:
+                  "https://github.com/webstudio-is/webstudio/issues/6019",
+                body: `An unrelated report contains this marker in a patch:\n<!-- webstudio-issue-report:${report.deduplicationKey} -->`,
+              },
+              {
                 number: 6020,
                 html_url:
                   "https://github.com/webstudio-is/webstudio/issues/6020",
+                body: formatIssueReport(report),
               },
             ],
           })
@@ -112,6 +119,7 @@ describe("GitHub issue reports", () => {
     expect(requests[1]?.url.pathname).toBe(
       "/repos/webstudio-is/webstudio/issues/6020/comments"
     );
+    expect(requests[1]?.init?.method).toBe("POST");
     const body = JSON.parse(String(requests[1]?.init?.body)).body;
     expect(body).toContain(contribution.baseCommit);
     expect(body).toContain(contribution.patch);
@@ -136,6 +144,7 @@ describe("GitHub issue reports", () => {
                 number: 6020,
                 html_url:
                   "https://github.com/webstudio-is/webstudio/issues/6020",
+                body: formatIssueReport(report),
               },
             ],
           })
@@ -173,6 +182,10 @@ describe("GitHub issue reports", () => {
     await publishIssueReport(
       { ...report, contribution },
       { getInstallationToken: async () => "token", request }
+    );
+    expect(requests[1]?.init?.method).toBe("POST");
+    expect(requests[1]?.url.pathname).toBe(
+      "/repos/webstudio-is/webstudio/issues"
     );
     expect(JSON.parse(String(requests[1]?.init?.body)).body).toContain(
       contribution.patch
@@ -296,6 +309,7 @@ describe("GitHub issue reports", () => {
           {
             number: 6020,
             html_url: "https://github.com/webstudio-is/webstudio/issues/6020",
+            body: formatIssueReport(report),
           },
         ],
       });

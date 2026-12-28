@@ -8,6 +8,7 @@ import env from "~/env/env.server";
 type GitHubIssue = {
   number: number;
   html_url: string;
+  body?: string | null;
 };
 
 type GitHubSearchResponse = {
@@ -315,7 +316,10 @@ export const publishIssueReport = async (
     request,
     token,
   });
-  const existing = search.items?.[0];
+  const marker = `${getReportMarker(input.deduplicationKey)}\n`;
+  const existing = search.items?.find((issue) =>
+    issue.body?.startsWith(marker)
+  );
   if (existing !== undefined) {
     if (input.contribution !== undefined) {
       await requestGitHub({
