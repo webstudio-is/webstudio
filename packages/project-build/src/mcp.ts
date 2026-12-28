@@ -6200,6 +6200,11 @@ const getTemplateRootComponent = (
     : undefined;
 };
 
+const createPageRecipe = {
+  tool: "create-page",
+  input: { name: "<page-name>", path: "/<page-path>" },
+};
+
 const searchFormGuidance =
   "For a search form, remove unrelated required fields or make them optional so visitors can submit only the search term.";
 
@@ -6284,6 +6289,12 @@ const getTemplateDetails = (input: unknown) => {
     found: true,
     usage: `Use insert-component with component "${item.meta.insert.component}" when you want Webstudio to insert this registered template automatically. The files entry is the shadcn-compatible registry:file representation of the same template payload.${formUsage}`,
     recipe: {
+      parentPage: {
+        onlyIfTargetUnknown: true,
+        tool: "list-pages",
+        input: {},
+        createIfMissingAndRequested: createPageRecipe,
+      },
       insert: {
         tool: "insert-component",
         input: {
@@ -7577,10 +7588,7 @@ const metaGoalGuides = [
       'Call insert-fragment-verified exactly once with {"pagePath":"/summer"} so insertion and persisted binding verification share one bounded call; do not guess a page id or alternate input shape. Treat its verification result as the structural and binding checkpoint before attaching tokens or applying fixed style/page updates. If post-commit verification reports an infrastructure failure, do not repeat the insertion; call verify-bindings separately for /summer. Later fixed-value mutations do not require another binding verification. Finish them before asking whether the user wants visual verification, unless they explicitly requested it. If they decline, run a focused static audit and stop without preview or screenshots. If they opt in, call verify-page-responsive once with path "/summer" and exactly the two supplied viewports, 1440x900 and 390x844. It starts or refreshes preview automatically, captures both viewports, and immediately runs the static page audit. Do not call preview.start, screenshot, screenshot.responsive, or audit separately, and do not add exploratory or intermediate captures. Do not mutate, rediscover, or repeat binding verification after this terminal verification begins. The screenshots are the rendered evidence and the bundled audit is the static evidence. Visual similarity is evidence, not permission to discard accessibility or project conventions.',
     ],
     recipe: {
-      createPage: {
-        tool: "create-page",
-        input: { name: "<page-name>", path: "/<page-path>" },
-      },
+      createPage: createPageRecipe,
       insertion: { includeStyles: false },
       tokenReuse: {
         minimumAttachments: 1,

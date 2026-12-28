@@ -6422,6 +6422,54 @@ describe("project session mcp adapter", () => {
     expect(await next([], true)).toBeUndefined();
   });
 
+  test("exposes optional page discovery before template insertion through MCP", async () => {
+    const executeOperation = createExecuteOperation();
+    const server = await createProjectSessionMcpServer({
+      operations: publicMcpOperations,
+      createProjectSession: createSessionFactory(),
+      executeOperation,
+    });
+    const { client, close } = await createConnectedClient(server);
+    try {
+      for (const component of [
+        "form",
+        "@webstudio-is/sdk-components-react-radix:Select",
+      ]) {
+        const result = await client.callTool({
+          name: "templates.get",
+          arguments: { component },
+        });
+        expect(result.structuredContent).toMatchObject({
+          ok: true,
+          data: {
+            recipe: {
+              parentPage: {
+                onlyIfTargetUnknown: true,
+                tool: "list-pages",
+                input: {},
+                createIfMissingAndRequested: {
+                  tool: "create-page",
+                  input: { name: "<page-name>", path: "/<page-path>" },
+                },
+              },
+              ...(component === "form"
+                ? {
+                    emptyText: {
+                      tool: "set-text-content",
+                      input: { operation: "set" },
+                    },
+                  }
+                : {}),
+            },
+          },
+        });
+      }
+      expect(executeOperation).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  });
+
   test("searches registry-only templates without duplicating component templates", async () => {
     const adapter = createProjectSessionMcpCore({
       operations: publicMcpOperations,
@@ -6467,6 +6515,7 @@ describe("project session mcp adapter", () => {
         found: true,
         name: "template:form",
         recipe: {
+          parentPage: expect.any(Object),
           insert: {
             tool: "insert-component",
             input: {
