@@ -193,7 +193,11 @@ export const HorizontalLayout = ({ label, children }: LayoutProps) => (
   </Grid>
 );
 
-export const ResponsiveLayout = ({ label, children }: LayoutProps) => {
+export const ResponsiveLayout = ({
+  label,
+  children,
+  fitContent = false,
+}: LayoutProps & { fitContent?: boolean }) => {
   return (
     <Flex
       align="center"
@@ -207,15 +211,24 @@ export const ResponsiveLayout = ({ label, children }: LayoutProps) => {
       <Box
         css={{
           // wrap label and input when label is more than ~9 characters
-          flexBasis: `calc(30% - ${theme.spacing[5]} / 2)`,
+          flexBasis: fitContent
+            ? "max-content"
+            : `calc(30% - ${theme.spacing[5]} / 2)`,
           // allow content overflow flex basis
           minWidth: "auto",
+          maxWidth: "100%",
         }}
       >
         {label}
       </Box>
       <Box
-        css={{ flexBasis: `calc(70% - ${theme.spacing[5]} / 2)`, flexGrow: 1 }}
+        css={{
+          flexBasis: fitContent
+            ? "max-content"
+            : `calc(70% - ${theme.spacing[5]} / 2)`,
+          flexGrow: 1,
+          maxWidth: "100%",
+        }}
       >
         {children}
       </Box>

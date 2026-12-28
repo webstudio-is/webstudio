@@ -38,6 +38,7 @@ import {
   $pages,
 } from "~/shared/sync/data-stores";
 import { BooleanControl } from "../../controls/boolean";
+import { SelectControl } from "../../controls/select";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import { PropsSectionContainer } from "../props-section";
 import { PlayerControl } from "./player-control";
@@ -47,6 +48,104 @@ import { PlayerControl } from "./player-control";
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
 registerContainers();
+
+test("places compact selectors beside their labels", async () => {
+  const container = document.createElement("div");
+  container.style.width = "240px";
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <div data-control="group">
+            <PlayerControl
+              component="Rive"
+              name="group"
+              instanceId="player"
+              values={new Map()}
+            />
+          </div>
+          <div data-control="select">
+            <SelectControl
+              instanceId="player"
+              propName="fit"
+              prop={undefined}
+              meta={{
+                type: "string",
+                control: "select",
+                required: false,
+                options: ["contain"],
+              }}
+              computedValue="contain"
+              onChange={() => {}}
+            />
+          </div>
+          <div data-long-control style={{ width: 140 }}>
+            <SelectControl
+              instanceId="player"
+              propName="animationTimelineSelection"
+              prop={undefined}
+              meta={{
+                type: "string",
+                control: "select",
+                required: false,
+                options: ["A long animation name"],
+              }}
+              computedValue="A long animation name"
+              onChange={() => {}}
+            />
+          </div>
+          <div data-long-value style={{ width: 180 }}>
+            <SelectControl
+              instanceId="player"
+              propName="fit"
+              prop={undefined}
+              meta={{
+                type: "string",
+                control: "select",
+                required: false,
+                options: ["A particularly long selection"],
+              }}
+              computedValue="A particularly long selection"
+              onChange={() => {}}
+            />
+          </div>
+        </TooltipProvider>
+      )
+    );
+    for (const control of container.querySelectorAll("[data-control]")) {
+      const [label, select] = control.querySelectorAll("button");
+      expect(select.getBoundingClientRect().top).toBeCloseTo(
+        label.getBoundingClientRect().top,
+        -1
+      );
+    }
+    const longControl = container.querySelector<HTMLElement>(
+      "[data-long-control]"
+    )!;
+    const [longLabel, longSelect] = longControl.querySelectorAll("button");
+    expect(longSelect.getBoundingClientRect().top).toBeGreaterThan(
+      longLabel.getBoundingClientRect().top
+    );
+    expect(longControl.scrollWidth).toBe(longControl.clientWidth);
+    const longValue =
+      container.querySelector<HTMLElement>("[data-long-value]")!;
+    const [valueLabel, valueSelect] = longValue.querySelectorAll("button");
+    expect(valueSelect.getBoundingClientRect().top).toBeGreaterThan(
+      valueLabel.getBoundingClientRect().top
+    );
+    expect(longValue.scrollWidth).toBe(longValue.clientWidth);
+    longValue.style.width = "240px";
+    expect(valueSelect.getBoundingClientRect().top).toBeCloseTo(
+      valueLabel.getBoundingClientRect().top,
+      -1
+    );
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});
 
 test("connects a nested Lottie to a named ancestor, chooses an entry by name and disconnects", async () => {
   const container = document.createElement("div");
@@ -407,7 +506,7 @@ const setModelOptions = (selector: string, options: PropOptions) =>
 
 test("adds, connects and removes Rive properties independently", async () => {
   const container = document.createElement("div");
-  container.style.cssText = "width: 300px; height: 75vh; overflow: auto";
+  container.style.cssText = "width: 240px; height: 75vh; overflow: auto";
   document.body.appendChild(container);
   const root = createRoot(container);
   const group = "@webstudio-is/sdk-components-animation:AnimateChildren";
@@ -418,6 +517,7 @@ test("adds, connects and removes Rive properties independently", async () => {
   const metas = $registeredComponentMetas.get();
   const permit = $authPermit.get();
   const selector = ["rive", "outer"];
+  const longName = "veryLongPropertyNameThatShouldBeTruncatedInsideThePanel";
   const player: Instance = {
     id: "rive",
     type: "instance",
@@ -470,7 +570,12 @@ test("adds, connects and removes Rive properties independently", async () => {
     selectInstance(selector);
     setModelOptions(selector.join(","), {
       number: {
-        options: ["apple/stockChange", "tesla/stockChange", "rootNumber"],
+        options: [
+          "apple/stockChange",
+          "tesla/stockChange",
+          "rootNumber",
+          `${longName}/stockChange`,
+        ],
       },
       riveBoolean: { options: ["enabled"] },
       riveColor: { options: ["rootColor"] },
@@ -525,6 +630,39 @@ test("adds, connects and removes Rive properties independently", async () => {
       (button) => button.textContent?.trim() === "0 properties"
     );
     expect(nested).toBeTruthy();
+    const appleLabel = panel.querySelector<HTMLElement>('[title="apple"]')!;
+    expect(nested!.getBoundingClientRect().top).toBeCloseTo(
+      appleLabel.getBoundingClientRect().top,
+      -1
+    );
+    expect(panel.querySelector('button[aria-label="Remove"] svg')).toBeTruthy();
+    await add(panel, longName);
+    const longLabel = [...panel.querySelectorAll<HTMLElement>("[title]")].find(
+      (item) => item.title === longName
+    )!;
+    let longRow = longLabel.parentElement!;
+    while (!longRow.querySelector('button[aria-label="Remove"]')) {
+      longRow = longRow.parentElement!;
+    }
+    const longCount = [...longRow.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "0 properties"
+    )!;
+    expect(longCount.getBoundingClientRect().top).toBeCloseTo(
+      longLabel.getBoundingClientRect().top,
+      -1
+    );
+    expect(getComputedStyle(longLabel).textOverflow).toBe("ellipsis");
+    expect(longLabel.scrollWidth).toBeGreaterThan(longLabel.clientWidth);
+    const removeLong = longRow.querySelector<HTMLButtonElement>(
+      'button[aria-label="Remove"]'
+    )!;
+    expect(longCount.getBoundingClientRect().right).toBeLessThanOrEqual(
+      removeLong.getBoundingClientRect().left
+    );
+    expect(removeLong.getBoundingClientRect().right).toBeLessThanOrEqual(
+      panel.getBoundingClientRect().right
+    );
+    await act(async () => userEvent.click(removeLong));
     await act(async () => userEvent.click(nested!));
     await expect
       .poll(() => document.querySelectorAll('[role="dialog"]').length)
@@ -537,6 +675,22 @@ test("adds, connects and removes Rive properties independently", async () => {
       .poll(() => document.querySelectorAll('[role="dialog"]').length)
       .toBe(1);
     await add(panel, "rootNumber");
+    expect(openProperties?.textContent).toContain("2 properties");
+    const labels = [...container.querySelectorAll<HTMLButtonElement>("button")];
+    const modelLabel = labels.find(
+      (button) => button.textContent?.trim() === "Model properties"
+    )!;
+    const groupLabel = labels.find(
+      (button) => button.textContent?.trim() === "Group"
+    )!;
+    expect(modelLabel.getBoundingClientRect().left).toBeCloseTo(
+      groupLabel.getBoundingClientRect().left,
+      0
+    );
+    expect(openProperties!.getBoundingClientRect().top).toBeCloseTo(
+      modelLabel.getBoundingClientRect().top,
+      -1
+    );
     const rows = () =>
       [...$props.get().values()].filter((prop) => prop.instanceId === "rive");
     expect(rows()[0].name).toMatch(/^modelProperties-.*-path$/);
@@ -544,8 +698,8 @@ test("adds, connects and removes Rive properties independently", async () => {
       true
     );
     expect(rows()[2].value).toEqual(["apple", "stockChange"]);
-    const removeNested = [...panel.querySelectorAll("button")].find(
-      (button) => button.textContent === "Remove"
+    const removeNested = panel.querySelector<HTMLButtonElement>(
+      'button[aria-label="Remove"]'
     );
     await act(async () => userEvent.click(removeNested!));
     expect(rows().map((prop) => prop.value)).toEqual([["rootNumber"]]);
@@ -568,8 +722,8 @@ test("adds, connects and removes Rive properties independently", async () => {
     await expect
       .poll(() => rows().find((prop) => prop.name.endsWith("-start"))?.value)
       .toBe(0.5);
-    const remove = [...panel.querySelectorAll("button")].find(
-      (button) => button.textContent === "Remove"
+    const remove = panel.querySelector<HTMLButtonElement>(
+      'button[aria-label="Remove"]'
     );
     await act(async () => userEvent.click(remove!));
     expect(rows().map((prop) => prop.value)).toEqual([
@@ -790,13 +944,12 @@ test("shows only the writable Rive field in Content mode", async () => {
     );
     expect(container.querySelector("textarea")?.value).toBe("Title");
     expect(container.querySelector("textarea")).not.toBeDisabled();
-    for (const label of [
-      "Group",
-      "Animation",
-      "Remove",
-      "Add property",
-      "subtitle",
-    ]) {
+    expect(
+      container.querySelector(
+        '[aria-label="Remove"], [aria-label="Add property"]'
+      )
+    ).toBeNull();
+    for (const label of ["Group", "Animation", "subtitle"]) {
       expect(container.textContent).not.toContain(label);
     }
   } finally {
@@ -971,8 +1124,8 @@ test("opens each level of a static object control and edits only the chosen leaf
     let panel = await openLeaf();
     expect(panel.textContent).toContain("__proto__");
     expect(panel.querySelector("textarea")).toBeNull();
-    const remove = [...panel.querySelectorAll("button")].find(
-      (button) => button.textContent?.trim() === "Remove"
+    const remove = panel.querySelector<HTMLButtonElement>(
+      'button[aria-label="Remove"]'
     );
     await act(async () => userEvent.click(remove!));
     expect([...$props.get().values()]).toEqual([scalar]);

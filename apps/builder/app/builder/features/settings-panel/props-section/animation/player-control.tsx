@@ -10,7 +10,7 @@ import { Select } from "@webstudio-is/design-system";
 import { $propsIndex, $selectedInstanceSelector } from "~/shared/nano-states";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import { PropertyLabel } from "../../property-label";
-import { VerticalLayout } from "../../shared";
+import { ResponsiveLayout } from "../../shared";
 import { AncestorSelect, getAncestors } from "./ancestor-select";
 
 export const PlayerControl = ({
@@ -104,7 +104,10 @@ export const PlayerControl = ({
   };
   if (name === "group") {
     return (
-      <VerticalLayout label={<PropertyLabel name={prefix + name} />}>
+      <ResponsiveLayout
+        fitContent
+        label={<PropertyLabel name={prefix + name} />}
+      >
         <AncestorSelect
           options={[
             { value: "none", label: "None" },
@@ -126,7 +129,7 @@ export const PlayerControl = ({
           }
           onChange={connect}
         />
-      </VerticalLayout>
+      </ResponsiveLayout>
     );
   }
   if (typeof selection !== "string" || !findGroup(selection)) {
@@ -141,9 +144,9 @@ export const PlayerControl = ({
   }
   const index = getAnimationEntryIndex(entries, values.get(animationName));
   return (
-    <VerticalLayout label={<PropertyLabel name={prefix + name} />}>
+    <ResponsiveLayout fitContent label={<PropertyLabel name={prefix + name} />}>
       <Select
-        fullWidth
+        css={{ maxWidth: "100%" }}
         options={entries.map((_, i) => String(i))}
         value={String(index)}
         getLabel={(value) => {
@@ -160,6 +163,6 @@ export const PlayerControl = ({
         }}
         onChange={(value) => connect(selection, Number(value))}
       />
-    </VerticalLayout>
+    </ResponsiveLayout>
   );
 };

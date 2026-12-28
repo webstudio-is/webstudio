@@ -8,13 +8,14 @@ import { parseColor } from "@webstudio-is/css-data";
 import { color, toValue, type StyleValue } from "@webstudio-is/css-engine";
 import { ColorPickerControl } from "~/builder/features/style-panel/shared/color-picker";
 import { TextControl } from "../controls/text";
-import { PlusIcon } from "@webstudio-is/icons";
+import { MinusIcon, PlusIcon } from "@webstudio-is/icons";
 import { formatJsonValue } from "~/builder/shared/variable-value-preview";
 import { useBindableControl } from "../controls/use-bindable-control";
 import { BindableExpressionControl } from "~/builder/shared/bindable-expression";
 import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 import { useStore } from "@nanostores/react";
 import {
+  Box,
   Button,
   Flex,
   FloatingPanel,
@@ -24,6 +25,7 @@ import {
   DropdownMenuItem,
   SectionTitleButton,
   Separator,
+  SmallIconButton,
   Text,
   theme,
 } from "@webstudio-is/design-system";
@@ -205,27 +207,29 @@ export const ObjectControl = ({
     }
   };
   return (
-    <ObjectPanel
-      context={{
-        instanceKey,
-        instanceId,
-        renderLeaf,
-        options,
-        namespace,
-        canEditRow,
-        createRowPrefix,
-        rootMeta: meta,
-        design,
-        saved,
-        computed,
-        onChange,
-        remove,
-      }}
-      node={node}
-      properties={properties}
-      path={[]}
-      label={meta.label ?? namespace}
-    />
+    <Box css={{ paddingInline: design ? theme.panel.paddingInline : 0 }}>
+      <ObjectPanel
+        context={{
+          instanceKey,
+          instanceId,
+          renderLeaf,
+          options,
+          namespace,
+          canEditRow,
+          createRowPrefix,
+          rootMeta: meta,
+          design,
+          saved,
+          computed,
+          onChange,
+          remove,
+        }}
+        node={node}
+        properties={properties}
+        path={[]}
+        label={meta.label ?? namespace}
+      />
+    </Box>
   );
 };
 
@@ -398,14 +402,18 @@ const ObjectPanel = ({
                   label={title}
                 />
               ) : (
-                <Text truncate title={title}>
+                <Text truncate title={title} css={{ minWidth: 0 }}>
                   {title}
                 </Text>
               )}
               {design && (
-                <Button type="button" color="ghost" onClick={removeChild}>
-                  Remove
-                </Button>
+                <SmallIconButton
+                  type="button"
+                  variant="destructive"
+                  aria-label="Remove"
+                  icon={<MinusIcon />}
+                  onClick={removeChild}
+                />
               )}
             </Flex>
             {editable &&
@@ -480,36 +488,44 @@ const ObjectPanel = ({
       </Button>
     </FloatingPanel>
   );
+  const control = (
+    <BindableExpressionControl
+      {...binding}
+      showBinding={
+        (node.children.size === 0 || Boolean(prop)) && binding.showBinding
+      }
+      value={boundValue}
+      onChangeValue={(value) => onChange(target, { type: "json", value })}
+      onChangeExpression={(value) =>
+        onChange(target, { type: "expression", value })
+      }
+      onRemove={() => remove([target])}
+      renderControl={() => panel}
+    />
+  );
+  if (path.length > 0) {
+    return (
+      <Flex align="center" gap="2" css={{ flex: "1 1 0%", minWidth: 0 }}>
+        <Text truncate title={label} css={{ minWidth: 0 }}>
+          {label}
+        </Text>
+        <Box css={{ flexShrink: 0 }}>{control}</Box>
+      </Flex>
+    );
+  }
   return (
     <ResponsiveLayout
+      fitContent
       label={
-        path.length === 0 ? (
-          <PropertyLabelContext.Provider value={label}>
-            <PropertyLabel
-              name={marker ?? namespace}
-              onDelete={() => remove([...saved.keys()])}
-            />
-          </PropertyLabelContext.Provider>
-        ) : (
-          <Text truncate title={label}>
-            {label}
-          </Text>
-        )
+        <PropertyLabelContext.Provider value={label}>
+          <PropertyLabel
+            name={marker ?? namespace}
+            onDelete={() => remove([...saved.keys()])}
+          />
+        </PropertyLabelContext.Provider>
       }
     >
-      <BindableExpressionControl
-        {...binding}
-        showBinding={
-          (node.children.size === 0 || Boolean(prop)) && binding.showBinding
-        }
-        value={boundValue}
-        onChangeValue={(value) => onChange(target, { type: "json", value })}
-        onChangeExpression={(value) =>
-          onChange(target, { type: "expression", value })
-        }
-        onRemove={() => remove([target])}
-        renderControl={() => panel}
-      />
+      {control}
     </ResponsiveLayout>
   );
 };
