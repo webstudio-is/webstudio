@@ -16,7 +16,10 @@ export const NumberControl = ({
   propName,
   computedValue,
   onChange,
-}: ControlProps<"number">) => {
+  renderInput,
+}: ControlProps<"number"> & {
+  renderInput?: (id: string, readOnly: boolean) => React.ReactElement;
+}) => {
   const id = useId();
 
   const [isInvalid, setIsInvalid] = useState(false);
@@ -71,39 +74,43 @@ export const NumberControl = ({
             value: Number.isNaN(number) ? 0 : number,
           });
         }}
-        renderControl={({ readOnly }) => (
-          <Tooltip
-            content={binding.fieldError ?? ""}
-            open={binding.fieldError === undefined ? false : undefined}
-          >
-            <InputField
-              id={id}
-              disabled={readOnly}
-              type="number"
-              value={localValue.value}
-              color={
-                isInvalid || binding.fieldError !== undefined
-                  ? "error"
-                  : undefined
-              }
-              aria-invalid={
-                isInvalid || binding.fieldError !== undefined || undefined
-              }
-              onChange={({ target: { valueAsNumber, value } }) => {
-                localValue.set(
-                  Number.isNaN(valueAsNumber) ? value : valueAsNumber
-                );
-                setIsInvalid(false);
-              }}
-              onBlur={localValue.save}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  localValue.save();
+        renderControl={({ readOnly }) =>
+          renderInput ? (
+            renderInput(id, Boolean(readOnly))
+          ) : (
+            <Tooltip
+              content={binding.fieldError ?? ""}
+              open={binding.fieldError === undefined ? false : undefined}
+            >
+              <InputField
+                id={id}
+                disabled={readOnly}
+                type="number"
+                value={localValue.value}
+                color={
+                  isInvalid || binding.fieldError !== undefined
+                    ? "error"
+                    : undefined
                 }
-              }}
-            />
-          </Tooltip>
-        )}
+                aria-invalid={
+                  isInvalid || binding.fieldError !== undefined || undefined
+                }
+                onChange={({ target: { valueAsNumber, value } }) => {
+                  localValue.set(
+                    Number.isNaN(valueAsNumber) ? value : valueAsNumber
+                  );
+                  setIsInvalid(false);
+                }}
+                onBlur={localValue.save}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    localValue.save();
+                  }
+                }}
+              />
+            </Tooltip>
+          )
+        }
       />
     </ResponsiveLayout>
   );

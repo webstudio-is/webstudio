@@ -29,6 +29,7 @@ import {
 } from "@webstudio-is/react-sdk";
 import {
   $isContentMode,
+  $memoryProps,
   $registeredComponentMetas,
 } from "~/shared/nano-states";
 import { $instances } from "~/shared/sync/data-stores";
@@ -41,6 +42,23 @@ import {
   type PropValue,
 } from "../shared";
 import { getEditableTextTarget } from "@webstudio-is/project-build/runtime";
+
+// Keep previews on the selected instance path without changing stored props.
+export const setPropPreview = (key: string, name: string, prop?: Prop) => {
+  const previews = new Map($memoryProps.get());
+  const fields: Props = new Map(previews.get(key));
+  if (prop) {
+    fields.set(name, prop);
+  } else if (!fields.delete(name)) {
+    return;
+  }
+  if (fields.size) {
+    previews.set(key, fields);
+  } else {
+    previews.delete(key);
+  }
+  $memoryProps.set(previews);
+};
 
 type PropOrName = { prop?: Prop; propName: string };
 

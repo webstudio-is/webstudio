@@ -12240,6 +12240,13 @@ test("inserts a Rive player, connects a named animation, and binds its number th
         },
         { instanceId, name: "group", type: "string", value: "nearest" },
         { instanceId, name: "timeline", type: "boolean", value: true },
+        { instanceId, name: "rive-a-name", type: "string", value: "width" },
+        {
+          instanceId,
+          name: "rive-a-group",
+          type: "string",
+          value: "anim-group",
+        },
         { instanceId, name: "number", type: "string", value: "level" },
         { instanceId, name: "startValue", type: "number", value: 20 },
         { instanceId, name: "endValue", type: "number", value: 80 },
@@ -12260,6 +12267,11 @@ test("inserts a Rive player, connects a named animation, and binds its number th
       bindings: [
         {
           instanceId,
+          name: "rive-a-start",
+          binding: { type: "expression", value: "gaugeValue" },
+        },
+        {
+          instanceId,
           name: "value",
           binding: { type: "expression", value: "gaugeValue" },
         },
@@ -12272,6 +12284,8 @@ test("inserts a Rive player, connects a named animation, and binds its number th
   });
   expect(inspected.structuredContent.data).toMatchObject({
     props: expect.arrayContaining([
+      expect.objectContaining({ name: "rive-a-animation", value: "Gauge" }),
+      expect.objectContaining({ name: "rive-a-start", type: "expression" }),
       expect.objectContaining({ name: "animation", value: "Gauge" }),
       expect.objectContaining({ name: "number", value: "level" }),
       expect.objectContaining({ name: "value", type: "expression" }),

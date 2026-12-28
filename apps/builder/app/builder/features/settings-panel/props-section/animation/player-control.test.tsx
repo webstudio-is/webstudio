@@ -1,3 +1,12 @@
+import { getPropRowField } from "@webstudio-is/sdk/runtime";
+import {
+  blockBodyComponent,
+  blockComponent,
+  encodeDataSourceVariable,
+  type Prop,
+  type Instance,
+} from "@webstudio-is/sdk";
+import { $externalContentRoots } from "~/shared/external-content-mutations";
 import { registerContainers } from "~/shared/sync/sync-stores";
 import { createDefaultPages } from "@webstudio-is/project-build";
 import { act } from "react-dom/test-utils";
@@ -8,10 +17,15 @@ import { TooltipProvider } from "@webstudio-is/design-system";
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 import {
   $authPermit,
+  $builderMode,
+  $propValuesByInstanceSelector,
+  $memoryProps,
+  $propValuesByInstanceSelectorWithMemoryProps,
   $registeredComponentMetas,
   $selectedPageId,
   getInstanceKey,
   selectInstance,
+  setPropOptions,
 } from "~/shared/nano-states";
 import { $assets, $instances, $props, $pages } from "~/shared/sync/data-stores";
 import { BooleanControl } from "../../controls/boolean";
@@ -373,5 +387,361 @@ test("connects a nested Lottie to a named ancestor, chooses an entry by name and
     $pages.set(pages);
     $selectedPageId.set(selectedPageId);
     $assets.set(assets);
+  }
+});
+
+test("adds, connects and removes Rive properties independently", async () => {
+  const container = document.createElement("div");
+  container.style.cssText = "width: 300px; height: 75vh; overflow: auto";
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const group = "@webstudio-is/sdk-components-animation:AnimateChildren";
+  const instances = $instances.get();
+  const props = $props.get();
+  const pages = $pages.get();
+  const selectedPageId = $selectedPageId.get();
+  const metas = $registeredComponentMetas.get();
+  const permit = $authPermit.get();
+  const selector = ["rive", "outer"];
+  const player: Instance = {
+    id: "rive",
+    type: "instance",
+    component: "Rive",
+    children: [],
+  };
+  try {
+    $pages.set(
+      createDefaultPages({ rootInstanceId: "outer", homePageId: "home" })
+    );
+    $selectedPageId.set("home");
+    $instances.set(
+      new Map<string, Instance>([
+        ["rive", player],
+        [
+          "outer",
+          {
+            id: "outer",
+            type: "instance",
+            component: group,
+            label: "Cards",
+            children: [{ type: "id", value: "rive" }],
+          },
+        ],
+      ])
+    );
+    $props.set(
+      new Map([
+        [
+          "action",
+          {
+            id: "action",
+            name: "action",
+            type: "animationAction",
+            instanceId: "outer",
+            value: {
+              type: "scroll",
+              animations: ["Fade", "Rotate"].map((name) => ({
+                name,
+                timing: {},
+                keyframes: [],
+              })),
+            },
+          },
+        ],
+      ])
+    );
+    $registeredComponentMetas.set(componentMetas);
+    $authPermit.set("build");
+    selectInstance(selector);
+    setPropOptions(selector.join(","), {
+      number: { options: ["apple/stockChange", "tesla/stockChange"] },
+      riveBoolean: { options: ["enabled"] },
+      riveColor: { options: ["rootColor"] },
+    });
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <PropsSectionContainer
+            selectedInstance={player}
+            selectedInstanceKey={getInstanceKey(selector)}
+          />
+        </TooltipProvider>
+      )
+    );
+    const choose = async (label: string, value: string) => {
+      const field = [
+        ...container.querySelectorAll<HTMLElement>('[role="combobox"]'),
+      ].findLast((item) => item.textContent?.trim() === label);
+      expect(field).toBeDefined();
+      field!.scrollIntoView({ block: "center" });
+      await act(async () => userEvent.click(field!));
+      const option = [
+        ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+      ].find((item) => item.textContent?.trim() === value);
+      expect(option).toBeDefined();
+      await act(async () => userEvent.click(option!));
+    };
+    await choose("Add property", "apple/stockChange");
+    const rows = () =>
+      [...$props.get().values()].filter((prop) => prop.instanceId === "rive");
+    await choose("None", "Cards");
+    await choose("Fade", "Rotate");
+    expect(rows().find((prop) => prop.name.endsWith("-animation"))?.value).toBe(
+      "Rotate"
+    );
+    expect(container.textContent).toContain("Start");
+    expect(container.textContent).toContain("End");
+    await choose("Add property", "enabled");
+    await choose("None", "Cards");
+    const start = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Start"]'
+    );
+    expect(start).toBeTruthy();
+    await act(async () => userEvent.fill(start!, "50%"));
+    await act(async () => userEvent.keyboard("{Enter}"));
+    await expect
+      .poll(() => rows().find((prop) => prop.name.endsWith("-start"))?.value)
+      .toBe(0.5);
+    const remove = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Remove"
+    );
+    await act(async () => userEvent.click(remove!));
+    expect(rows().map((prop) => prop.value)).toEqual([
+      "enabled",
+      "outer",
+      "Fade",
+      0.5,
+    ]);
+    await choose("Add property", "rootColor");
+    expect(container.querySelectorAll("color-input")).toHaveLength(1);
+    await choose("None", "Cards");
+    const colors = container.querySelectorAll("color-input");
+    expect(colors).toHaveLength(2);
+    const instanceKey = getInstanceKey(selector);
+    const colorName = rows().find((prop) => prop.value === "rootColor")!.name;
+    const endName = getPropRowField(colorName)!.prefix + "end";
+    const saved = () => rows().find((prop) => prop.name === endName)?.value;
+    const preview = () =>
+      $memoryProps.get().get(instanceKey)?.get(endName)?.value;
+    const change = (value: string) =>
+      act(() => {
+        colors[1].dispatchEvent(
+          new CustomEvent("change", { detail: { value, colorspace: "hex" } })
+        );
+      });
+    act(() => {
+      colors[1].dispatchEvent(new Event("open"));
+    });
+    change("#0070ff");
+    expect(
+      $propValuesByInstanceSelectorWithMemoryProps
+        .get()
+        .get(instanceKey)
+        ?.get(endName)
+    ).toBe("#0070ff");
+    expect(saved()).toBeUndefined();
+    act(() => {
+      document.dispatchEvent(new Event("pointerup"));
+      colors[1].dispatchEvent(new Event("close"));
+    });
+    expect(preview()).toBeUndefined();
+    expect(saved()).toBe("#0070ff");
+    act(() => {
+      colors[1].dispatchEvent(new Event("open"));
+    });
+    change("#23567a");
+    expect(preview()).toBe("#23567a");
+    change("#0070ff");
+    expect(preview()).toBeUndefined();
+    change("#23567a");
+    // Options are cleared while a new file is loading, then replaced by the selected artboard.
+    act(() => setPropOptions(selector.join(","), undefined));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    act(() =>
+      setPropOptions(selector.join(","), {
+        riveBoolean: { options: ["enabled"] },
+      })
+    );
+    expect(container.textContent).toContain("rootColor");
+    expect(container.querySelectorAll("color-input")).toHaveLength(0);
+    act(() =>
+      setPropOptions(selector.join(","), {
+        riveBoolean: { options: ["enabled"] },
+        riveColor: { options: ["rootColor"] },
+      })
+    );
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelectorAll("color-input")).toHaveLength(2);
+    expect(preview()).toBeUndefined();
+    expect(saved()).toBe("#0070ff");
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    setPropOptions(selector.join(","), undefined);
+    selectInstance(undefined);
+    $registeredComponentMetas.set(metas);
+    $authPermit.set(permit);
+    $props.set(props);
+    $instances.set(instances);
+    $pages.set(pages);
+    $selectedPageId.set(selectedPageId);
+  }
+});
+
+test("shows only the writable Rive field in Content mode", async () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const selector = ["rive", "block"];
+  const key = getInstanceKey(selector);
+  const player: Instance = {
+    type: "instance",
+    id: "rive",
+    component: "Rive",
+    children: [],
+  };
+  const instances = $instances.get();
+  const props = $props.get();
+  const permit = $authPermit.get();
+  const mode = $builderMode.get();
+  const metas = $registeredComponentMetas.get();
+  const roots = $externalContentRoots.get();
+  const values = $propValuesByInstanceSelector.get();
+  try {
+    $registeredComponentMetas.set(componentMetas);
+    $instances.set(
+      new Map<string, Instance>([
+        [
+          "block",
+          {
+            type: "instance",
+            id: "block",
+            component: blockComponent,
+            children: [
+              { type: "id", value: "rive" },
+              { type: "id", value: "body" },
+            ],
+          },
+        ],
+        [
+          "body",
+          {
+            type: "instance",
+            id: "body",
+            component: blockBodyComponent,
+            children: [],
+          },
+        ],
+        ["rive", player],
+      ])
+    );
+    const fields: Prop[] = [
+      {
+        id: "document",
+        instanceId: "block",
+        type: "parameter",
+        name: "document",
+        value: "doc",
+      },
+      {
+        id: "source",
+        instanceId: "block",
+        type: "asset",
+        name: "src",
+        value: "article",
+      },
+      {
+        id: "name",
+        instanceId: "rive",
+        type: "string",
+        name: "rive-a-name",
+        value: "title",
+      },
+      {
+        id: "value",
+        instanceId: "rive",
+        type: "expression",
+        name: "rive-a-value",
+        value: encodeDataSourceVariable("doc") + ".frontmatter.title",
+        mode: "readwrite",
+      },
+      {
+        id: "hidden",
+        instanceId: "rive",
+        type: "string",
+        name: "rive-b-name",
+        value: "subtitle",
+      },
+    ];
+    $props.set(new Map(fields.map((field) => [field.id, field])));
+    $externalContentRoots.set(
+      new Map([
+        [
+          "root",
+          {
+            blockInstanceId: "block",
+            instanceIds: new Set(["rive"]),
+            mutationRevision: 0,
+            document: {
+              frontmatter: { properties: { title: "Title" } },
+              children: [],
+            },
+          },
+        ],
+      ])
+    );
+    $authPermit.set("edit");
+    $builderMode.set("content");
+    selectInstance(selector);
+    setPropOptions(selector.join(","), {
+      riveString: { options: ["title", "subtitle", "other"] },
+    });
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <PropsSectionContainer
+            selectedInstance={player}
+            selectedInstanceKey={key}
+          />
+        </TooltipProvider>
+      )
+    );
+    act(() =>
+      $propValuesByInstanceSelector.set(
+        new Map([
+          [
+            key,
+            new Map([
+              ["rive-a-name", "title"],
+              ["rive-a-value", "Title"],
+              ["rive-b-name", "subtitle"],
+            ]),
+          ],
+        ])
+      )
+    );
+    expect(container.querySelector("textarea")?.value).toBe("Title");
+    expect(container.querySelector("textarea")).not.toBeDisabled();
+    for (const label of [
+      "Group",
+      "Animation",
+      "Remove",
+      "Add property",
+      "subtitle",
+    ]) {
+      expect(container.textContent).not.toContain(label);
+    }
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    setPropOptions(selector.join(","), undefined);
+    selectInstance(undefined);
+    $builderMode.set(mode);
+    $authPermit.set(permit);
+    $externalContentRoots.set(roots);
+    $registeredComponentMetas.set(metas);
+    $props.set(props);
+    $instances.set(instances);
+    $propValuesByInstanceSelector.set(values);
   }
 });

@@ -32,6 +32,13 @@ test.each(["Box", "Rive"])(
     const bundledRuntime = scripts.some((file) =>
       Object.keys(file.modules).some((id) => id.includes("/@rive-app/canvas/"))
     );
+    const nameTables = scripts.filter((file) =>
+      Object.keys(file.modules).some((id) =>
+        id.includes("/colord/plugins/names.")
+      )
+    );
+    expect(nameTables.length).toBe(component === "Rive" ? 1 : 0);
+    expect(nameTables.some((file) => file.isEntry)).toBe(false);
     expect(bundledRuntime).toBe(component === "Rive");
     expect(entries.some((file) => file.code.includes(encoded))).toBe(false);
     expect(scripts.some((file) => file.code.includes(encoded))).toBe(

@@ -1,3 +1,4 @@
+import { getPropRowField } from "@webstudio-is/sdk/runtime";
 import {
   coreMetas,
   type Instance,
@@ -17,13 +18,27 @@ for (const library of componentMetaLibraries) {
 
 export const getAncestorReferenceMeta = (
   component: string | undefined,
-  propName: string
+  propName: string,
+  value?: string
 ) => {
-  const prop = component
-    ? componentMetas.get(component)?.props?.[propName]
-    : undefined;
-  if (prop?.control === "select") {
-    return prop.ancestorReference;
+  const props = component ? componentMetas.get(component)?.props : undefined;
+  const row = props?.[propName] ? undefined : getPropRowField(propName);
+  const prop = props?.[row?.field ?? propName];
+  if (
+    prop?.control === "select" &&
+    prop.ancestorReference &&
+    (value === undefined || !prop.options.includes(value))
+  ) {
+    const reference = prop.ancestorReference;
+    if (!row) {
+      return reference;
+    }
+    if (row.namespace === reference.rowNamespace) {
+      return {
+        ...reference,
+        selectionProp: row.prefix + reference.selectionProp,
+      };
+    }
   }
 };
 

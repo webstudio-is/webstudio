@@ -23,3 +23,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 out_of_band.riv is the upstream out_of_band/walle.riv file.
+
+artboard_db_test.riv is from https://github.com/rive-app/rive-react/blob/main/examples/public/artboard_db_test.riv
+Copyright (c) 2021 Rive, under the same MIT License above.

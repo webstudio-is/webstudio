@@ -3,6 +3,7 @@ import type { IsEqual } from "type-fest";
 import {
   createAnimationBreakpointMatcher,
   getTagFromProps,
+  getPropRowField,
   matchMediaBreakpoints,
   tagProperty,
 } from "./runtime";
@@ -183,4 +184,21 @@ describe("createAnimationBreakpointMatcher", () => {
       )
     ).toBe(reducedStops);
   });
+});
+
+test("identifies a repeated prop without splitting hyphenated row IDs", () => {
+  expect(getPropRowField("item-a-b_C3-title")).toEqual({
+    namespace: "item",
+    prefix: "item-a-b_C3-",
+    field: "title",
+  });
+  for (const name of [
+    "item-title",
+    "item--title",
+    "item-a!b-title",
+    "item-a-",
+    "item-a-field/other",
+  ]) {
+    expect(getPropRowField(name)).toBeUndefined();
+  }
 });

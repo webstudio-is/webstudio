@@ -18,6 +18,21 @@ export * from "./managed-form-email";
 export * from "./form-submission";
 export * from "./json-ld";
 
+// Repeated fields are normal props named <namespace>-<row ID>-<field>.
+// NanoIDs allow hyphens, so only the first and last separators delimit the ID.
+export const getPropRowField = (
+  name: string,
+  row?: { namespace: string; fields: readonly string[] }
+) => {
+  const match = /^(([a-zA-Z]+)-[a-zA-Z0-9_-]+-)([a-zA-Z]+)$/.exec(name);
+  if (
+    match &&
+    (!row || (match[2] === row.namespace && row.fields.includes(match[3])))
+  ) {
+    return { prefix: match[1], namespace: match[2], field: match[3] };
+  }
+};
+
 export const tagProperty = "data-ws-tag";
 
 export const getTagFromProps = (

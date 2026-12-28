@@ -1,8 +1,45 @@
+import { getPropRowField } from "@webstudio-is/sdk/runtime";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import rive from "@rive-app/canvas";
 import { expect, test } from "vitest";
-import { getHostedAssetUrl, readRiveFile } from "./rive-options";
+import {
+  getHostedAssetUrl,
+  rivePropertyRow,
+  getRiveOptions,
+  readRiveFile,
+} from "./rive-options";
+
+test("finds typed properties in nested view models", async () => {
+  const wasm = await readFile(
+    createRequire(import.meta.url).resolve("@rive-app/canvas/rive.wasm")
+  );
+  rive.RuntimeLoader.setWasmBinary(Uint8Array.from(wasm).buffer);
+  rive.RuntimeLoader.setWasmFallbackUrl(null);
+  const bytes = await readFile(
+    new URL("./fixtures/rive/library_view_model_test.riv", import.meta.url)
+  );
+  const { source, file } = await readRiveFile(
+    rive.RiveFile,
+    Uint8Array.from(bytes).buffer
+  );
+  try {
+    const options = getRiveOptions(file, "host_artboard");
+    expect(options.number.options).toEqual(["vm2inhost/vm1invm2/size"]);
+    expect(options.riveString.options).toEqual([
+      "vm2inhost/vm1invm2/eventstring",
+    ]);
+    expect(options.riveEnum.options).toEqual(["vm2inhost/vm1invm2/place"]);
+    expect(options["riveEnum:vm2inhost/vm1invm2/place"].options).toEqual([
+      "italy",
+      "uk",
+      "usa",
+    ]);
+    expect(options.riveColor.options).toEqual(["vm2inhost/vm1invm2/color"]);
+  } finally {
+    source.cleanup();
+  }
+});
 
 test("inspects files with hosted assets without downloading them", async () => {
   const wasm = await readFile(
@@ -42,4 +79,12 @@ test("allows only Rive's asset endpoints", () => {
   expect(
     getHostedAssetUrl("https://public.rive.app/other", "asset")
   ).toBeUndefined();
+});
+
+test("claims only supported fields in the Rive namespace", () => {
+  expect(getPropRowField("rive-a-b-group", rivePropertyRow)?.prefix).toBe(
+    "rive-a-b-"
+  );
+  expect(getPropRowField("rive-a-other", rivePropertyRow)).toBeUndefined();
+  expect(getPropRowField("other-a-group", rivePropertyRow)).toBeUndefined();
 });

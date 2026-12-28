@@ -2,6 +2,31 @@ import type { FileAsset, RiveFile } from "@rive-app/canvas";
 import type { ViewModelInstance } from "@rive-app/canvas/rive_advanced.mjs";
 import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 
+export const rivePropertyRow = {
+  namespace: "rive",
+  fields: ["name", "group", "animation", "start", "end", "value"],
+} as const;
+
+const propertyKeys = new Map<string, string>([
+  ["number", "number"],
+  ["string", "riveString"],
+  ["boolean", "riveBoolean"],
+  ["color", "riveColor"],
+  ["enumType", "riveEnum"],
+  ["trigger", "riveTrigger"],
+  ["artboard", "riveArtboard"],
+]);
+
+export const getRivePropertyTypes = (options: PropOptions) => {
+  const properties = new Map<string, string>();
+  for (const [type, key] of propertyKeys) {
+    for (const name of options[key]?.options ?? []) {
+      properties.set(name, type);
+    }
+  }
+  return properties;
+};
+
 const hostedAssetBases = new Set([
   "https://public.rive.app/cdn/uuid",
   "https://public.uat.rive.app/cdn/uuid",
@@ -67,38 +92,56 @@ export const readRiveFile = async (
   }
 };
 
-const collectNumbers = (
-  model: ViewModelInstance,
-  prefix: string,
-  ancestors: Set<string>
-): string[] => {
+const collectProperties = ({
+  model,
+  prefix,
+  ancestors,
+  options,
+}: {
+  model: ViewModelInstance;
+  prefix: string;
+  ancestors: Set<string>;
+  options: PropOptions;
+}) => {
   const name = model.getViewModelName();
   if (ancestors.has(name)) {
-    return [];
+    return;
   }
   ancestors.add(name);
-  const numbers: string[] = [];
   for (const prop of model.getProperties()) {
     // The runtime treats '/' as a path separator and has no escape syntax.
     if (!prop.name || prop.name.includes("/")) {
       continue;
     }
     const path = prefix + prop.name;
-    if (prop.type === "number") {
-      numbers.push(path);
-    } else if (prop.type === "viewModel") {
+    if (prop.type === "viewModel") {
       const child = model.viewModel(prop.name);
       if (child) {
         try {
-          numbers.push(...collectNumbers(child, path + "/", ancestors));
+          collectProperties({
+            model: child,
+            prefix: path + "/",
+            ancestors,
+            options,
+          });
         } finally {
           child.unref();
         }
       }
+    } else {
+      const key = propertyKeys.get(prop.type);
+      if (!key) {
+        continue;
+      }
+      options[key].options.push(path);
+      if (prop.type === "enumType") {
+        options[`riveEnum:${path}`] = {
+          options: model.enum(prop.name)?.values ?? [],
+        };
+      }
     }
   }
   ancestors.delete(name);
-  return numbers;
 };
 
 export const getRiveOptions = (
@@ -129,13 +172,22 @@ export const getRiveOptions = (
     const model = selected && file.defaultArtboardViewModel(selected);
     const instance = model?.defaultInstance() ?? model?.instance();
     try {
-      return {
+      const options: PropOptions = {
         artboard: { options: artboards, value: artboardName || selected?.name },
         stateMachine: { options: machines, value: machines[0] },
-        number: {
-          options: instance ? collectNumbers(instance, "", new Set()) : [],
-        },
       };
+      for (const key of propertyKeys.values()) {
+        options[key] = { options: [] };
+      }
+      if (instance) {
+        collectProperties({
+          model: instance,
+          prefix: "",
+          ancestors: new Set(),
+          options,
+        });
+      }
+      return options;
     } finally {
       instance?.unref();
     }

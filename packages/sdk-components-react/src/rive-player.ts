@@ -9,7 +9,12 @@ import {
   type ImageAsset,
 } from "@rive-app/canvas";
 
+import { extend } from "colord";
+import namesPlugin from "colord/plugins/names";
 import { readRiveFile } from "./rive-options";
+
+// Keep the CSS name table in the on-demand Rive chunk.
+extend([namesPlugin]);
 
 RuntimeLoader.setWasmUrl(
   new URL("@rive-app/canvas/rive.wasm?inline", import.meta.url).href

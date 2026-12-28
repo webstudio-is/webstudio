@@ -1,3 +1,4 @@
+import { rivePropertyRow } from "./rive-options";
 import { RiveIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
@@ -23,6 +24,7 @@ export const meta: WsComponentMeta = {
     "autoplay",
     "controls",
     "fit",
+    "alignment",
     "number",
     "value",
     "startValue",
@@ -31,7 +33,14 @@ export const meta: WsComponentMeta = {
   props: {
     ...props,
     ...playerProps,
-    group: { ...playerProps.group, label: "Group" },
+    group: {
+      ...playerProps.group,
+      label: "Group",
+      ancestorReference: {
+        ...playerProps.group.ancestorReference,
+        rowNamespace: rivePropertyRow.namespace,
+      },
+    },
     timeline: { ...props.timeline, label: "Timeline" },
     src: {
       label: "Source",
@@ -75,6 +84,7 @@ export const meta: WsComponentMeta = {
       description: undefined,
     },
     fit: { ...props.fit, label: "Fit" },
+    alignment: { ...props.alignment, label: "Alignment" },
     value: { ...props.value, label: "Value", description: undefined },
     startValue: { ...props.startValue, label: "Start value" },
     endValue: { ...props.endValue, label: "End value" },

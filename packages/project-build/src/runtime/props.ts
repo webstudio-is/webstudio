@@ -23,7 +23,10 @@ import {
   type Prop,
   type PropMeta,
 } from "@webstudio-is/sdk";
-import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
+import {
+  componentMetas,
+  getAncestorReferenceMeta,
+} from "@webstudio-is/sdk-components-registry/metas";
 import {
   findDuplicateAnimationName,
   resolveAnimationIterations,
@@ -789,11 +792,9 @@ export const getPropIdsToDelete = ({
   if (prop) {
     propIds.add(prop.id);
   }
-  const meta = instanceComponent
-    ? componentMetas.get(instanceComponent)?.props?.[propName]
-    : undefined;
-  if (meta?.control === "select" && meta.ancestorReference) {
-    const selection = instanceProps.get(meta.ancestorReference.selectionProp);
+  const reference = getAncestorReferenceMeta(instanceComponent, propName);
+  if (reference) {
+    const selection = instanceProps.get(reference.selectionProp);
     if (selection) {
       propIds.add(selection.id);
     }

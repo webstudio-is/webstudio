@@ -3,7 +3,12 @@ import { createRequire } from "node:module";
 import rive from "@rive-app/canvas";
 import { atom } from "nanostores";
 import { expect, test } from "vitest";
-import { connectRivePlayback, subscribeRiveTimeline } from "./rive-progress";
+import {
+  type PropertyState,
+  applyRiveProperty,
+  connectRivePlayback,
+  subscribeRiveTimeline,
+} from "./rive-progress";
 
 test("maps late and backward progress to a real Rive shape and releases its subscription", async () => {
   const wasm = await readFile(
@@ -118,4 +123,119 @@ test("pauses standalone autoplay and resumes a connected player at current progr
   progress.set(undefined);
   expect(player.isPlaying).toBe(false);
   unsubscribe?.();
+});
+
+test("fires only on forward crossings and switches discrete properties at the selected point", () => {
+  let fired = 0;
+  let allocated = 0;
+  const boolean = { value: false };
+  const text = { value: "before" };
+  const choice = { value: "uk", values: ["uk", "usa"] };
+  const artboard = { value: undefined as unknown };
+  const original = { name: "initial" };
+  const replacement = { name: "other" };
+  const player = {
+    viewModelInstance: {
+      trigger: () => ({
+        trigger: () => {
+          fired++;
+        },
+      }),
+      boolean: () => boolean,
+      string: () => text,
+      enum: () => choice,
+      artboard: () => artboard,
+    },
+    getBindableArtboard: (name: string) => {
+      allocated++;
+      return name === "other" ? replacement : original;
+    },
+  } as unknown as rive.Rive;
+  const entries = [
+    { type: "boolean", value: true },
+    { type: "trigger", value: undefined },
+    { type: "string", value: "after" },
+    { type: "enumType", value: "usa" },
+    { type: "artboard", value: "initial" },
+  ].map(({ type, value }) => ({
+    player,
+    name: type,
+    type,
+    property: { value, start: 0.5, end: "other" },
+    state: {} as PropertyState,
+    animated: true,
+  }));
+  const updates = () => entries.map((entry) => applyRiveProperty(entry));
+  let subscriptions = updates();
+  expect(artboard.value).toBe(original);
+  const advance = (progress: number) =>
+    subscriptions.forEach((update) => update?.(progress));
+  advance(0.25);
+  expect([
+    boolean.value,
+    text.value,
+    choice.value,
+    artboard.value,
+    fired,
+  ]).toEqual([false, "before", "uk", original, 0]);
+  advance(0.5);
+  advance(0.75);
+  subscriptions = updates();
+  advance(1);
+  expect([
+    boolean.value,
+    text.value,
+    choice.value,
+    artboard.value,
+    fired,
+  ]).toEqual([true, "after", "usa", replacement, 1]);
+  advance(0);
+  expect(artboard.value).toBe(original);
+  expect([boolean.value, text.value, choice.value]).toEqual([
+    false,
+    "before",
+    "uk",
+  ]);
+  advance(1);
+  expect(fired).toBe(2);
+  expect(allocated).toBe(2);
+  entries.at(-1)?.state.reset?.();
+  expect(artboard.value).toBe(original);
+  expect(boolean.value).toBe(true);
+});
+
+test("returning to view above the trigger point does not count as another crossing", () => {
+  let fired = 0;
+  const player = {
+    viewModelInstance: {
+      trigger: () => ({
+        trigger: () => {
+          fired++;
+        },
+      }),
+    },
+  } as unknown as rive.Rive;
+  const progress = atom<number | undefined>(0.6);
+  const disconnect = subscribeRiveTimeline({
+    progress,
+    playback: () => {},
+    update: applyRiveProperty({
+      player,
+      name: "open",
+      type: "trigger",
+      property: { start: 0.5 },
+      state: {},
+      animated: true,
+    }),
+  });
+  expect(fired).toBe(1);
+  // Animation Group suspends sampling outside viewport proximity.
+  progress.set(undefined);
+  progress.set(0.75);
+  expect(fired).toBe(1);
+  progress.set(undefined);
+  progress.set(0.25);
+  progress.set(0.5);
+  expect(fired).toBe(2);
+  disconnect();
 });

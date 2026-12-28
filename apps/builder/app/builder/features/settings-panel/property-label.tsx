@@ -1,5 +1,5 @@
 import { micromark } from "micromark";
-import { useMemo, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { computed } from "nanostores";
 import { useStore } from "@nanostores/react";
 import {
@@ -91,6 +91,10 @@ const useIsResettable = (name: string) => {
   return useStore(store);
 };
 
+export const PropertyLabelContext = createContext<string | undefined>(
+  undefined
+);
+
 export const PropertyLabel = ({
   name,
   readOnly,
@@ -116,7 +120,10 @@ export const PropertyLabel = ({
     [name]
   );
   const description = useStore(descriptionStore);
-  const label = propMeta?.label ?? humanizeAttribute(name);
+  const label =
+    useContext(PropertyLabelContext) ??
+    propMeta?.label ??
+    humanizeAttribute(name);
   // not existing properties cannot be deleted
   const isDeletable = prop !== undefined;
   const isResettable = useIsResettable(name);

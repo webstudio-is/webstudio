@@ -1,3 +1,6 @@
+import { getPropRowField } from "@webstudio-is/sdk/runtime";
+import { rivePropertyRow } from "@webstudio-is/sdk-components-react/rive-options";
+import { RiveProperties } from "./rive-properties";
 import { getAncestorReferenceMeta } from "@webstudio-is/sdk-components-registry/metas";
 import { PlayerControl } from "./animation/player-control";
 import { useMemo, useState } from "react";
@@ -11,7 +14,6 @@ import {
   type AnimationAction,
   type Instance,
   type Prop,
-  type Props,
   blockComponent,
   contentBlockSourceProp,
   toAssetReferenceRuntimeData,
@@ -38,7 +40,6 @@ import {
   $propsIndex,
   $isDesignMode,
   $isContentMode,
-  $memoryProps,
   $selectedBreakpoint,
 } from "~/shared/nano-states";
 import {
@@ -60,7 +61,11 @@ import {
 } from "~/shared/nano-states";
 import { renderControl } from "../controls/combined";
 import { FormActionControl } from "../controls/form-action";
-import { usePropsLogic, type PropAndMeta } from "./use-props-logic";
+import {
+  setPropPreview,
+  usePropsLogic,
+  type PropAndMeta,
+} from "./use-props-logic";
 import { isReducedMotionMediaCondition } from "@webstudio-is/css-engine";
 import {
   AnimationSection,
@@ -197,6 +202,14 @@ const getStandaloneInitialProps = ({
     [...addedProps, ...initialProps].some(
       (item) => item.meta.control === "form-action"
     );
+  if (component === "Rive") {
+    const legacy = ["number", "value", "startValue", "endValue"];
+    if (
+      !initialProps.some((item) => legacy.includes(item.propName) && item.prop)
+    ) {
+      return initialProps.filter((item) => !legacy.includes(item.propName));
+    }
+  }
   return initialProps.filter(
     (item) =>
       item.propName !== "successRedirect" || !hasVisibleFormActionControl
@@ -493,30 +506,20 @@ export const PropsSection = (props: PropsSectionProps) => {
         animationAction={animationAction}
         selectedBreakpointId={selectedBreakpoint.id}
         onChange={(value, isEphemeral, rename?: AnimationRename) => {
-          const memoryProps = new Map($memoryProps.get());
-          const memoryInstanceProp: Props = new Map(
-            memoryProps.get(props.selectedInstanceKey)
+          const name = animationAction.propName;
+          setPropPreview(
+            props.selectedInstanceKey,
+            name,
+            isEphemeral && value !== undefined
+              ? {
+                  id: createId("nano"),
+                  instanceId: props.instanceId,
+                  name,
+                  type: "animationAction",
+                  value,
+                }
+              : undefined
           );
-
-          if (isEphemeral && value !== undefined) {
-            memoryInstanceProp.set(animationAction.propName, {
-              id: createId("nano"),
-              instanceId: props.instanceId,
-              type: "animationAction",
-              name: animationAction.propName,
-              value,
-            });
-            memoryProps.set(props.selectedInstanceKey, memoryInstanceProp);
-            $memoryProps.set(memoryProps);
-            return;
-          }
-
-          if (memoryInstanceProp.has(animationAction.propName)) {
-            memoryInstanceProp.delete(animationAction.propName);
-            memoryProps.set(props.selectedInstanceKey, memoryInstanceProp);
-
-            $memoryProps.set(memoryProps);
-          }
 
           if (isEphemeral || value === undefined) {
             return;
@@ -565,12 +568,26 @@ export const PropsSection = (props: PropsSectionProps) => {
                 />
               </Box>
             )}
-            {addedProps.map((item) => renderProperty(props, item))}
+            {addedProps.map((item) =>
+              props.component === "Rive" &&
+              getPropRowField(item.propName, rivePropertyRow)
+                ? null
+                : renderProperty(props, item)
+            )}
             {getStandaloneInitialProps({
               component: props.component,
               addedProps,
               initialProps,
             }).map((item) => renderProperty(props, item))}
+            {props.component === "Rive" && (
+              <RiveProperties
+                instanceKey={props.selectedInstanceKey}
+                instanceId={props.instanceId}
+                values={props.propValues}
+                fields={addedProps}
+                onChange={logic.handleChangeByPropName}
+              />
+            )}
           </Flex>
         </CollapsibleSectionWithAddButton>
       )}

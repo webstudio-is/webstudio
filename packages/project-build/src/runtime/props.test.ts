@@ -2841,3 +2841,26 @@ test("connecting by group alone stores the first name and gives unnamed entries 
   expect(update("none")).toBe("");
   expect(update("left")).toBe("1");
 });
+
+test("renaming a group entry updates only its Rive property, including through a nested group", () => {
+  const { state, save } = animationPlayers();
+  state.instances.get("video")!.component = "Rive";
+  for (const [name, value] of [
+    ["rive-a-group", "left"],
+    ["rive-b-group", "nearest"],
+    ["rive-a-animation", "Outro"],
+    ["rive-b-animation", "Outro"],
+  ]) {
+    state.props.set(name, {
+      id: name,
+      instanceId: "video",
+      name,
+      type: "string",
+      value,
+    });
+  }
+  save(["Intro", "Finish", "Hold"], { oldName: "Outro", newName: "Finish" });
+  expect(state.props.get("rive-a-animation")?.value).toBe("Finish");
+  expect(state.props.get("rive-b-animation")?.value).toBe("Outro");
+  expect(state.props.get("videoanimation")?.value).toBe("Outro");
+});

@@ -6921,6 +6921,10 @@ const getComponentDetails = (component: string, choices?: PropOptions) => {
     description: meta.description,
     contentModel: meta.contentModel,
     initialProps: meta.initialProps ?? [],
+    ...(choices &&
+      Object.keys(choices).some((name) => !props[name]) && {
+        sourceOptions: choices,
+      }),
     props,
     states: meta.states ?? [],
     stateUsage,

@@ -3814,9 +3814,11 @@ test("repeating an identical keyframe-family copy reuses root sources", () => {
 
 test("copying a Group with a player remaps the chosen ancestor and preserves the entry", () => {
   const Lottie = createTemplateComponentFixture("Lottie");
+  const Rive = createTemplateComponentFixture("Rive");
   const source = renderData(
     <Box ws:id="group">
       <Lottie ws:id="player" group="group" animation="entry" />
+      <Rive ws:id="rive" rive-a-group="group" rive-a-animation="entry" />
     </Box>
   );
   source.props.set("action", {
@@ -3849,6 +3851,13 @@ test("copying a Group with a player remaps the chosen ancestor and preserves the
   expect(action?.value.animations[1].name).toBe("entry");
   const selected = [...target.props.values()].filter(
     (prop) => prop.instanceId === newInstanceIds.get("player")
+  );
+  expect([...target.props.values()]).toContainEqual(
+    expect.objectContaining({
+      instanceId: newInstanceIds.get("rive"),
+      name: "rive-a-group",
+      value: newInstanceIds.get("group"),
+    })
   );
   expect(selected).toEqual(
     expect.arrayContaining([

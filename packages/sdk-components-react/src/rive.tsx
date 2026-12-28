@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { getPropRowField } from "@webstudio-is/sdk/runtime";
 import {
   forwardRef,
   useContext,
@@ -8,7 +9,7 @@ import {
   useState,
   type ComponentProps,
 } from "react";
-import type { Fit, Rive as RuntimePlayer } from "@rive-app/canvas";
+import type { Alignment, Fit, Rive as RuntimePlayer } from "@rive-app/canvas";
 import { selectorIdAttribute } from "@webstudio-is/react-sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import {
@@ -17,8 +18,17 @@ import {
   type PlayerProgressProps,
   type PlayerSettings,
 } from "./player-progress";
-import { connectRivePlayback } from "./rive-progress";
-import { getRiveOptions } from "./rive-options";
+import {
+  connectRivePlayback,
+  applyRiveProperty,
+  type RiveProperty,
+  type PropertyState,
+} from "./rive-progress";
+import {
+  rivePropertyRow,
+  getRiveOptions,
+  getRivePropertyTypes,
+} from "./rive-options";
 import type { loadRiveFile } from "./rive-player";
 
 const loadErrorMessage = "Could not load this Rive animation.";
@@ -36,6 +46,16 @@ type Playback = PlayerSettings & {
     | "fitWidth"
     | "fitHeight"
     | "scaleDown";
+  alignment?:
+    | "center"
+    | "top left"
+    | "top"
+    | "top right"
+    | "left"
+    | "right"
+    | "bottom left"
+    | "bottom"
+    | "bottom right";
   autoplay?: boolean;
   controls?: boolean;
   number?: string;
@@ -43,27 +63,31 @@ type Playback = PlayerSettings & {
   startValue?: number;
   endValue?: number;
 };
+type ConfiguredPlayback = Playback & { riveProperties: RiveProperty[] };
 type Source = Awaited<ReturnType<typeof loadRiveFile>>;
-type PlayerProps = Playback & { loaded: Source; selector?: string };
+type PlayerProps = ConfiguredPlayback & { loaded: Source; selector?: string };
 
 const Player = ({
   loaded,
   artboard,
   stateMachine,
   fit = "contain",
+  alignment = "center",
   autoplay = true,
   controls = true,
   number,
   value,
   startValue,
   endValue,
+  riveProperties,
   group,
   animation,
   timeline,
   selector,
 }: PlayerProps) => {
   const { renderer, setPropOptions } = useContext(ReactSdkContext);
-  const controller = resolveGroup(useContext(AnimationGroupContext), group);
+  const ancestor = useContext(AnimationGroupContext);
+  const controller = resolveGroup(ancestor, group);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [player, setPlayer] = useState<RuntimePlayer>();
   const [failed, setFailed] = useState(false);
@@ -154,13 +178,27 @@ const Player = ({
     if (!canvas || !player) {
       return;
     }
-    player.layout = new loaded.Layout({ fit: fit as Fit });
+    const alignments: Record<NonNullable<Playback["alignment"]>, string> = {
+      center: "center",
+      "top left": "topLeft",
+      top: "topCenter",
+      "top right": "topRight",
+      left: "centerLeft",
+      right: "centerRight",
+      "bottom left": "bottomLeft",
+      bottom: "bottomCenter",
+      "bottom right": "bottomRight",
+    };
+    player.layout = new loaded.Layout({
+      fit: fit as Fit,
+      alignment: alignments[alignment] as Alignment,
+    });
     const resize = () => player.resizeDrawingSurfaceToCanvas();
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
     return () => observer.disconnect();
-  }, [loaded, player, fit]);
+  }, [loaded, player, fit, alignment]);
 
   const target = useMemo(
     () =>
@@ -170,12 +208,50 @@ const Player = ({
     [player, number, invalidNumber]
   );
 
+  const previous = useRef(new Map<string, PropertyState>());
+  const propertyTypes = useMemo(() => getRivePropertyTypes(options), [options]);
   useEffect(() => {
     const root = canvasRef.current?.parentElement;
     if (!player || !root) {
       return;
     }
+    const next = new Map<string, PropertyState>();
+    const timelines = [];
+    for (const property of riveProperties) {
+      const { name, group, animation } = property;
+      if (!name || name === number || next.has(name)) {
+        continue;
+      }
+      const type = propertyTypes.get(name);
+      if (!type) {
+        continue;
+      }
+      const selected = resolveGroup(ancestor, group);
+      const state = previous.current.get(name) ?? {};
+      const update = applyRiveProperty({
+        player,
+        name,
+        type,
+        property,
+        state,
+        animated: Boolean(selected),
+      });
+      next.set(name, state);
+      if (selected && update) {
+        timelines.push({
+          progress: selected.connect(root, animation).$progress,
+          update,
+        });
+      }
+    }
+    for (const [path, state] of previous.current) {
+      if (!next.has(path)) {
+        state.reset?.();
+      }
+    }
+    previous.current = next;
     return connectRivePlayback({
+      timelines,
       player,
       source: controller?.connect(root, animation),
       timeline,
@@ -187,6 +263,10 @@ const Player = ({
     });
   }, [
     player,
+    ancestor,
+    riveProperties,
+    propertyTypes,
+    number,
     controller,
     animation,
     timeline,
@@ -241,7 +321,7 @@ const Player = ({
 const SourcePlayer = ({
   src,
   ...props
-}: Playback & { src: string; selector?: string }) => {
+}: ConfiguredPlayback & { src: string; selector?: string }) => {
   const { renderer } = useContext(ReactSdkContext);
   const [loaded, setLoaded] = useState<Source | "error">();
   useEffect(() => {
@@ -309,6 +389,7 @@ export const Rive = forwardRef<
       artboard,
       stateMachine,
       fit,
+      alignment,
       autoplay,
       controls,
       number,
@@ -327,6 +408,22 @@ export const Rive = forwardRef<
     ref
   ) => {
     const { renderer } = useContext(ReactSdkContext);
+    const rows = new Map<string, RiveProperty>();
+    for (const [key, value] of Object.entries(props)) {
+      const field = getPropRowField(key, rivePropertyRow);
+      if (!field) {
+        continue;
+      }
+      const row = rows.get(field.prefix) ?? {};
+      if (
+        ["value", "start", "end"].includes(field.field) ||
+        typeof value === "string"
+      ) {
+        Object.assign(row, { [field.field]: value });
+      }
+      rows.set(field.prefix, row);
+      Reflect.deleteProperty(props, key);
+    }
     return (
       <div
         {...props}
@@ -341,12 +438,14 @@ export const Rive = forwardRef<
             artboard={artboard}
             stateMachine={stateMachine}
             fit={fit}
+            alignment={alignment}
             autoplay={autoplay}
             controls={controls}
             number={number}
             value={value}
             startValue={startValue}
             endValue={endValue}
+            riveProperties={[...rows.values()]}
             group={group}
             animation={animation}
             timeline={timeline}

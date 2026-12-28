@@ -17,7 +17,10 @@ export const TextControl = ({
   propName,
   computedValue,
   onChange,
-}: ControlProps<"text">) => {
+  renderInput,
+}: ControlProps<"text"> & {
+  renderInput?: (readOnly: boolean) => React.ReactElement;
+}) => {
   const binding = useBindableControl({
     boundExpression: prop?.type === "expression" ? prop : undefined,
     fallbackExpression: JSON.stringify(computedValue),
@@ -38,27 +41,31 @@ export const TextControl = ({
       onChangeValue={(value) => onChange({ type: "string", value })}
       onChangeExpression={(value) => onChange({ type: "expression", value })}
       onRemove={(value) => onChange({ type: "string", value: String(value) })}
-      renderControl={({ readOnly }) => (
-        <Tooltip
-          content={binding.fieldError ?? ""}
-          open={binding.fieldError === undefined ? false : undefined}
-        >
-          <TextArea
-            color={binding.fieldError === undefined ? undefined : "error"}
-            aria-invalid={binding.fieldError !== undefined || undefined}
-            id={id}
-            disabled={readOnly}
-            autoGrow
-            value={localValue.value}
-            rows={meta.rows ?? 1}
-            // Set maxRows to 3 when meta.rows is undefined or equal to 1, otherwise set it to rows * 2
-            maxRows={Math.max(2 * (meta.rows ?? 1), 3)}
-            onChange={localValue.set}
-            onBlur={localValue.save}
-            onSubmit={localValue.save}
-          />
-        </Tooltip>
-      )}
+      renderControl={({ readOnly }) =>
+        renderInput ? (
+          renderInput(readOnly)
+        ) : (
+          <Tooltip
+            content={binding.fieldError ?? ""}
+            open={binding.fieldError === undefined ? false : undefined}
+          >
+            <TextArea
+              color={binding.fieldError === undefined ? undefined : "error"}
+              aria-invalid={binding.fieldError !== undefined || undefined}
+              id={id}
+              disabled={readOnly}
+              autoGrow
+              value={localValue.value}
+              rows={meta.rows ?? 1}
+              // Set maxRows to 3 when meta.rows is undefined or equal to 1, otherwise set it to rows * 2
+              maxRows={Math.max(2 * (meta.rows ?? 1), 3)}
+              onChange={localValue.set}
+              onBlur={localValue.save}
+              onSubmit={localValue.save}
+            />
+          </Tooltip>
+        )
+      }
     />
   );
 

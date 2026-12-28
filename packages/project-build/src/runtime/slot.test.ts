@@ -632,7 +632,7 @@ test("extracting and sharing a Slot keeps only player connections within that Sl
       instance("section", "Box", [child("standalone"), child("inner")]),
       instance("standalone", "Lottie"),
       instance("inner", group, [child("player")]),
-      instance("player", "Video"),
+      instance("player", "Rive"),
     ].map((item) => [item.id, item])
   );
   const props = new Map<string, Prop>();
@@ -655,6 +655,19 @@ test("extracting and sharing a Slot keeps only player connections within that Sl
       value: "Fade",
     });
   }
+  for (const [name, value] of [
+    ["rive-a-group", "outer"],
+    ["rive-a-animation", "Fade"],
+    ["rive-a-name", "size"],
+  ]) {
+    props.set(name, {
+      type: "string",
+      id: name,
+      instanceId: "player",
+      name,
+      value,
+    });
+  }
   const ids = ["slot", "fragment", "copy"];
   const context = { createId: () => ids.shift() ?? "unused" };
   const extracted = extractSharedSlot(
@@ -665,6 +678,9 @@ test("extracting and sharing a Slot keeps only player connections within that Sl
   const state = applyBuilderPatchTransactions({ instances, props }, [
     { id: "extract", payload: extracted.payload },
   ]).state;
+  expect(state.props?.has("rive-a-group")).toBe(false);
+  expect(state.props?.has("rive-a-animation")).toBe(false);
+  expect(state.props?.has("rive-a-name")).toBe(true);
   expect(state.props?.has("standalone")).toBe(false);
   expect(state.props?.has("standalonename")).toBe(false);
   expect(state.props?.get("player")?.value).toBe("inner");
@@ -677,16 +693,15 @@ test("extracting and sharing a Slot keeps only player connections within that Sl
     { id: "link", payload: linked.payload },
   ]).state;
   expect(shared.instances?.get("copy")?.children).toEqual([child("fragment")]);
-  const connect = (value: string) =>
+  const connect = (value: string, name = "group") =>
     updateProps(
       shared,
       {
-        updates: [
-          { type: "string", instanceId: "player", name: "group", value },
-        ],
+        updates: [{ type: "string", instanceId: "player", name, value }],
       },
       context
     );
+  expect(() => connect("outer", "rive-a-group")).toThrow();
   expect(() => connect("outer")).toThrow(
     "Choose an Animation Group above the player without crossing a Slot."
   );

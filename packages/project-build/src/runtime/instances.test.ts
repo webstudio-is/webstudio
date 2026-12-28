@@ -3304,7 +3304,7 @@ test("moving a section resets only explicit player links that lost their ancesto
     section,
     createInstance("other", "Box"),
     createInstance("specific", "Video"),
-    createInstance("automatic", "Lottie"),
+    createInstance("automatic", "Rive"),
     createInstance("shared", "Slot", [createInstanceChild("fragment")]),
     createInstance("second", "Slot", [createInstanceChild("fragment")]),
     createInstance("fragment", "Fragment", [createInstanceChild("inner")]),
@@ -3344,6 +3344,19 @@ test("moving a section resets only explicit player links that lost their ancesto
     instanceId: "specific",
     value: "Intro",
   });
+  for (const [name, value] of [
+    ["rive-a-group", "group"],
+    ["rive-a-animation", "Intro"],
+    ["rive-a-name", "size"],
+  ]) {
+    data.props.set(name, {
+      id: name,
+      instanceId: "automatic",
+      name,
+      type: "string",
+      value,
+    });
+  }
   const result = moveInstances(data, {
     moves: [{ instanceId: "section", parentInstanceId: "other" }],
   });
@@ -3351,6 +3364,9 @@ test("moving a section resets only explicit player links that lost their ancesto
     (namespace) => data[namespace as keyof typeof data],
     result.payload
   );
+  expect(data.props.has("rive-a-group")).toBe(false);
+  expect(data.props.has("rive-a-animation")).toBe(false);
+  expect(data.props.get("rive-a-name")?.value).toBe("size");
   expect(data.props.has("specific")).toBe(false);
   expect(data.props.has("entry")).toBe(false);
   expect(data.props.get("automatic")?.value).toBe("nearest");

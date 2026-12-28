@@ -18,13 +18,15 @@ export const PlayerControl = ({
   name,
   instanceId,
   values,
+  prefix = "",
   children,
 }: {
   component: string;
   name: string;
   instanceId: string;
   values: Map<string, unknown>;
-  children: React.ReactNode;
+  prefix?: string;
+  children?: React.ReactNode;
 }) => {
   const selector = useStore($selectedInstanceSelector);
   const { propsByInstanceId } = useStore($propsIndex);
@@ -43,7 +45,9 @@ export const PlayerControl = ({
       ({ component }) =>
         component === "@webstudio-is/sdk-components-animation:AnimateChildren"
     );
-  const selection = values.get("group");
+  const groupName = prefix + "group";
+  const animationName = prefix + "animation";
+  const selection = values.get(groupName);
   const findGroup = (value: unknown) =>
     value === "nearest"
       ? groups[0]
@@ -64,14 +68,14 @@ export const PlayerControl = ({
     if (value === "none") {
       executeRuntimeMutation({
         id: "instances.deleteProps",
-        input: { deletions: [{ instanceId, name: "group" }] },
+        input: { deletions: [{ instanceId, name: groupName }] },
       });
       return;
     }
     const updates: BuilderRuntimeOperationInput<"instances.updateProps">["updates"] =
       [];
     if (index === undefined) {
-      updates.push({ instanceId, name: "group", type: "string", value });
+      updates.push({ instanceId, name: groupName, type: "string", value });
     } else {
       const action = getAction(value);
       const entry = action?.value.animations[index];
@@ -91,7 +95,7 @@ export const PlayerControl = ({
       }
       updates.push({
         instanceId,
-        name: "animation",
+        name: animationName,
         type: "string",
         value: name,
       });
@@ -100,7 +104,7 @@ export const PlayerControl = ({
   };
   if (name === "group") {
     return (
-      <VerticalLayout label={<PropertyLabel name={name} />}>
+      <VerticalLayout label={<PropertyLabel name={prefix + name} />}>
         <AncestorSelect
           options={[
             { value: "none", label: "None" },
@@ -135,9 +139,9 @@ export const PlayerControl = ({
   if (!entries?.length) {
     return null;
   }
-  const index = getAnimationEntryIndex(entries, values.get("animation"));
+  const index = getAnimationEntryIndex(entries, values.get(animationName));
   return (
-    <VerticalLayout label={<PropertyLabel name={name} />}>
+    <VerticalLayout label={<PropertyLabel name={prefix + name} />}>
       <Select
         fullWidth
         options={entries.map((_, i) => String(i))}

@@ -169,6 +169,10 @@ test("exposes the selected Rive artboard's number and machine options through pu
   );
   expect(result.structuredContent.data).toMatchObject({
     found: true,
+    sourceOptions: {
+      riveBoolean: { options: ["bool-prop"] },
+      riveString: { options: ["pad-string"] },
+    },
     props: {
       artboard: {
         options: ["artboard-1", "artboard-3", "artboard-2"],

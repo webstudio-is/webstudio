@@ -3,20 +3,18 @@ import {
   type Instances,
   type Prop,
 } from "@webstudio-is/sdk";
-import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
+import { getAncestorReferenceMeta } from "@webstudio-is/sdk-components-registry/metas";
 import { throwBuilderRuntimeError } from "./errors";
 
 export const getAncestorReference = (prop: Prop, instances: Instances) => {
   if (prop.type !== "string") {
     return;
   }
-  const component = instances.get(prop.instanceId)?.component;
-  const meta = component
-    ? componentMetas.get(component)?.props?.[prop.name]
-    : undefined;
-  if (meta?.control === "select" && !meta.options.includes(prop.value)) {
-    return meta.ancestorReference;
-  }
+  return getAncestorReferenceMeta(
+    instances.get(prop.instanceId)?.component,
+    prop.name,
+    prop.value
+  );
 };
 
 // The parent index stops at Slots, where one child can have several placements.

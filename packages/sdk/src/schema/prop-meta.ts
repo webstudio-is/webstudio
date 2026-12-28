@@ -123,6 +123,8 @@ const select = z.object({
   ancestorReference: z
     .object({
       selectionProp: z.string(),
+      /** Repeated rows prefix both the reference and its selection with a stable row ID. */
+      rowNamespace: z.string().optional(),
       component: z.string(),
       error: z.string(),
     })

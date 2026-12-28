@@ -1,6 +1,23 @@
 import type { PropMeta } from "@webstudio-is/sdk";
 
 export const props: Record<string, PropMeta> = {
+  alignment: {
+    required: false,
+    control: "select",
+    type: "string",
+    defaultValue: "center",
+    options: [
+      "center",
+      "top left",
+      "top",
+      "top right",
+      "left",
+      "right",
+      "bottom left",
+      "bottom",
+      "bottom right",
+    ],
+  },
   alt: {
     required: false,
     control: "text",

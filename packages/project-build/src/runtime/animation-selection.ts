@@ -51,48 +51,59 @@ export const updateAnimationConsumers = ({
     return;
   }
   const groupId = action.instanceId;
-  const links = new Map<string, string>();
+  const links = new Map<
+    string,
+    Map<string, { name: string; value: string; component: string }>
+  >();
   for (const prop of props.values()) {
     if (
-      prop.name === "group" &&
-      prop.type === "string" &&
-      (prop.value === groupId || prop.value === "nearest")
-    ) {
-      links.set(prop.instanceId, prop.value);
-    }
-  }
-  let parents: ReturnType<typeof getParentInstanceById> | undefined;
-  for (const prop of props.values()) {
-    if (prop.type !== "string" || prop.name !== "animation") {
-      continue;
-    }
-    const playerId = prop.instanceId;
-    const link = links.get(playerId);
-    const selected = prop.value.trim();
-    if (
-      !link ||
-      (selected && after.includes(selected)) ||
-      nextProps.some(
-        (next) =>
-          next.instanceId === playerId &&
-          (next.name === "animation" ||
-            (next.name === "group" && next.value !== link))
-      )
+      prop.type !== "string" ||
+      (prop.value !== groupId && prop.value !== "nearest")
     ) {
       continue;
     }
     const reference = getAncestorReferenceMeta(
-      instances.get(playerId)?.component,
-      "group"
+      instances.get(prop.instanceId)?.component,
+      prop.name
     );
-    if (reference?.selectionProp !== "animation") {
+    if (!reference) {
+      continue;
+    }
+    const selections = links.get(prop.instanceId) ?? new Map();
+    selections.set(reference.selectionProp, {
+      name: prop.name,
+      value: prop.value,
+      component: reference.component,
+    });
+    links.set(prop.instanceId, selections);
+  }
+  let parents: ReturnType<typeof getParentInstanceById> | undefined;
+  for (const prop of props.values()) {
+    if (prop.type !== "string") {
+      continue;
+    }
+    const playerId = prop.instanceId;
+    const link = links.get(playerId)?.get(prop.name);
+    if (!link) {
+      continue;
+    }
+    const selected = prop.value.trim();
+    if (
+      (selected && after.includes(selected)) ||
+      nextProps.some(
+        (next) =>
+          next.instanceId === playerId &&
+          (next.name === prop.name ||
+            (next.name === link.name && next.value !== link.value))
+      )
+    ) {
       continue;
     }
     parents ??= getParentInstanceById(instances);
     const target = findMatchingAncestor(playerId, parents, (id) =>
-      link === "nearest"
-        ? instances.get(id)?.component === reference.component
-        : id === link
+      link.value === "nearest"
+        ? instances.get(id)?.component === link.component
+        : id === link.value
     );
     if (target !== groupId) {
       continue;
@@ -128,21 +139,25 @@ export const applyAnimationDefaults = ({
   // Process the complete batch so explicit choices and renames take priority.
   let parents: ReturnType<typeof getParentInstanceById> | undefined;
   for (const link of nextProps) {
-    if (link.name !== "group" || link.type !== "string") {
+    if (link.type !== "string") {
       continue;
     }
     const { instanceId } = link;
     const reference = getAncestorReferenceMeta(
       instances.get(instanceId)?.component,
-      "group"
+      link.name
     );
     if (
-      reference?.selectionProp !== "animation" ||
-      findProp(nextProps, instanceId, "animation")
+      !reference ||
+      findProp(nextProps, instanceId, reference.selectionProp)
     ) {
       continue;
     }
-    const previous = findProp(props.values(), instanceId, "animation");
+    const previous = findProp(
+      props.values(),
+      instanceId,
+      reference.selectionProp
+    );
     if (previous && props.get(link.id)?.value === link.value) {
       continue;
     }
@@ -178,7 +193,7 @@ export const applyAnimationDefaults = ({
       instanceId,
       id: previous?.id ?? createId(),
       type: "string",
-      name: "animation",
+      name: reference.selectionProp,
       value,
     });
   }
