@@ -283,6 +283,24 @@ const renderProperty = (
     return (
       <ObjectControl
         key={propName}
+        missingMessage={
+          (component === "Rive" || component === "Lottie") && meta.rowFields
+            ? (path, options) => {
+                const legacyNumber = targetPropValues.get("number");
+                const name = path.join("/");
+                if (
+                  component === "Rive" &&
+                  propName === "modelProperties" &&
+                  typeof legacyNumber === "string" &&
+                  options.number?.options.includes(legacyNumber) &&
+                  (legacyNumber === name || legacyNumber.startsWith(name + "/"))
+                ) {
+                  return;
+                }
+                return "This property is not available in the selected file.";
+              }
+            : undefined
+        }
         renderLeaf={
           component === "Rive" &&
           ["modelProperties", "stateMachineInputs"].includes(propName)

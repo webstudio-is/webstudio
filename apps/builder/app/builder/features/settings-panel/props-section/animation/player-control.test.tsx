@@ -988,6 +988,9 @@ test("adds, connects and removes Rive properties independently", async () => {
       })
     );
     expect(panel.textContent).toContain("rootColor");
+    expect(panel.querySelector('[role="alert"]')?.textContent).toBe(
+      "This property is not available in the selected file."
+    );
     expect(panel.querySelectorAll("color-input")).toHaveLength(0);
     act(() =>
       setModelOptions(selector.join(","), {
@@ -1074,6 +1077,166 @@ test("adds, connects and removes Rive properties independently", async () => {
     $instances.set(instances);
     $pages.set(pages);
     $selectedPageId.set(selectedPageId);
+  }
+});
+
+test("warns about a missing Lottie input only after file options load", async () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const instances = $instances.get();
+  const props = $props.get();
+  const metas = $registeredComponentMetas.get();
+  const permit = $authPermit.get();
+  const player: Instance = {
+    id: "lottie",
+    type: "instance",
+    component: "Lottie",
+    children: [],
+  };
+  try {
+    $instances.set(new Map([[player.id, player]]));
+    $props.set(
+      new Map([
+        [
+          "input-path",
+          {
+            id: "input-path",
+            instanceId: player.id,
+            name: "inputs-example-path",
+            type: "string[]",
+            value: ["enabled"],
+          },
+        ],
+      ])
+    );
+    $registeredComponentMetas.set(componentMetas);
+    $authPermit.set("build");
+    selectInstance([player.id]);
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <PropsSectionContainer
+            selectedInstance={player}
+            selectedInstanceKey={getInstanceKey([player.id])}
+          />
+        </TooltipProvider>
+      )
+    );
+    const button = [...container.querySelectorAll("button")].find(
+      (item) => item.textContent?.trim() === "1 property"
+    )!;
+    await act(async () => userEvent.click(button));
+    await expect
+      .poll(() => document.querySelector('[role="dialog"]'))
+      .toBeTruthy();
+    const panel = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(panel.querySelector('[role="alert"]')).toBeNull();
+    act(() =>
+      setPropOptions(player.id, { inputs: { options: [], properties: {} } })
+    );
+    expect(panel.querySelector('[role="alert"]')?.textContent).toBe(
+      "This property is not available in the selected file."
+    );
+    act(() =>
+      setPropOptions(player.id, {
+        inputs: {
+          options: [],
+          properties: {
+            enabled: { type: "boolean", control: "boolean", required: false },
+          },
+        },
+      })
+    );
+    expect(panel.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    setPropOptions(player.id, undefined);
+    selectInstance(undefined);
+    $registeredComponentMetas.set(metas);
+    $authPermit.set(permit);
+    $props.set(props);
+    $instances.set(instances);
+  }
+});
+
+test("does not mark a Rive property as missing when a legacy number uses it", async () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const instances = $instances.get();
+  const props = $props.get();
+  const metas = $registeredComponentMetas.get();
+  const permit = $authPermit.get();
+  const values = $propValuesByInstanceSelector.get();
+  const player: Instance = {
+    id: "rive",
+    type: "instance",
+    component: "Rive",
+    children: [],
+  };
+  try {
+    $instances.set(new Map([[player.id, player]]));
+    const fields: Prop[] = [
+      {
+        id: "legacy-number",
+        instanceId: player.id,
+        name: "number",
+        type: "string",
+        value: "stock/price",
+      },
+      {
+        id: "property-path",
+        instanceId: player.id,
+        name: "modelProperties-example-path",
+        type: "string[]",
+        value: ["stock", "price"],
+      },
+    ];
+    $props.set(new Map(fields.map((field) => [field.id, field])));
+    $registeredComponentMetas.set(componentMetas);
+    $authPermit.set("build");
+    selectInstance([player.id]);
+    setPropOptions(player.id, {
+      number: { options: ["stock/price"] },
+      modelProperties: { options: [], properties: {} },
+    });
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <PropsSectionContainer
+            selectedInstance={player}
+            selectedInstanceKey={getInstanceKey([player.id])}
+          />
+        </TooltipProvider>
+      )
+    );
+    act(() =>
+      $propValuesByInstanceSelector.set(
+        new Map([
+          [getInstanceKey([player.id]), new Map([["number", "stock/price"]])],
+        ])
+      )
+    );
+    const button = [...container.querySelectorAll("button")].find(
+      (item) => item.textContent?.trim() === "1 property"
+    )!;
+    await act(async () => userEvent.click(button));
+    await expect
+      .poll(() => document.querySelector('[role="dialog"]'))
+      .toBeTruthy();
+    expect(document.querySelector('[role="dialog"] [role="alert"]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    setPropOptions(player.id, undefined);
+    selectInstance(undefined);
+    $registeredComponentMetas.set(metas);
+    $authPermit.set(permit);
+    $props.set(props);
+    $instances.set(instances);
+    $propValuesByInstanceSelector.set(values);
   }
 });
 

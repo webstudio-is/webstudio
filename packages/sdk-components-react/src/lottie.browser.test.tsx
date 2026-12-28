@@ -109,6 +109,8 @@ test("reports the Auto player choice for the selected animation and clears it wh
   rerender(renderPlayer(incompatible, "Auto"));
   await waitFor(() =>
     expect(setPropOptions).toHaveBeenLastCalledWith("item", {
+      inputs: { options: [], properties: {} },
+      slots: { options: [], properties: {} },
       player: {
         options: [],
         description:
@@ -118,7 +120,10 @@ test("reports the Auto player choice for the selected animation and clears it wh
   );
   rerender(renderPlayer(incompatible, "Full"));
   await waitFor(() =>
-    expect(setPropOptions).toHaveBeenLastCalledWith("item", undefined)
+    expect(setPropOptions).toHaveBeenLastCalledWith("item", {
+      inputs: { options: [], properties: {} },
+      slots: { options: [], properties: {} },
+    })
   );
 });
 
@@ -180,6 +185,8 @@ test("shows the Auto explanation after returning from preview", async () => {
   rerender(renderPlayer("canvas"));
   await waitFor(() =>
     expect(setPropOptions).toHaveBeenLastCalledWith("item", {
+      inputs: { options: [], properties: {} },
+      slots: { options: [], properties: {} },
       player: {
         options: [],
         description:
@@ -934,11 +941,27 @@ test.each(["Full", "Lightweight"] as const)(
     await waitFor(() =>
       expect(setPropOptions).toHaveBeenCalledWith("item,parent", {
         animationId: { options: ["one", "two"], value: "two" },
+        ...(player === "Full"
+          ? {
+              inputs: { options: [], properties: {} },
+              slots: { options: [], properties: {} },
+            }
+          : {}),
       })
     );
     rerender(view(source(json)));
     await waitFor(() => expect(pixel()).toEqual(red));
-    expect(setPropOptions).toHaveBeenLastCalledWith("item,parent", undefined);
+    await waitFor(() =>
+      expect(setPropOptions).toHaveBeenLastCalledWith(
+        "item,parent",
+        player === "Full"
+          ? {
+              inputs: { options: [], properties: {} },
+              slots: { options: [], properties: {} },
+            }
+          : undefined
+      )
+    );
     rerender(view(src));
     await waitFor(() => expect(pixel()).toEqual(blue));
     unmount();

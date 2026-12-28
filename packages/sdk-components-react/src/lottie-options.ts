@@ -94,9 +94,7 @@ export const getLottieOptions = (
       }
     }
   }
-  if (Object.keys(inputs).length) {
-    options.inputs = { options: [], properties: inputs };
-  }
+  options.inputs = { options: [], properties: inputs };
   const slots: Record<string, PropMeta> = Object.create(null);
   for (const name of player.getSlotIds()) {
     const type = player.getSlotType(name);
@@ -108,9 +106,7 @@ export const getLottieOptions = (
       slots[name] = { type: "string", control: "text", required: false };
     }
   }
-  if (Object.keys(slots).length) {
-    options.slots = { options: [], properties: slots };
-  }
+  options.slots = { options: [], properties: slots };
   return options;
 };
 

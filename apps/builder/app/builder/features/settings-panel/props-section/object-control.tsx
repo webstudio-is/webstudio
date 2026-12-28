@@ -116,6 +116,7 @@ export type ObjectLeafProps = {
 
 type ObjectContext = {
   renderLeaf?: (props: ObjectLeafProps) => ReactNode;
+  missingMessage?: (path: string[], options: PropOptions) => ReactNode;
   options?: PropOptions;
   instanceKey: string;
   instanceId: string;
@@ -134,6 +135,7 @@ export const ObjectControl = ({
   instanceKey,
   instanceId,
   renderLeaf,
+  missingMessage,
   namespace,
   canEditRow,
   createRowPrefix,
@@ -147,6 +149,7 @@ export const ObjectControl = ({
   | "instanceKey"
   | "instanceId"
   | "renderLeaf"
+  | "missingMessage"
   | "namespace"
   | "onChange"
   | "canEditRow"
@@ -213,6 +216,7 @@ export const ObjectControl = ({
           instanceKey,
           instanceId,
           renderLeaf,
+          missingMessage,
           options,
           namespace,
           canEditRow,
@@ -323,6 +327,10 @@ const ObjectPanel = ({
         const meta = Object.hasOwn(properties, name)
           ? properties[name]
           : undefined;
+        const missingMessage =
+          !meta && context.options?.[namespace]?.properties !== undefined
+            ? context.missingMessage?.([...path, name], context.options)
+            : undefined;
         if (!design && !meta) {
           return null;
         }
@@ -442,6 +450,11 @@ const ObjectPanel = ({
                 />
               )}
             </Flex>
+            {design && missingMessage && (
+              <Text role="alert" color="destructive" variant="tiny">
+                {missingMessage}
+              </Text>
+            )}
             {editable &&
               !nested &&
               meta &&
