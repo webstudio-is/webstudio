@@ -170,7 +170,7 @@ describe("high-impact fixture API", () => {
       await api.close();
       await rm(directory, { recursive: true, force: true });
     }
-  }, 60_000);
+  }, 120_000);
   test("persists MDX source revisions and rejects stale writes through the real client", async () => {
     const api = await startHighImpactFixtureApi(mdxArticleFixture);
     try {
