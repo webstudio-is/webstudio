@@ -1,3 +1,4 @@
+import "@webstudio-is/design-system/global.css";
 import { getModelProperties } from "@webstudio-is/sdk-components-react/rive-options";
 import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 import { getPropRowField } from "@webstudio-is/sdk/runtime";
@@ -114,6 +115,7 @@ test("places compact selectors beside their labels", async () => {
         </TooltipProvider>
       )
     );
+    await document.fonts.ready;
     for (const control of container.querySelectorAll("[data-control]")) {
       const [label, select] = control.querySelectorAll("button");
       expect(select.getBoundingClientRect().top).toBeCloseTo(
@@ -637,6 +639,7 @@ test("adds, connects and removes Rive properties independently", async () => {
       (button) => button.textContent?.trim() === "0 properties"
     );
     expect(nested).toBeTruthy();
+    await document.fonts.ready;
     const appleLabel = panel.querySelector<HTMLElement>('[title="apple"]')!;
     expect(nested!.getBoundingClientRect().top).toBeCloseTo(
       appleLabel.getBoundingClientRect().top,
