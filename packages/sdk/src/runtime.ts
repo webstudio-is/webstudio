@@ -21,16 +21,29 @@ export * from "./json-ld";
 
 // Repeated fields are normal props named <namespace>-<row ID>-<field>.
 // A declared namespace can contain hyphens, as can the NanoID itself.
-export const getPropRowField = (name: string, row?: { namespace: string }) => {
-  const namespace = row?.namespace ?? name.slice(0, name.indexOf("-"));
+export const getPropRowField = (
+  name: string,
+  namespace: string,
+  meta?: { rowFields?: string[] }
+) => {
   if (!namespace || !name.startsWith(namespace + "-")) {
     return;
   }
   const match = /^([a-zA-Z0-9_-]+-)([a-zA-Z]+)$/.exec(
     name.slice(namespace.length + 1)
   );
-  if (match) {
-    return { prefix: namespace + "-" + match[1], namespace, field: match[2] };
+  if (!match) {
+    return;
+  }
+  const [, id, field] = match;
+  if (
+    !meta ||
+    field === "path" ||
+    field === "object" ||
+    field === "value" ||
+    meta.rowFields?.includes(field)
+  ) {
+    return { prefix: namespace + "-" + id, namespace, field };
   }
 };
 
@@ -39,28 +52,11 @@ export type ObjectPropNode = {
   children: Map<string, ObjectPropNode>;
 };
 
-export const getObjectPropField = (
-  name: string,
-  namespace: string,
-  { rowFields }: { rowFields?: string[] }
-) => {
-  const row = getPropRowField(name, { namespace });
-  if (
-    row &&
-    (row.field === "path" ||
-      row.field === "object" ||
-      row.field === "value" ||
-      rowFields?.includes(row.field))
-  ) {
-    return row;
-  }
-};
-
 export const getObjectPropRow = (
   name: string,
   metas: Iterable<[string, PropMeta]>
 ) => {
-  let row: ReturnType<typeof getObjectPropField>;
+  let row: ReturnType<typeof getPropRowField>;
   for (const [namespace, meta] of metas) {
     if (name === namespace) {
       return;
@@ -68,7 +64,7 @@ export const getObjectPropRow = (
     if (meta.control !== "object") {
       continue;
     }
-    const field = getObjectPropField(name, namespace, meta);
+    const field = getPropRowField(name, namespace, meta);
     if (field && (!row || field.namespace.length > row.namespace.length)) {
       row = field;
     }
@@ -96,7 +92,7 @@ export const getObjectPropTree = ({
 }) => {
   const root: ObjectPropNode = { children: new Map() };
   for (const [name, value] of values) {
-    const row = getPropRowField(name, { namespace });
+    const row = getPropRowField(name, namespace);
     if (row?.field !== "path") {
       continue;
     }

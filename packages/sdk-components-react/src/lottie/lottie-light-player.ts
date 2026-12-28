@@ -2,9 +2,9 @@
 import lottie from "lottie-web/build/player/lottie_light_canvas";
 import type { AnimationItem } from "lottie-web";
 import type { Fit, Layout, Manifest } from "@lottiefiles/dotlottie-web";
-import type { LottieAnimation, LottiePlayer } from "./lottie-player-types";
+import type { LottieAnimation } from "./lottie-player-types";
 
-export class LightweightPlayer implements LottiePlayer {
+export class LightweightPlayer {
   private canvas: HTMLCanvasElement;
   private animation: AnimationItem | undefined;
   private observer: ResizeObserver;

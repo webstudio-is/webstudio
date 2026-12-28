@@ -1,4 +1,4 @@
-import { playerProps } from "./player-meta";
+import { playerProps, playerSource } from "./player-meta";
 import { VideoIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 
@@ -34,14 +34,7 @@ export const meta: WsComponentMeta = {
     ...props,
     ...playerProps,
     // Automatically generated props don't have the right control.
-    src: {
-      type: "string",
-      control: "file",
-      label: "Source",
-      required: false,
-      accept: ".mp4,.webm,.mpg,.mpeg,.mov",
-      contentMode: true,
-    },
+    src: playerSource(".mp4,.webm,.mpg,.mpeg,.mov"),
     width: {
       type: "number",
       control: "number",

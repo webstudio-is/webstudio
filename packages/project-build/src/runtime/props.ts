@@ -1140,7 +1140,7 @@ const getObjectPropConflicts = (
   return conflicts;
 };
 
-const assertObjectPropsDoNotConflict = ({
+export const assertObjectProps = ({
   instances,
   props,
   nextProps,
@@ -1149,6 +1149,7 @@ const assertObjectPropsDoNotConflict = ({
   props: Props;
   nextProps: readonly Prop[];
 }) => {
+  assertObjectPropStructure(instances, nextProps);
   const affected = new Set(nextProps.map((prop) => prop.instanceId));
   for (const instanceId of affected) {
     const instance = instances.get(instanceId);
@@ -1247,19 +1248,6 @@ const assertObjectPropStructure = (
       );
     }
   }
-};
-
-export const assertObjectProps = ({
-  instances,
-  props,
-  nextProps,
-}: {
-  instances: Instances;
-  props: Props;
-  nextProps: readonly Prop[];
-}) => {
-  assertObjectPropStructure(instances, nextProps);
-  assertObjectPropsDoNotConflict({ instances, props, nextProps });
 };
 
 const assertGenericPropMutationAllowed = (

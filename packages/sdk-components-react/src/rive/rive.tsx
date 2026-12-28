@@ -152,6 +152,11 @@ const Player = ({
       return;
     }
     let active = true;
+    const stop = () => {
+      if (active) {
+        setPlaying(false);
+      }
+    };
     const instance = new loaded.Rive({
       canvas,
       riveFile: loaded.source,
@@ -177,16 +182,8 @@ const Player = ({
           setPlaying(true);
         }
       },
-      onPause: () => {
-        if (active) {
-          setPlaying(false);
-        }
-      },
-      onStop: () => {
-        if (active) {
-          setPlaying(false);
-        }
-      },
+      onPause: stop,
+      onStop: stop,
       onLoadError: () => {
         if (active) {
           setPlayer(undefined);

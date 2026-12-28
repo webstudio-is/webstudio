@@ -944,7 +944,8 @@ test("adds, connects and removes Rive properties independently", async () => {
     const colorName = rows().find(
       (prop) => Array.isArray(prop.value) && prop.value[0] === "rootColor"
     )!.name;
-    const endName = getPropRowField(colorName)!.prefix + "end";
+    const endName =
+      getPropRowField(colorName, "modelProperties")!.prefix + "end";
     const saved = () => rows().find((prop) => prop.name === endName)?.value;
     const preview = () =>
       $memoryProps.get().get(instanceKey)?.get(endName)?.value;

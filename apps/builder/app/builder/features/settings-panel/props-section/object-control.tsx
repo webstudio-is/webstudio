@@ -1,7 +1,7 @@
 import { useEffect, useId, type ReactNode } from "react";
 import {
   getObjectPropTree,
-  getObjectPropField,
+  getPropRowField,
   type ObjectPropNode,
 } from "@webstudio-is/sdk/runtime";
 import { parseColor } from "@webstudio-is/css-data";
@@ -180,7 +180,7 @@ export const ObjectControl = ({
       paths.set(item.name, item.value);
     } else {
       // Content mode only exposes writable leaves, not their path props.
-      const field = getObjectPropField(item.name, namespace, meta);
+      const field = getPropRowField(item.name, namespace, meta);
       if (field) {
         const key = field.prefix + "path";
         paths.set(key, values.get(key));
@@ -398,8 +398,7 @@ const ObjectPanel = ({
           remove(
             [...saved.keys()].filter((key) =>
               prefixes.has(
-                getObjectPropField(key, namespace, context.rootMeta)?.prefix ??
-                  ""
+                getPropRowField(key, namespace, context.rootMeta)?.prefix ?? ""
               )
             )
           );

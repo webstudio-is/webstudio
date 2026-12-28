@@ -188,9 +188,9 @@ describe("createAnimationBreakpointMatcher", () => {
 });
 
 test("identifies a repeated prop without splitting hyphenated row IDs", () => {
-  expect(getPropRowField("item-a-b_C3-title")).toEqual({
-    namespace: "item",
-    prefix: "item-a-b_C3-",
+  expect(getPropRowField("item-list-a-b_C3-title", "item-list")).toEqual({
+    namespace: "item-list",
+    prefix: "item-list-a-b_C3-",
     field: "title",
   });
   for (const name of [
@@ -200,7 +200,7 @@ test("identifies a repeated prop without splitting hyphenated row IDs", () => {
     "item-a-",
     "item-a-field/other",
   ]) {
-    expect(getPropRowField(name)).toBeUndefined();
+    expect(getPropRowField(name, "item")).toBeUndefined();
   }
 });
 

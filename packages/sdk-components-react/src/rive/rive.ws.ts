@@ -2,7 +2,12 @@ import { RiveIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
 import { props } from "./__generated__/rive.props";
-import { playerObject, playerProps, playerSelect } from "../player-meta";
+import {
+  playerObject,
+  playerProps,
+  playerSelect,
+  playerSource,
+} from "../player-meta";
 
 export const meta: WsComponentMeta = {
   icon: RiveIcon,
@@ -38,14 +43,7 @@ export const meta: WsComponentMeta = {
     stateMachineInputs: playerObject("State machine inputs"),
     group: { ...playerProps.group, label: "Group" },
     timeline: { ...props.timeline, label: "Timeline" },
-    src: {
-      label: "Source",
-      type: "string",
-      control: "file",
-      required: false,
-      accept: ".riv",
-      contentMode: true,
-    },
+    src: playerSource(".riv"),
     artboard: playerSelect("Artboard"),
     stateMachine: playerSelect("State machine"),
     number: playerSelect("Number"),

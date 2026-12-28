@@ -415,7 +415,7 @@ export const usePropsLogic = ({
         (key) => getObjectPropOwner(prefix + key, propsMetas) === namespace
       ) &&
       !props.some(
-        (prop) => getPropRowField(prop.name, { namespace })?.prefix === prefix
+        (prop) => getPropRowField(prop.name, namespace)?.prefix === prefix
       )
     ) {
       return prefix;

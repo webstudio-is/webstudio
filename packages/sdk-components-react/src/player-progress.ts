@@ -1,7 +1,4 @@
-import {
-  getObjectPropField,
-  getObjectPropPath,
-} from "@webstudio-is/sdk/runtime";
+import { getPropRowField, getObjectPropPath } from "@webstudio-is/sdk/runtime";
 import { createContext } from "react";
 import type { ReadableAtom } from "nanostores";
 import { playerPropertyFields } from "./player-meta";
@@ -139,7 +136,7 @@ export const takePlayerProperties = (
   const meta = { rowFields: playerPropertyFields };
   const rows = new Map<string, PlayerProperty>();
   for (const [key, value] of Object.entries(props)) {
-    const field = getObjectPropField(key, namespace, meta);
+    const field = getPropRowField(key, namespace, meta);
     if (!field || (!includeValue && field.field === "value")) {
       continue;
     }

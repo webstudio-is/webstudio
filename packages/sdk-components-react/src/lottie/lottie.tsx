@@ -24,7 +24,7 @@ import {
 } from "./lottie-options";
 import type { FullPlayer } from "./lottie-player";
 import type { LightweightPlayer } from "./lottie-light-player";
-import type { LottieAnimation, LottiePlayer } from "./lottie-player-types";
+import type { LottieAnimation } from "./lottie-player-types";
 
 import {
   type PlayerSettings,
@@ -112,7 +112,7 @@ const Player = ({
     }
     const controller = new AbortController();
     const { signal } = controller;
-    let instance: LottiePlayer | undefined;
+    let instance: FullPlayer | LightweightPlayer | undefined;
     const fetchSource = async () => {
       const response = await fetch(src, { signal });
       if (!response.ok) {

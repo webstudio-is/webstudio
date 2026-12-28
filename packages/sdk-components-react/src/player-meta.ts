@@ -2,6 +2,16 @@ import type { PropMeta } from "@webstudio-is/sdk";
 
 export const playerPropertyFields = ["group", "animation", "start", "end"];
 
+export const playerSource = (accept: string) =>
+  ({
+    label: "Source",
+    type: "string",
+    control: "file",
+    required: false,
+    accept,
+    contentMode: true,
+  }) satisfies PropMeta;
+
 export const playerObject = (label: string) =>
   ({
     label,
