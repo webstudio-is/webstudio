@@ -6422,6 +6422,60 @@ describe("project session mcp adapter", () => {
     expect(await next([], true)).toBeUndefined();
   });
 
+  test("retains workflow and insertion guidance on the compact SDK inputs", async () => {
+    const server = await createProjectSessionMcpServer({
+      operations: [
+        publicOperation({
+          ...runtimeContractById.get("instances.insertComponent")!,
+          description: "insert-component",
+          method: "mutation",
+          permit: "edit",
+        }),
+      ],
+      createProjectSession: createSessionFactory(),
+      executeOperation: createExecuteOperation(async () =>
+        createEnvelope({
+          operationId: "instances.insertComponent",
+          state: { committed: true, freshness: {} },
+          result: { rootInstanceIds: ["heading-id"] },
+        })
+      ),
+    });
+    const { client, close } = await createConnectedClient(server);
+    try {
+      const { tools } = await client.listTools();
+      expect(
+        tools.find((t) => t.name === "meta.guide")?.inputSchema.properties
+      ).toMatchObject({
+        taskScope: { description: expect.any(String) },
+        workflow: { description: expect.any(String) },
+      });
+      expect(
+        tools.find((t) => t.name === "insert-component")?.inputSchema.properties
+      ).toMatchObject({
+        component: { description: expect.any(String) },
+        tag: { description: expect.any(String) },
+        templateNameConfirmation: {
+          description: expect.stringContaining(
+            "template_name_change_requires_confirmation"
+          ),
+        },
+      });
+      expect(tools.some(({ name }) => name === "set-text-content")).toBe(false);
+      const inserted = await client.callTool({
+        name: "insert-component",
+        arguments: { component: "heading", parentInstanceId: "body" },
+      });
+      expect(inserted.structuredContent).toMatchObject({
+        ok: true,
+        data: { rootInstanceIds: ["heading-id"] },
+      });
+      expect(inserted.structuredContent).not.toHaveProperty("meta.recipe");
+    } finally {
+      await close();
+    }
+  });
+
   test("exposes optional page discovery before template insertion through MCP", async () => {
     const executeOperation = createExecuteOperation();
     const server = await createProjectSessionMcpServer({

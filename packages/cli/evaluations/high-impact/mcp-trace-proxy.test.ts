@@ -9,6 +9,30 @@ import {
 import { getInstanceFingerprint } from "./evaluation-trace-contract";
 
 describe("bounded MCP tracing", () => {
+  test("records the selected guide without retaining briefs or arbitrary strings", () => {
+    for (const workflow of ["design-input", "private"]) {
+      const response = getMcpTraceResponse(
+        {
+          id: 1,
+          result: {
+            structuredContent: {
+              data: {
+                taskScope: "visual-change",
+                routing: { workflow },
+                brief: "private",
+              },
+            },
+          },
+        },
+        new Map([[1, { name: "meta.guide", startedAtMs: 0 }]])
+      );
+      expect(response?.guide).toEqual({
+        taskScope: "visual-change",
+        workflow: workflow === "private" ? "other" : workflow,
+      });
+      expect(JSON.stringify(response)).not.toContain("private");
+    }
+  });
   test("classifies text-content operations without retaining submitted values", () => {
     for (const [operation, expected] of [
       ["set", "set"],
@@ -30,21 +54,24 @@ describe("bounded MCP tracing", () => {
       expect(JSON.stringify(request)).not.toContain("private");
     }
   });
-  test("fingerprints an inspected instance without retaining its id", () => {
-    const request = getMcpTraceRequest({
-      id: 1,
-      method: "tools/call",
-      params: {
-        name: "inspect-instance",
-        arguments: { instanceId: "instance-123", private: "sensitive" },
-      },
-    });
-    expect(request?.call.arguments).toEqual({
-      instanceFingerprint: getInstanceFingerprint("instance-123"),
-    });
-    expect(JSON.stringify(request)).not.toContain("instance-123");
-    expect(JSON.stringify(request)).not.toContain("sensitive");
-  });
+  test.each(["inspect-instance", "update-text", "set-text-content"])(
+    "fingerprints the %s target without retaining its ID or text",
+    (name) => {
+      const request = getMcpTraceRequest({
+        id: 1,
+        method: "tools/call",
+        params: {
+          name,
+          arguments: { instanceId: "instance-123", text: "sensitive" },
+        },
+      });
+      expect(request?.call.arguments).toMatchObject({
+        instanceFingerprint: getInstanceFingerprint("instance-123"),
+      });
+      expect(JSON.stringify(request)).not.toContain("instance-123");
+      expect(JSON.stringify(request)).not.toContain("sensitive");
+    }
+  );
   test("retains only bounded evidence for Form template discovery and insertion", () => {
     expect(
       getMcpTraceRequest({

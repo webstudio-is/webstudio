@@ -34,6 +34,7 @@ const operationCommands = new Set([
   "update-resource",
   "update-props",
   "update-text",
+  "set-text-content",
   "bind-props",
   "update-styles",
   "get-project-settings",
@@ -252,7 +253,10 @@ test("discovers, commits, and reads back the new Form through MCP", async () => 
     const payload = result.structuredContent as {
       ok: boolean;
       data: Record<string, unknown>;
-      meta?: { session?: { committed?: boolean } };
+      meta?: {
+        session?: { committed?: boolean };
+        recipe?: { tool: string; input: Record<string, unknown> };
+      };
     };
     expect(payload.ok, name).toBe(true);
     return payload;
@@ -951,6 +955,28 @@ test("discovers, commits, and reads back the new Form through MCP", async () => 
       parentInstanceId: "instance-root",
       tag: "form",
     });
+    expect(native.meta?.recipe).toBeUndefined();
+    expect(inserted.meta?.recipe).toBeUndefined();
+    for (const input of [
+      { component: "heading" },
+      { component: "ws:element", tag: "p" },
+    ]) {
+      const blank = await call("insert-component", {
+        parentInstanceId: "instance-root",
+        ...input,
+      });
+      const instanceId = (blank.data.rootInstanceIds as string[])[0]!;
+      expect(blank.meta?.recipe).toMatchObject({
+        tool: "set-text-content",
+        childCount: 0,
+        input: { instanceId, operation: "set" },
+      });
+      const emptyText = blank.meta!.recipe!;
+      await call(emptyText.tool, { ...emptyText.input, text: "Contact" });
+      expect(remote.state.instances?.get(instanceId)?.children).toEqual([
+        { type: "text", value: "Contact" },
+      ]);
+    }
     const nativeId = (native.data.rootInstanceIds as string[])[0];
     expect(remote.state.instances?.get(nativeId)).toMatchObject({
       component: "ws:element",

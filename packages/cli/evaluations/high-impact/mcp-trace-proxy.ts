@@ -41,6 +41,7 @@ export type BoundedMcpCall = {
     formValueNames?: string[];
     hasFormFile?: true;
   };
+  guide?: { workflow: string; taskScope: string };
   formStatus?: "validation_failed" | "submitted" | "unknown";
   formState?:
     | "initial"
@@ -169,7 +170,11 @@ export const getMcpTraceRequest = (
             ? "missing"
             : "other";
     }
-    if (params.name === "inspect-instance") {
+    if (
+      params.name === "inspect-instance" ||
+      params.name === "update-text" ||
+      params.name === "set-text-content"
+    ) {
       const fingerprint = getInstanceFingerprint(params.arguments.instanceId);
       if (fingerprint !== undefined) {
         args.instanceFingerprint = fingerprint;
@@ -304,6 +309,15 @@ export const getMcpTraceRequest = (
   return { id, call };
 };
 
+const evaluatedWorkflows = new Set([
+  "general",
+  "design-input",
+  "font-assets",
+  "markdown-blog",
+  "authenticated-page",
+  "content-block-source",
+]);
+
 export const getMcpTraceResponse = (
   value: unknown,
   pending: Map<JsonRpcId, BoundedMcpCall>,
@@ -335,11 +349,25 @@ export const getMcpTraceResponse = (
     isPlainRecord(result) && isPlainRecord(result.structuredContent)
       ? result.structuredContent
       : undefined;
-  const formData =
-    call.name === "forms.simulate-submission" &&
-    isPlainRecord(structuredContent?.data)
-      ? structuredContent.data
-      : undefined;
+  const data = isPlainRecord(structuredContent?.data)
+    ? structuredContent.data
+    : undefined;
+  let guide: BoundedMcpCall["guide"];
+  if (call.name === "meta.guide" && isPlainRecord(data?.routing)) {
+    const { workflow } = data.routing;
+    const { taskScope } = data;
+    guide = {
+      workflow:
+        typeof workflow === "string" && evaluatedWorkflows.has(workflow)
+          ? workflow
+          : "other",
+      taskScope:
+        taskScope === "focused-page-change" || taskScope === "visual-change"
+          ? taskScope
+          : "other",
+    };
+  }
+  const formData = call.name === "forms.simulate-submission" ? data : undefined;
   const formStatus: BoundedMcpCall["formStatus"] =
     typeof formData?.success === "boolean" ? "submitted" : undefined;
   const formState: BoundedMcpCall["formState"] =
@@ -375,6 +403,7 @@ export const getMcpTraceResponse = (
     ...(isError === undefined ? {} : { isError }),
     ...(errorCode === undefined ? {} : { errorCode }),
     ...(errorIssues === undefined ? {} : { errorIssues }),
+    ...(guide === undefined ? {} : { guide }),
     ...(formStatus === undefined ? {} : { formStatus }),
     ...(formState === undefined ? {} : { formState }),
   };

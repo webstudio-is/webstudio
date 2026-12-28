@@ -4419,6 +4419,7 @@ type DestructiveConfirmation = {
 type ProjectSessionMcpMeta = {
   session?: ReturnType<typeof serializeProjectSessionMeta>;
   next?: string[];
+  recipe?: ReturnType<typeof emptyTextRecipe>;
   confirmation?: DestructiveConfirmation;
 };
 
@@ -6187,7 +6188,7 @@ const listRegistryItems = ({
   };
 };
 
-const getTemplateRootComponent = (
+const getTemplateRootInstance = (
   templates: ComponentTemplateRegistry,
   name: string
 ) => {
@@ -6196,7 +6197,6 @@ const getTemplateRootComponent = (
     template?.children.length === 1 ? template.children[0] : undefined;
   return child?.type === "id"
     ? template?.instances.find((instance) => instance.id === child.value)
-        ?.component
     : undefined;
 };
 
@@ -6207,6 +6207,14 @@ const createPageRecipe = {
 
 const searchFormGuidance =
   "For a search form, remove unrelated required fields or make them optional so visitors can submit only the search term.";
+
+const emptyTextRecipe = (instanceId: string) => ({
+  childCount: 0,
+  tool: "set-text-content",
+  input: { operation: "set", instanceId, text: "<text>" },
+});
+
+const textElementTags = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6"]);
 
 const formTemplateRecipe = {
   searchForm: {
@@ -6240,15 +6248,7 @@ const formTemplateRecipe = {
       ],
     },
   },
-  emptyText: {
-    childCount: 0,
-    tool: "set-text-content",
-    input: {
-      operation: "set",
-      instanceId: "<empty-instance-id>",
-      text: "<text>",
-    },
-  },
+  emptyText: emptyTextRecipe("<empty-instance-id>"),
 };
 
 const getTemplateDetails = (input: unknown) => {
@@ -6269,8 +6269,8 @@ const getTemplateDetails = (input: unknown) => {
     items.find(
       (candidate) =>
         candidate.meta.source === "template" &&
-        getTemplateRootComponent(templates, candidate.meta.component) ===
-          requested
+        getTemplateRootInstance(templates, candidate.meta.component)
+          ?.component === requested
     );
   if (item === undefined) {
     return {
@@ -6931,15 +6931,16 @@ const getComponentDetails = (component: string, choices?: PropOptions) => {
       }
       return (
         item.meta.component === component ||
-        getTemplateRootComponent(templates, item.meta.component) === component
+        getTemplateRootInstance(templates, item.meta.component)?.component ===
+          component
       );
     });
     if (templateItem !== undefined) {
       const template = templates.get(templateItem.meta.component)?.template;
-      const rootComponent = getTemplateRootComponent(
+      const rootComponent = getTemplateRootInstance(
         templates,
         templateItem.meta.component
-      );
+      )?.component;
       const rootMeta = componentMetas.get(rootComponent ?? "");
       return {
         found: true,
@@ -8328,6 +8329,11 @@ const getSdkSchemaProperty = (
   return result;
 };
 
+const sdkGuidanceFields: Record<string, string[]> = {
+  "insert-component": ["component", "tag", "templateNameConfirmation"],
+  "meta.guide": ["taskScope", "workflow"],
+};
+
 const getSdkInputSchema = (
   schema: ProjectSessionMcpInputSchema,
   command: string
@@ -8352,6 +8358,17 @@ const getSdkInputSchema = (
         : []
     )
   );
+  for (const name of sdkGuidanceFields[command] ?? []) {
+    const source = schema.properties?.[name];
+    const compact = properties[name];
+    if (
+      typeof source === "object" &&
+      typeof compact === "object" &&
+      source.description !== undefined
+    ) {
+      compact.description = source.description;
+    }
+  }
   return {
     type: "object",
     additionalProperties:
@@ -8521,6 +8538,7 @@ const toCallResult = (
     verboseSession?: boolean;
     error?: McpStructuredError;
     next?: string[];
+    recipe?: ProjectSessionMcpMeta["recipe"];
     confirmation?: DestructiveConfirmation;
   } = {}
 ): ProjectSessionMcpToolResult => {
@@ -8529,6 +8547,7 @@ const toCallResult = (
       verbose: options.verboseSession,
     }),
     ...(options.next === undefined ? {} : { next: options.next }),
+    ...(options.recipe === undefined ? {} : { recipe: options.recipe }),
     ...(options.confirmation === undefined
       ? {}
       : { confirmation: options.confirmation }),
@@ -10221,6 +10240,32 @@ export const createProjectSessionMcpCore = <Command extends string = string>({
       const needsVisualVerification = operation.writeNamespaces.some(
         (namespace) => visualVerificationWriteNamespaces.has(namespace)
       );
+      let recipe;
+      if (
+        name === "insert-component" &&
+        toolNameIndex.get("set-text-content") !== undefined &&
+        envelope.state.committed &&
+        isPlainRecord(operationInput) &&
+        typeof operationInput.component === "string" &&
+        isPlainRecord(envelope.result) &&
+        Array.isArray(envelope.result.rootInstanceIds)
+      ) {
+        const root = getTemplateRootInstance(
+          getComponentTemplates(),
+          operationInput.component
+        );
+        const tag = operationInput.tag ?? root?.tag;
+        const [instanceId] = envelope.result.rootInstanceIds;
+        if (
+          root?.component === elementComponent &&
+          root.children.length === 0 &&
+          typeof tag === "string" &&
+          textElementTags.has(tag) &&
+          typeof instanceId === "string"
+        ) {
+          recipe = emptyTextRecipe(instanceId);
+        }
+      }
       const clearedFormAction =
         name === "update-props" &&
         envelope.state.committed &&
@@ -10256,6 +10301,7 @@ export const createProjectSessionMcpCore = <Command extends string = string>({
           : []),
       ];
       return toCallResult(envelope, {
+        recipe,
         ...(operation.method !== "mutation" || dryRun || next.length === 0
           ? {}
           : { next }),
