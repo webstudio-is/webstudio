@@ -5723,11 +5723,16 @@ const filterCapabilities = (tools: readonly ProjectSessionMcpTool[]) => {
   return capabilities;
 };
 
+export const issueFixContributionGuidance = readProjectBuildDoc(
+  "issue-fix-contribution"
+).trim();
+
 const startupGuidance = [
   "For any multi-step authoring task, first call meta.guide with the user's objective and follow its proportional workflow. Small corrections stop after focused assertions. Never start preview, screenshots, diffs, OCR, or rendered audits automatically: ask whether the user wants visual verification unless they explicitly requested it.",
   "Mutation responses can include meta.next. Follow non-visual steps before reporting completion. A visual-consent step pauses the visual workflow until the user opts in; if they decline, stop after the listed focused or static checks.",
   "Every local-capable mutation exposes dryRun. Destructive delete, replace, and replace-all calls plan first; review the transaction, ask the user to confirm, then retry the unchanged call with confirmDestructive: true and meta.confirmation.token. Never retry blindly because changed input, version, or plan invalidates the short-lived token.",
   readProjectBuildDoc("mcp-startup-guidance").trim(),
+  issueFixContributionGuidance,
 ].join("\n\n");
 const formatExpressionMethods = (methods: ReadonlySet<string>) =>
   [...methods]

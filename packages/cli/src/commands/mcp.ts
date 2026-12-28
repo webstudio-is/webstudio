@@ -31,6 +31,7 @@ import {
   createProjectSessionMcpCore,
   createMcpStdioTransport,
   isReadOnlyProjectSessionMcpToolCall,
+  issueFixContributionGuidance,
 } from "@webstudio-is/project-build/mcp";
 import {
   getProjectBasicAuthCredentials,
@@ -1354,7 +1355,12 @@ export const mcpOptions = (yargs: CommonYargsArgv) =>
       "MCP tool: meta.guide",
       "Ask for the recommended workflow and relevant tools"
     )
-    .epilogue(readCliDoc("mcp-startup-epilogue"));
+    .epilogue(
+      [
+        readCliDoc("mcp-startup-epilogue").trim(),
+        issueFixContributionGuidance,
+      ].join("\n\n")
+    );
 
 const mcpListToolsOptions = (yargs: CommonYargsArgv) =>
   yargs.option("json", {
