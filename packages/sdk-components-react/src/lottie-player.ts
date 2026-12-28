@@ -104,6 +104,10 @@ export class FullPlayer extends DotLottie {
           continue;
         }
       }
+      if (type === "text" && typeof value === "string") {
+        this.setTextSlot(name, { t: value });
+        continue;
+      }
       this.resetSlot(name);
     }
   }

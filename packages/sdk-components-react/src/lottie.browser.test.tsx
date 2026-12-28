@@ -1262,6 +1262,80 @@ const slotArchive = () => {
   return source(JSON.stringify(data));
 };
 
+test("discovers and updates a text slot without changing its styling", async () => {
+  const { FullPlayer } = await import("./lottie-player");
+  const setTextSlot = vi.spyOn(FullPlayer.prototype, "setTextSlot");
+  const resetSlot = vi.spyOn(FullPlayer.prototype, "resetSlot");
+  const data = JSON.parse(fill);
+  const document = { t: "Original", f: "Arial", s: 24, fc: [1, 0, 0] };
+  const keyframes = [{ t: 0, s: document }];
+  data.slots = { message: { p: { a: 1, k: keyframes } } };
+  data.layers.unshift({
+    ...solid("#000000", 0, 30),
+    ty: 5,
+    t: { d: { sid: "message", k: keyframes } },
+  });
+  const src = source(JSON.stringify(data));
+  const setPropOptions = vi.fn();
+  const view = (value?: string) => (
+    <ReactSdkContext.Provider
+      value={{ ...defaultReactSdkContext, renderer: "canvas", setPropOptions }}
+    >
+      <Lottie
+        data-ws-selector="item"
+        player="Auto"
+        src={src}
+        slots={value === undefined ? {} : { message: value }}
+      />
+    </ReactSdkContext.Provider>
+  );
+  const { rerender } = render(view("Updated"));
+  await waitFor(() =>
+    expect(setPropOptions).toHaveBeenLastCalledWith(
+      "item",
+      expect.objectContaining({
+        slots: {
+          options: [],
+          properties: {
+            message: { type: "string", control: "text", required: false },
+          },
+        },
+      })
+    )
+  );
+  await waitFor(() =>
+    expect(setTextSlot).toHaveBeenCalledWith("message", { t: "Updated" })
+  );
+  const player = setTextSlot.mock.contexts[0] as InstanceType<
+    typeof FullPlayer
+  >;
+  expect(player.getSlot("message")).toMatchObject({
+    k: [
+      expect.objectContaining({
+        s: expect.objectContaining({
+          t: "Updated",
+          f: "Arial",
+          s: 24,
+          fc: [1, 0, 0],
+        }),
+      }),
+    ],
+  });
+  rerender(view(""));
+  await waitFor(() =>
+    expect(setTextSlot).toHaveBeenLastCalledWith("message", { t: "" })
+  );
+  rerender(view());
+  await waitFor(() => expect(resetSlot).toHaveBeenCalledWith("message"));
+  expect(player.getSlot("message")).toMatchObject({
+    k: [
+      expect.objectContaining({
+        s: expect.objectContaining({ t: "Original", f: "Arial", s: 24 }),
+      }),
+    ],
+  });
+});
+
 test("applies and clears bound scalar and color slots on a paused animation", async () => {
   const src = slotArchive();
   const view = (slots?: Record<string, unknown>) => (

@@ -104,6 +104,8 @@ export const getLottieOptions = (
       slots[name] = { type: "string", control: "color", required: false };
     } else if (type === "scalar") {
       slots[name] = { type: "number", control: "number", required: false };
+    } else if (type === "text") {
+      slots[name] = { type: "string", control: "text", required: false };
     }
   }
   if (Object.keys(slots).length) {
