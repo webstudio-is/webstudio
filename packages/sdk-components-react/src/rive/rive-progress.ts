@@ -1,7 +1,7 @@
-import { colorRange, numberRange } from "./player-range";
-import type { PlayerProperty } from "./player-progress";
+import { colorRange, numberRange } from "../player-range";
+import type { PlayerProperty } from "../player-progress";
 import type { Rive, StateMachineInput } from "@rive-app/canvas";
-import { subscribeToPlayback } from "./player-progress";
+import { subscribeToPlayback } from "../player-progress";
 import type { ReadableAtom } from "nanostores";
 
 export type PropertyState = {

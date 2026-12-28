@@ -7,16 +7,16 @@ import {
   defaultReactSdkContext,
   ReactSdkContext,
 } from "@webstudio-is/react-sdk/runtime";
-import bouncyBall from "./fixtures/lottie/bouncy-ball.json?raw";
-import ellipse from "./fixtures/lottie/ellipse.json?raw";
-import fill from "./fixtures/lottie/fill.json?raw";
-import layerOrder from "./fixtures/lottie/layer-order.json?raw";
-import circle from "./fixtures/lottie/precomp-circle.json?raw";
-import star from "./fixtures/lottie/precomp-star-comp.json?raw";
-import outline from "./fixtures/lottie/star.json?raw";
+import bouncyBall from "../fixtures/lottie/bouncy-ball.json?raw";
+import ellipse from "../fixtures/lottie/ellipse.json?raw";
+import fill from "../fixtures/lottie/fill.json?raw";
+import layerOrder from "../fixtures/lottie/layer-order.json?raw";
+import circle from "../fixtures/lottie/precomp-circle.json?raw";
+import star from "../fixtures/lottie/precomp-star-comp.json?raw";
+import outline from "../fixtures/lottie/star.json?raw";
 import { Lottie } from "./lottie";
-import { Video } from "./video";
-import { AnimationGroupContext } from "./player-progress";
+import { Video } from "../video";
+import { AnimationGroupContext } from "../player-progress";
 
 const solid = (color: string, start: number, end: number) => ({
   ty: 1,
@@ -1368,6 +1368,8 @@ test("applies and clears bound scalar and color slots on a paused animation", as
   await waitFor(() =>
     expect(pixel()).toEqual([0, 0, 255, expect.closeTo(128, -1)])
   );
+  rerender(view({ paint: "lime", amount: 100 }));
+  await waitFor(() => expect(pixel()).toEqual([0, 255, 0, 255]));
   rerender(view());
   await waitFor(() => expect(pixel()).toEqual(red));
 });

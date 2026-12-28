@@ -1,6 +1,6 @@
 /** @jsxImportSource @webstudio-is/template */
 import type { TemplateMeta } from "@webstudio-is/template";
-import { Lottie } from "./components";
+import { Lottie } from "../components";
 
 export const meta: TemplateMeta = {
   label: "Lottie",

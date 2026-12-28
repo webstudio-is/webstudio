@@ -1,7 +1,12 @@
-import { colorRange, numberRange } from "./player-range";
-import type { PlayerProperty } from "./player-progress";
+import { colorRange, numberRange } from "../player-range";
+import type { PlayerProperty } from "../player-progress";
 import { getLottieInputs } from "./lottie-options";
 import { DotLottie } from "@lottiefiles/dotlottie-web";
+import { extend } from "colord";
+import namesPlugin from "colord/plugins/names";
+
+// Register CSS names only when the full player loads.
+extend([namesPlugin]);
 
 // Keep the WASM in this lazy chunk so Vite can drop it on sites without Lottie.
 DotLottie.setWasmUrl(

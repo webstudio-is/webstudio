@@ -23,7 +23,7 @@ import {
   type PlayerSettings,
   type PlayerProperty,
   takePlayerProperties,
-} from "./player-progress";
+} from "../player-progress";
 import {
   connectRivePlayback,
   applyRiveProperty,

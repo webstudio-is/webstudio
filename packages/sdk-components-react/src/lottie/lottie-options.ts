@@ -156,7 +156,7 @@ export const readLottieAnimation = async ({
 export const inspectLottieData = async (source: LottieSource) => {
   const [animation, { default: supportsLightweight }] = await Promise.all([
     readLottieAnimation({ ...source, inlineAssets: false }),
-    import("./__generated__/lottie-validator.js"),
+    import("../__generated__/lottie-validator.js"),
   ]);
   source.signal.throwIfAborted();
   const supported =

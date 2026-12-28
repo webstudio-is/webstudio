@@ -13,26 +13,26 @@ import {
   Rive as WebGLRuntimePlayer,
   StateMachineInput as WebGLStateMachineInput,
 } from "@rive-app/webgl2";
-import { AnimationGroupContext } from "./player-progress";
+import { AnimationGroupContext } from "../player-progress";
 import { Rive } from "./rive";
-import { isSwiftShader } from "./test-utils/webgl";
+import { isSwiftShader } from "../test-utils/webgl";
 
 const source = new URL(
-  "./fixtures/rive/data_binding_test_2.riv",
+  "../fixtures/rive/data_binding_test_2.riv",
   import.meta.url
 ).href;
 const legacy = new URL(
-  "./fixtures/rive/multiple_state_machines.riv",
+  "../fixtures/rive/multiple_state_machines.riv",
   import.meta.url
 ).href;
-const hosted = new URL("./fixtures/rive/hosted_font_file.riv", import.meta.url)
+const hosted = new URL("../fixtures/rive/hosted_font_file.riv", import.meta.url)
   .href;
 const hostedFont = new URL(
-  "../../../fixtures/webstudio-features/public/assets/cabinsketch-bold_TLCbytfxf8ENHwZ6ze3Jj.ttf",
+  "../../../../fixtures/webstudio-features/public/assets/cabinsketch-bold_TLCbytfxf8ENHwZ6ze3Jj.ttf",
   import.meta.url
 ).href;
 const artboardPaint = new URL(
-  "./fixtures/rive/paint_artboard_bind.riv",
+  "../fixtures/rive/paint_artboard_bind.riv",
   import.meta.url
 ).href;
 
@@ -404,7 +404,7 @@ test("drives Rive numbers from different ancestor groups", async () => {
 test("updates nested text, enum and color properties without restarting the player", async () => {
   const play = vi.spyOn(RuntimePlayer.prototype, "play");
   const src = new URL(
-    "./fixtures/rive/library_view_model_test.riv",
+    "../fixtures/rive/library_view_model_test.riv",
     import.meta.url
   ).href;
   const configure = (text: string, value = "#ff00ff") => (
@@ -456,7 +456,7 @@ test("plays while any timeline is active and restores authored values when rows 
   };
   const play = vi.spyOn(RuntimePlayer.prototype, "play");
   const src = new URL(
-    "./fixtures/rive/library_view_model_test.riv",
+    "../fixtures/rive/library_view_model_test.riv",
     import.meta.url
   ).href;
   const configure = (active: boolean) => (
@@ -504,7 +504,7 @@ test("plays while any timeline is active and restores authored values when rows 
 });
 
 test("switches the rendered artboard and restores it on reverse and removal", async () => {
-  const src = new URL("./fixtures/rive/artboard_db_test.riv", import.meta.url)
+  const src = new URL("../fixtures/rive/artboard_db_test.riv", import.meta.url)
     .href;
   const progress = atom<number | undefined>(0);
   const group = {
@@ -554,7 +554,7 @@ test.each(["Canvas", "WebGL2"] as const)(
   "updates legacy inputs and releases replaced %s players",
   async (renderer) => {
     const src = new URL(
-      "./fixtures/rive/runtime_nested_inputs.riv",
+      "../fixtures/rive/runtime_nested_inputs.riv",
       import.meta.url
     ).href;
     const progress = atom<number | undefined>(0.25);

@@ -17,7 +17,7 @@ test("finds typed properties in nested view models", async () => {
   rive.RuntimeLoader.setWasmBinary(Uint8Array.from(wasm).buffer);
   rive.RuntimeLoader.setWasmFallbackUrl(null);
   const bytes = await readFile(
-    new URL("./fixtures/rive/library_view_model_test.riv", import.meta.url)
+    new URL("../fixtures/rive/library_view_model_test.riv", import.meta.url)
   );
   const { source, file } = await readRiveFile(
     rive.RiveFile,
@@ -63,7 +63,7 @@ test("inspects files with hosted assets without downloading them", async () => {
   rive.RuntimeLoader.setWasmBinary(Uint8Array.from(wasm).buffer);
   rive.RuntimeLoader.setWasmFallbackUrl(null);
   const bytes = await readFile(
-    new URL("./fixtures/rive/hosted_font_file.riv", import.meta.url)
+    new URL("../fixtures/rive/hosted_font_file.riv", import.meta.url)
   );
   const { source, file } = await readRiveFile(
     rive.RiveFile,
@@ -75,7 +75,7 @@ test("inspects files with hosted assets without downloading them", async () => {
     source.cleanup();
   }
   const referenced = await readFile(
-    new URL("./fixtures/rive/out_of_band.riv", import.meta.url)
+    new URL("../fixtures/rive/out_of_band.riv", import.meta.url)
   );
   await expect(
     readRiveFile(rive.RiveFile, Uint8Array.from(referenced).buffer)
@@ -114,7 +114,7 @@ test("discovers legacy inputs on the selected state machine without changing mod
   rive.RuntimeLoader.setWasmBinary(Uint8Array.from(wasm).buffer);
   rive.RuntimeLoader.setWasmFallbackUrl(null);
   const bytes = await readFile(
-    new URL("./fixtures/rive/runtime_nested_inputs.riv", import.meta.url)
+    new URL("../fixtures/rive/runtime_nested_inputs.riv", import.meta.url)
   );
   const { source, file } = await readRiveFile(
     rive.RiveFile,

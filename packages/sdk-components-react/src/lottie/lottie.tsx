@@ -35,7 +35,7 @@ import {
   AnimationGroupContext,
   resolveGroup,
   subscribeToPlayback,
-} from "./player-progress";
+} from "../player-progress";
 
 type Playback = PlayerSettings & {
   player: "Auto" | "Lightweight" | "Full";

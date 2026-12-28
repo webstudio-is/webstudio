@@ -1,8 +1,5 @@
-import {
-  lottiePropertyFields,
-  lottiePropertyNamespaces,
-} from "./lottie-options";
-import { playerProps } from "./player-meta";
+import { lottiePropertyFields } from "./lottie-options";
+import { playerProps } from "../player-meta";
 import { LottieIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
@@ -37,14 +34,7 @@ export const meta: WsComponentMeta = {
   props: {
     ...props,
     ...playerProps,
-    group: {
-      ...playerProps.group,
-      label: "Group",
-      ancestorReference: {
-        ...playerProps.group.ancestorReference,
-        rowNamespace: [...lottiePropertyNamespaces],
-      },
-    },
+    group: { ...playerProps.group, label: "Group" },
     player: {
       ...props.player,
       label: "Player",

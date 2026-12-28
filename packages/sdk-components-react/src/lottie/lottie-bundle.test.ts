@@ -2,11 +2,12 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { gzipSync } from "node:zlib";
 import { strToU8, zipSync } from "fflate";
-import { chromium, type Route } from "playwright";
+import { chromium } from "playwright";
 import { build } from "vite";
-import { assert, expect, test } from "vitest";
+import { expect, test } from "vitest";
+import { buildPlayerSite } from "../test-utils/player-site";
 
-test.each(["Box", "Lottie"])(
+test.each(["Box", "Lottie"] as const)(
   "ships the player only on demand in a %s site",
   async (component) => {
     const wasm = await readFile(
@@ -16,48 +17,22 @@ test.each(["Box", "Lottie"])(
     );
     const encoded = wasm.toString("base64");
     const scripts = new Map<string, string>();
-    let entry = "";
     let validator = "";
     let lightweight = "";
     let archive = "";
     let full = "";
-    const result = await build({
-      configFile: false,
-      logLevel: "silent",
-      resolve: { conditions: ["webstudio", "browser"] },
-      build: {
-        write: false,
-        rollupOptions: { input: "virtual:site" },
-      },
-      plugins: [
-        {
-          name: "test-site",
-          resolveId: (id) => (id === "virtual:site" ? id : undefined),
-          load: (id) =>
-            id === "virtual:site"
-              ? `
-            import { createElement } from "react";
-            import { createRoot } from "react-dom/client";
-            import { ${component} } from "@webstudio-is/sdk-components-react/components";
-            createRoot(document.querySelector("main")).render(createElement(${component}, {
-              player: location.search.slice(1), src: "/animation", autoplay: false
-            }));
-          `
-              : undefined,
-        },
-      ],
-    });
-    assert("output" in result);
-    for (const file of result.output) {
+    let names = "";
+    const { output, entry, open } = await buildPlayerSite(component);
+    for (const file of output) {
       if (file.type === "asset") {
         expect(file.fileName.endsWith(".wasm")).toBe(false);
         continue;
       }
       scripts.set(file.fileName, file.code);
-      if (file.isEntry) {
-        entry = file.fileName;
-      }
       const modules = Object.keys(file.modules);
+      if (modules.some((id) => id.includes("/colord/plugins/names."))) {
+        names = file.fileName;
+      }
       if (modules.some((id) => id.endsWith("/lottie-validator.js"))) {
         validator = file.fileName;
       }
@@ -72,10 +47,29 @@ test.each(["Box", "Lottie"])(
       }
     }
     if (component === "Box") {
-      expect([validator, lightweight, archive, full]).toEqual(["", "", "", ""]);
+      expect([validator, lightweight, archive, full, names]).toEqual([
+        "",
+        "",
+        "",
+        "",
+        "",
+      ]);
+      const browser = await chromium.launch();
+      try {
+        const { page, requests } = await open(browser);
+        await page.locator("main > div").waitFor({ state: "attached" });
+        expect(requests).toEqual([entry]);
+      } finally {
+        await browser.close();
+      }
       return;
     }
+    expect(names).toBe(full);
     const json = await readFile("src/fixtures/lottie/layer-order.json");
+    // An unverified exporter version forces Auto to use the full player.
+    const unverified = Buffer.from(
+      JSON.stringify({ ...JSON.parse(json.toString()), v: "5.12.2" })
+    );
     const zip = Buffer.from(
       zipSync({
         "manifest.json": strToU8(
@@ -94,35 +88,14 @@ test.each(["Box", "Lottie"])(
       for (const [player, data, expected, hold] of [
         ["Auto", zip, [validator, archive, lightweight], validator],
         ["Auto", json, [validator, lightweight]],
+        ["Auto", unverified, [validator, full]],
         ["Lightweight", zip, [lightweight, archive], lightweight],
         ["Full", zip, [full], full],
       ] as const) {
-        const page = await browser.newPage();
-        const requests: string[] = [];
-        let blocked: Route | undefined;
-        await page.route("https://site.test/**", async (route) => {
-          const path = new URL(route.request().url()).pathname.slice(1);
-          if (!path) {
-            return route.fulfill({
-              contentType: "text/html",
-              body: `<main></main><script type="module" src="/${entry}"></script>`,
-            });
-          }
-          requests.push(path);
-          if (path === "animation") {
-            return route.fulfill({ body: data });
-          }
-          if (path === hold) {
-            blocked = route;
-            return;
-          }
-          return route.fulfill({
-            contentType: "text/javascript",
-            body: scripts.get(path),
-          });
-        });
-        await page.goto(`https://site.test/?${player}`, {
-          waitUntil: "domcontentloaded",
+        const { page, requests, resume } = await open(browser, {
+          props: { player },
+          data,
+          hold,
         });
         if (hold) {
           // A slow validator or player chunk must not delay the source or ZIP reader.
@@ -135,10 +108,7 @@ test.each(["Box", "Lottie"])(
                   : [hold, archive, "animation"]
               )
             );
-          await blocked!.fulfill({
-            contentType: "text/javascript",
-            body: scripts.get(hold),
-          });
+          resume();
         }
         await page.waitForFunction(
           () => {
@@ -176,6 +146,6 @@ test("bundles the archive reader for SSR without native image libraries", async 
     configFile: false,
     logLevel: "silent",
     ssr: { noExternal: true },
-    build: { ssr: "src/lottie-archive.ts", write: false },
+    build: { ssr: "src/lottie/lottie-archive.ts", write: false },
   });
 });

@@ -76,12 +76,16 @@ export const getObjectPropField = (
   }
 };
 
-export const getObjectPropOwner = (
+export const getObjectPropRow = (
   name: string,
   metas: Iterable<[string, PropMeta]>
 ) => {
-  let owner: string | undefined;
-  let length = 0;
+  let row:
+    | (NonNullable<ReturnType<typeof getObjectPropField>> & {
+        owner: string;
+        rowFields?: string[];
+      })
+    | undefined;
   for (const [namespace, meta] of metas) {
     if (name === namespace) {
       return;
@@ -90,13 +94,17 @@ export const getObjectPropOwner = (
       continue;
     }
     const field = getObjectPropField(name, namespace, meta);
-    if (field && field.namespace.length > length) {
-      owner = namespace;
-      length = field.namespace.length;
+    if (field && (!row || field.namespace.length > row.namespace.length)) {
+      row = { ...field, owner: namespace, rowFields: meta.rowFields };
     }
   }
-  return owner;
+  return row;
 };
+
+export const getObjectPropOwner = (
+  name: string,
+  metas: Iterable<[string, PropMeta]>
+) => getObjectPropRow(name, metas)?.owner;
 
 // Paths are literal string arrays. Older row names used slash-separated paths.
 export const getObjectPropPath = (

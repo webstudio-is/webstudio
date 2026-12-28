@@ -59,24 +59,24 @@
       "import": "./lib/templates.js"
     },
     "./rive-options": {
-      "webstudio": "./src/rive-options.ts",
-      "types": "./lib/types/rive-options.d.ts",
-      "import": "./lib/rive-options.js"
+      "webstudio": "./src/rive/rive-options.ts",
+      "types": "./lib/types/rive/rive-options.d.ts",
+      "import": "./lib/rive/rive-options.js"
     },
     "./lottie-options": {
-      "webstudio": "./src/lottie-options.ts",
-      "types": "./lib/types/lottie-options.d.ts",
-      "import": "./lib/lottie-options.js"
+      "webstudio": "./src/lottie/lottie-options.ts",
+      "types": "./lib/types/lottie/lottie-options.d.ts",
+      "import": "./lib/lottie/lottie-options.js"
     },
     "./lottie-archive": {
-      "webstudio": "./src/lottie-archive.ts",
-      "types": "./lib/types/lottie-archive.d.ts",
-      "import": "./lib/lottie-archive.js"
+      "webstudio": "./src/lottie/lottie-archive.ts",
+      "types": "./lib/types/lottie/lottie-archive.d.ts",
+      "import": "./lib/lottie/lottie-archive.js"
     },
     "./lottie-compatibility-reason": {
-      "webstudio": "./src/lottie-compatibility-reason.ts",
-      "types": "./lib/types/lottie-compatibility-reason.d.ts",
-      "import": "./lib/lottie-compatibility-reason.js"
+      "webstudio": "./src/lottie/lottie-compatibility-reason.ts",
+      "types": "./lib/types/lottie/lottie-compatibility-reason.d.ts",
+      "import": "./lib/lottie/lottie-compatibility-reason.js"
     },
     "./player-progress": {
       "webstudio": "./src/player-progress.ts",
@@ -87,7 +87,7 @@
   "scripts": {
     "build": "vite build --config ../../vite.sdk-components.config.ts",
     "generate:lottie": "node scripts/generate-lottie-validator.mjs",
-    "build:args": "NODE_OPTIONS=--conditions=webstudio generate-arg-types './src/*.tsx !./src/*.stories.tsx !./src/*.test.{ts,tsx} !./src/*.ws.ts !./src/*.template.tsx' && oxfmt --config ../../.oxfmt-generated.mjs \"**/*.props.ts\"",
+    "build:args": "NODE_OPTIONS=--conditions=webstudio generate-arg-types './src/*.tsx ./src/lottie/lottie.tsx ./src/rive/rive.tsx !./src/*.stories.tsx !./src/*.test.{ts,tsx} !./src/*.ws.ts !./src/*.template.tsx' && oxfmt --config ../../.oxfmt-generated.mjs \"**/*.props.ts\"",
     "build:stories": "tsx --conditions=webstudio src/generate-stories.ts && oxfmt --config ../../.oxfmt-generated.mjs \"src/__generated__/*.stories.tsx\"",
     "dts": "tsc --project tsconfig.dts.json",
     "test": "vitest run",

@@ -1,33 +1,18 @@
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
 import { build } from "vite";
 import { assert, expect, test } from "vitest";
+import { buildPlayerSite } from "../test-utils/player-site";
 
-test.each(["Box", "Rive"])(
+test.each(["Box", "Rive"] as const)(
   "loads Rive's local WASM only on demand on a %s page",
   async (component) => {
     const wasm = await readFile(
       createRequire(import.meta.url).resolve("@rive-app/canvas/rive.wasm")
     );
-    const result = await build({
-      configFile: false,
-      logLevel: "silent",
-      resolve: { conditions: ["webstudio", "browser"] },
-      build: { write: false, rollupOptions: { input: "virtual:site" } },
-      plugins: [
-        {
-          name: "test-site",
-          resolveId: (id) => (id === "virtual:site" ? id : undefined),
-          load: (id) =>
-            id === "virtual:site"
-              ? `import { ${component} } from "@webstudio-is/sdk-components-react/components"; globalThis.page = ${component};`
-              : undefined,
-        },
-      ],
-    });
-    assert("output" in result);
-    const scripts = result.output.filter((file) => file.type === "chunk");
+    const { output, scripts, open } = await buildPlayerSite(component);
     const entries = scripts.filter((file) => file.isEntry);
     const encoded = wasm.toString("base64");
     const bundledRuntime = scripts.some((file) =>
@@ -51,36 +36,43 @@ test.each(["Box", "Rive"])(
       component === "Rive"
     );
     if (component === "Rive") {
-      for (const [moduleName, expected, excluded] of [
-        ["/rive-player.ts", "/@rive-app/canvas/", "/@rive-app/webgl2/"],
-        ["/rive-full-player.ts", "/@rive-app/webgl2/", "/@rive-app/canvas/"],
-      ]) {
-        const wrapper = scripts.find((file) =>
-          Object.keys(file.modules).some((id) => id.endsWith(moduleName))
-        );
-        assert(wrapper);
-        const visited = new Set<string>();
-        const visit = (name: string) => {
-          if (visited.has(name)) {
-            return;
-          }
-          visited.add(name);
-          scripts
-            .find((file) => file.fileName === name)
-            ?.imports.forEach(visit);
-        };
-        visit(wrapper.fileName);
-        const modules = scripts
-          .filter((file) => visited.has(file.fileName))
-          .flatMap((file) => Object.keys(file.modules));
-        expect(modules.some((id) => id.includes(expected))).toBe(true);
-        expect(modules.some((id) => id.includes(excluded))).toBe(false);
+      const data = await readFile(
+        "src/fixtures/rive/multiple_state_machines.riv"
+      );
+      const browser = await chromium.launch();
+      try {
+        for (const [renderer, expected, excluded] of [
+          ["Canvas", "/@rive-app/canvas/", "/@rive-app/webgl2/"],
+          ["WebGL2", "/@rive-app/webgl2/", "/@rive-app/canvas/"],
+        ]) {
+          const { page, requests } = await open(browser, {
+            props: { renderer },
+            data,
+          });
+          await page
+            .getByRole("button", { name: "Play" })
+            .waitFor({ timeout: 10000 });
+          const downloaded = scripts.filter((file) =>
+            requests.includes(file.fileName)
+          );
+          expect(requests.sort()).toEqual(
+            ["animation", ...downloaded.map((file) => file.fileName)].sort()
+          );
+          const modules = downloaded.flatMap((file) =>
+            Object.keys(file.modules)
+          );
+          expect(modules.some((id) => id.includes(expected))).toBe(true);
+          expect(modules.some((id) => id.includes(excluded))).toBe(false);
+          await page.close();
+        }
+      } finally {
+        await browser.close();
       }
     }
     if (component === "Box") {
-      expect(
-        result.output.some((file) => file.fileName.endsWith(".wasm"))
-      ).toBe(false);
+      expect(output.some((file) => file.fileName.endsWith(".wasm"))).toBe(
+        false
+      );
     }
   },
   60_000

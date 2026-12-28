@@ -3,7 +3,7 @@ import { RiveIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
 import { props } from "./__generated__/rive.props";
-import { playerProps } from "./player-meta";
+import { playerProps } from "../player-meta";
 
 export const meta: WsComponentMeta = {
   icon: RiveIcon,
@@ -52,18 +52,7 @@ export const meta: WsComponentMeta = {
       properties: {},
       rowFields: riveInputRow.rowFields,
     },
-    group: {
-      ...playerProps.group,
-      label: "Group",
-      ancestorReference: {
-        ...playerProps.group.ancestorReference,
-        rowNamespace: [
-          rivePropertyRow.namespace,
-          ...rivePropertyRow.aliases,
-          riveInputRow.namespace,
-        ],
-      },
-    },
+    group: { ...playerProps.group, label: "Group" },
     timeline: { ...props.timeline, label: "Timeline" },
     src: {
       label: "Source",
