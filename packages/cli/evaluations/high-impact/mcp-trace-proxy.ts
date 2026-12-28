@@ -42,6 +42,7 @@ export type BoundedMcpCall = {
     hasFormFile?: true;
   };
   guide?: { workflow: string; taskScope: string };
+  guideInputShape?: Record<string, string | number>;
   formStatus?: "validation_failed" | "submitted" | "unknown";
   formState?:
     | "initial"
@@ -158,6 +159,33 @@ export const getMcpTraceRequest = (
   };
   if (isPlainRecord(params.arguments)) {
     const args: NonNullable<BoundedMcpCall["arguments"]> = {};
+    if (params.name === "meta.guide") {
+      const fields = [
+        "brief",
+        "taskScope",
+        "workflow",
+        "authoredFragment",
+        "reuseDesignSystem",
+      ];
+      const shape: NonNullable<BoundedMcpCall["guideInputShape"]> = {};
+      for (const field of fields) {
+        if (field in params.arguments) {
+          const value = params.arguments[field];
+          shape[field] = Array.isArray(value)
+            ? "array"
+            : value === null
+              ? "null"
+              : typeof value;
+        }
+      }
+      const unknownFields = Object.keys(params.arguments).filter(
+        (field) => fields.includes(field) === false
+      ).length;
+      if (unknownFields > 0) {
+        shape.unknownFields = Math.min(unknownFields, 8);
+      }
+      call.guideInputShape = shape;
+    }
     if (params.name === "set-text-content") {
       const operation = params.arguments.operation;
       args.textOperation =
@@ -341,6 +369,7 @@ export const getMcpTraceResponse = (
     (isPlainRecord(result) && result.isError === true)
       ? (true as const)
       : undefined;
+  const { guideInputShape, ...callWithoutInputShape } = call;
   const errorCode =
     isError === true ? getBoundedErrorCode(value, result) : undefined;
   const errorIssues =
@@ -395,7 +424,10 @@ export const getMcpTraceResponse = (
       ? (true as const)
       : undefined;
   return {
-    ...call,
+    ...callWithoutInputShape,
+    ...(isError === true && guideInputShape !== undefined
+      ? { guideInputShape }
+      : {}),
     durationMs: Math.max(0, Math.round(completedAtMs - call.startedAtMs)),
     responseBytes: getJsonBytes(value),
     ...(planned === undefined ? {} : { planned }),

@@ -6476,6 +6476,31 @@ describe("project session mcp adapter", () => {
     }
   });
 
+  test("reports invalid discovery input as INVALID_INPUT through MCP", async () => {
+    const server = await createProjectSessionMcpServer({
+      operations: publicMcpOperations,
+      createProjectSession: createSessionFactory(),
+      executeOperation: createExecuteOperation(),
+    });
+    const { client, close } = await createConnectedClient(server);
+    try {
+      const result = await client.callTool({
+        name: "meta.guide",
+        arguments: { brief: {} },
+      });
+      expect(result.structuredContent).toMatchObject({
+        ok: false,
+        error: {
+          code: "INVALID_INPUT",
+          message:
+            "meta.guide input.brief must be a string when provided. Received object.",
+        },
+      });
+    } finally {
+      await close();
+    }
+  });
+
   test("exposes optional page discovery before template insertion through MCP", async () => {
     const executeOperation = createExecuteOperation();
     const server = await createProjectSessionMcpServer({

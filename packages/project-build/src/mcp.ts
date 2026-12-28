@@ -108,6 +108,7 @@ import {
   getValidationIssues,
   getZodValidationIssues,
   semanticValidationIssuesJsonSchema,
+  throwBuilderRuntimeError,
   throwBuilderValidationError,
   type SemanticValidationIssue,
 } from "./runtime/errors";
@@ -4846,7 +4847,8 @@ const getOptionalStringInput = (
   }
   const value = input[field];
   if (typeof value !== "string") {
-    throw new Error(
+    return throwBuilderRuntimeError(
+      "INVALID_INPUT",
       `${toolName} input.${field} must be a string when provided. Received ${
         Array.isArray(value) ? "array" : typeof value
       }.`

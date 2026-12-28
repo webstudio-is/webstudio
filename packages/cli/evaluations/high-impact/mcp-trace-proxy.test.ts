@@ -9,6 +9,32 @@ import {
 import { getInstanceFingerprint } from "./evaluation-trace-contract";
 
 describe("bounded MCP tracing", () => {
+  test("records failed guide input shapes without retaining submitted values", () => {
+    const request = getMcpTraceRequest({
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "meta.guide",
+        arguments: { brief: ["private"], workflow: 42, privateField: "secret" },
+      },
+    });
+    const response = getMcpTraceResponse(
+      { id: 1, result: { isError: true } },
+      new Map([[1, request!.call]])
+    );
+    expect(response?.guideInputShape).toEqual({
+      brief: "array",
+      workflow: "number",
+      unknownFields: 1,
+    });
+    expect(JSON.stringify(response)).not.toContain("private");
+    expect(JSON.stringify(response)).not.toContain("secret");
+    const success = getMcpTraceResponse(
+      { id: 1, result: {} },
+      new Map([[1, request!.call]])
+    );
+    expect(success?.guideInputShape).toBeUndefined();
+  });
   test("records the selected guide without retaining briefs or arbitrary strings", () => {
     for (const workflow of ["design-input", "private"]) {
       const response = getMcpTraceResponse(
