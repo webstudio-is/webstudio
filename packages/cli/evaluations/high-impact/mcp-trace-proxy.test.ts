@@ -9,6 +9,27 @@ import {
 import { getInstanceFingerprint } from "./evaluation-trace-contract";
 
 describe("bounded MCP tracing", () => {
+  test("classifies text-content operations without retaining submitted values", () => {
+    for (const [operation, expected] of [
+      ["set", "set"],
+      ["reset", "reset"],
+      ["inlineExpressions", "inlineExpressions"],
+      ["replace", "replace"],
+      ["private-value", "other"],
+      [undefined, "missing"],
+    ] as const) {
+      const request = getMcpTraceRequest({
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "set-text-content",
+          arguments: { operation, text: "private text" },
+        },
+      });
+      expect(request?.call.arguments).toEqual({ textOperation: expected });
+      expect(JSON.stringify(request)).not.toContain("private");
+    }
+  });
   test("fingerprints an inspected instance without retaining its id", () => {
     const request = getMcpTraceRequest({
       id: 1,

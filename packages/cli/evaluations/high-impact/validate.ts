@@ -139,7 +139,11 @@ const allowedComponents = new Set([
 const stringifyProject = (project: EvaluationProject) =>
   JSON.stringify(project);
 
-const descendants = (project: EvaluationProject, rootId: string) => {
+const descendants = (
+  project: EvaluationProject,
+  rootId: string,
+  includeSubtree?: (instance: EvaluationInstance) => boolean
+) => {
   const byId = new Map(
     project.instances.map((instance) => [instance.id, instance])
   );
@@ -153,7 +157,7 @@ const descendants = (project: EvaluationProject, rootId: string) => {
     }
     seen.add(id);
     const instance = byId.get(id);
-    if (instance === undefined) {
+    if (instance === undefined || includeSubtree?.(instance) === false) {
       continue;
     }
     found.push(instance);
@@ -2100,7 +2104,17 @@ const validateFormModesAuthoring = (
     input.project.props.find(
       (prop) => prop.instanceId === id && prop.name === name
     )?.value;
-  const resourceForms = input.project.instances.filter(
+  const formModesPage = input.project.pages.find(
+    ({ path }) => path === "/form-modes"
+  );
+  const visibleInstances = formModesPage
+    ? descendants(
+        input.project,
+        formModesPage.rootInstanceId,
+        ({ id }) => getProp(id, "data-ws-show") !== false
+      )
+    : [];
+  const resourceForms = visibleInstances.filter(
     (instance) => instance.component === "ResourceForm"
   );
   const contact = resourceForms.find((instance) => {
@@ -2111,7 +2125,7 @@ const validateFormModesAuthoring = (
     const actions = getProp(instance.id, "action");
     return Array.isArray(actions) && actions.length === 0;
   });
-  const native = input.project.instances.find(
+  const native = visibleInstances.find(
     (instance) =>
       (instance.component === "Element" ||
         instance.component === "ws:element") &&
@@ -2151,17 +2165,31 @@ const validateFormModesAuthoring = (
       searchActions.length === 0,
     "Search must be a Form with an explicitly empty Action array."
   );
-  const searchFields = search ? descendants(input.project, search.id) : [];
-  const searchInputs = searchFields.filter((instance) => {
+  const searchFields = search
+    ? descendants(
+        input.project,
+        search.id,
+        ({ id }) => getProp(id, "data-ws-show") !== false
+      )
+    : [];
+  const inputs = searchFields.filter(
+    (instance) =>
+      instance.component === "Input" ||
+      instance.tag === "input" ||
+      getProp(instance.id, "tag") === "input"
+  );
+  const hasSearchType = inputs.some(
+    ({ id }) => getProp(id, "type") === "search"
+  );
+  const searchInputs = inputs.filter((instance) => {
     const name = getProp(instance.id, "name");
     const type = getProp(instance.id, "type");
     return (
-      (instance.component === "Input" ||
-        instance.tag === "input" ||
-        getProp(instance.id, "tag") === "input") &&
       typeof name === "string" &&
       name.trim().length > 0 &&
-      (type === undefined || type === "text" || type === "search") &&
+      (hasSearchType
+        ? type === "search"
+        : type === undefined || type === "text") &&
       getProp(instance.id, "disabled") !== true &&
       getProp(instance.id, "readOnly") !== true
     );

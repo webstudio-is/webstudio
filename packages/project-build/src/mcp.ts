@@ -6222,10 +6222,11 @@ const getTemplateDetails = (input: unknown) => {
   const template = templates.get(item.meta.component);
   const formUsage =
     item.meta.component === "form"
-      ? " The Form template adds formProgress: status is idle or pending, loaded and total start at 0 and measure bytes for the whole request; total 0 means unknown. Files contain id, fieldName, name, size, and type without per-file transfer counts. Find its ID with list-variables and read webstudio://project/expressions before binding the editable Progress container or its children with bind-props; style them with update-styles. Browser submission supplies live progress; forms.simulate-submission and preview.submit-form report only final outcomes."
+      ? " For a search form, remove unrelated required fields or make them optional so visitors can submit only the search term. The Form template adds formProgress: status is idle or pending, loaded and total start at 0 and measure bytes for the whole request; total 0 means unknown. Files contain id, fieldName, name, size, and type without per-file transfer counts. Find its ID with list-variables and read webstudio://project/expressions before binding the editable Progress container or its children with bind-props; style them with update-styles. Browser submission supplies live progress; forms.simulate-submission and preview.submit-form report only final outcomes."
       : "";
   return {
     found: true,
+    usage: `Use insert-component with component "${item.meta.insert.component}" when you want Webstudio to insert this registered template automatically. The files entry is the shadcn-compatible registry:file representation of the same template payload.${formUsage}`,
     ...item,
     template: template?.template,
     recipe: {
@@ -6248,7 +6249,6 @@ const getTemplateDetails = (input: unknown) => {
         },
       },
     },
-    usage: `Use insert-component with component "${item.meta.insert.component}" when you want Webstudio to insert this registered template automatically. The files entry is the shadcn-compatible registry:file representation of the same template payload.${formUsage}`,
   };
 };
 
@@ -7283,6 +7283,7 @@ const metaGoalGuides = [
   {
     id: "content-block-source",
     tools: [
+      "list-instances",
       "inspect-instance",
       "connect-content-block-source",
       "inspect-content-block-source",
@@ -7293,7 +7294,7 @@ const metaGoalGuides = [
       "audit",
     ],
     workflow: [
-      "Inspect the designed Content Block and its persistent header instances. Connect the Markdown or MDX Asset with connect-content-block-source, then inspect the source to get the actual document parameter name and scope.",
+      "Use supplied Content Block and header instance IDs when available. If the block ID is missing, find it with list-instances. If header IDs are missing, use inspect-instance on the block to find them. Connect the Markdown or MDX Asset with connect-content-block-source, then inspect the source to get the actual document parameter name and scope.",
       "Before changing frontmatter, bind every requested designed header text value directly to the document parameter with update-text and expressionBindingMode readwrite. Use exact frontmatter paths; keep fixed suffixes and labels as separate static text. Use bind-props only for component properties, not text children.",
       "Update frontmatter with update-content-block-frontmatter, preserving every existing property the user did not ask to change. Do not target MDX-rendered descendants with generic instance mutations.",
       "Reload the connected source, inspect the saved frontmatter and diagnostics, then run audit. Confirm each requested header value is still a direct writable binding and remains outside the MDX body.",
@@ -7551,7 +7552,7 @@ const metaGoalGuides = [
   recipe?: unknown;
 }[];
 
-const metaGuideExampleTools = new Set(["upload-assets"]);
+const metaGuideExampleTools = new Set(["upload-assets", "update-asset"]);
 const workflowOnlyGuideToolNames = new Set([
   "inspect-auth-context",
   "inspect-design-context",
@@ -8265,7 +8266,15 @@ const getSdkInputSchema = (
       includeOptionalProperties ||
       sdkDetailedOptionalSchemaProperties.has(name) ||
       isSdkBooleanSchemaProperty(value)
-        ? [[name, getSdkSchemaProperty(value)]]
+        ? [
+            [
+              name,
+              getSdkSchemaProperty(
+                value,
+                includeOptionalProperties && required.has(name)
+              ),
+            ],
+          ]
         : []
     )
   );
@@ -8294,7 +8303,10 @@ const getSdkInputSchema = (
 };
 
 const sdkDetailedInputToolNames = new Set([
+  "audit",
   "update-text",
+  "create-resource",
+  "update-resource",
   "templates.get",
   "inspect-instance",
   "insert-component",

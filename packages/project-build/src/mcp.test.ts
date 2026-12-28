@@ -4530,6 +4530,7 @@ describe("project session mcp adapter", () => {
       "list-assets",
       "list-variables",
       "get-asset",
+      "list-instances",
     ].map((command) =>
       publicOperation({
         command,
@@ -4541,6 +4542,13 @@ describe("project session mcp adapter", () => {
       operations: [
         ...publicMcpOperations,
         uploadAssetsOperation,
+        publicOperation({
+          command: "update-asset",
+          id: "assets.update",
+          method: "mutation",
+          permit: "edit",
+          description: "Update an asset",
+        }),
         ...contextOperations,
       ],
       createProjectSession: createSessionFactory(session),
@@ -5379,6 +5387,7 @@ describe("project session mcp adapter", () => {
         },
       },
       tools: expect.arrayContaining([
+        expect.objectContaining({ name: "list-instances" }),
         expect.objectContaining({ name: "update-text" }),
         expect.objectContaining({ name: "audit" }),
       ]),
@@ -5459,6 +5468,15 @@ describe("project session mcp adapter", () => {
       expect.objectContaining({
         tools: expect.arrayContaining([
           expect.objectContaining({ name: "verify-font-assets" }),
+          expect.objectContaining({
+            name: "update-asset",
+            mcpExamples: expect.arrayContaining([
+              expect.objectContaining({
+                assetId: expect.any(String),
+                values: expect.objectContaining({ meta: expect.any(Object) }),
+              }),
+            ]),
+          }),
         ]),
       })
     );
@@ -5494,7 +5512,9 @@ describe("project session mcp adapter", () => {
       }
     ).tools) {
       expect(Object.keys(tool)).toEqual(
-        tool.name === "upload-assets" ? ["name", "mcpExamples"] : ["name"]
+        ["upload-assets", "update-asset"].includes(String(tool.name))
+          ? ["name", "mcpExamples"]
+          : ["name"]
       );
     }
     expect(designInputGuide.structuredContent.data).toEqual(
@@ -9364,6 +9384,17 @@ describe("project session mcp adapter", () => {
           ),
         }),
         setTextContentOperation,
+        ...(["resources.create", "resources.update"] as const).map((id) => {
+          const contract = runtimeContractById.get(id)!;
+          return publicOperation({
+            command: contract.command,
+            id,
+            method: "mutation",
+            permit: "edit",
+            description: "Configure a resource",
+            inputSchema: contract.inputSchema,
+          });
+        }),
         listCssVariablesOperation,
         defineCssVariablesOperation,
         deleteCssVariablesOperation,
@@ -9394,6 +9425,28 @@ describe("project session mcp adapter", () => {
         "For any multi-step authoring task"
       );
       const listedTools = await client.listTools();
+      expect
+        .soft(
+          listedTools.tools.find(({ name }) => name === "create-resource")
+            ?.inputSchema.properties
+        )
+        .toMatchObject({
+          resource: {
+            required: expect.arrayContaining([
+              "name",
+              "method",
+              "url",
+              "headers",
+            ]),
+            properties: { headers: { type: "array" } },
+          },
+        });
+      for (const name of ["create-resource", "update-resource"]) {
+        expect(
+          listedTools.tools.find((tool) => tool.name === name)?.inputSchema
+            .properties
+        ).toMatchObject({ scopeInstanceId: { type: "string" } });
+      }
       expect(
         listedTools.tools.find(({ name }) => name === "upload-assets")
           ?.inputSchema.properties
@@ -9506,7 +9559,11 @@ describe("project session mcp adapter", () => {
         getSchemaProperties(
           listedTools.tools.find(({ name }) => name === "audit")?.inputSchema
         )
-      ).toEqual({ verbose: { type: "boolean" } });
+      ).toMatchObject({
+        pagePath: { type: "string" },
+        pageId: { type: "string" },
+        verbose: { type: "boolean" },
+      });
       expect(
         getSchemaProperties(
           listedTools.tools.find(({ name }) => name === "define-css-variable")

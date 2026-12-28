@@ -22,6 +22,13 @@ export type BoundedMcpCall = {
     searchesForElement?: true;
     inspectsFormTemplate?: true;
     insertsFormTemplate?: true;
+    textOperation?:
+      | "set"
+      | "reset"
+      | "inlineExpressions"
+      | "replace"
+      | "other"
+      | "missing";
     instanceFingerprint?: string;
     viewport?: { width: number; height: number };
     viewports?: Array<{ width: number; height: number }>;
@@ -150,6 +157,18 @@ export const getMcpTraceRequest = (
   };
   if (isPlainRecord(params.arguments)) {
     const args: NonNullable<BoundedMcpCall["arguments"]> = {};
+    if (params.name === "set-text-content") {
+      const operation = params.arguments.operation;
+      args.textOperation =
+        operation === "set" ||
+        operation === "reset" ||
+        operation === "inlineExpressions" ||
+        operation === "replace"
+          ? operation
+          : operation === undefined
+            ? "missing"
+            : "other";
+    }
     if (params.name === "inspect-instance") {
       const fingerprint = getInstanceFingerprint(params.arguments.instanceId);
       if (fingerprint !== undefined) {
