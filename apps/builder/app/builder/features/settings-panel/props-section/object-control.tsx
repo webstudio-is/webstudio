@@ -525,7 +525,7 @@ const ObjectPanel = ({
         </PropertyLabelContext.Provider>
       }
     >
-      {control}
+      <Flex justify="end">{control}</Flex>
     </ResponsiveLayout>
   );
 };

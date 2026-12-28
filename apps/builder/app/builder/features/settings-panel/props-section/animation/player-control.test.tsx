@@ -691,6 +691,21 @@ test("adds, connects and removes Rive properties independently", async () => {
       modelLabel.getBoundingClientRect().top,
       -1
     );
+    const panelLeft = container.getBoundingClientRect().left;
+    const inset = groupLabel.getBoundingClientRect().left - panelLeft;
+    expect(openProperties!.getBoundingClientRect().right).toBeCloseTo(
+      panelLeft + container.clientWidth - inset,
+      0
+    );
+    container.style.width = "160px";
+    expect(openProperties!.getBoundingClientRect().top).toBeGreaterThan(
+      modelLabel.getBoundingClientRect().top
+    );
+    expect(openProperties!.getBoundingClientRect().right).toBeCloseTo(
+      panelLeft + container.clientWidth - inset,
+      0
+    );
+    container.style.width = "240px";
     const rows = () =>
       [...$props.get().values()].filter((prop) => prop.instanceId === "rive");
     expect(rows()[0].name).toMatch(/^modelProperties-.*-path$/);
