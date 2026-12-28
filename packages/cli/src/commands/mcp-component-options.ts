@@ -1,4 +1,8 @@
 import {
+  parseShader,
+  getShaderOptions,
+} from "@webstudio-is/sdk-components-react/shader-options";
+import {
   readBoundedBytes,
   readableStreamToAsyncIterable,
 } from "@webstudio-is/content-engine/byte-stream";
@@ -42,6 +46,16 @@ export const createComponentOptionsResolver =
     }: { request?: typeof fetch; external?: ProtectedResourceFetch } = {}
   ) =>
   async (component: string, source: ComponentSource, signal?: AbortSignal) => {
+    if ("uniforms" in source) {
+      if (component !== "Shader") {
+        throw new UnsupportedComponentSourceError();
+      }
+      const shader = parseShader(source);
+      if (!shader) {
+        throw new CliError("COMPONENT_SOURCE_UNAVAILABLE", "");
+      }
+      return getShaderOptions(shader);
+    }
     const reader = readers.get(component);
     if (!reader) {
       throw new UnsupportedComponentSourceError();

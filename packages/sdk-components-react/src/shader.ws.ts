@@ -2,7 +2,13 @@ import { GradientLinearIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
 import { props } from "./__generated__/shader.props";
-import { playerProps } from "./player-meta";
+import { playerPropertyFields, playerProps } from "./player-meta";
+
+const numberProp = {
+  type: "number",
+  control: "number",
+  required: false,
+} as const;
 
 export const meta: WsComponentMeta = {
   icon: GradientLinearIcon,
@@ -26,12 +32,29 @@ export const meta: WsComponentMeta = {
     "endValue",
     "code",
     "uniforms",
+    "uniformOverrides",
     "speed",
+    "frame",
   ],
   props: {
     ...props,
     ...playerProps,
-    group: { ...playerProps.group, label: "Group" },
+    group: {
+      ...playerProps.group,
+      label: "Group",
+      ancestorReference: {
+        ...playerProps.group.ancestorReference,
+        rowNamespace: "uniformOverrides",
+      },
+    },
+    uniformOverrides: {
+      required: false,
+      type: "object",
+      control: "object",
+      label: "Uniform overrides",
+      properties: {},
+      rowFields: playerPropertyFields,
+    },
     code: {
       required: false,
       control: "code",
@@ -54,11 +77,32 @@ export const meta: WsComponentMeta = {
     uniform: {
       ...props.uniform,
       label: "Uniform",
-      description:
-        "Name the float input that follows the timeline. Time stays at zero.",
+      description: "Name the float input that follows the timeline.",
     },
     startValue: { ...props.startValue, label: "Start value" },
     endValue: { ...props.endValue, label: "End value" },
-    speed: { ...props.speed, description: "Set to 0 for a still frame." },
+    speed: {
+      ...numberProp,
+      defaultValue: 1,
+      description: "Set to 0 for a still frame.",
+    },
+    frame: {
+      ...numberProp,
+      defaultValue: 0,
+      label: "Frame",
+      description: "Starting time in milliseconds.",
+    },
+    minPixelRatio: {
+      ...numberProp,
+      defaultValue: 1,
+      label: "Minimum pixel ratio",
+      description: "Increase for a sharper shader on low-density screens.",
+    },
+    maxPixelCount: {
+      ...numberProp,
+      defaultValue: 2073600,
+      label: "Maximum pixels",
+      description: "Limit the number of pixels rendered by the shader.",
+    },
   },
 };

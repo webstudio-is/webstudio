@@ -12740,6 +12740,111 @@ test("inserts Shader and preserves source, uniforms and group settings through M
   });
 });
 
+test("Shader uniforms keep separate group selections and reject duplicate paths through MCP", async () => {
+  const mcp = createAnimationMcp();
+  const insert = async (component: string, parentInstanceId: string) => {
+    const result = await mcp.callTool({
+      name: "insert-component",
+      input: { component, parentInstanceId },
+    });
+    return (result.structuredContent.data as { rootInstanceIds: string[] })
+      .rootInstanceIds[0];
+  };
+  const outer = "anim-group";
+  const inner = await insert(
+    "@webstudio-is/sdk-components-animation:AnimateChildren",
+    outer
+  );
+  const instanceId = await insert("Shader", inner);
+  const updates = [
+    [outer, "Fade"],
+    [inner, "Zoom"],
+  ].map(([instanceId, name]) => ({
+    instanceId,
+    name: "action",
+    type: "animationAction",
+    value: { type: "scroll", animations: [{ name }] },
+  }));
+  await mcp.callTool({ name: "update-props", input: { updates } });
+  const path = (id: string, name: string) => ({
+    instanceId,
+    name: "uniformOverrides-" + id + "-path",
+    type: "string[]",
+    value: [name],
+  });
+  const group = (id: string, value: string) => ({
+    instanceId,
+    name: "uniformOverrides-" + id + "-group",
+    type: "string",
+    value,
+  });
+  await mcp.callTool({
+    name: "update-props",
+    input: {
+      updates: [
+        {
+          instanceId,
+          name: "uniforms",
+          type: "string",
+          value: '{"amount":3,"scale":1}',
+        },
+        path("a", "amount"),
+        group("a", outer),
+        path("b", "scale"),
+        group("b", "nearest"),
+      ],
+    },
+  });
+  const inspect = async () =>
+    (
+      await mcp.callTool({
+        name: "inspect-instance",
+        input: { instanceId, include: ["props"] },
+      })
+    ).structuredContent.data;
+  const selection = (id: string, value: string) =>
+    expect.objectContaining({
+      name: "uniformOverrides-" + id + "-animation",
+      value,
+    });
+  expect(await inspect()).toMatchObject({
+    props: expect.arrayContaining([
+      selection("a", "Fade"),
+      selection("b", "Zoom"),
+    ]),
+  });
+  await expect(
+    mcp.callTool({
+      name: "update-props",
+      input: { updates: [path("c", "amount")] },
+    })
+  ).rejects.toMatchObject({
+    issues: [expect.objectContaining({ code: "NESTED_PROPERTY_CONFLICT" })],
+  });
+  const deletions = [{ instanceId, name: "uniformOverrides-a-group" }];
+  const plan = await mcp.callTool({
+    name: "delete-props",
+    input: { deletions, dryRun: true },
+  });
+  await mcp.callTool({
+    name: "delete-props",
+    input: {
+      deletions,
+      confirmDestructive: true,
+      confirmationToken: plan.structuredContent.meta.confirmation?.token,
+    },
+  });
+  const result = await inspect();
+  expect(result).toMatchObject({
+    props: expect.arrayContaining([selection("b", "Zoom")]),
+  });
+  expect(result).toMatchObject({
+    props: expect.not.arrayContaining([
+      expect.objectContaining({ name: "uniformOverrides-a-animation" }),
+    ]),
+  });
+});
+
 test("inserts Lottie and round-trips its source and playback settings through MCP", async () => {
   const panelItems = flattenBuilderComponentPanelItems(
     listBuilderComponentPanelItems({

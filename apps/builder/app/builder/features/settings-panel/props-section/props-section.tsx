@@ -305,7 +305,8 @@ const renderProperty = (
           component === "Rive" &&
           ["modelProperties", "stateMachineInputs"].includes(propName)
             ? renderRiveProperty
-            : component === "Lottie" && meta.rowFields
+            : (component === "Lottie" || component === "Shader") &&
+                meta.rowFields
               ? (leaf) => renderPlayerProperty(component, leaf)
               : undefined
         }
@@ -323,19 +324,6 @@ const renderProperty = (
     );
   }
 
-  if (component === "Shader") {
-    const timeline =
-      targetPropValues.get("group") &&
-      targetPropValues.get("group") !== "none" &&
-      targetPropValues.get("timeline");
-    if (
-      timeline
-        ? propName === "speed"
-        : ["uniform", "startValue", "endValue"].includes(propName)
-    ) {
-      return;
-    }
-  }
   const control = renderControl({
     key: propName,
     instanceId: targetInstanceId,
@@ -369,11 +357,29 @@ const renderProperty = (
       </Box>
     );
   }
-  return control === undefined ? undefined : (
-    <Box key={propName} css={{ paddingInline: theme.panel.paddingInline }}>
-      {control}
-    </Box>
-  );
+  const property =
+    control === undefined ? undefined : (
+      <Box key={propName} css={{ paddingInline: theme.panel.paddingInline }}>
+        {control}
+      </Box>
+    );
+  if (
+    component === "Shader" &&
+    ["speed", "frame", "uniform", "startValue", "endValue"].includes(propName)
+  ) {
+    return (
+      <PlayerControl
+        key={propName}
+        component={component}
+        name={propName}
+        instanceId={targetInstanceId}
+        values={targetPropValues}
+      >
+        {property}
+      </PlayerControl>
+    );
+  }
+  return property;
 };
 
 const forbiddenProperties = new Set(["style"]);

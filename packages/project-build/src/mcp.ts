@@ -645,6 +645,11 @@ const sourceSelection = {
   artboard: z.string().optional(),
 };
 const componentSource = z.union([
+  z.strictObject({
+    uniforms: z.string(),
+    code: z.string().optional(),
+    timelineUniform: z.string().optional(),
+  }),
   z.strictObject({ assetId: z.string().min(1), ...sourceSelection }),
   z.strictObject({ url: z.url(), ...sourceSelection }),
 ]);

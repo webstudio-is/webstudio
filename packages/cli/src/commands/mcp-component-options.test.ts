@@ -492,3 +492,34 @@ test("inspects legacy Rive input types for the selected machine through public M
     ).sourceOptions.stateMachineInputs.properties
   ).toEqual({});
 });
+
+test("discovers typed Shader inputs without loading images or running a renderer", async () => {
+  const source = {
+    uniforms: JSON.stringify({
+      u_image: "//example.org/image.png",
+      u_colors: ["red", "green"],
+      u_fit: "contain",
+      u_shape: { value: "circle", options: { circle: 1, diamond: 3 } },
+      u_enabled: true,
+      u_scale: 1,
+    }),
+  };
+  const result = await inspect(source, {}, "Shader");
+  expect(result.structuredContent.data).toMatchObject({
+    props: {
+      uniformOverrides: {
+        properties: {
+          u_image: { control: "file" },
+          "u_colors[1]": { control: "color" },
+          u_fit: { control: "select", options: ["none", "contain", "cover"] },
+          u_shape: { control: "select", options: ["circle", "diamond"] },
+          u_enabled: { control: "boolean" },
+          u_scale: { control: "number" },
+        },
+      },
+    },
+  });
+  await expect(
+    inspect({ uniforms: '{"u_time":1}' }, {}, "Shader")
+  ).rejects.toMatchObject({ code: "COMPONENT_SOURCE_UNAVAILABLE" });
+});

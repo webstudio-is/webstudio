@@ -8,6 +8,13 @@ import {
   type ComponentProps,
 } from "react";
 import { mergeRefs } from "@react-aria/utils";
+import {
+  parseShader,
+  getShaderOptions,
+  shaderColor,
+  type Uniforms,
+} from "./shader-options";
+import { selectorIdAttribute } from "@webstudio-is/react-sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import type { ShaderMount } from "./__generated__/paper";
 import {
@@ -15,15 +22,23 @@ import {
   resolveGroup,
   subscribeToPlayback,
   type PlayerSettings,
-  type PlayerProgressProps,
+  type PlayerProperty,
+  takePlayerProperties,
+  subscribeToTimeline,
 } from "./player-progress";
+import { colorRange, parsePlayerColor } from "./player-range";
 
 type Props = Omit<ComponentProps<"div">, "children"> &
   PlayerSettings & {
     code?: string;
     uniforms?: string;
+    uniformOverrides?: Record<string, unknown>;
+    [selectorIdAttribute]?: string;
     uniform?: string;
     speed?: number;
+    frame?: number;
+    minPixelRatio?: number;
+    maxPixelCount?: number;
     startValue?: number;
     endValue?: number;
   };
@@ -31,152 +46,194 @@ type Props = Omit<ComponentProps<"div">, "children"> &
 type Mount = ComponentProps<typeof ShaderMount>;
 type Player = Parameters<Mount["onShaderReady"]>[0];
 
-const isUniformName = (name: string) =>
-  /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) &&
-  !(name in Object.prototype) &&
-  !["u_time", "u_resolution", "u_pixelRatio"].includes(name);
-
-type Uniforms = Record<string, boolean | number | number[] | string>;
-
-const parseUniforms = (text: string): Uniforms | undefined => {
-  try {
-    const data: unknown = JSON.parse(text || "{}");
-    if (!data || typeof data !== "object" || Array.isArray(data)) {
+// Keep each subscription stable when another input is edited.
+const Uniform = ({
+  player,
+  name,
+  value,
+  initial,
+  row: { group, animation, start, end } = {},
+}: {
+  player: Player;
+  name: string;
+  value: Uniforms[string];
+  initial: Uniforms[string];
+  row?: PlayerProperty;
+}) => {
+  const controller = resolveGroup(useContext(AnimationGroupContext), group);
+  const isColor = typeof value === "string";
+  // Group subscriptions restart with undefined progress. Editing an unused
+  // fallback must not reset a live input to the start of its range.
+  const fallback =
+    controller &&
+    (isColor
+      ? parsePlayerColor(start) && parsePlayerColor(end)
+      : Number.isFinite(start) && Number.isFinite(end))
+      ? undefined
+      : value;
+  const current = useRef(initial);
+  useEffect(() => {
+    const update = (next: typeof value) => {
+      if (current.current !== next) {
+        const uniformValue =
+          typeof next === "string" ? shaderColor(next) : next;
+        if (uniformValue === undefined) {
+          return;
+        }
+        current.current = next;
+        player.setUniforms({ [name]: uniformValue });
+      }
+    };
+    const element = player.parentElement.parentElement;
+    if (fallback !== undefined) {
+      update(fallback);
       return;
     }
-    const result: Uniforms = {};
-    for (const [name, value] of Object.entries(data)) {
-      if (!isUniformName(name)) {
-        return;
-      }
-      if (
-        typeof value === "boolean" ||
-        Number.isFinite(value) ||
-        (Array.isArray(value) &&
-          [2, 3, 4, 9, 16].includes(value.length) &&
-          value.every(Number.isFinite)) ||
-        (typeof value === "string" &&
-          (value.startsWith("/") ||
-            ["https:", "http:"].includes(new URL(value).protocol)))
-      ) {
-        // Paper treats all leading slashes as same-origin; resolve network-path
-        // URLs so external textures receive its cross-origin handling.
-        result[name] =
-          typeof value === "string" && value.startsWith("//")
-            ? new URL(value, window.location.href).href
-            : value;
-      } else {
-        return;
-      }
+    if (element && controller) {
+      const applyColor = isColor
+        ? colorRange(start, end, (r, g, b, a) =>
+            update([r / 255, g / 255, b / 255, a])
+          )
+        : undefined;
+      return subscribeToTimeline({
+        $progress: controller.connect(element, animation).$progress,
+        start: isColor ? 0 : start,
+        end: isColor ? 1 : end,
+        update: applyColor ?? update,
+      });
     }
-    return result;
-  } catch {
-    return;
-  }
+  }, [player, name, fallback, controller, animation, start, end, isColor]);
+  return null;
 };
-
-const connectShader = ({
-  $progress,
-  setUniforms,
-  uniform,
-  startValue,
-  endValue,
-}: Required<
-  Pick<PlayerProgressProps, "$progress"> &
-    Pick<Props, "uniform" | "startValue" | "endValue">
-> & { setUniforms: (values: Record<string, number>) => void }) =>
-  $progress.subscribe((progress) => {
-    const fraction = Math.min(1, Math.max(0, progress ?? 0));
-    setUniforms({ [uniform]: startValue + fraction * (endValue - startValue) });
-  });
 
 const Surface = ({
   code,
-  uniforms,
-  uniform,
-  startValue,
-  endValue,
+  values,
+  mipmaps,
+  imageMask,
+  noiseTexture,
+  choices,
+  timelines,
+  uniformOverrides,
   speed,
+  frame,
+  minPixelRatio,
+  maxPixelCount,
   controller,
   animation,
   timeline,
+  uniform,
+  startValue,
+  endValue,
 }: Required<
+  Pick<Props, "code" | "speed" | "frame" | "minPixelRatio" | "maxPixelCount">
+> &
   Pick<
     Props,
-    "code" | "uniforms" | "uniform" | "startValue" | "endValue" | "speed"
-  >
-> &
-  PlayerSettings & {
+    | "uniformOverrides"
+    | "animation"
+    | "timeline"
+    | "uniform"
+    | "startValue"
+    | "endValue"
+  > & {
+    values: Uniforms | undefined;
+    mipmaps?: string[];
+    noiseTexture?: boolean;
+    imageMask?: NonNullable<ReturnType<typeof parseShader>>["imageMask"];
+    choices?: Map<string, string[]>;
+    timelines: Map<string, PlayerProperty>;
     controller: ReturnType<typeof resolveGroup>;
   }) => {
   const { renderer } = useContext(ReactSdkContext);
   const [Paper, setPaper] = useState<typeof ShaderMount>();
   const [player, setPlayer] = useState<Player>();
   const [error, setError] = useState<string>();
-  const scrubbing = timeline && controller !== undefined;
-  const values = useMemo(() => {
-    const parsed = parseUniforms(uniforms);
-    if (!parsed) {
-      return;
-    }
-    if (scrubbing) {
-      if (
-        !isUniformName(uniform) ||
-        (uniform in parsed && typeof parsed[uniform] !== "number")
-      ) {
-        return;
-      }
-      // Paper resolves uniform locations once. The subscription supplies the current value.
-      parsed[uniform] = 0;
-    }
-    return parsed;
-  }, [uniforms, uniform, scrubbing]);
+  const scrubTime =
+    controller !== undefined && timeline && uniform === "u_time";
+  // Paper loads images whenever its uniforms prop changes. Supply them once,
+  // then apply the latest non-texture values even if loading was still pending.
+  const [initialValues] = useState(values);
+  const [paperValues, setPaperValues] = useState<Mount["uniforms"]>();
 
   useEffect(() => {
+    if (!initialValues) {
+      return;
+    }
     let stale = false;
-    import("./__generated__/paper")
-      .then(({ ShaderMount }) => {
-        if (!stale) {
-          setPaper(() => ShaderMount);
+    let maskUrl: string | undefined;
+    const load = async () => {
+      const { ShaderMount } = await import("./__generated__/paper");
+      const data: Mount["uniforms"] = Object.fromEntries(
+        Object.entries(initialValues).map(([name, value]) => [
+          name,
+          shaderColor(value) ?? value,
+        ])
+      );
+      if (noiseTexture) {
+        const { getShaderNoiseTexture } =
+          await import("./__generated__/paper-noise");
+        if (stale) {
+          return;
         }
-      })
-      .catch(() => {
-        if (!stale) {
-          setError("Could not load the shader renderer.");
+        data.u_noiseTexture = getShaderNoiseTexture();
+      }
+      if (imageMask && typeof data.u_image === "string" && data.u_image) {
+        const { prepareMask } = await import("./__generated__/paper-mask");
+        if (stale) {
+          return;
         }
-      });
+        const blob = await prepareMask(imageMask, data.u_image);
+        if (stale) {
+          return;
+        }
+        maskUrl = URL.createObjectURL(blob);
+        data.u_image = maskUrl;
+      }
+      if (!stale) {
+        setPaperValues(data);
+        setPaper(() => ShaderMount);
+      }
+    };
+    load().catch(() => {
+      if (!stale) {
+        setError("Could not load the shader renderer.");
+      }
+    });
     return () => {
       stale = true;
+      if (maskUrl) {
+        URL.revokeObjectURL(maskUrl);
+      }
     };
-  }, []);
+  }, [initialValues, imageMask, noiseTexture]);
 
   useEffect(() => {
     if (!player) {
       return;
     }
     const canvas = player.canvasElement;
-    const lost = () => setError("The shader lost its graphics context.");
+    const lost = () => {
+      setPlayer(undefined);
+      setError("The shader lost its graphics context.");
+    };
     canvas.addEventListener("webglcontextlost", lost);
     return () => canvas.removeEventListener("webglcontextlost", lost);
   }, [player]);
 
   useEffect(() => {
-    const element = player?.canvasElement.parentElement?.parentElement;
-    if (!player || !element || error || !values) {
+    const element = player?.parentElement.parentElement;
+    if (!player || !element || error) {
+      return;
+    }
+    player.setSpeed(0);
+    if (controller && timeline) {
+      if (!scrubTime) {
+        player.setFrame(0);
+      }
       return;
     }
     const source = controller?.connect(element, animation);
-    player.setSpeed(0);
-    if (source && timeline) {
-      player.setFrame(0);
-      return connectShader({
-        ...source,
-        setUniforms: player.setUniforms,
-        uniform,
-        startValue,
-        endValue,
-      });
-    }
     if (source) {
       return subscribeToPlayback({
         ...source,
@@ -189,45 +246,89 @@ const Surface = ({
     update();
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
-  }, [
-    player,
-    controller,
-    animation,
-    timeline,
-    uniform,
-    startValue,
-    endValue,
-    speed,
-    error,
-    values,
-  ]);
+  }, [player, controller, animation, timeline, scrubTime, speed, error]);
 
-  if (error || !values) {
+  useEffect(() => {
+    const element = player?.parentElement.parentElement;
+    if (!player || !element || !controller || !scrubTime || error) {
+      return;
+    }
+    return subscribeToTimeline({
+      $progress: controller.connect(element, animation).$progress,
+      start: startValue,
+      end: endValue,
+      update: (seconds) => player.setFrame(seconds * 1000),
+    });
+  }, [player, controller, animation, scrubTime, startValue, endValue, error]);
+
+  if (error || !initialValues || !values) {
     return renderer === "canvas"
       ? (error ?? "Check the uniform names and JSON values.")
       : null;
   }
-  if (!Paper) {
+  if (!Paper || !paperValues) {
     return null;
   }
   return (
-    <Paper
-      fragmentShader={code}
-      uniforms={values}
-      width="100%"
-      height="100%"
-      aria-hidden="true"
-      minPixelRatio={1}
-      maxPixelCount={1920 * 1080}
-      onShaderReady={setPlayer}
-      onShaderError={(reason) =>
-        setError(
-          reason instanceof Error
-            ? reason.message
-            : "Could not render the shader."
-        )
-      }
-    />
+    <>
+      <Paper
+        fragmentShader={code}
+        mipmaps={mipmaps}
+        uniforms={paperValues}
+        width="100%"
+        height="100%"
+        frame={controller && timeline ? 0 : frame}
+        aria-hidden="true"
+        minPixelRatio={minPixelRatio}
+        maxPixelCount={maxPixelCount}
+        onShaderReady={setPlayer}
+        onShaderError={(reason) =>
+          setError(
+            reason instanceof Error
+              ? reason.message
+              : "Could not render the shader."
+          )
+        }
+      />
+      {player &&
+        Object.entries(values).map(([name, value]) => {
+          const color =
+            typeof value === "string" && shaderColor(value) !== undefined;
+          if (typeof value === "string" && !color) {
+            return null;
+          }
+          const row =
+            (typeof value === "number" && !choices?.has(name)) || color
+              ? timelines.get(name)
+              : undefined;
+          const override =
+            !choices?.has(name) &&
+            uniformOverrides &&
+            Object.hasOwn(uniformOverrides, name)
+              ? uniformOverrides[name]
+              : undefined;
+          return (
+            <Uniform
+              key={name}
+              player={player}
+              name={name}
+              initial={initialValues[name]}
+              value={
+                color && typeof override === "string" && shaderColor(override)
+                  ? override
+                  : typeof value === "boolean" && typeof override === "boolean"
+                    ? override
+                    : typeof value === "number" &&
+                        typeof override === "number" &&
+                        Number.isFinite(override)
+                      ? override
+                      : value
+              }
+              row={row}
+            />
+          );
+        })}
+    </>
   );
 };
 
@@ -236,10 +337,14 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
     {
       code,
       uniforms = "{}",
+      uniformOverrides,
       uniform = "u_progress",
       startValue = 0,
       endValue = 1,
-      speed = 1,
+      speed,
+      frame,
+      minPixelRatio,
+      maxPixelCount,
       group,
       animation,
       timeline = false,
@@ -247,8 +352,17 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
     },
     ref
   ) => {
-    const { renderer, isSafeMode } = useContext(ReactSdkContext);
+    const { renderer, isSafeMode, setPropOptions } =
+      useContext(ReactSdkContext);
     const controller = resolveGroup(useContext(AnimationGroupContext), group);
+    const selector = props[selectorIdAttribute];
+    const rows = takePlayerProperties(props, "uniformOverrides");
+    const timelines = new Map<string, PlayerProperty>();
+    for (const row of rows) {
+      if (row.name && !timelines.has(row.name)) {
+        timelines.set(row.name, row);
+      }
+    }
     const root = useRef<HTMLDivElement>(null);
     const mergedRef = useMemo(() => mergeRefs(ref, root), [ref]);
     const [visible, setVisible] = useState(false);
@@ -262,6 +376,46 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
       observer.observe(root.current);
       return () => observer.disconnect();
     }, []);
+    const scrubbing = timeline && controller !== undefined;
+    // The original single-input binding owns its float when active.
+    if (scrubbing && group && uniform !== "u_time") {
+      timelines.set(uniform, {
+        group,
+        animation,
+        start: startValue,
+        end: endValue,
+      });
+    }
+    const shader = useMemo(() => {
+      if (setPropOptions || (visible && code && !isSafeMode)) {
+        return parseShader({
+          code,
+          uniforms,
+          uniformOverrides,
+          timelineUniform: scrubbing ? uniform : undefined,
+        });
+      }
+    }, [
+      setPropOptions,
+      visible,
+      code,
+      isSafeMode,
+      uniforms,
+      uniform,
+      uniformOverrides,
+      scrubbing,
+    ]);
+    const values = shader?.values;
+    const ratio = minPixelRatio ?? shader?.minPixelRatio ?? 1;
+    const pixels = maxPixelCount ?? shader?.maxPixelCount ?? 2073600;
+    useEffect(() => {
+      if (!selector || !setPropOptions || !shader) {
+        return;
+      }
+      setPropOptions(selector, getShaderOptions(shader));
+      return () => setPropOptions(selector, undefined);
+    }, [selector, setPropOptions, shader]);
+
     return (
       <div {...props} ref={mergedRef}>
         {code
@@ -269,22 +423,41 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
             visible && (
               <Surface
                 key={JSON.stringify([
-                  code,
-                  uniforms,
-                  uniform,
-                  timeline,
-                  group,
-                  Boolean(controller),
+                  shader?.code,
+                  shader?.mipmaps,
+                  shader?.imageMask,
+                  shader?.noiseTexture,
+                  values &&
+                    Object.keys(values)
+                      .sort()
+                      .map((name) => [
+                        name,
+                        typeof values[name] === "string" &&
+                        !shaderColor(values[name])
+                          ? values[name]
+                          : undefined,
+                      ]),
                 ])}
-                code={code}
-                uniforms={uniforms}
-                uniform={uniform}
-                speed={speed}
+                code={shader?.code ?? code}
+                mipmaps={shader?.mipmaps}
+                imageMask={shader?.imageMask}
+                noiseTexture={shader?.noiseTexture}
+                choices={shader?.choices}
+                values={values}
+                timelines={timelines}
+                uniformOverrides={uniformOverrides}
+                speed={speed ?? shader?.speed ?? 1}
+                frame={frame ?? shader?.frame ?? 0}
+                minPixelRatio={Number.isFinite(ratio) && ratio > 0 ? ratio : 1}
+                maxPixelCount={
+                  Number.isFinite(pixels) && pixels > 0 ? pixels : 1920 * 1080
+                }
                 controller={controller}
-                startValue={startValue}
-                endValue={endValue}
                 animation={animation}
                 timeline={timeline}
+                uniform={uniform}
+                startValue={startValue}
+                endValue={endValue}
               />
             )
           : renderer === "canvas" && "Paste a fragment shader in Settings."}
@@ -293,5 +466,3 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
   }
 );
 Shader.displayName = "Shader";
-
-export const __testing__ = { parseUniforms, connectShader };

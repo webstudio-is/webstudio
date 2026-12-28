@@ -1,5 +1,5 @@
 diff --git a/dist/shader-mount.js b/dist/shader-mount.js
-index 8dbf661edce1785ade6b78ca71602c4e8450be02..754b6c4d6813bb37b3a3bf01509f7460cf5f422e 100644
+index 8dbf661edce1785ade6b78ca71602c4e8450be02..a7aaaf8d1f4ba81f0d5381e52fbad872ab6b7279 100644
 --- a/dist/shader-mount.js
 +++ b/dist/shader-mount.js
 @@ -4,6 +4,7 @@
@@ -10,7 +10,7 @@ index 8dbf661edce1785ade6b78ca71602c4e8450be02..754b6c4d6813bb37b3a3bf01509f7460
  const DEFAULT_MAX_PIXEL_COUNT = 1920 * 1080 * 4;
  class ShaderMount {
    parentElement;
-@@ -68,11 +69,17 @@ class ShaderMount {
+@@ -68,25 +69,31 @@ class ShaderMount {
        ...webGlContextAttributes
      });
      if (!gl) {
@@ -18,18 +18,35 @@ index 8dbf661edce1785ade6b78ca71602c4e8450be02..754b6c4d6813bb37b3a3bf01509f7460
        throw new Error("Paper Shaders: WebGL is not supported in this browser");
      }
      this.gl = gl;
-     this.gl.pixelStorei(this.gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+-    this.gl.pixelStorei(this.gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
 -    this.initProgram();
+-    this.setupPositionAttribute();
+-    this.setupUniforms();
+-    this.setUniformValues(this.providedUniforms);
+-    this.setupResizeObserver();
+-    visualViewport?.addEventListener("resize", this.handleVisualViewportChange);
+-    this.setupIntersectionObserver();
+-    this.setSpeed(speed);
+-    this.parentElement.setAttribute("data-paper-shader", "");
+-    this.parentElement.paperShaderMount = this;
+-    this.ownerDocument.addEventListener("visibilitychange", this.handleDocumentVisibilityChange);
 +    try {
++      this.gl.pixelStorei(this.gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
 +      this.initProgram();
++      this.setupPositionAttribute();
++      this.setupUniforms();
++      this.setUniformValues(this.providedUniforms);
++      this.setupResizeObserver();
++      visualViewport?.addEventListener("resize", this.handleVisualViewportChange);
++      this.setupIntersectionObserver();
++      this.setSpeed(speed);
++      this.parentElement.setAttribute("data-paper-shader", "");
++      this.parentElement.paperShaderMount = this;
++      this.ownerDocument.addEventListener("visibilitychange", this.handleDocumentVisibilityChange);
 +    } catch (error) {
 +      this.dispose();
 +      throw error;
 +    }
-     this.setupPositionAttribute();
-     this.setupUniforms();
-     this.setUniformValues(this.providedUniforms);
-@@ -86,7 +93,7 @@ class ShaderMount {
    }
    initProgram = () => {
      const program = createProgram(this.gl, vertexShaderSource, this.fragmentShader);
@@ -38,7 +55,81 @@ index 8dbf661edce1785ade6b78ca71602c4e8450be02..754b6c4d6813bb37b3a3bf01509f7460
      this.program = program;
      this.gl.useProgram(program);
    };
-@@ -439,9 +446,9 @@ function createShader(gl, type, source) {
+@@ -100,6 +107,21 @@ class ShaderMount {
+     this.gl.vertexAttribPointer(positionAttributeLocation, 2, this.gl.FLOAT, false, 0, 0);
+   };
+   setupUniforms = () => {
++    // CSS colors include alpha. Resolve RGB destinations once, including
++    // palette elements (WebGL reports the array under its first element).
++    this.rgbUniforms = new Set();
++    const count = this.gl.getProgramParameter(this.program, this.gl.ACTIVE_UNIFORMS);
++    for (let index = 0; index < count; index++) {
++      const info = this.gl.getActiveUniform(this.program, index);
++      if (!info || info.type !== this.gl.FLOAT_VEC3) continue;
++      if (info.name.endsWith("[0]")) {
++        const name = info.name.slice(0, -3);
++        this.rgbUniforms.add(name);
++        for (let i = 0; i < info.size; i++) this.rgbUniforms.add(`${name}[${i}]`);
++      } else {
++        this.rgbUniforms.add(info.name);
++      }
++    }
+     const uniformLocations = {
+       u_time: this.gl.getUniformLocation(this.program, "u_time"),
+       u_pixelRatio: this.gl.getUniformLocation(this.program, "u_pixelRatio"),
+@@ -241,10 +263,8 @@ class ShaderMount {
+     }
+     const error = this.gl.getError();
+     if (error !== this.gl.NO_ERROR || texture === null) {
+-      console.error("Paper Shaders: WebGL error when uploading texture:", error);
+-      return;
++      throw new Error("Could not render the shader.", { cause: error });
+     }
+-    this.textures.set(uniformName, texture);
+     const location = this.uniformLocations[uniformName];
+     if (location) {
+       this.gl.uniform1i(location, textureUnit);
+@@ -267,6 +287,9 @@ class ShaderMount {
+     const textureUnit = this.textureUnitMap.get(uniformName);
+     this.gl.activeTexture(this.gl.TEXTURE0 + textureUnit);
+     const texture = this.gl.createTexture();
++    if (texture) {
++      this.textures.set(uniformName, texture);
++    }
+     this.gl.bindTexture(this.gl.TEXTURE_2D, texture);
+     this.gl.texParameteri(this.gl.TEXTURE_2D, this.gl.TEXTURE_WRAP_S, this.gl.CLAMP_TO_EDGE);
+     this.gl.texParameteri(this.gl.TEXTURE_2D, this.gl.TEXTURE_WRAP_T, this.gl.CLAMP_TO_EDGE);
+@@ -322,7 +345,11 @@ class ShaderMount {
+             this.gl.uniform3fv(location, flatArray);
+             break;
+           case 4:
+-            this.gl.uniform4fv(location, flatArray);
++            if (this.rgbUniforms.has(key)) {
++              this.gl.uniform3fv(location, flatArray.filter((_, i) => i % 4 !== 3));
++            } else {
++              this.gl.uniform4fv(location, flatArray);
++            }
+             break;
+           case 9:
+             this.gl.uniformMatrix3fv(location, false, flatArray);
+@@ -386,7 +413,15 @@ class ShaderMount {
+   setUniforms = (newUniforms) => {
+     this.setUniformValues(newUniforms);
+     this.providedUniforms = { ...this.providedUniforms, ...newUniforms };
+-    this.renderUnlessAnimating();
++    // Several independent inputs can change in one task. The existing render
++    // guard also skips a queued draw after disposal.
++    if (!this.uniformRenderPending) {
++      this.uniformRenderPending = true;
++      queueMicrotask(() => {
++        this.uniformRenderPending = false;
++        this.renderUnlessAnimating();
++      });
++    }
+   };
+   /** Render right away only when the rAF loop isn't running */
+   renderUnlessAnimating = () => {
+@@ -439,9 +474,9 @@ function createShader(gl, type, source) {
    gl.shaderSource(shader, source);
    gl.compileShader(shader);
    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
@@ -50,7 +141,7 @@ index 8dbf661edce1785ade6b78ca71602c4e8450be02..754b6c4d6813bb37b3a3bf01509f7460
    }
    return shader;
  }
-@@ -461,11 +468,11 @@ function createProgram(gl, vertexShaderSource2, fragmentShaderSource) {
+@@ -461,11 +496,11 @@ function createProgram(gl, vertexShaderSource2, fragmentShaderSource) {
    gl.attachShader(program, fragmentShader);
    gl.linkProgram(program);
    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {

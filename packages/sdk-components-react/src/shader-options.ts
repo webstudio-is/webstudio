@@ -1,0 +1,285 @@
+import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
+import type { PropMeta } from "@webstudio-is/sdk";
+import { extend } from "colord";
+import namesPlugin from "colord/plugins/names";
+import { parsePlayerColor } from "./player-range";
+
+const isUniformName = (name: string) =>
+  /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) &&
+  !(name in Object.prototype) &&
+  !["u_time", "u_resolution", "u_pixelRatio"].includes(name);
+
+export type Uniforms = Record<
+  string,
+  boolean | number | number[] | number[][] | string
+>;
+
+export const shaderColor = (value: unknown) => {
+  if (typeof value !== "string") {
+    return;
+  }
+  extend([namesPlugin]);
+  const parsed = parsePlayerColor(value);
+  return parsed && [parsed.r / 255, parsed.g / 255, parsed.b / 255, parsed.a];
+};
+
+const textureUrl = (value: unknown) => {
+  if (typeof value !== "string") {
+    return;
+  }
+  if (value.startsWith("//")) {
+    try {
+      return new URL(value, globalThis.location?.href ?? "https://localhost/")
+        .href;
+    } catch {
+      return;
+    }
+  }
+  if (value === "" || value.startsWith("/")) {
+    return value;
+  }
+  try {
+    if (["https:", "http:"].includes(new URL(value).protocol)) {
+      return value;
+    }
+  } catch {
+    return;
+  }
+};
+
+const isUniformArray = (value: unknown): value is number[] | number[][] => {
+  if (!Array.isArray(value) || value.length === 0) {
+    return false;
+  }
+  const first = value[0];
+  if (Array.isArray(first)) {
+    return (
+      [2, 3, 4, 9, 16].includes(first.length) &&
+      value.every(
+        (row) =>
+          Array.isArray(row) &&
+          row.length === first.length &&
+          row.every(Number.isFinite)
+      )
+    );
+  }
+  return (
+    [2, 3, 4, 9, 16].includes(value.length) && value.every(Number.isFinite)
+  );
+};
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const sizingDefaults = {
+  fit: "contain",
+  scale: 1,
+  rotation: 0,
+  offsetX: 0,
+  offsetY: 0,
+  originX: 0.5,
+  originY: 0.5,
+  worldWidth: 0,
+  worldHeight: 0,
+};
+const fit = { none: 0, contain: 1, cover: 2 };
+
+// Accept serialized ShaderMount props as data. Never evaluate pasted JSX or
+// forward arbitrary properties from a project to the DOM or Paper.
+export const parseShader = ({
+  code = "",
+  uniforms = "{}",
+  uniformOverrides,
+  timelineUniform,
+}: {
+  code?: string;
+  uniforms?: string;
+  uniformOverrides?: Record<string, unknown>;
+  timelineUniform?: string;
+}) => {
+  try {
+    const mount: unknown = code.trimStart().startsWith("{")
+      ? JSON.parse(code)
+      : { fragmentShader: code };
+    const inputs: unknown = JSON.parse(uniforms || "{}");
+    if (
+      !isObject(mount) ||
+      typeof mount.fragmentShader !== "string" ||
+      !isObject(inputs) ||
+      (mount.uniforms !== undefined && !isObject(mount.uniforms))
+    ) {
+      return;
+    }
+    const sizing: Record<string, unknown> = {};
+    if (mount.sizing !== undefined) {
+      if (!isObject(mount.sizing)) {
+        return;
+      }
+      for (const [name, value] of Object.entries({
+        ...sizingDefaults,
+        ...mount.sizing,
+      })) {
+        if (
+          !Object.hasOwn(sizingDefaults, name) ||
+          (name === "fit"
+            ? typeof value !== "string" || !Object.hasOwn(fit, value)
+            : !Number.isFinite(value))
+        ) {
+          return;
+        }
+        sizing["u_" + name] = value;
+      }
+    }
+    const values: Uniforms = {};
+    const choices = new Map<string, string[]>();
+    for (const [name, value] of Object.entries({
+      ...sizing,
+      ...mount.uniforms,
+      ...inputs,
+    })) {
+      if (!isUniformName(name)) {
+        return;
+      }
+      const override = uniformOverrides?.[name];
+      if (
+        Array.isArray(value) &&
+        value.length &&
+        value.every((color) => shaderColor(color))
+      ) {
+        if (name === "u_colors" && mount.uniforms !== undefined) {
+          values.u_colorsCount ??= value.length;
+        }
+        // Indexed WebGL locations let each stop use the regular color editor
+        // and its own animation subscription.
+        value.forEach((color, index) => {
+          values[`${name}[${index}]`] = color;
+        });
+        continue;
+      }
+      if (isObject(value) || (name === "u_fit" && typeof value === "string")) {
+        const { options, value: selected } = isObject(value)
+          ? value
+          : { options: fit, value };
+        if (
+          !isObject(options) ||
+          !Object.values(options).every(Number.isFinite) ||
+          typeof selected !== "string" ||
+          !Object.hasOwn(options, selected)
+        ) {
+          return;
+        }
+        choices.set(name, Object.keys(options));
+        const key =
+          typeof override === "string" && Object.hasOwn(options, override)
+            ? override
+            : selected;
+        values[name] = options[key] as number;
+        continue;
+      }
+      if (
+        typeof value === "boolean" ||
+        (typeof value === "number" && Number.isFinite(value)) ||
+        isUniformArray(value) ||
+        (typeof value === "string" && shaderColor(value))
+      ) {
+        values[name] = value;
+        continue;
+      }
+      const url = textureUrl(value);
+      if (url === undefined) {
+        return;
+      }
+      values[name] = textureUrl(override) ?? url;
+    }
+    if (timelineUniform !== undefined && timelineUniform !== "u_time") {
+      if (
+        !isUniformName(timelineUniform) ||
+        choices.has(timelineUniform) ||
+        (timelineUniform in values &&
+          typeof values[timelineUniform] !== "number")
+      ) {
+        return;
+      }
+      values[timelineUniform] = 0;
+    }
+    const { imageMask } = mount;
+    if (imageMask !== undefined) {
+      if (
+        (imageMask !== "heatmap" &&
+          imageMask !== "gemSmoke" &&
+          imageMask !== "liquidMetal") ||
+        textureUrl(values.u_image) === undefined
+      ) {
+        return;
+      }
+      if (imageMask !== "heatmap") {
+        values.u_isImage = Boolean(values.u_image);
+      }
+    }
+    const {
+      mipmaps = imageMask ? ["u_image"] : [],
+      speed,
+      frame,
+      minPixelRatio,
+      maxPixelCount,
+    } = mount;
+    if (
+      !Array.isArray(mipmaps) ||
+      !mipmaps.every(
+        (name): name is string =>
+          typeof name === "string" && textureUrl(values[name]) !== undefined
+      )
+    ) {
+      return;
+    }
+    return {
+      code: mount.fragmentShader,
+      values,
+      choices,
+      imageMask,
+      noiseTexture:
+        mount.noiseTexture === true && !("u_noiseTexture" in values),
+      mipmaps,
+      timelineUniform,
+      speed:
+        typeof speed === "number" && Number.isFinite(speed) ? speed : undefined,
+      frame:
+        typeof frame === "number" && Number.isFinite(frame) ? frame : undefined,
+      minPixelRatio:
+        typeof minPixelRatio === "number" ? minPixelRatio : undefined,
+      maxPixelCount:
+        typeof maxPixelCount === "number" ? maxPixelCount : undefined,
+    } as const;
+  } catch {
+    return;
+  }
+};
+
+export const getShaderOptions = ({
+  values,
+  choices,
+  timelineUniform,
+}: NonNullable<ReturnType<typeof parseShader>>): PropOptions => {
+  const properties: Record<string, PropMeta> = {};
+  for (const [name, value] of Object.entries(values)) {
+    if (name === timelineUniform || Array.isArray(value)) {
+      continue;
+    }
+    const options = choices.get(name);
+    properties[name] = options
+      ? { type: "string", control: "select", options, required: false }
+      : typeof value === "string" && shaderColor(value)
+        ? { type: "string", control: "color", required: false }
+        : typeof value === "string"
+          ? {
+              type: "string",
+              control: "file",
+              accept: "image/*",
+              required: false,
+            }
+          : typeof value === "boolean"
+            ? { type: "boolean", control: "boolean", required: false }
+            : { type: "number", control: "number", required: false };
+  }
+  return { uniformOverrides: { options: [], properties } };
+};

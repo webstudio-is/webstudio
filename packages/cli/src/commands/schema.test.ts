@@ -164,15 +164,33 @@ test("prints compact mcp tool summaries as json by default", () => {
   // CSS-string update form and insert-fragment/insert-component/insert-html
   // rootStyleConflictResolution add compact schema fields. Keyframe list,
   // rename, and deletion add their inputs. Issue fix contributions add an
-  // optional reviewed patch and reproduction details.
-  expect(JSON.stringify(handshakePayload).length).toBeLessThan(238_850);
+  // optional reviewed patch and reproduction details. Shader discovery adds
+  // 176 characters for the uniforms source on components.get.
+  expect(JSON.stringify(handshakePayload).length).toBeLessThan(239_026);
   expect(
     JSON.stringify(
       handshakePayload.filter(
         ({ name }) => name !== "validate-publish" && name !== "get-publish-log"
       )
     ).length
-  ).toBeLessThan(237_550);
+  ).toBeLessThan(237_726);
+  const componentTool = expectedTools.find(
+    ({ name }) => name === "components.get"
+  );
+  expect(componentTool?.inputSchema.properties?.source).toMatchObject({
+    anyOf: expect.arrayContaining([
+      {
+        type: "object",
+        properties: {
+          uniforms: { type: "string" },
+          code: { type: "string" },
+          timelineUniform: { type: "string" },
+        },
+        required: ["uniforms"],
+        additionalProperties: false,
+      },
+    ]),
+  });
   const screenshotTool = expectedTools.find(
     ({ name }) => name === "screenshot"
   );

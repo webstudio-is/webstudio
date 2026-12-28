@@ -9,13 +9,11 @@ export const props: Record<string, PropMeta> = {
     type: "number",
     defaultValue: 1,
   },
+  frame: { required: false, control: "number", type: "number" },
   group: { required: false, control: "text", type: "string" },
-  speed: {
-    required: false,
-    control: "number",
-    type: "number",
-    defaultValue: 1,
-  },
+  maxPixelCount: { required: false, control: "number", type: "number" },
+  minPixelRatio: { required: false, control: "number", type: "number" },
+  speed: { required: false, control: "number", type: "number" },
   startValue: {
     required: false,
     control: "number",

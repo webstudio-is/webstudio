@@ -82,6 +82,11 @@
       "webstudio": "./src/player-progress.ts",
       "types": "./lib/types/player-progress.d.ts",
       "import": "./lib/player-progress.js"
+    },
+    "./shader-options": {
+      "webstudio": "./src/shader-options.ts",
+      "types": "./lib/types/shader-options.d.ts",
+      "import": "./lib/shader-options.js"
     }
   },
   "scripts": {
@@ -150,5 +155,11 @@
     "react": "18.3.0-canary-14898b6a9-20240318",
     "react-dom": "18.3.0-canary-14898b6a9-20240318",
     "vitest": "3.1.1"
+  },
+  "imports": {
+    "#player-meta": {
+      "webstudio": "./src/player-meta.ts",
+      "default": "./lib/player-meta.js"
+    }
   }
 }

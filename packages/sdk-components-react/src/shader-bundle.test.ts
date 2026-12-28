@@ -29,10 +29,21 @@ test.each(["Box", "Shader"])(
         file.type === "chunk" &&
         file.moduleIds.some((id) => id.endsWith("/__generated__/paper.js"))
     );
+    const masks = result.output.filter(
+      (file) =>
+        file.type === "chunk" &&
+        file.moduleIds.some((id) => id.endsWith("/__generated__/paper-mask.js"))
+    );
     if (component === "Box") {
+      expect(masks).toHaveLength(0);
       expect(paper).toHaveLength(0);
       return;
     }
+    expect(masks).toHaveLength(1);
+    const [mask] = masks;
+    assert(mask.type === "chunk");
+    expect(mask.isDynamicEntry).toBe(true);
+    expect(mask.code).not.toContain("#version 300 es");
     expect(paper).toHaveLength(1);
     const [chunk] = paper;
     assert(chunk.type === "chunk");

@@ -21,7 +21,7 @@ patchedDependencies:
     hash: td2fyxhfzeps5yd7vh7fijima4
     path: patches/@paper-design__shaders-react@0.0.84.patch
   '@paper-design/shaders@0.0.84':
-    hash: xxmx23ifrbcn65arudog3kvoui
+    hash: trew4htaludfkvuclr4stb7cka
     path: patches/@paper-design__shaders@0.0.84.patch
   '@radix-ui/react-scroll-area@1.0.5':
     hash: 5y6bqj6dymxto7bikr5opyo7lm
@@ -16008,12 +16008,12 @@ snapshots:
 
   '@paper-design/shaders-react@0.0.84(patch_hash=td2fyxhfzeps5yd7vh7fijima4)(@types/react@18.2.79)(react@18.3.0-canary-14898b6a9-20240318)':
     dependencies:
-      '@paper-design/shaders': 0.0.84(patch_hash=xxmx23ifrbcn65arudog3kvoui)
+      '@paper-design/shaders': 0.0.84(patch_hash=trew4htaludfkvuclr4stb7cka)
       react: 18.3.0-canary-14898b6a9-20240318
     optionalDependencies:
       '@types/react': 18.2.79
 
-  '@paper-design/shaders@0.0.84(patch_hash=xxmx23ifrbcn65arudog3kvoui)': {}
+  '@paper-design/shaders@0.0.84(patch_hash=trew4htaludfkvuclr4stb7cka)': {}
 
   '@parcel/watcher-android-arm64@2.5.0':
     optional: true

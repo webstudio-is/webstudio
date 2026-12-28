@@ -129,13 +129,17 @@ export const PlayerControl = ({
       </ResponsiveLayout>
     );
   }
+  const entries = getAction(selection)?.value.animations;
+  if (component === "Shader" && name !== "animation" && name !== "timeline") {
+    const scrubbing = Boolean(values.get("timeline") && entries?.length);
+    return scrubbing === !["speed", "frame"].includes(name) ? children : null;
+  }
   if (typeof selection !== "string" || !findGroup(selection)) {
     return null;
   }
   if (name === "timeline") {
     return children;
   }
-  const entries = getAction(selection)?.value.animations;
   if (!entries?.length) {
     return null;
   }
