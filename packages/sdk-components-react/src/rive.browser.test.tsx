@@ -39,6 +39,8 @@ const artboardPaint = new URL(
 afterEach(cleanup);
 
 test("switches between Canvas and WebGL2 without leaking the renderer prop", async () => {
+  // Each renderer loads and initializes its own WASM on first use.
+  const firstLoad = { timeout: 5000 };
   const softwareRenderer = isSwiftShader();
   const resize = vi.spyOn(
     RuntimePlayer.prototype,
@@ -52,7 +54,7 @@ test("switches between Canvas and WebGL2 without leaking the renderer prop", asy
     <Rive src={artboardPaint} style={{ width: 100, height: 100 }} />
   );
   try {
-    await waitFor(() => expect(resize).toHaveBeenCalled());
+    await waitFor(() => expect(resize).toHaveBeenCalled(), firstLoad);
     const canvas = view.container.querySelector("canvas")!;
     expect(canvas.getContext("2d")!.getImageData(25, 50, 1, 1).data[3]).toBe(0);
     expect(view.container.firstElementChild?.hasAttribute("renderer")).toBe(
@@ -74,7 +76,7 @@ test("switches between Canvas and WebGL2 without leaking the renderer prop", asy
         expect(pixels.getImageData(25, 50, 1, 1).data[0]).toBe(255);
         expect(pixels.getImageData(75, 50, 1, 1).data[2]).toBe(255);
       }
-    });
+    }, firstLoad);
     resize.mockClear();
     view.rerender(
       <Rive src={artboardPaint} style={{ width: 100, height: 100 }} />
