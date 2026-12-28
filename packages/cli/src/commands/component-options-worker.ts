@@ -6,11 +6,13 @@ export const readComponentOptions = async ({
   file,
   component,
   selection,
+  stateMachine,
   signal,
 }: {
   file: Blob;
   component: "lottie" | "rive";
   selection?: string;
+  stateMachine?: string;
   signal: AbortSignal;
 }) => {
   const workerUrl = new URL(
@@ -22,7 +24,7 @@ export const readComponentOptions = async ({
   signal.throwIfAborted();
   // Synchronous WASM parsing must not block cancellation or other MCP requests.
   const worker = new Worker(workerUrl, {
-    workerData: { file, selection },
+    workerData: { file, selection, stateMachine },
     execArgv: source
       ? ["--conditions=webstudio", "--experimental-strip-types"]
       : [],

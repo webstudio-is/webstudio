@@ -1073,3 +1073,304 @@ test("Auto lets Full read an archive whose entry has no usable name", async () =
   await waitFor(() => expect(pixel()).toEqual(red));
   expect(requests.mock.calls.filter(([url]) => url === src)).toHaveLength(1);
 });
+
+const interactiveArchive = (numeric = false) => {
+  const state = (name: string, toState: string) => ({
+    name,
+    type: "PlaybackState",
+    animation: "toggle",
+    segment: name,
+    autoplay: true,
+    transitions: [
+      {
+        type: "Transition",
+        toState,
+        guards: [{ type: "Event", inputName: "toggle" }],
+      },
+    ],
+  });
+  return source(
+    zipSync({
+      "manifest.json": strToU8(
+        JSON.stringify({
+          version: "2",
+          animations: [{ id: "toggle" }],
+          stateMachines: [{ id: "switch" }],
+        })
+      ),
+      "a/toggle.json": strToU8(
+        JSON.stringify({
+          ...JSON.parse(json),
+          markers: [
+            { cm: "red", tm: 0, dr: 10 },
+            { cm: "blue", tm: 16, dr: 10 },
+          ],
+        })
+      ),
+      "s/switch.json": strToU8(
+        JSON.stringify({
+          initial: "red",
+          states: [state("red", "blue"), state("blue", "red")],
+          inputs: [
+            { type: "Event", name: "toggle" },
+            ...(numeric
+              ? [{ type: "Numeric", name: "amount", value: 17 }]
+              : []),
+          ],
+          interactions: [
+            {
+              type: "Click",
+              actions: [
+                { type: "Fire", inputName: "toggle" },
+                {
+                  type: "OpenUrl",
+                  url: "https://example.com",
+                  target: "_blank",
+                },
+              ],
+            },
+          ],
+        })
+      ),
+    })
+  );
+};
+
+test.each(["Auto", "Full"] as const)(
+  "%s runs the selected machine with pointer and keyboard input without opening embedded links",
+  async (player) => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const src = interactiveArchive();
+    const view = (stateMachine?: string) => (
+      <Lottie
+        player={player}
+        src={src}
+        alt="Switch"
+        stateMachine={stateMachine}
+      />
+    );
+    const { findByRole, getByRole, rerender, container } = render(
+      view("switch")
+    );
+    const button = await findByRole("button", { name: "Switch" });
+    await waitFor(() => expect(pixel()).toEqual(red));
+    container.querySelector("canvas")!.click();
+    await waitFor(() => expect(pixel()).toEqual(blue));
+    button.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+    );
+    await waitFor(() => expect(pixel()).toEqual(red));
+    button.dispatchEvent(
+      new KeyboardEvent("keydown", { key: " ", bubbles: true })
+    );
+    await waitFor(() => expect(pixel()).toEqual(blue));
+    expect(open).not.toHaveBeenCalled();
+    rerender(view());
+    getByRole("img", { name: "Switch" });
+    await waitFor(() => expect(pixel()).toEqual(red));
+    await waitFor(() => expect(pixel()).toEqual(blue));
+  }
+);
+
+test("keeps a selected machine inactive on the design canvas and yields to an Animation Group", async () => {
+  const src = interactiveArchive();
+  const $progress = atom<number | undefined>(1);
+  const group = { connect: () => ({ $progress, $visible: atom(true) }) };
+  const view = (renderer: "canvas" | "preview", connected = false) => (
+    <ReactSdkContext.Provider value={{ ...defaultReactSdkContext, renderer }}>
+      <AnimationGroupContext.Provider value={group}>
+        <Lottie
+          src={src}
+          player="Auto"
+          stateMachine="switch"
+          alt="Switch"
+          group={connected ? "nearest" : "none"}
+          timeline
+        />
+      </AnimationGroupContext.Provider>
+    </ReactSdkContext.Provider>
+  );
+  const { getByRole, rerender, findByRole } = render(view("canvas"));
+  await waitFor(() => expect(pixel()).toEqual(red));
+  getByRole("img");
+  rerender(view("preview"));
+  await findByRole("button");
+  rerender(view("preview", true));
+  getByRole("img");
+  await waitFor(() => expect(pixel()).toEqual(blue));
+  $progress.set(0);
+  await waitFor(() => expect(pixel()).toEqual(red));
+  rerender(view("preview"));
+  await findByRole("button");
+  expect($progress.lc).toBe(0);
+});
+
+test("discovers machine choices and applies a bound event only on its rising edge", async () => {
+  const src = interactiveArchive();
+  const setPropOptions = vi.fn();
+  const view = (toggle: boolean, renderer: "canvas" | "preview") => (
+    <ReactSdkContext.Provider
+      value={{ ...defaultReactSdkContext, renderer, setPropOptions }}
+    >
+      <Lottie
+        data-ws-selector="item"
+        src={src}
+        player="Auto"
+        stateMachine="Auto"
+        inputs={{ toggle }}
+        alt="Switch"
+      />
+    </ReactSdkContext.Provider>
+  );
+  const { rerender, findByRole } = render(view(false, "canvas"));
+  await waitFor(() =>
+    expect(setPropOptions).toHaveBeenLastCalledWith(
+      "item",
+      expect.objectContaining({
+        stateMachine: { options: ["None", "Auto", "switch"], value: "Auto" },
+        inputs: {
+          options: [],
+          properties: {
+            toggle: { type: "boolean", control: "boolean", required: false },
+          },
+        },
+      })
+    )
+  );
+  rerender(view(false, "preview"));
+  await findByRole("button");
+  await waitFor(() => expect(pixel()).toEqual(red));
+  rerender(view(true, "preview"));
+  await waitFor(() => expect(pixel()).toEqual(blue));
+  rerender(view(true, "preview"));
+  rerender(view(false, "preview"));
+  rerender(view(true, "preview"));
+  await waitFor(() => expect(pixel()).toEqual(red));
+});
+
+const slotArchive = () => {
+  const data = JSON.parse(fill);
+  const paint = data.layers[0].shapes[0].it.find(
+    (item: { ty: string }) => item.ty === "fl"
+  );
+  paint.c.sid = "paint";
+  paint.o.sid = "amount";
+  data.slots = {
+    paint: { p: { a: 0, k: [1, 0, 0] } },
+    amount: { p: { a: 0, k: 100 } },
+  };
+  return source(JSON.stringify(data));
+};
+
+test("applies and clears bound scalar and color slots on a paused animation", async () => {
+  const src = slotArchive();
+  const view = (slots?: Record<string, unknown>) => (
+    <Lottie player="Auto" autoplay={false} src={src} slots={slots} />
+  );
+  const { rerender } = render(view({ paint: "#0000ff", amount: 50 }));
+  await waitFor(() =>
+    expect(pixel()).toEqual([0, 0, 255, expect.closeTo(128, -1)])
+  );
+  rerender(view());
+  await waitFor(() => expect(pixel()).toEqual(red));
+});
+
+test("animates Lottie slots from independent groups and restores bound values on disconnect", async () => {
+  const src = slotArchive();
+  const paint = atom<number | undefined>(0.5);
+  const amount = atom<number | undefined>(0.25);
+  const parent = {
+    instanceId: "outer",
+    connect: () => ({ $progress: paint, $visible: atom(true) }),
+  };
+  const group = {
+    parent,
+    connect: (_element: Element, entry?: string) => ({
+      $progress: entry === "fade" ? amount : atom(0),
+      $visible: atom(true),
+    }),
+  };
+  const view = (connected: boolean) => (
+    <AnimationGroupContext.Provider value={group}>
+      <Lottie
+        player="Auto"
+        autoplay={false}
+        src={src}
+        slots={{ paint: "#00ff00", amount: 100 }}
+        slots-a-path={["paint"]}
+        slots-a-group={connected ? "outer" : "none"}
+        slots-a-start="#ff0000"
+        slots-a-end="#0000ff"
+        slots-b-path={["amount"]}
+        slots-b-group={connected ? "nearest" : "none"}
+        slots-b-animation="fade"
+        slots-b-start={0}
+        slots-b-end={100}
+      />
+    </AnimationGroupContext.Provider>
+  );
+  const { rerender, container } = render(view(true));
+  await waitFor(() =>
+    expect(pixel()).toEqual([
+      expect.closeTo(128, -1),
+      0,
+      expect.closeTo(128, -1),
+      expect.closeTo(64, -1),
+    ])
+  );
+  expect(container.firstElementChild?.hasAttribute("slots-a-group")).toBe(
+    false
+  );
+  paint.set(undefined);
+  amount.set(undefined);
+  rerender(view(true));
+  expect(pixel()).toEqual([
+    expect.closeTo(128, -1),
+    0,
+    expect.closeTo(128, -1),
+    expect.closeTo(64, -1),
+  ]);
+  amount.set(1);
+  paint.set(1.2);
+  await waitFor(() => expect(pixel()).toEqual(blue));
+  paint.set(0);
+  await waitFor(() => expect(pixel()).toEqual(red));
+  rerender(view(false));
+  await waitFor(() => expect(pixel()).toEqual([0, 255, 0, 255]));
+  expect([paint.lc, amount.lc]).toEqual([0, 0]);
+});
+
+test("updates a numeric machine input independently and restores its authored value", async () => {
+  const { FullPlayer } = await import("./lottie-player");
+  const started = vi.spyOn(FullPlayer.prototype, "startMachine");
+  const src = interactiveArchive(true);
+  const progress = atom<number | undefined>(0.25);
+  const group = {
+    connect: () => ({ $progress: progress, $visible: atom(true) }),
+  };
+  const view = (end?: number) => (
+    <AnimationGroupContext.Provider value={group}>
+      <Lottie
+        player="Auto"
+        stateMachine="switch"
+        src={src}
+        inputs-n-path={["amount"]}
+        inputs-n-group="nearest"
+        inputs-n-start={80}
+        inputs-n-end={end}
+      />
+    </AnimationGroupContext.Provider>
+  );
+  const { rerender, findByRole } = render(view(20));
+  await findByRole("button");
+  const runtime = started.mock.contexts[0] as InstanceType<typeof FullPlayer>;
+  expect(runtime.stateMachineGetNumericInput("amount")).toBe(65);
+  progress.set(undefined);
+  rerender(view(20));
+  expect(runtime.stateMachineGetNumericInput("amount")).toBe(65);
+  progress.set(1);
+  expect(runtime.stateMachineGetNumericInput("amount")).toBe(20);
+  rerender(view());
+  expect(runtime.stateMachineGetNumericInput("amount")).toBe(17);
+  expect(progress.lc).toBe(0);
+});

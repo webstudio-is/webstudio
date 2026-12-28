@@ -239,3 +239,47 @@ test("returning to view above the trigger point does not count as another crossi
   expect(fired).toBe(2);
   disconnect();
 });
+
+test("clearing a number range restores the file value", () => {
+  const number = { value: 17 };
+  const entry = {
+    player: {
+      viewModelInstance: { number: () => number },
+    } as unknown as rive.Rive,
+    type: "number",
+    name: "amount",
+    animated: true,
+    state: {},
+  };
+  applyRiveProperty({ ...entry, property: { start: 20, end: 80 } })?.(0.5);
+  expect(number.value).toBe(50);
+  applyRiveProperty({ ...entry, property: { start: 20 } });
+  expect(number.value).toBe(17);
+});
+
+test("reconnecting an inactive entry before an active one keeps the player running", () => {
+  let pauses = 0;
+  const player = {
+    isPlaying: true,
+    play() {
+      this.isPlaying = true;
+    },
+    pause() {
+      pauses++;
+      this.isPlaying = false;
+    },
+  };
+  const active = atom<number | undefined>(0.5);
+  const disconnect = connectRivePlayback({
+    player,
+    autoplay: false,
+    timelines: [
+      { progress: atom<number | undefined>(undefined) },
+      { progress: active },
+    ],
+  });
+  expect(pauses).toBe(0);
+  active.set(undefined);
+  expect(pauses).toBe(1);
+  disconnect?.();
+});

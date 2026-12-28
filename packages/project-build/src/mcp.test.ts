@@ -12383,6 +12383,15 @@ test("inserts Lottie and round-trips its source and playback settings through MC
       direction: { defaultValue: "forward" },
       fit: { defaultValue: "contain" },
       animationId: { control: "select" },
+      stateMachine: { type: "string", control: "select" },
+      inputs: {
+        control: "object",
+        rowFields: ["group", "animation", "start", "end"],
+      },
+      slots: {
+        control: "object",
+        rowFields: ["group", "animation", "start", "end"],
+      },
       player: {
         label: "Player",
         type: "string",
@@ -12434,6 +12443,7 @@ test("inserts Lottie and round-trips its source and playback settings through MC
   const settings = {
     player: "Lightweight",
     animationId: "logo",
+    stateMachine: "switch",
     group: "anim-group",
     animation: "Intro",
     timeline: true,
@@ -12446,12 +12456,19 @@ test("inserts Lottie and round-trips its source and playback settings through MC
     startFrame: 5,
     endFrame: 20,
   };
-  const updates = Object.entries(settings).map(([name, value]) => ({
-    instanceId,
-    name,
-    type: typeof value,
-    value,
-  }));
+  const updates = [
+    ...Object.entries(settings).map(([name, value]) => ({
+      instanceId,
+      name,
+      type: typeof value,
+      value,
+    })),
+    { instanceId, name: "slots-a-path", type: "string[]", value: ["paint"] },
+    { instanceId, name: "slots-a-group", type: "string", value: "anim-group" },
+    { instanceId, name: "slots-a-animation", type: "string", value: "Intro" },
+    { instanceId, name: "slots-a-start", type: "string", value: "#ff0000" },
+    { instanceId, name: "slots-a-end", type: "string", value: "#0000ff" },
+  ];
   const setSource = (value: string, type = "asset") =>
     adapter.callTool({
       name: "update-props",
@@ -12529,6 +12546,7 @@ test("inserts Lottie and round-trips its source and playback settings through MC
   expect(await inspect()).toMatchObject({
     props: expect.arrayContaining([
       expect.objectContaining({ name: "animation", value: "Reveal" }),
+      expect.objectContaining({ name: "slots-a-animation", value: "Reveal" }),
     ]),
   });
   await expect(

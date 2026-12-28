@@ -150,27 +150,41 @@ test("resumes a connected number at the current position and releases replaced p
     connect: () => ({ $progress: progress, $visible: atom(true) }),
   };
   const play = vi.spyOn(RuntimePlayer.prototype, "play");
-  const configure = (src: string) => (
+  const configure = (src: string, range = true, number = "num") => (
     <AnimationGroupContext.Provider value={group}>
       <Rive
         src={src}
         group="nearest"
         timeline
         artboard="artboard-1"
-        number="num"
+        number={number}
         startValue={20}
-        endValue={80}
+        endValue={range ? 80 : undefined}
       />
     </AnimationGroupContext.Provider>
   );
   try {
-    const view = render(configure(source));
+    const view = render(configure(source, false));
     const currentPlayer = () => {
       const instance = play.mock.contexts.at(-1);
       return instance instanceof RuntimePlayer ? instance : undefined;
     };
     const currentValue = () =>
       currentPlayer()?.viewModelInstance?.number("num")?.value;
+    await waitFor(() => expect(currentValue()).toBeTypeOf("number"));
+    const authored = currentValue();
+    view.rerender(configure(source));
+    await waitFor(() => expect(currentValue()).toBe(50));
+    view.rerender(configure(source, true, "map-range-num"));
+    await waitFor(() =>
+      expect(
+        currentPlayer()?.viewModelInstance?.number("map-range-num")?.value
+      ).toBe(50)
+    );
+    view.rerender(configure(source, false));
+    await waitFor(() => expect(currentValue()).toBe(authored));
+    expect(currentPlayer()?.isPlaying).toBe(true);
+    view.rerender(configure(source));
     await waitFor(() => expect(currentValue()).toBe(50));
     fireEvent.click(await view.findByRole("button", { name: "Pause" }));
     await view.findByRole("button", { name: "Play" });

@@ -63,6 +63,13 @@ export const readLottieArchive = async ({
     throw new Error();
   }
   const choices = {
+    initial: "initial" in manifest ? manifest.initial : undefined,
+    stateMachines:
+      "stateMachines" in manifest && Array.isArray(manifest.stateMachines)
+        ? manifest.stateMachines.filter(
+            (entry) => typeof entry?.id === "string" && entry.id.length > 0
+          )
+        : undefined,
     animations: manifest.animations.map(({ id }) => ({ id })),
   };
   const ids = choices.animations.map(({ id }) => id);

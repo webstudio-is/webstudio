@@ -1,4 +1,5 @@
 import { getObjectPropOwner } from "@webstudio-is/sdk/runtime";
+import { renderPlayerProperty } from "./player-property";
 import { renderRiveProperty } from "./rive-properties";
 import { ObjectControl } from "./object-control";
 import { getAncestorReferenceMeta } from "@webstudio-is/sdk-components-registry/metas";
@@ -285,7 +286,9 @@ const renderProperty = (
         renderLeaf={
           component === "Rive" && propName === "modelProperties"
             ? renderRiveProperty
-            : undefined
+            : component === "Lottie" && meta.rowFields
+              ? (leaf) => renderPlayerProperty(component, leaf)
+              : undefined
         }
         instanceKey={selectedInstanceKey}
         instanceId={targetInstanceId}

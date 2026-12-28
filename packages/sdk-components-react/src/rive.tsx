@@ -1,5 +1,4 @@
 /// <reference types="vite/client" />
-import { getPropRowField } from "@webstudio-is/sdk/runtime";
 import {
   forwardRef,
   useContext,
@@ -17,11 +16,12 @@ import {
   resolveGroup,
   type PlayerProgressProps,
   type PlayerSettings,
+  type PlayerProperty,
+  takePlayerProperties,
 } from "./player-progress";
 import {
   connectRivePlayback,
   applyRiveProperty,
-  type RiveProperty,
   type PropertyState,
 } from "./rive-progress";
 import {
@@ -65,7 +65,7 @@ type Playback = PlayerSettings & {
   startValue?: number;
   endValue?: number;
 };
-type ConfiguredPlayback = Playback & { riveProperties: RiveProperty[] };
+type ConfiguredPlayback = Playback & { riveProperties: PlayerProperty[] };
 type Source = Awaited<ReturnType<typeof loadRiveFile>>;
 type PlayerProps = ConfiguredPlayback & { loaded: Source; selector?: string };
 
@@ -93,6 +93,7 @@ const Player = ({
   const controller = resolveGroup(ancestor, group);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [player, setPlayer] = useState<RuntimePlayer>();
+  const originals = useRef(new Map<string, number>());
   const [failed, setFailed] = useState(false);
   const [manualPlay, setManualPlay] = useState<boolean>();
   const [playing, setPlaying] = useState(false);
@@ -148,6 +149,7 @@ const Player = ({
               instance.bindViewModelInstance(fallback);
             }
           }
+          originals.current.clear();
           setPlayer(instance);
         }
       },
@@ -221,9 +223,12 @@ const Player = ({
     if (!player || !root) {
       return;
     }
+    if (number && target && !originals.current.has(number)) {
+      originals.current.set(number, target.value);
+    }
     const next = new Map<string, PropertyState>();
     const timelines = [];
-    const configured = new Map<string, RiveProperty>();
+    const configured = new Map<string, PlayerProperty>();
     for (const property of riveProperties) {
       if (property.name && !configured.has(property.name)) {
         configured.set(property.name, property);
@@ -289,6 +294,7 @@ const Player = ({
       autoplay,
       manualPlay: controls ? manualPlay : undefined,
       number: target,
+      original: number ? originals.current.get(number) : undefined,
       start: startValue,
       end: endValue,
     });
@@ -441,37 +447,9 @@ export const Rive = forwardRef<
     ref
   ) => {
     const { renderer } = useContext(ReactSdkContext);
-    const rows = new Map<string, RiveProperty>();
-    for (const [key, value] of Object.entries(props)) {
-      const field = getPropRowField(key, rivePropertyRow);
-      if (!field) {
-        continue;
-      }
-      Reflect.deleteProperty(props, key);
-      const legacy = field.namespace !== rivePropertyRow.namespace;
-      if (
-        field.field === "object" ||
-        (legacy && field.field === "path") ||
-        (!legacy && field.field === "name")
-      ) {
-        continue;
-      }
-      const row = rows.get(field.prefix) ?? {};
-      if (
-        field.field === "path" &&
-        Array.isArray(value) &&
-        value.every((key) => typeof key === "string" && !key.includes("/"))
-      ) {
-        row.name = value.join("/");
-      }
-      if (
-        ["value", "start", "end"].includes(field.field) ||
-        typeof value === "string"
-      ) {
-        Object.assign(row, { [field.field]: value });
-      }
-      rows.set(field.prefix, row);
-    }
+    const rows = takePlayerProperties(props, rivePropertyRow, (path) =>
+      path.some((key) => key.includes("/")) ? undefined : path.join("/")
+    );
     return (
       <div
         {...props}
@@ -494,7 +472,7 @@ export const Rive = forwardRef<
             startValue={startValue}
             endValue={endValue}
             modelProperties={modelProperties}
-            riveProperties={[...rows.values()]}
+            riveProperties={rows}
             group={group}
             animation={animation}
             timeline={timeline}

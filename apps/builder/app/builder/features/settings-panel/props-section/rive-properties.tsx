@@ -1,41 +1,19 @@
 import { OffsetInput } from "~/builder/features/style-panel/shared/keyframes/animation-keyframes";
 import { NumberControl } from "../controls/number";
 import { PropertyLabelContext } from "../property-label";
-import { PlayerControl } from "./animation/player-control";
+import { renderPlayerProperty } from "./player-property";
 import type { ObjectLeafProps } from "./object-control";
 
-export const renderRiveProperty = ({
-  context,
-  prefix,
-  path,
-  meta,
-  field,
-}: ObjectLeafProps) => {
+export const renderRiveProperty = (props: ObjectLeafProps) => {
+  const { context, prefix, path, field } = props;
   const { design, instanceId, computed, saved, onChange, remove, options } =
     context;
   const name = path.join("/");
-  const range = meta.type === "number" || meta.control === "color";
-  const group = computed.get(prefix + "group");
-  const animated = Boolean(group) && group !== "none";
-  const player = (key: string, label: string) => (
-    <PropertyLabelContext.Provider value={label}>
-      <PlayerControl
-        component="Rive"
-        name={key}
-        prefix={prefix}
-        instanceId={instanceId}
-        values={computed}
-      />
-    </PropertyLabelContext.Provider>
-  );
   const start = prefix + "start";
   const offset = computed.get(start);
-  return (
+  return renderPlayerProperty("Rive", props, () => (
     <>
-      {design && player("group", "Group")}
-      {design && animated && player("animation", "Animation")}
-      {animated && range && field("start", "Start")}
-      {animated && !range && (design || saved.has(start)) && (
+      {(design || saved.has(start)) && (
         <PropertyLabelContext.Provider value="Start">
           <NumberControl
             instanceId={instanceId}
@@ -66,13 +44,8 @@ export const renderRiveProperty = ({
           />
         </PropertyLabelContext.Provider>
       )}
-      {animated && range && field("end", "End")}
-      {(!animated ||
-        (!range && !options?.riveTrigger?.options.includes(name))) &&
-        field("value", "Value")}
-      {animated &&
-        options?.riveArtboard?.options.includes(name) &&
-        field("end", "End")}
+      {!options?.riveTrigger?.options.includes(name) && field("value", "Value")}
+      {options?.riveArtboard?.options.includes(name) && field("end", "End")}
     </>
-  );
+  ));
 };

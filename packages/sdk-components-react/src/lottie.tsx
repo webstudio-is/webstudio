@@ -7,7 +7,7 @@ import {
   useState,
   type ComponentProps,
 } from "react";
-import type { Data, Fit } from "@lottiefiles/dotlottie-web";
+import type { Data, DotLottie, Fit } from "@lottiefiles/dotlottie-web";
 import { selectorIdAttribute } from "@webstudio-is/react-sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import {
@@ -17,13 +17,20 @@ import {
   inspectLottieData,
   LottieArchiveInspectionError,
   lottieAutoDescriptions,
+  lottiePropertyFields,
+  lottiePropertyNamespaces,
   loadLottieData,
   readLottieAnimation,
+  resolveLottieMachine,
 } from "./lottie-options";
+import type { FullPlayer } from "./lottie-player";
+import type { LightweightPlayer } from "./lottie-light-player";
 import type { LottieAnimation, LottiePlayer } from "./lottie-player-types";
 
 import {
   type PlayerSettings,
+  type PlayerProperty,
+  takePlayerProperties,
   type PlayerProgressProps,
   AnimationGroupContext,
   resolveGroup,
@@ -39,6 +46,9 @@ type Playback = PlayerSettings & {
   direction: "forward" | "reverse";
   fit: Fit;
   animationId?: string;
+  stateMachine?: string;
+  inputs?: Record<string, unknown>;
+  slots?: Record<string, unknown>;
   startFrame?: number;
   endFrame?: number;
 };
@@ -60,16 +70,28 @@ const Player = ({
   direction,
   fit,
   animationId,
+  stateMachine,
+  inputs,
+  slots,
+  setClickPlayer,
+  properties,
   startFrame,
   endFrame,
   group,
   animation,
   timeline,
   selector,
-}: Playback & { selector?: string }) => {
-  const controller = resolveGroup(useContext(AnimationGroupContext), group);
+}: Playback & {
+  selector?: string;
+  setClickPlayer: (player?: DotLottie) => void;
+  properties: { namespace: "inputs" | "slots"; rows: PlayerProperty[] }[];
+}) => {
+  const ancestor = useContext(AnimationGroupContext);
+  const controller = resolveGroup(ancestor, group);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [player, setPlayer] = useState<LottiePlayer | "error">();
+  const [player, setPlayer] = useState<
+    FullPlayer | LightweightPlayer | "error"
+  >();
   const [autoDecision, setAutoDecision] = useState<
     | { kind: "lightweight" | "unavailable" }
     | {
@@ -98,9 +120,9 @@ const Player = ({
       return response.arrayBuffer();
     };
     const loadFull = async (data: Data | Promise<ArrayBuffer>) => {
-      const { createPlayer } = await import("./lottie-player");
+      const { FullPlayer } = await import("./lottie-player");
       signal.throwIfAborted();
-      const player = createPlayer(canvas);
+      const player = new FullPlayer(canvas);
       instance = player;
       await loadLottieData(player, data, animationId);
       return player;
@@ -113,7 +135,7 @@ const Player = ({
         return player;
       }
       const data = source.then(decodeLottieData);
-      const input = { data, signal, animationId };
+      const input = { data, signal, animationId, stateMachine };
       let animation: LottieAnimation;
       let lightweight: typeof import("./lottie-light-player") | undefined;
       if (playerType === "Auto") {
@@ -177,7 +199,7 @@ const Player = ({
       controller.abort();
       instance?.destroy();
     };
-  }, [src, animationId, playerType]);
+  }, [src, animationId, playerType, stateMachine]);
 
   useEffect(() => {
     if (renderer !== "canvas" || !autoDecision) {
@@ -207,7 +229,10 @@ const Player = ({
     if (player === "error" || !selector || !setPropOptions) {
       return;
     }
-    const options = player ? (getLottieOptions(player) ?? {}) : {};
+    const options = player ? getLottieOptions(player, stateMachine) : {};
+    if (playerType === "Lightweight") {
+      delete options.stateMachine;
+    }
     if (playerType === "Auto") {
       options.player = {
         options: [],
@@ -218,24 +243,57 @@ const Player = ({
       setPropOptions(selector, options);
       return () => setPropOptions(selector, undefined);
     }
-  }, [player, selector, setPropOptions, playerType, autoDescription]);
+  }, [
+    player,
+    selector,
+    setPropOptions,
+    playerType,
+    autoDescription,
+    stateMachine,
+  ]);
+
+  // A selected machine owns playback only outside design mode and when
+  // no Animation Group or explicit frame range controls the player.
+  const machine =
+    player &&
+    player !== "error" &&
+    stateMachine &&
+    renderer !== "canvas" &&
+    !controller &&
+    autoplay &&
+    startFrame === undefined &&
+    endFrame === undefined &&
+    direction === "forward"
+      ? resolveLottieMachine(player.manifest, stateMachine)
+      : undefined;
 
   useEffect(() => {
     if (!player || player === "error") {
       return;
     }
-    player.setLoop(loop);
-    player.setSpeed(speed > 0 && Number.isFinite(speed) ? speed : 1);
+    if (!("isStateMachineRunning" in player && player.isStateMachineRunning)) {
+      player.setLoop(loop);
+      player.setSpeed(speed > 0 && Number.isFinite(speed) ? speed : 1);
+    }
     if (player.layout?.fit !== fit) {
       player.setLayout({ fit });
       // setLayout alone does not redraw a paused canvas.
       player.resize();
     }
-  }, [player, loop, speed, fit]);
+  }, [player, loop, speed, fit, machine]);
 
   useEffect(() => {
     if (!player || player === "error") {
       return;
+    }
+    if (machine && "startMachine" in player && player.startMachine(machine)) {
+      if (player.stateMachineGetListeners().includes("Click")) {
+        setClickPlayer(player);
+      }
+      return () => {
+        setClickPlayer(undefined);
+        player.stateMachineStop();
+      };
     }
     const last = Math.max(player.totalFrames - 1, 0);
     const start = Math.min(Math.max(startFrame ?? 0, 0), last);
@@ -278,6 +336,8 @@ const Player = ({
     }
   }, [
     player,
+    machine,
+    setClickPlayer,
     direction,
     startFrame,
     endFrame,
@@ -286,6 +346,45 @@ const Player = ({
     animation,
     timeline,
   ]);
+
+  useEffect(() => {
+    const element = canvasRef.current?.parentElement;
+    if (
+      !element ||
+      !player ||
+      player === "error" ||
+      !("updateInputs" in player)
+    ) {
+      return;
+    }
+    const animated = { inputs: new Set<string>(), slots: new Set<string>() };
+    const disconnect: Array<() => void> = [];
+    for (const { namespace, rows } of properties) {
+      for (const row of rows) {
+        const selected = resolveGroup(ancestor, row.group);
+        if (!selected) {
+          continue;
+        }
+        const update = player.propertyRange(namespace, row);
+        if (update && row.name) {
+          animated[namespace].add(row.name);
+          const source = selected.connect(element, row.animation);
+          disconnect.push(
+            source.$progress.subscribe((progress) => {
+              if (progress !== undefined && Number.isFinite(progress)) {
+                update(Math.min(1, Math.max(0, progress)));
+              }
+            })
+          );
+        }
+      }
+    }
+    // A group can suspend sampling offscreen. Keep its last value until
+    // the range is disconnected or incomplete, even across rerenders.
+    player.updateInputs(inputs ?? {}, animated.inputs);
+    player.updateSlots(slots ?? {}, animated.slots);
+    return () => disconnect.forEach((unsubscribe) => unsubscribe());
+  }, [player, inputs, slots, properties, ancestor, machine]);
 
   if (player === "error") {
     return renderer === "canvas"
@@ -313,6 +412,9 @@ export const Lottie = forwardRef<HTMLDivElement, Props>(
       direction = "forward",
       fit = "contain",
       animationId,
+      stateMachine,
+      inputs,
+      slots,
       startFrame,
       endFrame,
       $webstudio$canvasOnly$assetId: _,
@@ -327,16 +429,55 @@ export const Lottie = forwardRef<HTMLDivElement, Props>(
     ref
   ) => {
     const { renderer } = useContext(ReactSdkContext);
+    const [clickPlayer, setClickPlayer] = useState<DotLottie>();
+    const properties = lottiePropertyNamespaces.map((namespace) => ({
+      namespace,
+      rows: takePlayerProperties(
+        props,
+        { namespace, fields: ["path", "object", ...lottiePropertyFields] },
+        (path) => (path.length === 1 ? path[0] : undefined)
+      ),
+    }));
     return (
       <div
-        role={alt ? "img" : undefined}
-        aria-label={alt || undefined}
+        role={clickPlayer ? "button" : alt ? "img" : undefined}
+        tabIndex={clickPlayer ? 0 : undefined}
+        aria-label={alt || clickPlayer?.stateMachineGetActiveId() || undefined}
         {...props}
+        onKeyDown={(event) => {
+          props.onKeyDown?.(event);
+          if (
+            clickPlayer &&
+            !event.defaultPrevented &&
+            (event.key === "Enter" || event.key === " ")
+          ) {
+            event.preventDefault();
+            if (!event.repeat) {
+              event.currentTarget.click();
+            }
+          }
+        }}
+        onClick={(event) => {
+          props.onClick?.(event);
+          // The runtime handles pointer clicks on the canvas itself.
+          const canvas = clickPlayer?.canvas;
+          if (
+            clickPlayer &&
+            canvas &&
+            !event.defaultPrevented &&
+            event.target === event.currentTarget
+          ) {
+            clickPlayer.stateMachinePostClickEvent(
+              canvas.width / 2,
+              canvas.height / 2
+            );
+          }
+        }}
         ref={ref}
       >
         {src ? (
           <Player
-            key={JSON.stringify([src, animationId, player])}
+            key={JSON.stringify([src, animationId, player, stateMachine])}
             src={src}
             player={player}
             autoplay={autoplay}
@@ -345,6 +486,11 @@ export const Lottie = forwardRef<HTMLDivElement, Props>(
             direction={direction}
             fit={fit}
             animationId={animationId}
+            stateMachine={stateMachine}
+            inputs={inputs}
+            slots={slots}
+            setClickPlayer={setClickPlayer}
+            properties={properties}
             startFrame={startFrame}
             endFrame={endFrame}
             group={group}

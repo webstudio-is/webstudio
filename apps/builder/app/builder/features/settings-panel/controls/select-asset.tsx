@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { computed } from "nanostores";
 import { useStore } from "@nanostores/react";
+import { ChevronRightIcon } from "@webstudio-is/icons";
 import { Button, Flex, FloatingPanel } from "@webstudio-is/design-system";
 import {
   acceptToMimeCategories,
@@ -70,7 +71,11 @@ export const SelectAsset = ({
           />
         }
       >
-        <Button css={{ flex: 1 }} disabled={disabled}>
+        <Button
+          css={{ flex: 1 }}
+          disabled={disabled}
+          suffix={<ChevronRightIcon aria-hidden />}
+        >
           {triggerLabel ?? (asset ? formatAssetName(asset) : "Choose source")}
         </Button>
       </FloatingPanel>

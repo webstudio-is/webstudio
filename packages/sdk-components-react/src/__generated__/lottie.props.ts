@@ -61,5 +61,6 @@ export const props: Record<string, PropMeta> = {
     description: "Address of the resource",
   },
   startFrame: { required: false, control: "number", type: "number" },
+  stateMachine: { required: false, control: "text", type: "string" },
   timeline: { required: false, control: "boolean", type: "boolean" },
 };

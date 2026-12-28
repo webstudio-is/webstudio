@@ -640,6 +640,7 @@ const insertCollectionMcpInput = insertCollectionInput
 
 const sourceSelection = {
   animationId: z.string().optional(),
+  stateMachine: z.string().optional(),
   artboard: z.string().optional(),
 };
 const componentSource = z.union([
@@ -6906,6 +6907,9 @@ const getComponentDetails = (component: string, choices?: PropOptions) => {
           .join(" "),
       };
       props[name] = prop;
+    }
+    if (prop?.control === "object" && choice.properties) {
+      props[name] = { ...prop, properties: choice.properties };
     }
     if (prop?.control === "select" && prop.options.length === 0) {
       props[name] = {

@@ -382,3 +382,64 @@ test("cancels the player worker and leaves subsequent archive reads independent"
     })
   ).resolves.toMatchObject({ animationId: { value: "second" } });
 });
+
+test("discovers dotLottie state machines and typed inputs through MCP", async () => {
+  const file = zipSync({
+    "manifest.json": strToU8(
+      JSON.stringify({
+        version: "2",
+        animations: [{ id: "first" }],
+        stateMachines: [{ id: "toggle" }, { id: "other" }],
+        initial: { stateMachine: "toggle" },
+      })
+    ),
+    "a/first.json": strToU8(json),
+    "s/toggle.json": strToU8(
+      JSON.stringify({
+        initial: "start",
+        states: [{ type: "PlaybackState", name: "start", animation: "first" }],
+        inputs: [
+          { name: "pressed", type: "Event" },
+          { name: "enabled", type: "Boolean", value: true },
+          { name: "level", type: "Numeric", value: 5 },
+          { name: "title", type: "String", value: "test" },
+        ],
+      })
+    ),
+  });
+  const external = createProtectedResourceFetch({
+    deniedHostnames: [],
+    transport: async () => ({ response: new Response(file) }),
+  });
+  const url = "https://public.example/file.lottie";
+  const result = await inspect({ url, stateMachine: "Auto" }, { external });
+  expect(result.structuredContent.data).toMatchObject({
+    props: {
+      stateMachine: {
+        control: "select",
+        options: ["None", "Auto", "toggle", "other"],
+        defaultValue: "Auto",
+      },
+      inputs: {
+        control: "object",
+        properties: {
+          pressed: { type: "boolean" },
+          enabled: { type: "boolean" },
+          level: { type: "number" },
+          title: { type: "string" },
+        },
+      },
+      player: { description: expect.stringContaining("Selected: Full.") },
+    },
+  });
+  const legacy = await inspect({ url }, { external });
+  expect(legacy.structuredContent.data).toMatchObject({
+    props: {
+      stateMachine: { defaultValue: "None" },
+      inputs: { properties: {} },
+      player: {
+        description: expect.stringContaining("Selected: Lightweight."),
+      },
+    },
+  });
+});

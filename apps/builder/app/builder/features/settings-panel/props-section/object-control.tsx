@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useId, type ReactNode } from "react";
 import {
   getObjectPropTree,
   getObjectPropField,
@@ -8,7 +8,7 @@ import { parseColor } from "@webstudio-is/css-data";
 import { color, toValue, type StyleValue } from "@webstudio-is/css-engine";
 import { ColorPickerControl } from "~/builder/features/style-panel/shared/color-picker";
 import { TextControl } from "../controls/text";
-import { MinusIcon, PlusIcon } from "@webstudio-is/icons";
+import { ChevronRightIcon, MinusIcon, PlusIcon } from "@webstudio-is/icons";
 import { formatJsonValue } from "~/builder/shared/variable-value-preview";
 import { useBindableControl } from "../controls/use-bindable-control";
 import { BindableExpressionControl } from "~/builder/shared/bindable-expression";
@@ -239,13 +239,16 @@ const ObjectPanel = ({
   properties,
   path,
   label,
+  labelId,
 }: {
   context: ObjectContext;
   node: ObjectPropNode;
   properties: Record<string, PropMeta>;
   path: string[];
   label: string;
+  labelId?: string;
 }) => {
+  const id = useId();
   const {
     namespace,
     renderLeaf,
@@ -302,10 +305,20 @@ const ObjectPanel = ({
       direction="column"
       gap="2"
       css={{
-        paddingInline: theme.panel.paddingInline,
-        paddingBlock: theme.panel.paddingBlock,
+        paddingInline:
+          design || path.length === 0 ? theme.panel.paddingInline : 0,
+        paddingBlock:
+          design || path.length === 0 ? theme.panel.paddingBlock : 0,
       }}
     >
+      {!design && path.length > 0 && (
+        <Text truncate title={label} css={{ minWidth: 0 }}>
+          {label}
+        </Text>
+      )}
+      {design && node.children.size === 0 && (
+        <Text color="moreSubtle">No properties added.</Text>
+      )}
       {[...node.children].map(([name, child], index) => {
         const meta = Object.hasOwn(properties, name)
           ? properties[name]
@@ -314,6 +327,7 @@ const ObjectPanel = ({
           return null;
         }
         const title = meta?.label ?? name;
+        const childLabelId = `${id}-${index}`;
         const prefix = child.prefix;
         const field = (key: string, label: string) => {
           if (!meta || !prefix) {
@@ -389,20 +403,31 @@ const ObjectPanel = ({
           meta?.control === "object" ||
           child.children.size > 0 ||
           (prefix && computed.get(prefix + "object") === true);
+        const nestedPanel = nested && editable && (
+          <ObjectPanel
+            key={name}
+            context={context}
+            node={child}
+            properties={meta?.control === "object" ? meta.properties : {}}
+            path={[...path, name]}
+            label={title}
+            labelId={childLabelId}
+          />
+        );
+        if (!design && nestedPanel) {
+          return nestedPanel;
+        }
         return (
           <Flex key={name} direction="column" gap="1">
             {index > 0 && <Separator />}
             <Flex justify="between" align="center" gap="2">
-              {nested && editable ? (
-                <ObjectPanel
-                  context={context}
-                  node={child}
-                  properties={meta?.control === "object" ? meta.properties : {}}
-                  path={[...path, name]}
-                  label={title}
-                />
-              ) : (
-                <Text truncate title={title} css={{ minWidth: 0 }}>
+              {nestedPanel || (
+                <Text
+                  id={childLabelId}
+                  truncate
+                  title={title}
+                  css={{ minWidth: 0 }}
+                >
                   {title}
                 </Text>
               )}
@@ -411,6 +436,7 @@ const ObjectPanel = ({
                   type="button"
                   variant="destructive"
                   aria-label="Remove"
+                  aria-describedby={childLabelId}
                   icon={<MinusIcon />}
                   onClick={removeChild}
                 />
@@ -483,7 +509,12 @@ const ObjectPanel = ({
         )
       }
     >
-      <Button type="button" color="ghost">
+      <Button
+        type="button"
+        color="ghost"
+        aria-describedby={labelId}
+        suffix={<ChevronRightIcon aria-hidden />}
+      >
         {size} {size === 1 ? "property" : "properties"}
       </Button>
     </FloatingPanel>
@@ -505,8 +536,13 @@ const ObjectPanel = ({
   );
   if (path.length > 0) {
     return (
-      <Flex align="center" gap="2" css={{ flex: "1 1 0%", minWidth: 0 }}>
-        <Text truncate title={label} css={{ minWidth: 0 }}>
+      <Flex
+        align="center"
+        justify="between"
+        gap="2"
+        css={{ flex: "1 1 0%", minWidth: 0 }}
+      >
+        <Text id={labelId} truncate title={label} css={{ minWidth: 0 }}>
           {label}
         </Text>
         <Box css={{ flexShrink: 0 }}>{control}</Box>

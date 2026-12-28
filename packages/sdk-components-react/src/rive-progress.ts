@@ -1,25 +1,8 @@
-import { colord } from "colord";
+import { colorRange, numberRange } from "./player-range";
+import type { PlayerProperty } from "./player-progress";
 import type { Rive } from "@rive-app/canvas";
 import { subscribeToPlayback } from "./player-progress";
 import type { ReadableAtom } from "nanostores";
-
-export type RiveProperty = {
-  name?: string;
-  group?: string;
-  animation?: string;
-  start?: unknown;
-  end?: unknown;
-  value?: unknown;
-};
-
-const color = (value: unknown) => {
-  if (typeof value === "string") {
-    const parsed = colord(value);
-    if (parsed.isValid()) {
-      return parsed.toRgb();
-    }
-  }
-};
 
 export type PropertyState = {
   reset?: () => void;
@@ -37,24 +20,6 @@ const remember = <T>(state: PropertyState, target: { value: T }) => {
   }
 };
 
-const numberRange = (
-  target: { value: number } | undefined | null,
-  start: unknown,
-  end: unknown
-) => {
-  if (
-    target &&
-    typeof start === "number" &&
-    Number.isFinite(start) &&
-    typeof end === "number" &&
-    Number.isFinite(end)
-  ) {
-    return (progress: number) => {
-      target.value = start + progress * (end - start);
-    };
-  }
-};
-
 export const applyRiveProperty = ({
   player,
   name,
@@ -66,7 +31,7 @@ export const applyRiveProperty = ({
   player: Rive;
   name: string;
   type: string;
-  property: RiveProperty;
+  property: PlayerProperty;
   state: PropertyState;
   animated: boolean;
 }) => {
@@ -82,7 +47,13 @@ export const applyRiveProperty = ({
     }
     remember(state, target);
     if (animated) {
-      return numberRange(target, start, end);
+      const update = numberRange(start, end, (value) => {
+        target.value = value;
+      });
+      if (!update) {
+        state.reset?.();
+      }
+      return update;
     }
     if (typeof value === "number" && Number.isFinite(value)) {
       target.value = value;
@@ -93,23 +64,18 @@ export const applyRiveProperty = ({
   }
   if (type === "color") {
     const target = model.color(name);
-    const from = color(animated ? start : value);
-    const to = animated ? color(end) : from;
-    if (!target || !from || !to) {
+    const update =
+      target &&
+      colorRange(
+        animated ? start : value,
+        animated ? end : value,
+        (r, g, b, a) => target.rgba(r, g, b, Math.round(a * 255))
+      );
+    if (!target || !update) {
       state.reset?.();
       return;
     }
     remember(state, target);
-    const update = (progress: number) => {
-      const channel = (key: keyof typeof from) =>
-        from[key] + (to[key] - from[key]) * progress;
-      target.rgba(
-        Math.round(channel("r")),
-        Math.round(channel("g")),
-        Math.round(channel("b")),
-        Math.round(channel("a") * 255)
-      );
-    };
     if (animated) {
       return update;
     }
@@ -205,16 +171,26 @@ export const subscribeRiveTimeline = ({
   progress,
   update,
   number,
+  original,
   start,
   end,
   playback,
 }: Timeline & {
   number?: { value: number } | null;
+  original?: number;
   start?: number;
   end?: number;
   playback: (active: boolean) => void;
 }) => {
-  const apply = update ?? numberRange(number, start, end);
+  const apply =
+    update ??
+    (number &&
+      numberRange(start, end, (value) => {
+        number.value = value;
+      }));
+  if (!apply && number && original !== undefined) {
+    number.value = original;
+  }
   return progress.subscribe((value) => {
     const active = value !== undefined && Number.isFinite(value);
     if (active) {
@@ -232,6 +208,7 @@ export const connectRivePlayback = ({
   autoplay,
   manualPlay,
   number,
+  original,
   start,
   end,
 }: {
@@ -245,6 +222,7 @@ export const connectRivePlayback = ({
   autoplay: boolean;
   manualPlay?: boolean;
   number?: { value: number } | null;
+  original?: number;
   start?: number;
   end?: number;
 }) => {
@@ -261,13 +239,21 @@ export const connectRivePlayback = ({
   }
   // An inactive entry must not pause another property's active timeline.
   const active = new Set<number>();
+  // Subscriptions immediately emit their current values. Wait for all of
+  // them before deciding whether to pause an already running player.
+  let connecting = true;
+  const syncPlayback = () => {
+    playback(active.size > 0 || (!source && (manualPlay ?? autoplay)));
+  };
   const setActive = (index: number, playing: boolean) => {
     if (playing) {
       active.add(index);
     } else {
       active.delete(index);
     }
-    playback(active.size > 0 || (!source && (manualPlay ?? autoplay)));
+    if (!connecting) {
+      syncPlayback();
+    }
   };
   const disconnect = timelines.map((entry, index) =>
     subscribeRiveTimeline({
@@ -282,13 +268,13 @@ export const connectRivePlayback = ({
         subscribeRiveTimeline({
           progress: source.$progress,
           number,
+          original,
           start,
           end,
           playback: control,
         })
       );
     } else {
-      control(false);
       disconnect.push(
         subscribeToPlayback({
           ...source,
@@ -298,5 +284,7 @@ export const connectRivePlayback = ({
       );
     }
   }
+  connecting = false;
+  syncPlayback();
   return () => disconnect.forEach((unsubscribe) => unsubscribe());
 };

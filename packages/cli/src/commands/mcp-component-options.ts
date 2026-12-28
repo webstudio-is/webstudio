@@ -54,6 +54,7 @@ export const createComponentOptionsResolver =
         signal: requestSignal,
         component: reader.component,
         selection: source[reader.selection],
+        stateMachine: source.stateMachine,
       });
     try {
       if ("url" in source) {

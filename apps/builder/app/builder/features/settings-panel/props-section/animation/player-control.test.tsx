@@ -600,6 +600,7 @@ test("adds, connects and removes Rive properties independently", async () => {
       .toBeTruthy();
     const panel = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(panel).toBeTruthy();
+    expect(panel.textContent).toContain("No properties added.");
     const choose = async (label: string, value: string) => {
       const field = [
         ...panel.querySelectorAll<HTMLElement>('[role="combobox"]'),
@@ -626,6 +627,12 @@ test("adds, connects and removes Rive properties independently", async () => {
       await act(async () => userEvent.click(item!));
     };
     await add(panel, "apple");
+    expect(panel.textContent).not.toContain("No properties added.");
+    await act(async () =>
+      userEvent.click(panel.querySelector('button[aria-label="Remove"]')!)
+    );
+    expect(panel.textContent).toContain("No properties added.");
+    await add(panel, "apple");
     const nested = [...panel.querySelectorAll("button")].find(
       (button) => button.textContent?.trim() === "0 properties"
     );
@@ -636,6 +643,18 @@ test("adds, connects and removes Rive properties independently", async () => {
       -1
     );
     expect(panel.querySelector('button[aria-label="Remove"] svg')).toBeTruthy();
+    const appleRemove = panel.querySelector<HTMLButtonElement>(
+      'button[aria-label="Remove"]'
+    )!;
+    expect(
+      document.getElementById(
+        appleRemove.getAttribute("aria-describedby") ?? ""
+      )?.textContent
+    ).toBe("apple");
+    expect(
+      document.getElementById(nested!.getAttribute("aria-describedby") ?? "")
+        ?.textContent
+    ).toBe("apple");
     await add(panel, longName);
     const longLabel = [...panel.querySelectorAll<HTMLElement>("[title]")].find(
       (item) => item.title === longName
@@ -647,6 +666,10 @@ test("adds, connects and removes Rive properties independently", async () => {
     const longCount = [...longRow.querySelectorAll("button")].find(
       (button) => button.textContent?.trim() === "0 properties"
     )!;
+    expect(nested!.getBoundingClientRect().right).toBeCloseTo(
+      longCount.getBoundingClientRect().right,
+      0
+    );
     expect(longCount.getBoundingClientRect().top).toBeCloseTo(
       longLabel.getBoundingClientRect().top,
       -1
@@ -668,7 +691,9 @@ test("adds, connects and removes Rive properties independently", async () => {
       .poll(() => document.querySelectorAll('[role="dialog"]').length)
       .toBe(2);
     const child = document.querySelectorAll<HTMLElement>('[role="dialog"]')[1];
+    expect(child.textContent).toContain("No properties added.");
     await add(child, "stockChange");
+    expect(child.textContent).not.toContain("No properties added.");
     expect(nested?.textContent).toContain("1 property");
     await act(async () => userEvent.keyboard("{Escape}"));
     await expect
@@ -827,10 +852,13 @@ test("adds, connects and removes Rive properties independently", async () => {
 
 test("shows only the writable Rive field in Content mode", async () => {
   const container = document.createElement("div");
+  container.style.width = "240px";
   document.body.appendChild(container);
   const root = createRoot(container);
   const selector = ["rive", "block"];
   const key = getInstanceKey(selector);
+  const longName =
+    "teslaVeryLongPropertyNameThatShouldBeTruncatedInsideThePanel";
   const player: Instance = {
     type: "instance",
     id: "rive",
@@ -892,13 +920,28 @@ test("shows only the writable Rive field in Content mode", async () => {
         instanceId: "rive",
         type: "string",
         name: "rive-a-name",
-        value: "title",
+        value: "apple/title",
       },
       {
         id: "value",
         instanceId: "rive",
         type: "expression",
         name: "rive-a-value",
+        value: encodeDataSourceVariable("doc") + ".frontmatter.title",
+        mode: "readwrite",
+      },
+      {
+        id: "second-name",
+        instanceId: "rive",
+        type: "string",
+        name: "rive-c-name",
+        value: `${longName}/title`,
+      },
+      {
+        id: "second-value",
+        instanceId: "rive",
+        type: "expression",
+        name: "rive-c-value",
         value: encodeDataSourceVariable("doc") + ".frontmatter.title",
         mode: "readwrite",
       },
@@ -931,7 +974,9 @@ test("shows only the writable Rive field in Content mode", async () => {
     $builderMode.set("content");
     selectInstance(selector);
     setModelOptions(selector.join(","), {
-      riveString: { options: ["title", "subtitle", "other"] },
+      riveString: {
+        options: ["apple/title", `${longName}/title`, "subtitle", "other"],
+      },
     });
     await act(async () =>
       root.render(
@@ -949,8 +994,10 @@ test("shows only the writable Rive field in Content mode", async () => {
           [
             key,
             new Map([
-              ["rive-a-name", "title"],
+              ["rive-a-name", "apple/title"],
               ["rive-a-value", "Title"],
+              ["rive-c-name", `${longName}/title`],
+              ["rive-c-value", "Title"],
               ["rive-b-name", "subtitle"],
             ]),
           ],
@@ -959,6 +1006,13 @@ test("shows only the writable Rive field in Content mode", async () => {
     );
     expect(container.querySelector("textarea")?.value).toBe("Title");
     expect(container.querySelector("textarea")).not.toBeDisabled();
+    expect(container.textContent).toContain("apple");
+    expect(container.textContent).toContain(longName);
+    const longLabel = [
+      ...container.querySelectorAll<HTMLElement>("[title]"),
+    ].find((item) => item.title === longName)!;
+    expect(getComputedStyle(longLabel).textOverflow).toBe("ellipsis");
+    expect(longLabel.scrollWidth).toBeGreaterThan(longLabel.clientWidth);
     expect(
       container.querySelector(
         '[aria-label="Remove"], [aria-label="Add property"]'

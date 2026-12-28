@@ -1,3 +1,7 @@
+import {
+  lottiePropertyFields,
+  lottiePropertyNamespaces,
+} from "./lottie-options";
 import { playerProps } from "./player-meta";
 import { LottieIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
@@ -17,6 +21,9 @@ export const meta: WsComponentMeta = {
     "timeline",
     "src",
     "animationId",
+    "stateMachine",
+    "inputs",
+    "slots",
     "alt",
     "autoplay",
     "loop",
@@ -30,7 +37,14 @@ export const meta: WsComponentMeta = {
   props: {
     ...props,
     ...playerProps,
-    group: { ...playerProps.group, label: "Group" },
+    group: {
+      ...playerProps.group,
+      label: "Group",
+      ancestorReference: {
+        ...playerProps.group.ancestorReference,
+        rowNamespace: [...lottiePropertyNamespaces],
+      },
+    },
     player: {
       ...props.player,
       label: "Player",
@@ -57,6 +71,29 @@ export const meta: WsComponentMeta = {
       required: false,
       accept: ".json,.lottie",
       contentMode: true,
+    },
+    stateMachine: {
+      label: "State machine",
+      type: "string",
+      control: "select",
+      required: false,
+      options: [],
+    },
+    inputs: {
+      label: "Inputs",
+      type: "object",
+      control: "object",
+      required: false,
+      properties: {},
+      rowFields: lottiePropertyFields,
+    },
+    slots: {
+      label: "Slots",
+      type: "object",
+      control: "object",
+      required: false,
+      properties: {},
+      rowFields: lottiePropertyFields,
     },
     animationId: {
       label: "Animation",
