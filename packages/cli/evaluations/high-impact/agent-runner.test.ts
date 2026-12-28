@@ -22,10 +22,14 @@ import {
 
 describe("high-impact agent runner", () => {
   test.each([managedFormAuthoringFixture, formModesAuthoringFixture])(
-    "can populate empty elements and edit existing text in $id",
+    "can discover pages and edit form text in $id",
     (fixture) => {
       expect(getFixtureToolNames(fixture)).toEqual(
-        expect.arrayContaining(["set-text-content", "update-text"])
+        expect.arrayContaining([
+          "list-pages",
+          "set-text-content",
+          "update-text",
+        ])
       );
     }
   );

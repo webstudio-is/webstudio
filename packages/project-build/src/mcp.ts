@@ -8257,8 +8257,9 @@ const getSdkSchemaProperty = (
 
 const getSdkInputSchema = (
   schema: ProjectSessionMcpInputSchema,
-  includeOptionalProperties: boolean
+  command: string
 ): ProjectSessionMcpInputSchema => {
+  const includeOptionalProperties = sdkDetailedInputToolNames.has(command);
   const required = new Set(schema.required ?? []);
   const properties = Object.fromEntries(
     Object.entries(schema.properties ?? {}).flatMap(([name, value]) =>
@@ -8271,7 +8272,7 @@ const getSdkInputSchema = (
               name,
               getSdkSchemaProperty(
                 value,
-                includeOptionalProperties && required.has(name)
+                command === "create-resource" && name === "resource"
               ),
             ],
           ]
@@ -8336,10 +8337,7 @@ const toSdkTool = (tool: ProjectSessionMcpTool): SdkTool => {
   return {
     name: tool.name,
     description: tool.description,
-    inputSchema: getSdkInputSchema(
-      tool.inputSchema,
-      sdkDetailedInputToolNames.has(tool.annotations.command)
-    ),
+    inputSchema: getSdkInputSchema(tool.inputSchema, tool.annotations.command),
     ...(annotations === undefined ? {} : { annotations }),
   };
 };

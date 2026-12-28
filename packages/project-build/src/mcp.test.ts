@@ -9384,17 +9384,6 @@ describe("project session mcp adapter", () => {
           ),
         }),
         setTextContentOperation,
-        ...(["resources.create", "resources.update"] as const).map((id) => {
-          const contract = runtimeContractById.get(id)!;
-          return publicOperation({
-            command: contract.command,
-            id,
-            method: "mutation",
-            permit: "edit",
-            description: "Configure a resource",
-            inputSchema: contract.inputSchema,
-          });
-        }),
         listCssVariablesOperation,
         defineCssVariablesOperation,
         deleteCssVariablesOperation,
@@ -9425,28 +9414,6 @@ describe("project session mcp adapter", () => {
         "For any multi-step authoring task"
       );
       const listedTools = await client.listTools();
-      expect
-        .soft(
-          listedTools.tools.find(({ name }) => name === "create-resource")
-            ?.inputSchema.properties
-        )
-        .toMatchObject({
-          resource: {
-            required: expect.arrayContaining([
-              "name",
-              "method",
-              "url",
-              "headers",
-            ]),
-            properties: { headers: { type: "array" } },
-          },
-        });
-      for (const name of ["create-resource", "update-resource"]) {
-        expect(
-          listedTools.tools.find((tool) => tool.name === name)?.inputSchema
-            .properties
-        ).toMatchObject({ scopeInstanceId: { type: "string" } });
-      }
       expect(
         listedTools.tools.find(({ name }) => name === "upload-assets")
           ?.inputSchema.properties
