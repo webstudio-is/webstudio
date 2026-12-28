@@ -67,3 +67,29 @@ test("waits for visibility and reports failed WebGL initialization without leaki
   expect(loseContext).toHaveBeenCalledOnce();
   expect(view.container.querySelector("canvas")).toBeNull();
 });
+
+test("loads protocol-relative external textures with cross-origin access", async () => {
+  let visible: (value: boolean) => void = () => {};
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+        visible = (value) => callback([{ isIntersecting: value }]);
+      }
+      observe() {}
+      disconnect() {}
+    }
+  );
+  let crossOrigin: string | null | undefined;
+  vi.spyOn(HTMLImageElement.prototype, "src", "set").mockImplementation(
+    function (this: HTMLImageElement) {
+      crossOrigin = this.crossOrigin;
+    }
+  );
+  const view = render(
+    <Shader code="test" uniforms='{"image":"//example.org/texture.png"}' />
+  );
+  act(() => visible(true));
+  await waitFor(() => expect(crossOrigin).toBe("anonymous"));
+  view.unmount();
+});

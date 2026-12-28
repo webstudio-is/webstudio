@@ -59,7 +59,12 @@ const parseUniforms = (text: string): Uniforms | undefined => {
           (value.startsWith("/") ||
             ["https:", "http:"].includes(new URL(value).protocol)))
       ) {
-        result[name] = value;
+        // Paper treats all leading slashes as same-origin; resolve network-path
+        // URLs so external textures receive its cross-origin handling.
+        result[name] =
+          typeof value === "string" && value.startsWith("//")
+            ? new URL(value, window.location.href).href
+            : value;
       } else {
         return;
       }
