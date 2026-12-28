@@ -2448,6 +2448,14 @@ describe("Form modes authoring evaluation", () => {
           toolCalls: calls,
         }).checks.formLabels;
       expect(evaluate()).toBe("failed");
+      data.props.push({
+        id: "dynamic-label",
+        instanceId: id,
+        name: "aria-label",
+        type: "expression",
+        value: label,
+      });
+      expect(evaluate()).toBe("failed");
       form.label = id === "search" ? "Contact" : "Search";
       expect(evaluate()).toBe("failed");
     }

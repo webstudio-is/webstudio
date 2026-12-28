@@ -2100,10 +2100,11 @@ const validateFormModesAuthoring = (
   checks: Record<string, "passed" | "failed">,
   failures: string[]
 ) => {
-  const getProp = (id: string, name: string) =>
+  const findProp = (id: string, name: string) =>
     input.project.props.find(
       (prop) => prop.instanceId === id && prop.name === name
-    )?.value;
+    );
+  const getProp = (id: string, name: string) => findProp(id, name)?.value;
   const formModesPage = input.project.pages.find(
     ({ path }) => path === "/form-modes"
   );
@@ -2131,9 +2132,16 @@ const validateFormModesAuthoring = (
         instance.component === "ws:element") &&
       (instance.tag === "form" || getProp(instance.id, "tag") === "form")
   );
-  const hasLabel = (form: EvaluationInstance | undefined, label: string) =>
-    form !== undefined &&
-    (form.label === label || getProp(form.id, "aria-label") === label);
+  const hasLabel = (form: EvaluationInstance | undefined, label: string) => {
+    if (form === undefined) {
+      return false;
+    }
+    const ariaLabel = findProp(form.id, "aria-label");
+    return (
+      form.label === label ||
+      (ariaLabel?.type === "string" && ariaLabel.value === label)
+    );
+  };
   recordCheck(
     checks,
     failures,
