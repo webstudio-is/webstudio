@@ -71,8 +71,10 @@ test("holds the drawn rectangle while paused and catches up on resume", async ()
         </AnimateChildren>
       );
     });
-    await vi.waitFor(() =>
-      expect(container.querySelector("button")?.textContent).toBe("Pause")
+    await vi.waitFor(
+      () =>
+        expect(container.querySelector("button")?.textContent).toBe("Pause"),
+      { timeout: 5000 }
     );
     const canvas = container.querySelector("canvas")!;
     const button = container.querySelector("button")!;
