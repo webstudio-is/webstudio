@@ -71,6 +71,7 @@ export const TextControl = ({
 
   return (
     <ResponsiveLayout
+      growWithContent={renderInput ? undefined : localValue.value}
       label={
         <PropertyLabel
           name={propName}

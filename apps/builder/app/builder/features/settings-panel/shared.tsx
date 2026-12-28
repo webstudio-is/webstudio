@@ -198,7 +198,12 @@ export const ResponsiveLayout = ({
   children,
   fitContent = false,
   align = "center",
-}: LayoutProps & { fitContent?: boolean; align?: "center" | "start" }) => {
+  growWithContent,
+}: LayoutProps & {
+  fitContent?: boolean;
+  align?: "center" | "start";
+  growWithContent?: string;
+}) => {
   const labelWidth = theme.spacing[20];
   const gap = theme.spacing[5];
   return (
@@ -223,14 +228,41 @@ export const ResponsiveLayout = ({
       <Box
         css={{
           // Wrap for long labels or narrow panels, independently of the value.
-          flexBasis: fitContent
-            ? "max-content"
-            : `max(${theme.spacing[22]}, 100% - ${labelWidth} - ${gap})`,
+          flexBasis:
+            fitContent || growWithContent !== undefined
+              ? "max-content"
+              : `max(${theme.spacing[22]}, 100% - ${labelWidth} - ${gap})`,
+          minWidth:
+            growWithContent !== undefined
+              ? `min(100%, max(${theme.spacing[22]}, 100% - ${labelWidth} - ${gap}))`
+              : undefined,
           flexGrow: 1,
           maxWidth: "100%",
         }}
       >
-        {children}
+        {growWithContent !== undefined ? (
+          <Grid>
+            <Text
+              aria-hidden
+              css={{
+                gridArea: "1 / 1",
+                visibility: "hidden",
+                whiteSpace: "pre",
+                overflow: "hidden",
+                height: 0,
+                paddingLeft: theme.spacing[3],
+                paddingRight: theme.spacing[4],
+              }}
+            >
+              {growWithContent}
+            </Text>
+            <Box css={{ gridArea: "1 / 1", width: 0, minWidth: "100%" }}>
+              {children}
+            </Box>
+          </Grid>
+        ) : (
+          children
+        )}
       </Box>
     </Flex>
   );

@@ -50,6 +50,61 @@ import { PlayerControl } from "./player-control";
 
 registerContainers();
 
+test("expands long text properties across the panel and returns short values to the column", async () => {
+  const container = document.createElement("div");
+  container.style.width = "216px";
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          {renderControl({
+            instanceId: "image",
+            propName: "alt",
+            prop: undefined,
+            meta: componentMetas.get("Image")!.props!.alt,
+            computedValue: "Short",
+            onChange: () => {},
+          })}
+        </TooltipProvider>
+      )
+    );
+    await document.fonts.ready;
+    const textarea = container.querySelector("textarea")!;
+    expect(textarea.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+      container.getBoundingClientRect().left + 80
+    );
+    await act(async () =>
+      userEvent.fill(
+        textarea,
+        "A meaningful description of the image that takes several lines to read."
+      )
+    );
+    expect(textarea.getBoundingClientRect().left).toBeLessThanOrEqual(
+      container.getBoundingClientRect().left + 1
+    );
+    expect(textarea.getBoundingClientRect().width).toBeGreaterThan(
+      container.clientWidth - 3
+    );
+    await act(async () => userEvent.fill(textarea, "Short"));
+    expect(textarea.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+      container.getBoundingClientRect().left + 80
+    );
+    await act(async () => userEvent.fill(textarea, "uninterrupted".repeat(10)));
+    expect(textarea.getBoundingClientRect().left).toBeLessThanOrEqual(
+      container.getBoundingClientRect().left + 1
+    );
+    await act(async () => userEvent.fill(textarea, "line\n".repeat(12)));
+    expect(container.getBoundingClientRect().height).toBeLessThan(100);
+    container.style.width = "96px";
+    expect(container.scrollWidth).toBe(container.clientWidth);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});
+
 test("aligns property controls and stacks them only for narrow rows or long labels", async () => {
   const container = document.createElement("div");
   container.style.width = "216px";
