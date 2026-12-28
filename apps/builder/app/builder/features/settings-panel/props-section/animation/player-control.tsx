@@ -104,10 +104,7 @@ export const PlayerControl = ({
   };
   if (name === "group") {
     return (
-      <ResponsiveLayout
-        fitContent
-        label={<PropertyLabel name={prefix + name} />}
-      >
+      <ResponsiveLayout label={<PropertyLabel name={prefix + name} />}>
         <AncestorSelect
           options={[
             { value: "none", label: "None" },
@@ -144,9 +141,9 @@ export const PlayerControl = ({
   }
   const index = getAnimationEntryIndex(entries, values.get(animationName));
   return (
-    <ResponsiveLayout fitContent label={<PropertyLabel name={prefix + name} />}>
+    <ResponsiveLayout label={<PropertyLabel name={prefix + name} />}>
       <Select
-        css={{ maxWidth: "100%" }}
+        fullWidth
         options={entries.map((_, i) => String(i))}
         value={String(index)}
         getLabel={(value) => {

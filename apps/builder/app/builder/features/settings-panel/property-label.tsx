@@ -96,11 +96,13 @@ export const PropertyLabelContext = createContext<string | undefined>(
 );
 
 export const PropertyLabel = ({
+  id,
   name,
   readOnly,
   deletable = true,
   onDelete,
 }: {
+  id?: string;
   name: string;
   readOnly?: boolean;
   deletable?: boolean;
@@ -141,6 +143,7 @@ export const PropertyLabel = ({
   };
   return (
     <ResettableLabel
+      id={id}
       color={prop ? "local" : "default"}
       onReset={canDelete ? handleDelete : undefined}
       resetLabel={isResettable ? "Reset value" : "Delete property"}

@@ -39,7 +39,7 @@ import {
   $pages,
 } from "~/shared/sync/data-stores";
 import { BooleanControl } from "../../controls/boolean";
-import { SelectControl } from "../../controls/select";
+import { renderControl } from "../../controls/combined";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import { PropsSectionContainer } from "../props-section";
 import { PlayerControl } from "./player-control";
@@ -50,102 +50,157 @@ import { PlayerControl } from "./player-control";
 
 registerContainers();
 
-test("places compact selectors beside their labels", async () => {
+test("aligns property controls and stacks them only for narrow rows or long labels", async () => {
   const container = document.createElement("div");
-  container.style.width = "240px";
+  container.style.width = "216px";
   document.body.appendChild(container);
   const root = createRoot(container);
-  try {
+  const assets = $assets.get();
+  const filename = "unbroken".repeat(12);
+  const longValue = "A particularly long selection that must stay on one line";
+  const image = componentMetas.get("Image")!.props!;
+  const lottie = componentMetas.get("Lottie")!.props!;
+  const field = (propName: string, meta: PropMeta, computedValue?: string) =>
+    renderControl({
+      instanceId: "player",
+      propName,
+      meta,
+      prop:
+        propName === "src"
+          ? {
+              id: "src",
+              instanceId: "player",
+              name: "src",
+              type: "asset",
+              value: "image",
+            }
+          : undefined,
+      computedValue,
+      onChange: () => {},
+    });
+  const render = async (value: string) => {
     await act(async () =>
       root.render(
         <TooltipProvider>
-          <div data-control="group">
-            <PlayerControl
-              component="Rive"
-              name="group"
-              instanceId="player"
-              values={new Map()}
-            />
-          </div>
-          <div data-control="select">
-            <SelectControl
-              instanceId="player"
-              propName="fit"
-              prop={undefined}
-              meta={{
-                type: "string",
-                control: "select",
-                required: false,
-                options: ["contain"],
-              }}
-              computedValue="contain"
-              onChange={() => {}}
-            />
-          </div>
-          <div data-long-control style={{ width: 140 }}>
-            <SelectControl
-              instanceId="player"
-              propName="animationTimelineSelection"
-              prop={undefined}
-              meta={{
-                type: "string",
-                control: "select",
-                required: false,
-                options: ["A long animation name"],
-              }}
-              computedValue="A long animation name"
-              onChange={() => {}}
-            />
-          </div>
-          <div data-long-value style={{ width: 180 }}>
-            <SelectControl
-              instanceId="player"
-              propName="fit"
-              prop={undefined}
-              meta={{
-                type: "string",
-                control: "select",
-                required: false,
-                options: ["A particularly long selection"],
-              }}
-              computedValue="A particularly long selection"
-              onChange={() => {}}
-            />
+          <PlayerControl
+            component="Rive"
+            name="group"
+            instanceId="player"
+            values={new Map()}
+          />
+          {field(
+            "fit",
+            {
+              type: "string",
+              control: "select",
+              required: false,
+              options: ["contain", longValue],
+            },
+            value
+          )}
+          {field("startFrame", lottie.startFrame)}
+          {field("src", image.src)}
+          {field("direction", lottie.direction)}
+          {field("optimize", image.optimize)}
+          <div data-long-label>
+            {field("animationTimelineSelection", lottie.fit, "contain")}
           </div>
         </TooltipProvider>
       )
     );
     await document.fonts.ready;
-    for (const control of container.querySelectorAll("[data-control]")) {
-      const [label, select] = control.querySelectorAll("button");
-      expect(select.getBoundingClientRect().top).toBeCloseTo(
-        label.getBoundingClientRect().top,
-        -1
-      );
-    }
-    const longControl = container.querySelector<HTMLElement>(
-      "[data-long-control]"
+  };
+  try {
+    $assets.set(
+      new Map([
+        [
+          "image",
+          {
+            id: "image",
+            projectId: "project",
+            type: "image",
+            name: "image.svg",
+            filename,
+            format: "svg",
+            size: 100,
+            meta: { width: 100, height: 100 },
+            createdAt: "",
+          },
+        ],
+      ])
+    );
+    await render("contain");
+    const [group, select] =
+      container.querySelectorAll<HTMLElement>('[role="combobox"]');
+    const [number, url] = container.querySelectorAll<HTMLElement>(
+      "[data-input-field-input]"
+    );
+    const asset = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes(filename)
     )!;
-    const [longLabel, longSelect] = longControl.querySelectorAll("button");
-    expect(longSelect.getBoundingClientRect().top).toBeGreaterThan(
-      longLabel.getBoundingClientRect().top
-    );
-    expect(longControl.scrollWidth).toBe(longControl.clientWidth);
-    const longValue =
-      container.querySelector<HTMLElement>("[data-long-value]")!;
-    const [valueLabel, valueSelect] = longValue.querySelectorAll("button");
-    expect(valueSelect.getBoundingClientRect().top).toBeGreaterThan(
-      valueLabel.getBoundingClientRect().top
-    );
-    expect(longValue.scrollWidth).toBe(longValue.clientWidth);
-    longValue.style.width = "240px";
-    expect(valueSelect.getBoundingClientRect().top).toBeCloseTo(
-      valueLabel.getBoundingClientRect().top,
+    const radio = container.querySelector<HTMLElement>('[role="radio"]')!;
+    const toggle = container.querySelector<HTMLElement>('[role="switch"]')!;
+    const panel = container.getBoundingClientRect();
+    const before = select.getBoundingClientRect();
+    for (const control of [
+      group,
+      select,
+      number.parentElement!,
+      url.parentElement!,
+      asset,
+      radio,
+    ]) {
+      expect(control.getBoundingClientRect().left).toBe(panel.left + 88);
+    }
+    for (const control of [group, select, asset, toggle]) {
+      expect(control.getBoundingClientRect().right).toBe(panel.right);
+    }
+    const direction = container.querySelector('[role="radiogroup"]')!;
+    const label = document.getElementById(
+      direction.getAttribute("aria-labelledby")!
+    )!;
+    expect(radio.getBoundingClientRect().top).toBeCloseTo(
+      label.getBoundingClientRect().top,
       -1
     );
+    const [longLabel, longSelect] = container.querySelectorAll(
+      "[data-long-label] button"
+    );
+    expect(longSelect.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      longLabel.getBoundingClientRect().bottom
+    );
+    expect(longSelect.getBoundingClientRect().width).toBe(panel.width);
+
+    await render(longValue);
+    expect(select.textContent).toBe(longValue);
+    expect(select.getBoundingClientRect().toJSON()).toEqual(before.toJSON());
+    for (const width of [216, 140, 96]) {
+      container.style.width = `${width}px`;
+      expect(container.scrollWidth).toBe(container.clientWidth);
+      for (const control of [select, asset]) {
+        const text = control.querySelector("span")!;
+        expect(getComputedStyle(text).textOverflow).toBe("ellipsis");
+        expect(text.scrollWidth).toBeGreaterThan(text.clientWidth);
+        const chevron = control.querySelector("svg")!.getBoundingClientRect();
+        expect(chevron.width).toBeGreaterThan(0);
+        expect(chevron.right).toBeLessThanOrEqual(
+          control.getBoundingClientRect().right
+        );
+      }
+    }
+    for (const control of [
+      group,
+      select,
+      number.parentElement!,
+      url.parentElement!,
+      asset,
+    ]) {
+      expect(control.getBoundingClientRect().width).toBe(container.clientWidth);
+    }
   } finally {
     act(() => root.unmount());
     container.remove();
+    $assets.set(assets);
   }
 });
 
@@ -332,14 +387,17 @@ test("connects a nested Lottie to a named ancestor, chooses an entry by name and
     const findLabel = (name: string) =>
       labels.find((label) => label.textContent?.trim() === name);
     const source = findLabel("Source");
+    const alt = findLabel("Alt");
     expect(source).toBeDefined();
-    expect(findLabel("Alt")).toBeDefined();
+    expect(alt).toBeDefined();
+    expect(
+      source!.compareDocumentPosition(alt!) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.toBe(0);
     for (const name of ["Group", "Animation", "Timeline"]) {
       const label = findLabel(name);
       expect(label).toBeDefined();
       expect(
-        label!.compareDocumentPosition(source!) &
-          Node.DOCUMENT_POSITION_FOLLOWING
+        alt!.compareDocumentPosition(label!) & Node.DOCUMENT_POSITION_FOLLOWING
       ).not.toBe(0);
     }
     await expect

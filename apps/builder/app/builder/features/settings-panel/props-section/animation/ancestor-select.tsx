@@ -32,7 +32,7 @@ export const AncestorSelect = ({
   onItemHighlight?: (value?: string) => void;
 }) => (
   <Select
-    css={{ maxWidth: "100%" }}
+    fullWidth
     options={options.map((option) => option.value)}
     value={value}
     getLabel={(value) =>

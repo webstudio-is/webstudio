@@ -55,7 +55,6 @@ const OptionsSelect = ({
 
   return (
     <ResponsiveLayout
-      fitContent
       label={
         <PropertyLabel name={propName} readOnly={overwritable === false} />
       }
@@ -65,7 +64,7 @@ const OptionsSelect = ({
         renderControl={({ value, readOnly, onChangeValue }) => (
           <Select
             id={id}
-            css={{ maxWidth: "100%" }}
+            fullWidth
             disabled={readOnly}
             value={value}
             options={options}

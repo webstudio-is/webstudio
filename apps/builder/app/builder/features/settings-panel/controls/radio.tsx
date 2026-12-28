@@ -1,7 +1,12 @@
 import { useId } from "react";
-import { RadioGroup, Radio, RadioAndLabel } from "@webstudio-is/design-system";
+import {
+  Label,
+  RadioGroup,
+  Radio,
+  RadioAndLabel,
+} from "@webstudio-is/design-system";
 import { BindableExpressionControl } from "~/builder/shared/bindable-expression";
-import { type ControlProps, VerticalLayout, Label } from "../shared";
+import { type ControlProps, ResponsiveLayout } from "../shared";
 import { PropertyLabel } from "../property-label";
 import { useStringOptions } from "./use-string-options";
 
@@ -22,15 +27,21 @@ export const RadioControl = ({
   });
 
   return (
-    <VerticalLayout
+    <ResponsiveLayout
+      align="start"
       label={
-        <PropertyLabel name={propName} readOnly={overwritable === false} />
+        <PropertyLabel
+          id={id}
+          name={propName}
+          readOnly={overwritable === false}
+        />
       }
     >
       <BindableExpressionControl
         {...binding}
         renderControl={({ value, readOnly, onChangeValue }) => (
           <RadioGroup
+            aria-labelledby={id}
             disabled={readOnly}
             name="value"
             value={value}
@@ -39,12 +50,17 @@ export const RadioControl = ({
             {options.map((value) => (
               <RadioAndLabel key={value}>
                 <Radio value={value} id={`${id}:${value}`} />
-                <Label htmlFor={`${id}:${value}`}>{value}</Label>
+                <Label
+                  htmlFor={`${id}:${value}`}
+                  css={{ flexShrink: 1, overflowWrap: "anywhere" }}
+                >
+                  {value}
+                </Label>
               </RadioAndLabel>
             ))}
           </RadioGroup>
         )}
       />
-    </VerticalLayout>
+    </ResponsiveLayout>
   );
 };

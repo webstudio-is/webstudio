@@ -6,5 +6,5 @@ export const meta: TemplateMeta = {
   label: "Lottie",
   category: "media",
   description: "Play a Lottie animation from a JSON or .lottie file.",
-  template: <Lottie player="Auto" />,
+  template: <Lottie player="Auto" stateMachine="Auto" />,
 };

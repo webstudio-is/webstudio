@@ -197,25 +197,24 @@ export const ResponsiveLayout = ({
   label,
   children,
   fitContent = false,
-}: LayoutProps & { fitContent?: boolean }) => {
+  align = "center",
+}: LayoutProps & { fitContent?: boolean; align?: "center" | "start" }) => {
+  const labelWidth = theme.spacing[20];
+  const gap = theme.spacing[5];
   return (
     <Flex
-      align="center"
+      align={align}
       wrap="wrap"
       css={{
-        columnGap: theme.spacing[5],
+        columnGap: gap,
         rowGap: theme.spacing[3],
         paddingBlock: theme.spacing[2],
       }}
     >
       <Box
         css={{
-          // wrap label and input when label is more than ~9 characters
-          flexBasis: fitContent
-            ? "max-content"
-            : `calc(30% - ${theme.spacing[5]} / 2)`,
-          // allow content overflow flex basis
-          minWidth: "auto",
+          flexBasis: "max-content",
+          minWidth: fitContent ? 0 : `min(100%, ${labelWidth})`,
           maxWidth: "100%",
         }}
       >
@@ -223,9 +222,10 @@ export const ResponsiveLayout = ({
       </Box>
       <Box
         css={{
+          // Wrap for long labels or narrow panels, independently of the value.
           flexBasis: fitContent
             ? "max-content"
-            : `calc(70% - ${theme.spacing[5]} / 2)`,
+            : `max(${theme.spacing[22]}, 100% - ${labelWidth} - ${gap})`,
           flexGrow: 1,
           maxWidth: "100%",
         }}

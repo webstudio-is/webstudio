@@ -12426,6 +12426,7 @@ test("inserts Lottie and round-trips its source and playback settings through MC
   expect(await inspect()).toMatchObject({
     props: expect.arrayContaining([
       expect.objectContaining({ name: "player", value: "Auto" }),
+      expect.objectContaining({ name: "stateMachine", value: "Auto" }),
     ]),
   });
   await expect(
