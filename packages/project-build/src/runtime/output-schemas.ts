@@ -599,7 +599,9 @@ export const runtimeOutputSchemas = {
     unsupportedConversions: z.array(unsupportedRuntimeConversion),
     warnings: expressionWarnings,
   }),
-  "instances.insertComponent": componentInsertResult,
+  "instances.insertComponent": componentInsertResult.extend({
+    fieldInstanceIds: z.record(z.string(), id).optional(),
+  }),
   "instances.insertCollection": insertCollectionResult.extend({
     warnings: expressionWarnings.optional(),
   }),

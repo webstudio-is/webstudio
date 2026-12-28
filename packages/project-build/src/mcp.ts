@@ -6208,21 +6208,26 @@ const formTemplateRecipe = {
     tool: "update-props",
     input: {
       updates: [
-        { instanceId: "<form-id>", name: "action", type: "json", value: [] },
         {
-          instanceId: "<name-field-id>",
+          instanceId: "<insert.rootInstanceIds[0]>",
+          name: "action",
+          type: "json",
+          value: [],
+        },
+        {
+          instanceId: "<insert.fieldInstanceIds.name>",
           name: "name",
           type: "string",
           value: "q",
         },
         {
-          instanceId: "<name-field-id>",
+          instanceId: "<insert.fieldInstanceIds.name>",
           name: "type",
           type: "string",
           value: "search",
         },
         ...["email", "subject", "message"].map((name) => ({
-          instanceId: `<${name}-field-id>`,
+          instanceId: `<insert.fieldInstanceIds.${name}>`,
           name: "required",
           type: "boolean",
           value: false,
@@ -7572,6 +7577,10 @@ const metaGoalGuides = [
       'Call insert-fragment-verified exactly once with {"pagePath":"/summer"} so insertion and persisted binding verification share one bounded call; do not guess a page id or alternate input shape. Treat its verification result as the structural and binding checkpoint before attaching tokens or applying fixed style/page updates. If post-commit verification reports an infrastructure failure, do not repeat the insertion; call verify-bindings separately for /summer. Later fixed-value mutations do not require another binding verification. Finish them before asking whether the user wants visual verification, unless they explicitly requested it. If they decline, run a focused static audit and stop without preview or screenshots. If they opt in, call verify-page-responsive once with path "/summer" and exactly the two supplied viewports, 1440x900 and 390x844. It starts or refreshes preview automatically, captures both viewports, and immediately runs the static page audit. Do not call preview.start, screenshot, screenshot.responsive, or audit separately, and do not add exploratory or intermediate captures. Do not mutate, rediscover, or repeat binding verification after this terminal verification begins. The screenshots are the rendered evidence and the bundled audit is the static evidence. Visual similarity is evidence, not permission to discard accessibility or project conventions.',
     ],
     recipe: {
+      createPage: {
+        tool: "create-page",
+        input: { name: "<page-name>", path: "/<page-path>" },
+      },
       insertion: { includeStyles: false },
       tokenReuse: {
         minimumAttachments: 1,

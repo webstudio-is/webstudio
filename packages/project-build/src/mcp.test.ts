@@ -5527,6 +5527,10 @@ describe("project session mcp adapter", () => {
     expect(designInputGuide.structuredContent.data).toEqual(
       expect.objectContaining({
         recipe: {
+          createPage: {
+            tool: "create-page",
+            input: { name: "<page-name>", path: "/<page-path>" },
+          },
           insertion: { includeStyles: false },
           tokenReuse: {
             minimumAttachments: 1,
@@ -6509,7 +6513,7 @@ describe("project session mcp adapter", () => {
       const fieldName = template.props.find(
         (prop) => prop.instanceId === field.instanceId && prop.name === "name"
       )?.value;
-      const instanceId = `<${fieldName}-field-id>`;
+      const instanceId = `<insert.fieldInstanceIds.${fieldName}>`;
       expect(updates).toContainEqual(
         fieldName === "name"
           ? { instanceId, name: "type", type: "string", value: "search" }

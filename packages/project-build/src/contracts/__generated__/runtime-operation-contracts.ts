@@ -55842,6 +55842,15 @@ export const runtimeOperationContractData = [
           type: "boolean",
           const: true,
         },
+        fieldInstanceIds: {
+          type: "object",
+          propertyNames: {
+            type: "string",
+          },
+          additionalProperties: {
+            type: "string",
+          },
+        },
       },
       required: [
         "instanceIds",
