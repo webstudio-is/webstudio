@@ -12247,6 +12247,18 @@ test("inserts a Rive player, connects a named animation, and binds its number th
           type: "string",
           value: "anim-group",
         },
+        {
+          instanceId,
+          name: "modelProperties-b-path",
+          type: "string[]",
+          value: ["apple", "stockChange"],
+        },
+        {
+          instanceId,
+          name: "modelProperties-b-group",
+          type: "string",
+          value: "anim-group",
+        },
         { instanceId, name: "number", type: "string", value: "level" },
         { instanceId, name: "startValue", type: "number", value: 20 },
         { instanceId, name: "endValue", type: "number", value: 80 },
@@ -12272,11 +12284,32 @@ test("inserts a Rive player, connects a named animation, and binds its number th
         },
         {
           instanceId,
+          name: "modelProperties-b-value",
+          binding: { type: "expression", value: "gaugeValue" },
+        },
+        {
+          instanceId,
           name: "value",
           binding: { type: "expression", value: "gaugeValue" },
         },
       ],
     },
+  });
+  await expect(
+    mcp.callTool({
+      name: "bind-props",
+      input: {
+        bindings: [
+          {
+            instanceId,
+            name: "modelProperties",
+            binding: { type: "expression", value: "gaugeValue" },
+          },
+        ],
+      },
+    })
+  ).rejects.toMatchObject({
+    issues: [expect.objectContaining({ code: "NESTED_PROPERTY_CONFLICT" })],
   });
   const inspected = await mcp.callTool({
     name: "inspect-instance",
@@ -12286,6 +12319,18 @@ test("inserts a Rive player, connects a named animation, and binds its number th
     props: expect.arrayContaining([
       expect.objectContaining({ name: "rive-a-animation", value: "Gauge" }),
       expect.objectContaining({ name: "rive-a-start", type: "expression" }),
+      expect.objectContaining({
+        name: "modelProperties-b-path",
+        value: ["apple", "stockChange"],
+      }),
+      expect.objectContaining({
+        name: "modelProperties-b-animation",
+        value: "Gauge",
+      }),
+      expect.objectContaining({
+        name: "modelProperties-b-value",
+        type: "expression",
+      }),
       expect.objectContaining({ name: "animation", value: "Gauge" }),
       expect.objectContaining({ name: "number", value: "level" }),
       expect.objectContaining({ name: "value", type: "expression" }),

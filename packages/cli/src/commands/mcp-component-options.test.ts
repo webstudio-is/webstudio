@@ -129,6 +129,36 @@ test("reports nested Rive numbers by their full runtime path", async () => {
   expect(result?.number.options).toEqual(["vm2inhost/vm1invm2/size"]);
 });
 
+test("exposes nested Rive model properties through public MCP", async () => {
+  const file = await riveFile("library_view_model_test");
+  const external = createProtectedResourceFetch({
+    deniedHostnames: [],
+    transport: async () => ({ response: new Response(file) }),
+  });
+  const result = await inspect(
+    { url: "https://public.example/file.riv", artboard: "host_artboard" },
+    { external },
+    "Rive"
+  );
+  expect(result.structuredContent.data).toMatchObject({
+    sourceOptions: {
+      modelProperties: {
+        properties: {
+          vm2inhost: {
+            properties: {
+              vm1invm2: {
+                properties: {
+                  size: { type: "number", control: "number" },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+});
+
 test("discovers legacy Rive state machines without a View Model and rejects unreadable files", async () => {
   const inspectFile = (file: Blob) =>
     readComponentOptions({

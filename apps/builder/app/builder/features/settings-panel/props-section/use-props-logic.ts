@@ -1,3 +1,4 @@
+import { getObjectPropOwner, getPropRowField } from "@webstudio-is/sdk/runtime";
 import { useStore } from "@nanostores/react";
 import type {
   PropMeta,
@@ -8,6 +9,7 @@ import type {
 } from "@webstudio-is/sdk";
 import {
   blockComponent,
+  createId,
   contentBlockSourceProp,
   descendantComponent,
 } from "@webstudio-is/sdk";
@@ -66,6 +68,7 @@ export type PropAndMeta = {
   prop?: Prop;
   propName: string;
   meta: PropMeta;
+  fields?: Prop[];
   instanceId?: Instance["id"];
   instanceSelector?: Instance["id"][];
 };
@@ -306,7 +309,36 @@ export const usePropsLogic = ({
   }
 
   const initialProps: PropAndMeta[] = [];
-  for (const name of initialPropNames) {
+  const names = new Set(initialPropNames);
+  // Group stored fields under their declared object before rendering controls.
+  const objects = [...propsMetas].filter(
+    ([, meta]) => meta.control === "object"
+  );
+  const fields = new Map<string, Prop[]>();
+  if (objects.length) {
+    for (const prop of unprocessedSaved.values()) {
+      const owner = propsMetas.has(prop.name)
+        ? undefined
+        : getObjectPropOwner(prop.name, objects);
+      if (!owner) {
+        continue;
+      }
+      unprocessedSaved.delete(prop.name);
+      if (!isPropVisible(prop.name)) {
+        continue;
+      }
+      const group = fields.get(owner) ?? [];
+      group.push(prop);
+      fields.set(owner, group);
+      names.add(owner);
+    }
+    for (const [name] of objects) {
+      if (unprocessedSaved.has(name)) {
+        names.add(name);
+      }
+    }
+  }
+  for (const name of names) {
     const propMeta = propsMetas.get(name);
     if (propMeta === undefined) {
       continue;
@@ -335,6 +367,7 @@ export const usePropsLogic = ({
     initialProps.push({
       prop,
       propName: name,
+      fields: fields.get(name),
       meta: propMeta,
     });
   }
@@ -364,10 +397,48 @@ export const usePropsLogic = ({
     });
   }
 
+  // Only expose a row when its controls cannot overwrite another declared prop.
+  const canEditRow = (namespace: string, prefix: string) => {
+    const meta = propsMetas.get(namespace);
+    return (
+      meta?.control === "object" &&
+      ["value", ...(meta.rowFields ?? [])].every(
+        (key) => getObjectPropOwner(prefix + key, propsMetas) === namespace
+      )
+    );
+  };
+  const createRowPrefix = (namespace: string) => {
+    const prefix = namespace + "-" + createId("nano") + "-";
+    if (
+      canEditRow(namespace, prefix) &&
+      ["path", "object"].every(
+        (key) => getObjectPropOwner(prefix + key, propsMetas) === namespace
+      ) &&
+      !props.some(
+        (prop) => getPropRowField(prop.name, { namespace })?.prefix === prefix
+      )
+    ) {
+      return prefix;
+    }
+  };
+
   const handleAdd = (propName: string) => {
     // In case of custom property/attribute we get a string.
     const propMeta =
       propsMetas.get(propName) ?? getDefaultPropMetaForType("string");
+    if (propMeta.control === "object") {
+      const prefix = createRowPrefix(propName);
+      if (!prefix) {
+        return;
+      }
+      updateProp({
+        instanceId: instance.id,
+        name: prefix + "path",
+        type: "string[]",
+        value: [],
+      });
+      return;
+    }
     const value = createStartingPropValueFromMeta(propMeta, true);
     if (value) {
       updateProp({
@@ -399,6 +470,8 @@ export const usePropsLogic = ({
   };
 
   return {
+    canEditRow,
+    createRowPrefix,
     handleAdd,
     handleChange,
     handleChangeByPropName,
@@ -406,8 +479,8 @@ export const usePropsLogic = ({
      * Currently used only for the ID prop. */
     systemProps: systemProps.filter(({ propName }) => isPropVisible(propName)),
     /** Initial (not deletable) props */
-    initialProps: initialProps.filter(({ propName }) =>
-      isPropVisible(propName)
+    initialProps: initialProps.filter(
+      ({ propName, fields }) => isPropVisible(propName) || fields?.length
     ),
     /** Optional props that were added by user */
     addedProps: addedProps.filter(({ propName }) => isPropVisible(propName)),

@@ -6,7 +6,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { ImageLoader, VideoLoader } from "@webstudio-is/image";
-import type { GlobalKeyframesMap } from "@webstudio-is/sdk";
+import type { GlobalKeyframesMap, PropMeta } from "@webstudio-is/sdk";
 import {
   createJsonStringifyProxy,
   isPlainObject,
@@ -15,7 +15,12 @@ import {
 
 export type PropOptions = Record<
   string,
-  { options: string[]; value?: string; description?: string }
+  {
+    options: string[];
+    value?: string;
+    description?: string;
+    properties?: Record<string, PropMeta>;
+  }
 >;
 
 export type Params = {

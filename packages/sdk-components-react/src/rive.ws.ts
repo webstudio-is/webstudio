@@ -20,6 +20,7 @@ export const meta: WsComponentMeta = {
     "src",
     "artboard",
     "stateMachine",
+    "modelProperties",
     "alt",
     "autoplay",
     "controls",
@@ -33,12 +34,21 @@ export const meta: WsComponentMeta = {
   props: {
     ...props,
     ...playerProps,
+    modelProperties: {
+      type: "object",
+      control: "object",
+      required: false,
+      label: "Model properties",
+      properties: {},
+      legacyNamespace: rivePropertyRow.aliases[0],
+      rowFields: rivePropertyRow.rowFields,
+    },
     group: {
       ...playerProps.group,
       label: "Group",
       ancestorReference: {
         ...playerProps.group.ancestorReference,
-        rowNamespace: rivePropertyRow.namespace,
+        rowNamespace: [rivePropertyRow.namespace, ...rivePropertyRow.aliases],
       },
     },
     timeline: { ...props.timeline, label: "Timeline" },

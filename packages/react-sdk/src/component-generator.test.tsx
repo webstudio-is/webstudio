@@ -2568,3 +2568,97 @@ test("saved managed Form errors render like Preview for malformed values while p
     expect(usedRuntimeHelpers).toEqual(new Set());
   }
 });
+
+test("emits independently evaluated nested leaves as one object prop", async () => {
+  const title = new Variable("title", "Apple");
+  const data = renderData(
+    <Box
+      ws:id="box"
+      data-sibling-value={false}
+      data-options-a-value={expression`${title}`}
+      data-options-b-value={42}
+      data-options-c-object={true}
+    />
+  );
+  for (const [id, path] of [
+    ["a", ["apple", "name"]],
+    ["b", ["__proto__", "price"]],
+    ["c", ["empty"]],
+  ] as const) {
+    data.props.set(id, {
+      id,
+      instanceId: "box",
+      name: "data-options-" + id + "-path",
+      type: "string[]",
+      value: [...path],
+    });
+  }
+  data.props.set("sibling", {
+    id: "sibling",
+    instanceId: "box",
+    name: "data-sibling-path",
+    type: "string[]",
+    value: ["enabled"],
+  });
+  data.props.set("empty", {
+    id: "empty",
+    instanceId: "box",
+    name: "empty-a-path",
+    type: "string[]",
+    value: [],
+  });
+  const generated = generateJsxChildren({
+    ...data,
+    scope: createScope(),
+    usedDataSources: new Map(),
+    indexesWithinAncestors: new Map(),
+    children: [{ type: "id", value: "box" }],
+    metas: new Map<string, WsComponentMeta>([
+      [
+        "Box",
+        {
+          props: {
+            empty: {
+              type: "object",
+              control: "object",
+              required: false,
+              properties: {},
+            },
+            data: {
+              type: "object",
+              control: "object",
+              required: false,
+              properties: {},
+            },
+            "data-options": {
+              type: "object",
+              control: "object",
+              required: false,
+              properties: {},
+            },
+          },
+        },
+      ],
+    ]),
+  });
+  const { code } = await transform(`const Page=()=> (${generated});`, {
+    loader: "tsx",
+    jsxFactory: "createElement",
+  });
+  const render = new Function(
+    "createElement",
+    "Box",
+    "title",
+    code + "return Page();"
+  );
+  const element = render(createElement, "div", "Apple");
+  expect(element.props).toEqual({
+    empty: {},
+    data: { enabled: false },
+    "data-options": {
+      empty: {},
+      apple: { name: "Apple" },
+      ["__proto__"]: { price: 42 },
+    },
+  });
+});

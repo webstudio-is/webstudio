@@ -124,7 +124,7 @@ const select = z.object({
     .object({
       selectionProp: z.string(),
       /** Repeated rows prefix both the reference and its selection with a stable row ID. */
-      rowNamespace: z.string().optional(),
+      rowNamespace: z.union([z.string(), z.array(z.string())]).optional(),
       component: z.string(),
       error: z.string(),
     })
@@ -232,7 +232,7 @@ const animationAction = z.object({
   defaultValue: z.undefined().optional(),
 });
 
-export const propMeta = z.union([
+const scalarPropMeta = z.union([
   tag,
   number,
   range,
@@ -260,4 +260,29 @@ export const propMeta = z.union([
   animationAction,
 ]);
 
-export type PropMeta = z.infer<typeof propMeta>;
+// Object metadata describes the editor. Each authored leaf remains an ordinary Prop.
+const objectMeta = z.object({
+  ...common,
+  type: z.literal("object"),
+  control: z.literal("object"),
+  defaultValue: z.undefined().optional(),
+  legacyNamespace: z.string().optional(),
+  rowFields: z.array(z.string()).optional(),
+});
+export type PropMeta =
+  | z.infer<typeof scalarPropMeta>
+  | (z.infer<typeof objectMeta> & { properties: Record<string, PropMeta> });
+export const propMeta: z.ZodType<PropMeta> = z.union([
+  scalarPropMeta,
+  objectMeta.extend({
+    // z.record drops "__proto__". Validate entries and reconstruct own keys.
+    properties: z
+      .custom<Record<string, unknown>>(
+        (value) =>
+          typeof value === "object" && value !== null && !Array.isArray(value)
+      )
+      .transform((value) => Object.entries(value))
+      .pipe(z.array(z.tuple([z.string(), z.lazy(() => propMeta)])))
+      .transform((entries) => Object.fromEntries(entries)),
+  }),
+]);

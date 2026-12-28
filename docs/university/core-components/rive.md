@@ -6,7 +6,7 @@ Choose an **Artboard** and **State machine** from the file. **Fit** controls how
 
 ## Control Rive properties
 
-Under **Rive properties**, choose **Add property** and select a property from the file. Add more properties to control them independently. Set a **Value** or bind it to a variable. To follow an Animation Group, choose a **Group** and **Animation** for the property. For numbers and colors, set **Start** and **End** values.
+Under **Model properties**, choose **Add property** and select a property from the file. Add more properties to control them independently. Set a **Value** or bind it to a variable. To follow an Animation Group, choose a **Group** and **Animation** for the property. For numbers and colors, set **Start** and **End** values.
 
 Group playback follows the group’s breakpoint and reduced-motion settings. For standalone animations, turn off **Autoplay** or provide a still alternative when appropriate.
 

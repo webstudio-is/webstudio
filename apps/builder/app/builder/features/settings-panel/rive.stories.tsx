@@ -1,3 +1,4 @@
+import { getModelProperties } from "@webstudio-is/sdk-components-react/rive-options";
 import { createPropValue } from "@webstudio-is/project-build/runtime";
 import { useLayoutEffect } from "react";
 import { Box, theme } from "@webstudio-is/design-system";
@@ -91,12 +92,16 @@ export const MultipleProperties = () => {
     );
     $props.set(settings);
     selectInstance(selector);
-    setPropOptions(selector.join(","), {
+    const options = {
       artboard: { options: ["Main"], value: "Main" },
       stateMachine: { options: ["State Machine 1"], value: "State Machine 1" },
       number: { options: ["apple/stockChange", "tesla/stockChange"] },
       riveColor: { options: ["rootColor"] },
       riveBoolean: { options: ["details"] },
+    };
+    setPropOptions(selector.join(","), {
+      ...options,
+      modelProperties: { options: [], properties: getModelProperties(options) },
     });
     return () => {
       setPropOptions(selector.join(","), undefined);

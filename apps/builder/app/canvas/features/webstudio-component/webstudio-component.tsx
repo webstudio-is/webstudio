@@ -33,7 +33,11 @@ import {
   getContentBlockSource,
   elementComponent,
 } from "@webstudio-is/sdk";
-import { indexProperty, tagProperty } from "@webstudio-is/sdk/runtime";
+import {
+  indexProperty,
+  tagProperty,
+  projectObjectProps,
+} from "@webstudio-is/sdk/runtime";
 import {
   idAttribute,
   instanceLabelAttribute,
@@ -399,7 +403,11 @@ const useInstanceProps = (instanceSelector: InstanceSelector) => {
         }
         const instanceProps = propValuesByInstanceSelector.get(instanceKey);
         if (instanceProps) {
-          for (const [name, value] of instanceProps) {
+          for (const [name, value] of projectObjectProps({
+            metas: meta?.props,
+            values: instanceProps,
+            render: Object.fromEntries,
+          })) {
             let propName = name;
             // convert html attribute only when component has tags
             // and does not specify own property with this name

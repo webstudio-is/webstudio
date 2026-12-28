@@ -1,4 +1,4 @@
-import { getPropRowField } from "@webstudio-is/sdk/runtime";
+import { getPropRowField, getObjectPropOwner } from "@webstudio-is/sdk/runtime";
 import {
   coreMetas,
   type Instance,
@@ -22,7 +22,18 @@ export const getAncestorReferenceMeta = (
   value?: string
 ) => {
   const props = component ? componentMetas.get(component)?.props : undefined;
-  const row = props?.[propName] ? undefined : getPropRowField(propName);
+  const owner =
+    props && !props[propName] && propName.includes("-")
+      ? getObjectPropOwner(propName, Object.entries(props))
+      : undefined;
+  const row = props?.[propName]
+    ? undefined
+    : getPropRowField(
+        propName,
+        owner && propName.startsWith(owner + "-")
+          ? { namespace: owner }
+          : undefined
+      );
   const prop = props?.[row?.field ?? propName];
   if (
     prop?.control === "select" &&
@@ -33,7 +44,11 @@ export const getAncestorReferenceMeta = (
     if (!row) {
       return reference;
     }
-    if (row.namespace === reference.rowNamespace) {
+    if (
+      Array.isArray(reference.rowNamespace)
+        ? reference.rowNamespace.includes(row.namespace)
+        : row.namespace === reference.rowNamespace
+    ) {
       return {
         ...reference,
         selectionProp: row.prefix + reference.selectionProp,

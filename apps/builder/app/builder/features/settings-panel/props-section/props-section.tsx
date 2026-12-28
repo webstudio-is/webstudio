@@ -1,6 +1,6 @@
-import { getPropRowField } from "@webstudio-is/sdk/runtime";
-import { rivePropertyRow } from "@webstudio-is/sdk-components-react/rive-options";
-import { RiveProperties } from "./rive-properties";
+import { getObjectPropOwner } from "@webstudio-is/sdk/runtime";
+import { renderRiveProperty } from "./rive-properties";
+import { ObjectControl } from "./object-control";
 import { getAncestorReferenceMeta } from "@webstudio-is/sdk-components-registry/metas";
 import { PlayerControl } from "./animation/player-control";
 import { useMemo, useState } from "react";
@@ -278,6 +278,29 @@ const renderProperty = (
     );
   }
 
+  if (meta.control === "object") {
+    return (
+      <ObjectControl
+        key={propName}
+        renderLeaf={
+          component === "Rive" && propName === "modelProperties"
+            ? renderRiveProperty
+            : undefined
+        }
+        instanceKey={selectedInstanceKey}
+        instanceId={targetInstanceId}
+        namespace={propName}
+        canEditRow={logic.canEditRow}
+        createRowPrefix={logic.createRowPrefix}
+        meta={meta}
+        values={targetPropValues}
+        fields={item.fields ?? []}
+        prop={prop}
+        onChange={logic.handleChangeByPropName}
+      />
+    );
+  }
+
   const control = renderControl({
     key: propName,
     instanceId: targetInstanceId,
@@ -342,9 +365,18 @@ const $availableProps = computed(
     for (const name of initialPropNames) {
       availableProps.delete(name);
     }
+    const objects = [...propsMetas].filter(
+      ([, meta]) => meta.control === "object"
+    );
     // remove defined props
     for (const prop of props.values()) {
       if (prop.instanceId === instance.id) {
+        const owner = propsMetas.has(prop.name)
+          ? undefined
+          : getObjectPropOwner(prop.name, objects);
+        if (owner) {
+          availableProps.delete(owner);
+        }
         availableProps.delete(prop.name);
         availableProps.delete(reactPropsToStandardAttributes[prop.name]);
       }
@@ -568,26 +600,12 @@ export const PropsSection = (props: PropsSectionProps) => {
                 />
               </Box>
             )}
-            {addedProps.map((item) =>
-              props.component === "Rive" &&
-              getPropRowField(item.propName, rivePropertyRow)
-                ? null
-                : renderProperty(props, item)
-            )}
+            {addedProps.map((item) => renderProperty(props, item))}
             {getStandaloneInitialProps({
               component: props.component,
               addedProps,
               initialProps,
             }).map((item) => renderProperty(props, item))}
-            {props.component === "Rive" && (
-              <RiveProperties
-                instanceKey={props.selectedInstanceKey}
-                instanceId={props.instanceId}
-                values={props.propValues}
-                fields={addedProps}
-                onChange={logic.handleChangeByPropName}
-              />
-            )}
           </Flex>
         </CollapsibleSectionWithAddButton>
       )}

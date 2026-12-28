@@ -25,6 +25,21 @@ test("finds typed properties in nested view models", async () => {
   );
   try {
     const options = getRiveOptions(file, "host_artboard");
+    expect(options.modelProperties.properties).toMatchObject({
+      vm2inhost: {
+        control: "object",
+        properties: {
+          vm1invm2: {
+            control: "object",
+            properties: {
+              size: { type: "number", control: "number" },
+              color: { control: "color" },
+              place: { control: "select", options: ["italy", "uk", "usa"] },
+            },
+          },
+        },
+      },
+    });
     expect(options.number.options).toEqual(["vm2inhost/vm1invm2/size"]);
     expect(options.riveString.options).toEqual([
       "vm2inhost/vm1invm2/eventstring",
@@ -82,6 +97,9 @@ test("allows only Rive's asset endpoints", () => {
 });
 
 test("claims only supported fields in the Rive namespace", () => {
+  expect(
+    getPropRowField("modelProperties-a-b-group", rivePropertyRow)?.prefix
+  ).toBe("modelProperties-a-b-");
   expect(getPropRowField("rive-a-b-group", rivePropertyRow)?.prefix).toBe(
     "rive-a-b-"
   );

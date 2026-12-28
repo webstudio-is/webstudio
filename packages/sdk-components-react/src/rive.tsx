@@ -27,6 +27,7 @@ import {
 import {
   rivePropertyRow,
   getRiveOptions,
+  getModelProperties,
   getRivePropertyTypes,
 } from "./rive-options";
 import type { loadRiveFile } from "./rive-player";
@@ -58,6 +59,7 @@ type Playback = PlayerSettings & {
     | "bottom right";
   autoplay?: boolean;
   controls?: boolean;
+  modelProperties?: Record<string, unknown>;
   number?: string;
   value?: number;
   startValue?: number;
@@ -80,6 +82,7 @@ const Player = ({
   startValue,
   endValue,
   riveProperties,
+  modelProperties,
   group,
   animation,
   timeline,
@@ -112,6 +115,9 @@ const Player = ({
         ...options,
         stateMachine: { ...options.stateMachine, value: selectedMachine },
         number: { ...options.number, value: number },
+        modelProperties: number
+          ? { options: [], properties: getModelProperties(options, number) }
+          : options.modelProperties,
       });
       return () => setPropOptions(selector, undefined);
     }
@@ -217,9 +223,34 @@ const Player = ({
     }
     const next = new Map<string, PropertyState>();
     const timelines = [];
+    const configured = new Map<string, RiveProperty>();
     for (const property of riveProperties) {
+      if (property.name && !configured.has(property.name)) {
+        configured.set(property.name, property);
+      }
+    }
+    if (modelProperties) {
+      for (const name of propertyTypes.keys()) {
+        let value: unknown = modelProperties;
+        for (const key of name.split("/")) {
+          if (
+            !value ||
+            typeof value !== "object" ||
+            !Object.hasOwn(value, key)
+          ) {
+            value = undefined;
+            break;
+          }
+          value = Reflect.get(value, key);
+        }
+        if (value !== undefined) {
+          configured.set(name, { ...configured.get(name), name, value });
+        }
+      }
+    }
+    for (const property of configured.values()) {
       const { name, group, animation } = property;
-      if (!name || name === number || next.has(name)) {
+      if (!name || name === number) {
         continue;
       }
       const type = propertyTypes.get(name);
@@ -265,6 +296,7 @@ const Player = ({
     player,
     ancestor,
     riveProperties,
+    modelProperties,
     propertyTypes,
     number,
     controller,
@@ -392,6 +424,7 @@ export const Rive = forwardRef<
       alignment,
       autoplay,
       controls,
+      modelProperties,
       number,
       value,
       startValue,
@@ -414,7 +447,23 @@ export const Rive = forwardRef<
       if (!field) {
         continue;
       }
+      Reflect.deleteProperty(props, key);
+      const legacy = field.namespace !== rivePropertyRow.namespace;
+      if (
+        field.field === "object" ||
+        (legacy && field.field === "path") ||
+        (!legacy && field.field === "name")
+      ) {
+        continue;
+      }
       const row = rows.get(field.prefix) ?? {};
+      if (
+        field.field === "path" &&
+        Array.isArray(value) &&
+        value.every((key) => typeof key === "string" && !key.includes("/"))
+      ) {
+        row.name = value.join("/");
+      }
       if (
         ["value", "start", "end"].includes(field.field) ||
         typeof value === "string"
@@ -422,7 +471,6 @@ export const Rive = forwardRef<
         Object.assign(row, { [field.field]: value });
       }
       rows.set(field.prefix, row);
-      Reflect.deleteProperty(props, key);
     }
     return (
       <div
@@ -445,6 +493,7 @@ export const Rive = forwardRef<
             value={value}
             startValue={startValue}
             endValue={endValue}
+            modelProperties={modelProperties}
             riveProperties={[...rows.values()]}
             group={group}
             animation={animation}

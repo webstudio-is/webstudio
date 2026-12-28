@@ -1,3 +1,5 @@
+import { projectObjectProps } from "@webstudio-is/sdk/runtime";
+import { meta } from "./rive.ws";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { selectorIdAttribute } from "@webstudio-is/react-sdk";
@@ -208,16 +210,24 @@ test("drives two Rive numbers from separate animation entries", async () => {
         <Rive
           src={source}
           artboard="artboard-1"
-          rive-a-name="num"
-          rive-a-group="nearest"
-          rive-a-animation="first"
-          rive-a-start={0}
-          rive-a-end={100}
-          rive-b-name="map-range-num"
-          rive-b-group="nearest"
-          rive-b-animation="second"
-          rive-b-start={0}
-          rive-b-end={100}
+          {...Object.fromEntries(
+            projectObjectProps({
+              metas: meta.props,
+              values: new Map<string, unknown>([
+                ["rive-a-name", "num"],
+                ["rive-a-group", "nearest"],
+                ["rive-a-animation", "first"],
+                ["rive-a-start", 0],
+                ["rive-a-end", 100],
+                ["modelProperties-b-path", ["map-range-num"]],
+                ["modelProperties-b-group", "nearest"],
+                ["modelProperties-b-animation", "second"],
+                ["modelProperties-b-start", 0],
+                ["modelProperties-b-end", 100],
+              ]),
+              render: Object.fromEntries,
+            })
+          )}
         />
       </AnimationGroupContext.Provider>
     );
@@ -314,16 +324,20 @@ test("updates nested text, enum and color properties without restarting the play
     <Rive
       src={src}
       artboard="host_artboard"
-      rive-a-name="vm2inhost/vm1invm2/eventstring"
-      rive-a-value={text}
+      modelProperties={{ vm2inhost: { vm1invm2: { eventstring: text } } }}
       rive-b-name="vm2inhost/vm1invm2/place"
+      rive-b-path={["invalid"]}
+      rive-b-object="unrelated"
       rive-b-value="uk"
+      rive-d-name="vm2inhost/vm1invm2/place"
+      rive-d-value="usa"
       rive-c-name="vm2inhost/vm1invm2/color"
       rive-c-value={value}
     />
   );
   try {
     const view = render(configure("one"));
+    expect(view.container.querySelector("[rive-b-object]")).toBeNull();
     await waitFor(() => expect(play).toHaveBeenCalled());
     const player = play.mock.contexts.at(-1) as RuntimePlayer;
     const model = player.viewModelInstance!;

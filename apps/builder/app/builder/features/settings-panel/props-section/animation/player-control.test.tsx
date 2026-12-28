@@ -1,9 +1,12 @@
+import { getModelProperties } from "@webstudio-is/sdk-components-react/rive-options";
+import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 import { getPropRowField } from "@webstudio-is/sdk/runtime";
 import {
   blockBodyComponent,
   blockComponent,
   encodeDataSourceVariable,
   type Prop,
+  type PropMeta,
   type Instance,
 } from "@webstudio-is/sdk";
 import { $externalContentRoots } from "~/shared/external-content-mutations";
@@ -27,7 +30,13 @@ import {
   selectInstance,
   setPropOptions,
 } from "~/shared/nano-states";
-import { $assets, $instances, $props, $pages } from "~/shared/sync/data-stores";
+import {
+  $dataSources,
+  $assets,
+  $instances,
+  $props,
+  $pages,
+} from "~/shared/sync/data-stores";
 import { BooleanControl } from "../../controls/boolean";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import { PropsSectionContainer } from "../props-section";
@@ -390,6 +399,12 @@ test("connects a nested Lottie to a named ancestor, chooses an entry by name and
   }
 });
 
+const setModelOptions = (selector: string, options: PropOptions) =>
+  setPropOptions(selector, {
+    ...options,
+    modelProperties: { options: [], properties: getModelProperties(options) },
+  });
+
 test("adds, connects and removes Rive properties independently", async () => {
   const container = document.createElement("div");
   container.style.cssText = "width: 300px; height: 75vh; overflow: auto";
@@ -453,8 +468,10 @@ test("adds, connects and removes Rive properties independently", async () => {
     $registeredComponentMetas.set(componentMetas);
     $authPermit.set("build");
     selectInstance(selector);
-    setPropOptions(selector.join(","), {
-      number: { options: ["apple/stockChange", "tesla/stockChange"] },
+    setModelOptions(selector.join(","), {
+      number: {
+        options: ["apple/stockChange", "tesla/stockChange", "rootNumber"],
+      },
       riveBoolean: { options: ["enabled"] },
       riveColor: { options: ["rootColor"] },
     });
@@ -468,9 +485,19 @@ test("adds, connects and removes Rive properties independently", async () => {
         </TooltipProvider>
       )
     );
+    const openProperties = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "0 properties"
+    );
+    expect(openProperties).toBeDefined();
+    await act(async () => userEvent.click(openProperties!));
+    await expect
+      .poll(() => document.querySelector('[role="dialog"]'))
+      .toBeTruthy();
+    const panel = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(panel).toBeTruthy();
     const choose = async (label: string, value: string) => {
       const field = [
-        ...container.querySelectorAll<HTMLElement>('[role="combobox"]'),
+        ...panel.querySelectorAll<HTMLElement>('[role="combobox"]'),
       ].findLast((item) => item.textContent?.trim() === label);
       expect(field).toBeDefined();
       field!.scrollIntoView({ block: "center" });
@@ -481,19 +508,58 @@ test("adds, connects and removes Rive properties independently", async () => {
       expect(option).toBeDefined();
       await act(async () => userEvent.click(option!));
     };
-    await choose("Add property", "apple/stockChange");
+    const add = async (target: HTMLElement, name: string) => {
+      const trigger = target.querySelector<HTMLButtonElement>(
+        'button[aria-label="Add property"]'
+      );
+      expect(trigger).toBeTruthy();
+      await act(async () => userEvent.click(trigger!));
+      const item = [
+        ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ].find((item) => item.textContent?.trim() === name);
+      expect(item).toBeTruthy();
+      await act(async () => userEvent.click(item!));
+    };
+    await add(panel, "apple");
+    const nested = [...panel.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "0 properties"
+    );
+    expect(nested).toBeTruthy();
+    await act(async () => userEvent.click(nested!));
+    await expect
+      .poll(() => document.querySelectorAll('[role="dialog"]').length)
+      .toBe(2);
+    const child = document.querySelectorAll<HTMLElement>('[role="dialog"]')[1];
+    await add(child, "stockChange");
+    expect(nested?.textContent).toContain("1 property");
+    await act(async () => userEvent.keyboard("{Escape}"));
+    await expect
+      .poll(() => document.querySelectorAll('[role="dialog"]').length)
+      .toBe(1);
+    await add(panel, "rootNumber");
     const rows = () =>
       [...$props.get().values()].filter((prop) => prop.instanceId === "rive");
+    expect(rows()[0].name).toMatch(/^modelProperties-.*-path$/);
+    expect(rows().find((prop) => prop.name.endsWith("-object"))?.value).toBe(
+      true
+    );
+    expect(rows()[2].value).toEqual(["apple", "stockChange"]);
+    const removeNested = [...panel.querySelectorAll("button")].find(
+      (button) => button.textContent === "Remove"
+    );
+    await act(async () => userEvent.click(removeNested!));
+    expect(rows().map((prop) => prop.value)).toEqual([["rootNumber"]]);
+    expect(openProperties?.textContent).toContain("1 property");
     await choose("None", "Cards");
     await choose("Fade", "Rotate");
     expect(rows().find((prop) => prop.name.endsWith("-animation"))?.value).toBe(
       "Rotate"
     );
-    expect(container.textContent).toContain("Start");
-    expect(container.textContent).toContain("End");
-    await choose("Add property", "enabled");
+    expect(panel.textContent).toContain("Start");
+    expect(panel.textContent).toContain("End");
+    await add(panel, "enabled");
     await choose("None", "Cards");
-    const start = container.querySelector<HTMLInputElement>(
+    const start = panel.querySelector<HTMLInputElement>(
       'input[aria-label="Start"]'
     );
     expect(start).toBeTruthy();
@@ -502,23 +568,25 @@ test("adds, connects and removes Rive properties independently", async () => {
     await expect
       .poll(() => rows().find((prop) => prop.name.endsWith("-start"))?.value)
       .toBe(0.5);
-    const remove = [...container.querySelectorAll("button")].find(
+    const remove = [...panel.querySelectorAll("button")].find(
       (button) => button.textContent === "Remove"
     );
     await act(async () => userEvent.click(remove!));
     expect(rows().map((prop) => prop.value)).toEqual([
-      "enabled",
+      ["enabled"],
       "outer",
       "Fade",
       0.5,
     ]);
-    await choose("Add property", "rootColor");
-    expect(container.querySelectorAll("color-input")).toHaveLength(1);
+    await add(panel, "rootColor");
+    expect(panel.querySelectorAll("color-input")).toHaveLength(1);
     await choose("None", "Cards");
-    const colors = container.querySelectorAll("color-input");
+    const colors = panel.querySelectorAll("color-input");
     expect(colors).toHaveLength(2);
     const instanceKey = getInstanceKey(selector);
-    const colorName = rows().find((prop) => prop.value === "rootColor")!.name;
+    const colorName = rows().find(
+      (prop) => Array.isArray(prop.value) && prop.value[0] === "rootColor"
+    )!.name;
     const endName = getPropRowField(colorName)!.prefix + "end";
     const saved = () => rows().find((prop) => prop.name === endName)?.value;
     const preview = () =>
@@ -556,22 +624,22 @@ test("adds, connects and removes Rive properties independently", async () => {
     change("#23567a");
     // Options are cleared while a new file is loading, then replaced by the selected artboard.
     act(() => setPropOptions(selector.join(","), undefined));
-    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(panel.querySelector('[role="alert"]')).toBeNull();
     act(() =>
-      setPropOptions(selector.join(","), {
+      setModelOptions(selector.join(","), {
         riveBoolean: { options: ["enabled"] },
       })
     );
-    expect(container.textContent).toContain("rootColor");
-    expect(container.querySelectorAll("color-input")).toHaveLength(0);
+    expect(panel.textContent).toContain("rootColor");
+    expect(panel.querySelectorAll("color-input")).toHaveLength(0);
     act(() =>
-      setPropOptions(selector.join(","), {
+      setModelOptions(selector.join(","), {
         riveBoolean: { options: ["enabled"] },
         riveColor: { options: ["rootColor"] },
       })
     );
-    expect(container.querySelector('[role="alert"]')).toBeNull();
-    expect(container.querySelectorAll("color-input")).toHaveLength(2);
+    expect(panel.querySelector('[role="alert"]')).toBeNull();
+    expect(panel.querySelectorAll("color-input")).toHaveLength(2);
     expect(preview()).toBeUndefined();
     expect(saved()).toBe("#0070ff");
   } finally {
@@ -693,7 +761,7 @@ test("shows only the writable Rive field in Content mode", async () => {
     $authPermit.set("edit");
     $builderMode.set("content");
     selectInstance(selector);
-    setPropOptions(selector.join(","), {
+    setModelOptions(selector.join(","), {
       riveString: { options: ["title", "subtitle", "other"] },
     });
     await act(async () =>
@@ -743,5 +811,236 @@ test("shows only the writable Rive field in Content mode", async () => {
     $props.set(props);
     $instances.set(instances);
     $propValuesByInstanceSelector.set(values);
+  }
+});
+
+test("opens each level of a static object control and edits only the chosen leaf", async () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const instances = $instances.get();
+  const pages = $pages.get();
+  const props = $props.get();
+  const sources = $dataSources.get();
+  const page = $selectedPageId.get();
+  const metas = $registeredComponentMetas.get();
+  const permit = $authPermit.get();
+  const instance: Instance = {
+    id: "data-options",
+    component: "Box",
+    type: "instance",
+    children: [],
+  };
+  const selector = [instance.id];
+  const object = (properties: Record<string, PropMeta>) =>
+    ({
+      type: "object",
+      control: "object",
+      required: false,
+      properties,
+    }) as const;
+  try {
+    $registeredComponentMetas.set(
+      new Map(componentMetas).set("Box", {
+        props: {
+          data: object({}),
+          "data-options-scalar-value": {
+            type: "string",
+            control: "text",
+            required: false,
+            label: "Separate",
+          },
+          "data-options": object({
+            "a/b": object({
+              "a.b": object({
+                ["__proto__"]: {
+                  type: "string",
+                  control: "text",
+                  required: false,
+                },
+              }),
+            }),
+          }),
+        },
+      })
+    );
+    $pages.set(
+      createDefaultPages({ rootInstanceId: instance.id, homePageId: "home" })
+    );
+    $selectedPageId.set("home");
+    $authPermit.set("build");
+    $instances.set(new Map([[instance.id, instance]]));
+    const path: Prop = {
+      id: "path",
+      instanceId: instance.id,
+      name: "data-options-a-path",
+      type: "string[]",
+      value: ["a/b", "a.b", "__proto__"],
+    };
+    $props.set(new Map());
+    selectInstance(selector);
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <PropsSectionContainer
+            selectedInstance={instance}
+            selectedInstanceKey={getInstanceKey(selector)}
+          />
+        </TooltipProvider>
+      )
+    );
+    expect(container.textContent).not.toContain("0 properties");
+    const add = [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        '[data-button-color="ghost"]'
+      ),
+    ].findLast((button) => button.checkVisibility());
+    await act(async () => userEvent.click(add!));
+    const inputPicker = container.querySelector<HTMLInputElement>(
+      'input[placeholder="Select or create"]'
+    )!;
+    await act(async () => userEvent.fill(inputPicker, "data-options"));
+    const item = [
+      ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+    ].find((item) => item.textContent?.trim() === "data-options");
+    expect(item).toBeTruthy();
+    await act(async () => userEvent.click(item!));
+    expect(container.textContent).toContain("0 properties");
+    expect([...$props.get().values()].map((prop) => prop.value)).toEqual([[]]);
+    const scalar: Prop = {
+      id: "scalar",
+      instanceId: instance.id,
+      name: "data-options-scalar-value",
+      type: "string",
+      value: "Independent",
+    };
+    const sibling: Prop = {
+      ...path,
+      id: "other",
+      name: "data-sibling-path",
+      value: ["key"],
+    };
+    act(() =>
+      $props.set(
+        new Map($props.get())
+          .set(path.id, path)
+          .set(sibling.id, sibling)
+          .set(scalar.id, scalar)
+      )
+    );
+    const label = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "data-options"
+    );
+    expect(label).toBeTruthy();
+    act(() => {
+      label!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, altKey: true })
+      );
+    });
+    expect([...$props.get().values()]).toEqual([sibling, scalar]);
+    const collision: Prop = {
+      ...path,
+      id: "conflict",
+      name: "data-options-scalar-path",
+    };
+    act(() =>
+      $props.set(
+        new Map<string, Prop>([
+          [collision.id, collision],
+          [scalar.id, scalar],
+        ])
+      )
+    );
+    expect(container.textContent).not.toContain(collision.name);
+    const openLeaf = async () => {
+      let panel: HTMLElement = container;
+      for (let depth = 1; depth <= 3; depth++) {
+        const trigger = [...panel.querySelectorAll("button")].find(
+          (button) => button.textContent?.trim() === "1 property"
+        );
+        expect(trigger).toBeTruthy();
+        await act(async () => userEvent.click(trigger!));
+        await expect
+          .poll(() => document.querySelectorAll('[role="dialog"]').length)
+          .toBe(depth);
+        panel =
+          document.querySelectorAll<HTMLElement>('[role="dialog"]')[depth - 1];
+      }
+      return panel;
+    };
+    let panel = await openLeaf();
+    expect(panel.textContent).toContain("__proto__");
+    expect(panel.querySelector("textarea")).toBeNull();
+    const remove = [...panel.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Remove"
+    );
+    await act(async () => userEvent.click(remove!));
+    expect([...$props.get().values()]).toEqual([scalar]);
+    act(() => $props.set(new Map([[path.id, path]])));
+    panel = await openLeaf();
+    expect(panel.querySelector('[aria-label="Add property"]')).toBeDisabled();
+    const input = panel.querySelector("textarea")!;
+    await act(async () => userEvent.fill(input, "Apple"));
+    await act(async () => userEvent.keyboard("{Tab}"));
+    await expect
+      .poll(
+        () =>
+          [...$props.get().values()].find(
+            (prop) => prop.name === "data-options-a-value"
+          )?.value
+      )
+      .toBe("Apple");
+    expect($props.get().get(path.id)).toEqual(path);
+    await act(async () => {
+      $dataSources.set(
+        new Map([
+          [
+            "source",
+            {
+              type: "variable",
+              id: "source",
+              name: "data",
+              scopeInstanceId: instance.id,
+              value: { type: "json", value: { name: "From binding" } },
+            },
+          ],
+        ])
+      );
+      $props.set(
+        new Map([
+          [
+            "root",
+            {
+              id: "root",
+              instanceId: instance.id,
+              name: "data-options",
+              type: "expression",
+              value: encodeDataSourceVariable("source"),
+            },
+          ],
+        ])
+      );
+    });
+    await expect
+      .poll(() => document.querySelectorAll('[role="dialog"]').length)
+      .toBe(1);
+    const preview = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    await expect.poll(() => preview.textContent).toContain("From binding");
+    expect(
+      preview.querySelector(
+        '[aria-label="Add property"],textarea,[contenteditable="true"]'
+      )
+    ).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    selectInstance(undefined);
+    $registeredComponentMetas.set(metas);
+    $authPermit.set(permit);
+    $props.set(props);
+    $instances.set(instances);
+    $pages.set(pages);
+    $dataSources.set(sources);
+    $selectedPageId.set(page);
   }
 });

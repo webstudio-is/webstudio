@@ -1,10 +1,14 @@
 import type { FileAsset, RiveFile } from "@rive-app/canvas";
 import type { ViewModelInstance } from "@rive-app/canvas/rive_advanced.mjs";
+import type { PropMeta } from "@webstudio-is/sdk";
 import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 
+const rowFields = ["group", "animation", "start", "end"];
 export const rivePropertyRow = {
-  namespace: "rive",
-  fields: ["name", "group", "animation", "start", "end", "value"],
+  namespace: "modelProperties",
+  aliases: ["rive"],
+  rowFields,
+  fields: ["path", "name", "object", ...rowFields, "value"],
 } as const;
 
 const propertyKeys = new Map<string, string>([
@@ -23,6 +27,50 @@ export const getRivePropertyTypes = (options: PropOptions) => {
     for (const name of options[key]?.options ?? []) {
       properties.set(name, type);
     }
+  }
+  return properties;
+};
+
+export const getModelProperties = (
+  options: PropOptions,
+  legacyNumber?: string
+) => {
+  const properties: Record<string, PropMeta> = Object.create(null);
+  for (const [path, type] of getRivePropertyTypes(options)) {
+    if (path === legacyNumber) {
+      continue;
+    }
+    const keys = path.split("/");
+    const name = keys.pop()!;
+    let fields = properties;
+    for (const key of keys) {
+      const child: PropMeta = (fields[key] ??= {
+        type: "object",
+        control: "object",
+        required: false,
+        properties: Object.create(null),
+      });
+      if (child.control === "object") {
+        fields = child.properties;
+      }
+    }
+    const choices =
+      type === "enumType"
+        ? options["riveEnum:" + path]?.options
+        : type === "artboard"
+          ? options.artboard?.options
+          : undefined;
+    fields[name] = choices?.length
+      ? { required: false, type: "string", control: "select", options: choices }
+      : type === "trigger" || type === "boolean"
+        ? { required: false, type: "boolean", control: "boolean" }
+        : type === "number"
+          ? { required: false, type: "number", control: "number" }
+          : {
+              required: false,
+              type: "string",
+              control: type === "color" ? "color" : "text",
+            };
   }
   return properties;
 };
@@ -187,6 +235,10 @@ export const getRiveOptions = (
           options,
         });
       }
+      options.modelProperties = {
+        options: [],
+        properties: getModelProperties(options),
+      };
       return options;
     } finally {
       instance?.unref();
