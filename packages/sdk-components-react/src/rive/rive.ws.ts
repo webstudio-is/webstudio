@@ -1,4 +1,3 @@
-import { rivePropertyRow } from "./constants";
 import { RiveIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
@@ -41,7 +40,6 @@ export const meta: WsComponentMeta = {
       required: false,
       label: "Model properties",
       properties: {},
-      legacyNamespace: rivePropertyRow.aliases[0],
       rowFields: playerPropertyFields,
     },
     stateMachineInputs: {

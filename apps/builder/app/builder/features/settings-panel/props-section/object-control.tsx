@@ -182,15 +182,13 @@ export const ObjectControl = ({
       // Content mode only exposes writable leaves, not their path props.
       const field = getObjectPropField(item.name, namespace, meta);
       if (field) {
-        for (const key of ["path", "name"]) {
-          paths.set(field.prefix + key, values.get(field.prefix + key));
-        }
+        const key = field.prefix + "path";
+        paths.set(key, values.get(key));
       }
     }
   }
   const node = getObjectPropTree({
     namespace,
-    legacyNamespace: meta.legacyNamespace,
     values: paths,
   });
   if (

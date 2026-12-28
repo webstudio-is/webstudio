@@ -1,12 +1,13 @@
 import { playerPropertyFields } from "../player-meta";
 
+const fields = ["path", "object", ...playerPropertyFields, "value"] as const;
+
 export const rivePropertyRow = {
   namespace: "modelProperties",
-  aliases: ["rive"],
-  fields: ["path", "name", "object", ...playerPropertyFields, "value"],
+  fields,
 } as const;
 
 export const riveInputRow = {
   namespace: "stateMachineInputs",
-  fields: ["path", "object", ...playerPropertyFields, "value"],
+  fields,
 } as const;

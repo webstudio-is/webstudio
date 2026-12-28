@@ -264,7 +264,6 @@ const objectMeta = z.object({
   type: z.literal("object"),
   control: z.literal("object"),
   defaultValue: z.undefined().optional(),
-  legacyNamespace: z.string().optional(),
   rowFields: z.array(z.string()).optional(),
 });
 export type PropMeta =

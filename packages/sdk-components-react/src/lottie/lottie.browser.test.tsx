@@ -1163,6 +1163,7 @@ test.each(["Auto", "Full"] as const)(
   "%s runs the selected machine with pointer and keyboard input without opening embedded links",
   async (player) => {
     const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const requests = vi.spyOn(window, "fetch");
     const src = interactiveArchive();
     const view = (stateMachine?: string) => (
       <Lottie
@@ -1192,6 +1193,9 @@ test.each(["Auto", "Full"] as const)(
     getByRole("img", { name: "Switch" });
     await waitFor(() => expect(pixel()).toEqual(red));
     await waitFor(() => expect(pixel()).toEqual(blue));
+    expect(requests.mock.calls.filter(([url]) => url === src)).toHaveLength(
+      player === "Auto" ? 2 : 1
+    );
   }
 );
 

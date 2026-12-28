@@ -100,9 +100,7 @@ test("claims only supported fields in the Rive namespace", () => {
   expect(
     getPropRowField("modelProperties-a-b-group", rivePropertyRow)?.prefix
   ).toBe("modelProperties-a-b-");
-  expect(getPropRowField("rive-a-b-group", rivePropertyRow)?.prefix).toBe(
-    "rive-a-b-"
-  );
+  expect(getPropRowField("rive-a-b-group", rivePropertyRow)).toBeUndefined();
   expect(getPropRowField("rive-a-other", rivePropertyRow)).toBeUndefined();
   expect(getPropRowField("other-a-group", rivePropertyRow)).toBeUndefined();
 });
@@ -124,6 +122,13 @@ test("discovers legacy inputs on the selected state machine without changing mod
   try {
     const inputs = { StateMachineInstance: runtime.StateMachineInstance };
     const options = getRiveOptions(file, "CircleOuter", inputs);
+    const playback = getRiveOptions(file, "CircleOuter", {
+      ...inputs,
+      includeEditorOptions: false,
+    });
+    expect(playback.stateMachine).toEqual(options.stateMachine);
+    expect(playback.stateMachineInputs).toBeUndefined();
+    expect(playback.modelProperties).toBeUndefined();
     expect(options.stateMachineInputs.properties).toEqual({
       CircleOuterNumber: { type: "number", control: "number", required: false },
       CircleOuterTrigger: {

@@ -1308,39 +1308,39 @@ test("shows only the writable Rive field in Content mode", async () => {
       {
         id: "name",
         instanceId: "rive",
-        type: "string",
-        name: "rive-a-name",
-        value: "apple/title",
+        type: "string[]",
+        name: "modelProperties-a-path",
+        value: ["apple", "title"],
       },
       {
         id: "value",
         instanceId: "rive",
         type: "expression",
-        name: "rive-a-value",
+        name: "modelProperties-a-value",
         value: encodeDataSourceVariable("doc") + ".frontmatter.title",
         mode: "readwrite",
       },
       {
         id: "second-name",
         instanceId: "rive",
-        type: "string",
-        name: "rive-c-name",
-        value: `${longName}/title`,
+        type: "string[]",
+        name: "modelProperties-c-path",
+        value: [longName, "title"],
       },
       {
         id: "second-value",
         instanceId: "rive",
         type: "expression",
-        name: "rive-c-value",
+        name: "modelProperties-c-value",
         value: encodeDataSourceVariable("doc") + ".frontmatter.title",
         mode: "readwrite",
       },
       {
         id: "hidden",
         instanceId: "rive",
-        type: "string",
-        name: "rive-b-name",
-        value: "subtitle",
+        type: "string[]",
+        name: "modelProperties-b-path",
+        value: ["subtitle"],
       },
     ];
     $props.set(new Map(fields.map((field) => [field.id, field])));
@@ -1383,12 +1383,12 @@ test("shows only the writable Rive field in Content mode", async () => {
         new Map([
           [
             key,
-            new Map([
-              ["rive-a-name", "apple/title"],
-              ["rive-a-value", "Title"],
-              ["rive-c-name", `${longName}/title`],
-              ["rive-c-value", "Title"],
-              ["rive-b-name", "subtitle"],
+            new Map<string, unknown>([
+              ["modelProperties-a-path", ["apple", "title"]],
+              ["modelProperties-a-value", "Title"],
+              ["modelProperties-c-path", [longName, "title"]],
+              ["modelProperties-c-value", "Title"],
+              ["modelProperties-b-path", ["subtitle"]],
             ]),
           ],
         ])

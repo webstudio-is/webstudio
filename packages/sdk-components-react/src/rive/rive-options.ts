@@ -200,6 +200,7 @@ export const getRiveOptions = (
   inputs?: {
     StateMachineInstance: typeof StateMachineInstance;
     stateMachine?: string;
+    includeEditorOptions?: boolean;
   }
 ): PropOptions => {
   if (!file) {
@@ -244,10 +245,13 @@ export const getRiveOptions = (
           options,
         });
       }
+      if (inputs?.includeEditorOptions === false) {
+        return options;
+      }
       const properties: Record<string, PropMeta> = Object.create(null);
       options.stateMachineTrigger = { options: [] };
       if (selected && inputs) {
-        const machineName = inputs.stateMachine || machines[0];
+        const machineName = options.stateMachine.value;
         const machine = machineName && selected.stateMachineByName(machineName);
         if (machine) {
           const state = new inputs.StateMachineInstance(machine, selected);

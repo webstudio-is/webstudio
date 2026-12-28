@@ -103,6 +103,7 @@ const Player = ({
   const [autoDescription, setAutoDescription] = useState<string>();
   const { renderer, setPropOptions } = useContext(ReactSdkContext);
   const isBuilder = useRef(renderer !== undefined);
+  const autoMachine = playerType === "Auto" ? stateMachine : undefined;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -135,7 +136,7 @@ const Player = ({
         return player;
       }
       const data = source.then(decodeLottieData);
-      const input = { data, signal, animationId, stateMachine };
+      const input = { data, signal, animationId, stateMachine: autoMachine };
       let animation: LottieAnimation;
       let lightweight: typeof import("./lottie-light-player") | undefined;
       if (playerType === "Auto") {
@@ -199,7 +200,7 @@ const Player = ({
       controller.abort();
       instance?.destroy();
     };
-  }, [src, animationId, playerType, stateMachine]);
+  }, [src, animationId, playerType, autoMachine]);
 
   useEffect(() => {
     if (renderer !== "canvas" || !autoDecision) {
@@ -475,7 +476,12 @@ export const Lottie = forwardRef<HTMLDivElement, Props>(
       >
         {src ? (
           <Player
-            key={JSON.stringify([src, animationId, player, stateMachine])}
+            key={JSON.stringify([
+              src,
+              animationId,
+              player,
+              player === "Auto" ? stateMachine : undefined,
+            ])}
             src={src}
             player={player}
             autoplay={autoplay}

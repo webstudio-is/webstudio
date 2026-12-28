@@ -38,12 +38,12 @@ export const getAncestorReferenceMeta = (
       return reference;
     }
     const selectionProp = row.prefix + reference.selectionProp;
-    const selection = getObjectPropRow(selectionProp, metas);
+    const object = props?.[row.namespace];
     if (
-      row.rowFields?.includes(row.field) &&
-      row.rowFields.includes(reference.selectionProp) &&
-      selection?.owner === row.owner &&
-      selection.namespace === row.namespace
+      object?.control === "object" &&
+      object.rowFields?.includes(row.field) &&
+      object.rowFields.includes(reference.selectionProp) &&
+      getObjectPropRow(selectionProp, metas)?.namespace === row.namespace
     ) {
       return { ...reference, selectionProp };
     }

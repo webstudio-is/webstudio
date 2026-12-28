@@ -280,7 +280,7 @@ export const generateJsxElement = ({
   }
   if (meta?.includeInstanceId) {
     propsByGeneratedName.delete(idAttribute);
-    generatedProps += `\n${idAttribute}=${JSON.stringify(instance.id)}`;
+    generatedProps += `\n${idAttribute}={${JSON.stringify(instance.id)}}`;
   }
   if (meta?.includeInstanceLabel) {
     propsByGeneratedName.delete(instanceLabelAttribute);

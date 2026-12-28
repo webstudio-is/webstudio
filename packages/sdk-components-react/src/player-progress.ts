@@ -142,17 +142,12 @@ export const takePlayerProperties = (
       continue;
     }
     Reflect.deleteProperty(props, key);
-    const legacy = field.namespace !== row.namespace;
-    if (
-      field.field === "object" ||
-      (legacy && field.field === "path") ||
-      (!legacy && field.field === "name")
-    ) {
+    if (field.field === "object") {
       continue;
     }
     const property = rows.get(field.prefix) ?? {};
     if (field.field === "path") {
-      const path = getObjectPropPath(field.field, value);
+      const path = getObjectPropPath(value);
       if (path) {
         property.name = nameFromPath(path);
       }

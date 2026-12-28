@@ -111,15 +111,17 @@ const Player = ({
   const [failed, setFailed] = useState(false);
   const [manualPlay, setManualPlay] = useState<boolean>();
   const [playing, setPlaying] = useState(false);
+  const includeEditorOptions = Boolean(selector && setPropOptions);
   const options = useMemo(
     () =>
       getRiveOptions(loaded.file, artboard, {
         StateMachineInstance: loaded.StateMachineInstance,
         stateMachine,
+        includeEditorOptions,
       }),
-    [loaded, artboard, stateMachine]
+    [loaded, artboard, stateMachine, includeEditorOptions]
   );
-  const selectedMachine = stateMachine || options.stateMachine.value;
+  const selectedMachine = options.stateMachine.value;
   const invalidSelection = Boolean(
     (artboard && !options.artboard.options.includes(artboard)) ||
     (stateMachine && !options.stateMachine.options.includes(stateMachine))
@@ -132,7 +134,6 @@ const Player = ({
     if (selector && setPropOptions) {
       setPropOptions(selector, {
         ...options,
-        stateMachine: { ...options.stateMachine, value: selectedMachine },
         number: { ...options.number, value: number },
         modelProperties: number
           ? { options: [], properties: getModelProperties(options, number) }
@@ -140,7 +141,7 @@ const Player = ({
       });
       return () => setPropOptions(selector, undefined);
     }
-  }, [selector, setPropOptions, options, selectedMachine, number]);
+  }, [selector, setPropOptions, options, number]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

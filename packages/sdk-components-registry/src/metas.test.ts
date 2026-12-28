@@ -1,13 +1,12 @@
 import { expect, test } from "vitest";
 import { componentMetas, getAncestorReferenceMeta } from "./metas";
 
-test("resolves animation references only for declared rows and their legacy names", () => {
+test("resolves animation references only for declared object rows", () => {
   for (const [component, namespace] of [
     ["Lottie", "slots"],
     ["Lottie", "inputs"],
     ["Rive", "modelProperties"],
     ["Rive", "stateMachineInputs"],
-    ["Rive", "rive"],
   ]) {
     const prefix = namespace + "-a-b_C3-";
     expect(
@@ -22,6 +21,7 @@ test("resolves animation references only for declared rows and their legacy name
     "animation"
   );
   expect(getAncestorReferenceMeta("Video", "slots-a-group")).toBeUndefined();
+  expect(getAncestorReferenceMeta("Rive", "rive-a-group")).toBeUndefined();
 });
 
 test("uses the most specific object declaring both row fields and respects direct props", () => {
