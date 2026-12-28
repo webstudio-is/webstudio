@@ -684,6 +684,46 @@ export const serverOnlyRouterOperationMetadata = {
           ],
           additionalProperties: false,
         },
+        contribution: {
+          description:
+            "A user-reviewed proposed fix. Exclude credentials and private project data.",
+          type: "object",
+          properties: {
+            approved: {
+              type: "boolean",
+              const: true,
+              description:
+                "The user reviewed and approved this exact submission.",
+            },
+            baseCommit: {
+              type: "string",
+              pattern: "^[a-f0-9]{40}$",
+            },
+            patch: {
+              type: "string",
+              minLength: 1,
+              maxLength: 40000,
+            },
+            reproduction: {
+              type: "string",
+              minLength: 1,
+              maxLength: 4000,
+            },
+            tests: {
+              type: "string",
+              minLength: 1,
+              maxLength: 4000,
+            },
+          },
+          required: [
+            "approved",
+            "baseCommit",
+            "patch",
+            "reproduction",
+            "tests",
+          ],
+          additionalProperties: false,
+        },
       },
       required: [
         "trigger",

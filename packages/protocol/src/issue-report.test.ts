@@ -61,6 +61,37 @@ const report = {
 } as const;
 
 describe("issue report contract", () => {
+  test("requires explicit approval and a base commit for a proposed patch", () => {
+    const contribution = {
+      approved: true,
+      baseCommit: "a".repeat(40),
+      patch: "diff --git a/test b/test\n+fixed\n",
+      reproduction:
+        "The original case failed before the change and passed after it.",
+      tests: "The regression test passed.",
+    };
+    expect(
+      issueReportInput.parse({ ...report, contribution }).contribution
+    ).toEqual(contribution);
+    expect(
+      issueReportInput.safeParse({
+        ...report,
+        contribution: { ...contribution, approved: false },
+      }).success
+    ).toBe(false);
+    expect(
+      issueReportInput.safeParse({
+        ...report,
+        contribution: { ...contribution, baseCommit: "main" },
+      }).success
+    ).toBe(false);
+    expect(
+      issueReportInput.safeParse({
+        ...report,
+        contribution: { ...contribution, patch: "x".repeat(40_001) },
+      }).success
+    ).toBe(false);
+  });
   test("preserves the negotiated server contract alongside the CLI contract", () => {
     const runtime = {
       ...report.runtime,

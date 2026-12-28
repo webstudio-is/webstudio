@@ -19,6 +19,7 @@ import {
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 import { validateAssetQuery } from "@webstudio-is/content-engine";
 import { builderPatchTransactionSchema } from "./contracts/patch";
+import { readProjectBuildDoc } from "./docs";
 import { applyBuilderPatchTransactions } from "./state/patch";
 import type { BuilderState } from "./state/builder-state";
 import { runtimeOperationContracts } from "./contracts/builder-runtime";
@@ -9024,6 +9025,32 @@ describe("project session mcp adapter", () => {
       expect(executeOperation).not.toHaveBeenCalled();
     }
   );
+
+  test("MCP initialization and the project guide expose the issue-fix guide", async () => {
+    const server = await createProjectSessionMcpServer({
+      operations: publicMcpOperations,
+      createProjectSession: createSessionFactory(),
+      executeOperation: createExecuteOperation(),
+    });
+    const { client, close } = await createConnectedClient(server);
+
+    try {
+      const { contents } = await client.readResource({
+        uri: "webstudio://project/guide",
+      });
+      const { readThisFirst } = JSON.parse(String(contents[0]?.text));
+      const guide = readProjectBuildDoc("issue-fix-contribution").trim();
+
+      expect
+        .soft(client.getInstructions()?.endsWith(guide), "MCP initialization")
+        .toBe(true);
+      expect
+        .soft(readThisFirst.endsWith(guide), "MCP guide resource")
+        .toBe(true);
+    } finally {
+      await close();
+    }
+  });
 
   test("reads MCP resources from the long-lived project session", async () => {
     const session = createSession({
