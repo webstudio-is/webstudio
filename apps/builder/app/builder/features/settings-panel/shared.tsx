@@ -193,31 +193,77 @@ export const HorizontalLayout = ({ label, children }: LayoutProps) => (
   </Grid>
 );
 
-export const ResponsiveLayout = ({ label, children }: LayoutProps) => {
+export const ResponsiveLayout = ({
+  label,
+  children,
+  fitContent = false,
+  align = "center",
+  growWithContent,
+}: LayoutProps & {
+  fitContent?: boolean;
+  align?: "center" | "start";
+  growWithContent?: string;
+}) => {
+  const labelWidth = theme.spacing[20];
+  const gap = theme.spacing[5];
   return (
     <Flex
-      align="center"
+      align={align}
       wrap="wrap"
       css={{
-        columnGap: theme.spacing[5],
+        columnGap: gap,
         rowGap: theme.spacing[3],
         paddingBlock: theme.spacing[2],
       }}
     >
       <Box
         css={{
-          // wrap label and input when label is more than ~9 characters
-          flexBasis: `calc(30% - ${theme.spacing[5]} / 2)`,
-          // allow content overflow flex basis
-          minWidth: "auto",
+          flexBasis: "max-content",
+          minWidth: fitContent ? 0 : `min(100%, ${labelWidth})`,
+          maxWidth: "100%",
         }}
       >
         {label}
       </Box>
       <Box
-        css={{ flexBasis: `calc(70% - ${theme.spacing[5]} / 2)`, flexGrow: 1 }}
+        css={{
+          // Wrap for long labels or narrow panels, independently of the value.
+          flexBasis:
+            fitContent || growWithContent !== undefined
+              ? "max-content"
+              : theme.spacing[22],
+          minWidth:
+            growWithContent !== undefined
+              ? `min(100%, ${theme.spacing[22]})`
+              : undefined,
+          flexGrow: 1,
+          maxWidth: "100%",
+        }}
       >
-        {children}
+        {growWithContent !== undefined ? (
+          <Grid>
+            <Text
+              aria-hidden
+              css={{
+                gridArea: "1 / 1",
+                visibility: "hidden",
+                whiteSpace: "pre",
+                overflow: "hidden",
+                height: 0,
+                paddingLeft: theme.spacing[3],
+                paddingRight: theme.spacing[4],
+                borderInline: "1px solid transparent",
+              }}
+            >
+              {growWithContent}
+            </Text>
+            <Box css={{ gridArea: "1 / 1", width: 0, minWidth: "100%" }}>
+              {children}
+            </Box>
+          </Grid>
+        ) : (
+          children
+        )}
       </Box>
     </Flex>
   );

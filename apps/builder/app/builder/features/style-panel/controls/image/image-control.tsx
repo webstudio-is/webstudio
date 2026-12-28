@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useStore } from "@nanostores/react";
+import { ChevronRightIcon } from "@webstudio-is/icons";
 import {
   Button,
   InputField,
@@ -126,6 +127,7 @@ export const ImageControl = ({
       >
         <Button
           disabled={disabled}
+          suffix={<ChevronRightIcon aria-hidden />}
           css={{ maxWidth: "100%", justifySelf: "right" }}
         >
           {asset ? formatAssetName(asset) : "Choose image..."}

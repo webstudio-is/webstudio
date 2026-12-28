@@ -3,6 +3,8 @@ import type { IsEqual } from "type-fest";
 import {
   createAnimationBreakpointMatcher,
   getTagFromProps,
+  getPropRowField,
+  projectObjectProps,
   matchMediaBreakpoints,
   tagProperty,
 } from "./runtime";
@@ -182,5 +184,199 @@ describe("createAnimationBreakpointMatcher", () => {
         globalKeyframes
       )
     ).toBe(reducedStops);
+  });
+});
+
+test("identifies a repeated prop without splitting hyphenated row IDs", () => {
+  expect(getPropRowField("item-a-b_C3-title")).toEqual({
+    namespace: "item",
+    prefix: "item-a-b_C3-",
+    field: "title",
+  });
+  for (const name of [
+    "item-title",
+    "item--title",
+    "item-a!b-title",
+    "item-a-",
+    "item-a-field/other",
+  ]) {
+    expect(getPropRowField(name)).toBeUndefined();
+  }
+});
+
+test("projects nested properties without interpreting keys or mutating bound objects", () => {
+  const values = new Map<string, unknown>([
+    ["settings-a-path", ["a.b", "a/b", "__proto__", "constructor", "a-b"]],
+    ["settings-a-value", 0],
+    ["settings-b-path", ["a.b", "sibling"]],
+    ["settings-b-value", false],
+    ["old-c-name", "other/title"],
+    ["old-c-value", "legacy"],
+    ["other-attribute-name", "unrelated"],
+  ]);
+  const project = () =>
+    projectObjectProps({
+      values,
+      metas: {
+        settings: {
+          type: "object",
+          control: "object",
+          required: false,
+          properties: {},
+          legacyNamespace: "old",
+        },
+      },
+      render: Object.fromEntries,
+    });
+  const result = project();
+  expect(Object.fromEntries(result)).toEqual({
+    settings: {
+      "a.b": {
+        "a/b": { ["__proto__"]: { constructor: { "a-b": 0 } } },
+        sibling: false,
+      },
+      other: { title: "legacy" },
+    },
+    "other-attribute-name": "unrelated",
+  });
+  const bound = Object.freeze({ original: true });
+  values.set("settings-d-path", ["a.b"]);
+  values.set("settings-d-value", bound);
+  expect(project().get("settings")).toEqual({
+    "a.b": bound,
+    other: { title: "legacy" },
+  });
+  values.set("settings", bound);
+  expect(project().get("settings")).toBe(bound);
+  expect(values.has("settings-a-value")).toBe(true);
+});
+
+test("projects explicit empty objects and omits unset leaves", () => {
+  const values = new Map<string, unknown>();
+  const project = () =>
+    Object.fromEntries(
+      projectObjectProps({
+        metas: {
+          settings: {
+            type: "object",
+            control: "object",
+            properties: {},
+            required: false,
+          },
+        },
+        values,
+        render: Object.fromEntries,
+      })
+    );
+  expect(project()).toEqual({});
+  values.set("settings-a-path", []);
+  expect(project()).toEqual({ settings: {} });
+  values.set("settings-b-path", ["nested"]);
+  values.set("settings-b-object", true);
+  values.set("settings-c-path", ["unset"]);
+  expect(project()).toEqual({ settings: { nested: {} } });
+  values.set("settings-d-path", ["nested", "text"]);
+  values.set("settings-d-value", "Hello");
+  values.delete("settings-a-path");
+  values.delete("settings-b-object");
+  expect(project()).toEqual({ settings: { nested: { text: "Hello" } } });
+});
+
+test("uses slash-delimited names only for a legacy namespace", () => {
+  const values = new Map<string, unknown>([
+    ["settings-a-name", "unrelated/key"],
+    ["settings-a-path", ["actual/key"]],
+    ["settings-a-value", 1],
+    ["old-b-name", "old/key"],
+    ["old-b-path", ["ignored"]],
+    ["old-d-name", "unset"],
+    ["old-d-object", true],
+    ["old-b-value", 2],
+  ]);
+  const projected = projectObjectProps({
+    metas: {
+      settings: {
+        type: "object",
+        control: "object",
+        required: false,
+        properties: {},
+        legacyNamespace: "old",
+      },
+    },
+    values,
+    render: Object.fromEntries,
+  });
+  expect(projected.get("settings")).toEqual({
+    "actual/key": 1,
+    old: { key: 2 },
+  });
+  expect(projected.get("settings-a-name")).toBe("unrelated/key");
+});
+
+test("matches the longest declared namespace before parsing row IDs", () => {
+  const object = {
+    type: "object",
+    control: "object",
+    properties: {},
+    required: false,
+  } as const;
+  const values = new Map<string, unknown>([
+    ["media_settings-a-path", ["media"]],
+    ["media_settings-a-value", true],
+    ["settings2-a-path", ["number"]],
+    ["settings2-a-value", 2],
+    ["data-options-a-b-path", ["long"]],
+    ["data-options-a-b-value", "nested"],
+    ["data-a-path", ["short"]],
+    ["data-a-value", "root"],
+  ]);
+  const projected = projectObjectProps({
+    metas: {
+      data: object,
+      "data-options": object,
+      settings2: object,
+      media_settings: object,
+    },
+    values,
+    render: Object.fromEntries,
+  });
+  expect(Object.fromEntries(projected)).toEqual({
+    data: { short: "root" },
+    "data-options": { long: "nested" },
+    settings2: { number: 2 },
+    media_settings: { media: true },
+  });
+});
+
+test("keeps explicitly declared scalar props separate from rows and respects the first legacy row", () => {
+  const values = new Map<string, unknown>([
+    ["settings-a-path", ["shadowed"]],
+    ["settings-a-value", 8],
+    ["old-b-name", "cost"],
+    ["old-b-value", 12],
+    ["old-c-name", "cost"],
+    ["old-c-value", 13],
+  ]);
+  const projected = projectObjectProps({
+    metas: {
+      settings: {
+        type: "object",
+        control: "object",
+        required: false,
+        properties: {},
+        legacyNamespace: "old",
+      },
+      "settings-a-value": {
+        type: "number",
+        control: "number",
+        required: false,
+      },
+    },
+    values,
+    render: Object.fromEntries,
+  });
+  expect(Object.fromEntries(projected)).toEqual({
+    "settings-a-value": 8,
+    settings: { cost: 12 },
   });
 });

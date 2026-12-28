@@ -1,3 +1,8 @@
+import { getObjectPropOwner } from "@webstudio-is/sdk/runtime";
+import { renderPlayerProperty } from "./player-property";
+import { renderRiveProperty } from "./rive-properties";
+import { ObjectControl } from "./object-control";
+import { getAncestorReferenceMeta } from "@webstudio-is/sdk-components-registry/metas";
 import { PlayerControl } from "./animation/player-control";
 import { useMemo, useState } from "react";
 import { parseError } from "~/shared/error/error-parse";
@@ -10,7 +15,6 @@ import {
   type AnimationAction,
   type Instance,
   type Prop,
-  type Props,
   blockComponent,
   contentBlockSourceProp,
   toAssetReferenceRuntimeData,
@@ -37,7 +41,6 @@ import {
   $propsIndex,
   $isDesignMode,
   $isContentMode,
-  $memoryProps,
   $selectedBreakpoint,
 } from "~/shared/nano-states";
 import {
@@ -59,7 +62,11 @@ import {
 } from "~/shared/nano-states";
 import { renderControl } from "../controls/combined";
 import { FormActionControl } from "../controls/form-action";
-import { usePropsLogic, type PropAndMeta } from "./use-props-logic";
+import {
+  setPropPreview,
+  usePropsLogic,
+  type PropAndMeta,
+} from "./use-props-logic";
 import { isReducedMotionMediaCondition } from "@webstudio-is/css-engine";
 import {
   AnimationSection,
@@ -196,6 +203,14 @@ const getStandaloneInitialProps = ({
     [...addedProps, ...initialProps].some(
       (item) => item.meta.control === "form-action"
     );
+  if (component === "Rive") {
+    const legacy = ["timeline", "number", "value", "startValue", "endValue"];
+    if (
+      !initialProps.some((item) => legacy.includes(item.propName) && item.prop)
+    ) {
+      return initialProps.filter((item) => !legacy.includes(item.propName));
+    }
+  }
   return initialProps.filter(
     (item) =>
       item.propName !== "successRedirect" || !hasVisibleFormActionControl
@@ -264,6 +279,50 @@ const renderProperty = (
     );
   }
 
+  if (meta.control === "object") {
+    return (
+      <ObjectControl
+        key={propName}
+        missingMessage={
+          (component === "Rive" || component === "Lottie") && meta.rowFields
+            ? (path, options) => {
+                const legacyNumber = targetPropValues.get("number");
+                const name = path.join("/");
+                if (
+                  component === "Rive" &&
+                  propName === "modelProperties" &&
+                  typeof legacyNumber === "string" &&
+                  options.number?.options.includes(legacyNumber) &&
+                  (legacyNumber === name || legacyNumber.startsWith(name + "/"))
+                ) {
+                  return;
+                }
+                return "This property is not available in the selected file.";
+              }
+            : undefined
+        }
+        renderLeaf={
+          component === "Rive" &&
+          ["modelProperties", "stateMachineInputs"].includes(propName)
+            ? renderRiveProperty
+            : component === "Lottie" && meta.rowFields
+              ? (leaf) => renderPlayerProperty(component, leaf)
+              : undefined
+        }
+        instanceKey={selectedInstanceKey}
+        instanceId={targetInstanceId}
+        namespace={propName}
+        canEditRow={logic.canEditRow}
+        createRowPrefix={logic.createRowPrefix}
+        meta={meta}
+        values={targetPropValues}
+        fields={item.fields ?? []}
+        prop={prop}
+        onChange={logic.handleChangeByPropName}
+      />
+    );
+  }
+
   const control = renderControl({
     key: propName,
     instanceId: targetInstanceId,
@@ -281,8 +340,8 @@ const renderProperty = (
     },
   });
   if (
-    (component === "Lottie" || component === "Video") &&
-    ["group", "animation", "timeline"].includes(propName)
+    ["group", "animation", "timeline"].includes(propName) &&
+    getAncestorReferenceMeta(component, "group")?.selectionProp === "animation"
   ) {
     return (
       <Box key={propName} css={{ paddingInline: theme.panel.paddingInline }}>
@@ -328,9 +387,18 @@ const $availableProps = computed(
     for (const name of initialPropNames) {
       availableProps.delete(name);
     }
+    const objects = [...propsMetas].filter(
+      ([, meta]) => meta.control === "object"
+    );
     // remove defined props
     for (const prop of props.values()) {
       if (prop.instanceId === instance.id) {
+        const owner = propsMetas.has(prop.name)
+          ? undefined
+          : getObjectPropOwner(prop.name, objects);
+        if (owner) {
+          availableProps.delete(owner);
+        }
         availableProps.delete(prop.name);
         availableProps.delete(reactPropsToStandardAttributes[prop.name]);
       }
@@ -492,30 +560,20 @@ export const PropsSection = (props: PropsSectionProps) => {
         animationAction={animationAction}
         selectedBreakpointId={selectedBreakpoint.id}
         onChange={(value, isEphemeral, rename?: AnimationRename) => {
-          const memoryProps = new Map($memoryProps.get());
-          const memoryInstanceProp: Props = new Map(
-            memoryProps.get(props.selectedInstanceKey)
+          const name = animationAction.propName;
+          setPropPreview(
+            props.selectedInstanceKey,
+            name,
+            isEphemeral && value !== undefined
+              ? {
+                  id: createId("nano"),
+                  instanceId: props.instanceId,
+                  name,
+                  type: "animationAction",
+                  value,
+                }
+              : undefined
           );
-
-          if (isEphemeral && value !== undefined) {
-            memoryInstanceProp.set(animationAction.propName, {
-              id: createId("nano"),
-              instanceId: props.instanceId,
-              type: "animationAction",
-              name: animationAction.propName,
-              value,
-            });
-            memoryProps.set(props.selectedInstanceKey, memoryInstanceProp);
-            $memoryProps.set(memoryProps);
-            return;
-          }
-
-          if (memoryInstanceProp.has(animationAction.propName)) {
-            memoryInstanceProp.delete(animationAction.propName);
-            memoryProps.set(props.selectedInstanceKey, memoryInstanceProp);
-
-            $memoryProps.set(memoryProps);
-          }
 
           if (isEphemeral || value === undefined) {
             return;

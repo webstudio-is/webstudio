@@ -41,6 +41,17 @@ test("hashes asset content with SHA-256", async () => {
   );
 });
 
+test("recognizes Rive files for upload and asset selection", () => {
+  expect(validateFileName("animation.riv")).toEqual({
+    extension: "riv",
+    mimeType: "application/vnd.rive",
+  });
+  expect(detectAssetType("animation.riv")).toBe("file");
+  expect(acceptToMimePatterns(".riv")).toEqual(
+    new Set(["application/vnd.rive"])
+  );
+});
+
 test("recognizes dotLottie files for upload and asset selection", () => {
   expect(validateFileName("animation.lottie")).toEqual({
     extension: "lottie",

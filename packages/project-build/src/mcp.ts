@@ -638,12 +638,14 @@ const insertCollectionMcpInput = insertCollectionInput
     "Create a Collection, bind its complete iterable, and insert one repeated-item Webstudio JSX fragment atomically. Internal item parameters are generated automatically."
   );
 
+const sourceSelection = {
+  animationId: z.string().optional(),
+  stateMachine: z.string().optional(),
+  artboard: z.string().optional(),
+};
 const componentSource = z.union([
-  z.strictObject({
-    assetId: z.string().min(1),
-    animationId: z.string().optional(),
-  }),
-  z.strictObject({ url: z.url(), animationId: z.string().optional() }),
+  z.strictObject({ assetId: z.string().min(1), ...sourceSelection }),
+  z.strictObject({ url: z.url(), ...sourceSelection }),
 ]);
 export type ComponentSource = z.infer<typeof componentSource>;
 
@@ -5778,11 +5780,18 @@ const getComponentStateUsage = (
 const playerGuidance =
   "Set group on Video or Lottie to none, nearest, or an ancestor Animation Group instance ID. Set animation to the name of an animation in that group. Turn Timeline on to follow its progress, or off to play and pause.";
 
+const missingPropertyGuidance =
+  "If the Builder shows “This property is not available in the selected file.”, inspect the current source with components.get and compare the saved property path with the returned properties before changing the row.";
+
 const animationComponentGuidanceByComponent = new Map<string, string>([
+  [
+    "Rive",
+    `Inspect a .riv file with components.get using source.assetId or source.url. Include source.artboard and source.stateMachine to discover modelProperties and stateMachineInputs. Use update-props or bind-props to set property rows; each row can select its own group and animation. Number and color ranges use start and end. Set group and animation on Rive to play and pause it with an Animation Group. The older Timeline and Number controls remain available for saved settings. Leave controls enabled to let visitors pause playback. ${missingPropertyGuidance}`,
+  ],
   ["Video", playerGuidance],
   [
     "Lottie",
-    `${playerGuidance} To check which player Auto will use for a Lottie file, call components.get with the file as source. For a .lottie file with multiple animations, include animationId in source to check a specific animation. The Player description reports the selection and, when available, the compatibility reason.`,
+    `${playerGuidance} To check which player Auto will use for a Lottie file, call components.get with the file as source. For a .lottie file with multiple animations, include animationId in source to check a specific animation. The Player description reports the selection and, when available, the compatibility reason. Include source.stateMachine to inspect inputs. Check inputs and slots separately. ${missingPropertyGuidance}`,
   ],
   [
     "@webstudio-is/sdk-components-animation:AnimateChildren",
@@ -6902,6 +6911,9 @@ const getComponentDetails = (component: string, choices?: PropOptions) => {
       };
       props[name] = prop;
     }
+    if (prop?.control === "object" && choice.properties) {
+      props[name] = { ...prop, properties: choice.properties };
+    }
     if (prop?.control === "select" && prop.options.length === 0) {
       props[name] = {
         ...prop,
@@ -6916,6 +6928,10 @@ const getComponentDetails = (component: string, choices?: PropOptions) => {
     description: meta.description,
     contentModel: meta.contentModel,
     initialProps: meta.initialProps ?? [],
+    ...(choices &&
+      Object.keys(choices).some((name) => !props[name]) && {
+        sourceOptions: choices,
+      }),
     props,
     states: meta.states ?? [],
     stateUsage,

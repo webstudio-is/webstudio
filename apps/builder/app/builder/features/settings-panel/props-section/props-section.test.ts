@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { blockComponent, rootComponent, type Prop } from "@webstudio-is/sdk";
 import { __testing__ } from "./props-section";
+import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 
 const {
   shouldShowPropertiesSection,
@@ -9,6 +10,51 @@ const {
   shouldWriteBoundValue,
   getStandaloneInitialProps,
 } = __testing__;
+
+test("hides legacy Rive timeline controls while retaining saved settings and playback controls", () => {
+  const meta = componentMetas.get("Rive")!;
+  const initialProps = meta.initialProps!.map((propName) => ({
+    propName,
+    meta: meta.props![propName],
+  }));
+  const visible = getStandaloneInitialProps({
+    component: "Rive",
+    addedProps: [],
+    initialProps,
+  }).map(({ propName }) => propName);
+  expect(visible).toContain("group");
+  expect(visible).toContain("animation");
+  expect(visible).toContain("modelProperties");
+  for (const name of [
+    "timeline",
+    "number",
+    "value",
+    "startValue",
+    "endValue",
+  ]) {
+    expect(visible).not.toContain(name);
+    const saved = initialProps.map((item) => ({
+      ...item,
+      prop:
+        item.propName === name
+          ? ({
+              id: name,
+              instanceId: "rive",
+              name,
+              type: "expression",
+              value: name === "timeline" ? "false" : "0",
+            } satisfies Prop)
+          : undefined,
+    }));
+    expect(
+      getStandaloneInitialProps({
+        component: "Rive",
+        addedProps: [],
+        initialProps: saved,
+      })
+    ).toEqual(saved);
+  }
+});
 
 test("keeps a standalone Form redirect when Content mode hides Action", () => {
   const redirect = {

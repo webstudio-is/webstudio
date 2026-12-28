@@ -61,6 +61,7 @@ import { isFragmentContentModeCopyableProp } from "./content-mode-copy-policy";
 import { isContentModeTemplateDefaultPropType } from "./content-mode-permissions";
 import { applyAnimationDefaults } from "./animation-selection";
 import { assertAncestorReferences } from "./ancestor-reference";
+import { assertObjectProps } from "./props";
 import { findAvailableVariables } from "./data";
 import { addZodValidationIssue, throwBuilderRuntimeError } from "./errors";
 import {
@@ -955,6 +956,14 @@ const createInsertFragmentMutation = <
         })
       : undefined;
 
+  const insertedObjectProps = Array.from(nextData.props.values()).filter(
+    (prop) => !mutationState.instances.has(prop.instanceId)
+  );
+  assertObjectProps({
+    instances: nextData.instances,
+    props: mutationState.props,
+    nextProps: insertedObjectProps,
+  });
   const namedEntries: BuilderPatch[] = [];
   if (validateContentModel) {
     const validationInstances = new Map(nextData.instances);

@@ -5,6 +5,7 @@ export { meta as WebhookForm } from "./webhook-form.template";
 export { meta as Vimeo } from "./vimeo.template";
 export { meta as YouTube } from "./youtube.template";
 export { meta as Lottie } from "./lottie.template";
+export { meta as Rive } from "./rive.template";
 export { meta as Video } from "./video.template";
 export { meta as HeadSlot } from "./head-slot.template";
 export { Alert } from "./basic.template";

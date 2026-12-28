@@ -24,7 +24,11 @@ import {
   elementComponent,
 } from "@webstudio-is/sdk";
 import { transpileExpression } from "@webstudio-is/expression";
-import { indexProperty, tagProperty } from "@webstudio-is/sdk/runtime";
+import {
+  indexProperty,
+  tagProperty,
+  projectObjectProps,
+} from "@webstudio-is/sdk/runtime";
 import { getJsxPropName } from "@webstudio-is/content-engine/jsx-attributes";
 import {
   idAttribute,
@@ -291,6 +295,11 @@ export const generateJsxElement = ({
     ...(classProps.size > 0 ? ["className"] : []),
   ]);
 
+  const expressions = Object.values(meta?.props ?? {}).some(
+    (prop) => prop.control === "object"
+  )
+    ? new Map<string, string>()
+    : undefined;
   for (const [name, prop] of [
     ...propsByGeneratedName,
     ...Array.from(classProps.values(), (prop) => ["className", prop] as const),
@@ -359,10 +368,28 @@ export const generateJsxElement = ({
       continue;
     }
     if (propValue !== undefined) {
-      generatedProps += `\n${name}={${propValue}}`;
+      if (expressions) {
+        expressions.set(name, propValue);
+      } else {
+        generatedProps += `\n${name}={${propValue}}`;
+      }
     }
   }
 
+  if (expressions) {
+    const projected = projectObjectProps({
+      metas: meta?.props,
+      values: expressions,
+      paths: new Map(
+        Array.from(propsByGeneratedName, ([name, prop]) => [name, prop.value])
+      ),
+      render: (entries) =>
+        `{${Array.from(entries, ([key, value]) => `[${JSON.stringify(key)}]:${value}`).join(",")}}`,
+    });
+    for (const [name, value] of projected) {
+      generatedProps += `\n${name}={${value}}`;
+    }
+  }
   for (const [name, value] of projectedResourceProps) {
     generatedProps += `\n${name}={${JSON.stringify(value)}}`;
   }

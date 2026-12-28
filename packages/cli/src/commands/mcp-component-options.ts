@@ -19,17 +19,14 @@ import { createNodeProtectedResourceFetch } from "@webstudio-is/sdk/protected-re
 import type { ApiConnection } from "../api-connection";
 import { CliError } from "../errors";
 import { getStableErrorCode } from "../error-codes";
+import { readComponentOptions } from "./component-options-worker";
 
-const readers = new Map([
-  [
-    "Lottie",
-    async (file: Blob, signal: AbortSignal, animationId?: string) =>
-      (await import("./lottie/lottie-options")).readLottieOptions(
-        file,
-        signal,
-        animationId
-      ),
-  ],
+const readers = new Map<
+  string,
+  { component: "lottie" | "rive"; selection: "animationId" | "artboard" }
+>([
+  ["Lottie", { component: "lottie", selection: "animationId" }],
+  ["Rive", { component: "rive", selection: "artboard" }],
 ]);
 
 export const createComponentOptionsResolver =
@@ -45,23 +42,27 @@ export const createComponentOptionsResolver =
     }: { request?: typeof fetch; external?: ProtectedResourceFetch } = {}
   ) =>
   async (component: string, source: ComponentSource, signal?: AbortSignal) => {
-    const read = readers.get(component);
-    if (!read) {
+    const reader = readers.get(component);
+    if (!reader) {
       throw new UnsupportedComponentSourceError();
     }
     const timeout = AbortSignal.timeout(10_000);
     const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const read = (file: Blob) =>
+      readComponentOptions({
+        file,
+        signal: requestSignal,
+        component: reader.component,
+        selection: source[reader.selection],
+        stateMachine: source.stateMachine,
+      });
     try {
       if ("url" in source) {
         const response = await external(source.url, { signal: requestSignal });
         if (!response.ok) {
           throw new Error();
         }
-        return await read(
-          await response.blob(),
-          requestSignal,
-          source.animationId
-        );
+        return await read(await response.blob());
       }
       const response = await readProjectAssetContent({
         ...connection,
@@ -89,7 +90,7 @@ export const createComponentOptionsResolver =
         if (bytes.byteLength !== asset.size) {
           throw new Error();
         }
-        return await read(new Blob([bytes]), requestSignal, source.animationId);
+        return await read(new Blob([bytes]));
       } finally {
         if (!response.bodyUsed) {
           await response.body?.cancel();

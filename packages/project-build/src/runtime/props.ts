@@ -23,9 +23,15 @@ import {
   type Prop,
   type PropMeta,
 } from "@webstudio-is/sdk";
-import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
+import {
+  componentMetas,
+  getAncestorReferenceMeta,
+} from "@webstudio-is/sdk-components-registry/metas";
 import {
   findDuplicateAnimationName,
+  getObjectPropField,
+  getObjectPropOwner,
+  getObjectPropPath,
   resolveAnimationIterations,
   validateJsonLd,
 } from "@webstudio-is/sdk/runtime";
@@ -684,6 +690,11 @@ export const createPropUpsertPayload = ({
   nextProps: Prop[];
 }) => {
   const existingProps = Array.from(props);
+  assertObjectProps({
+    instances,
+    props: new Map(existingProps.map((prop) => [prop.id, prop])),
+    nextProps,
+  });
   const removedPropIds = new Set<Prop["id"]>();
   const mediaUpdates: Prop[] = [];
   const patches = nextProps.flatMap((nextProp) => {
@@ -789,11 +800,9 @@ export const getPropIdsToDelete = ({
   if (prop) {
     propIds.add(prop.id);
   }
-  const meta = instanceComponent
-    ? componentMetas.get(instanceComponent)?.props?.[propName]
-    : undefined;
-  if (meta?.control === "select" && meta.ancestorReference) {
-    const selection = instanceProps.get(meta.ancestorReference.selectionProp);
+  const reference = getAncestorReferenceMeta(instanceComponent, propName);
+  if (reference) {
+    const selection = instanceProps.get(reference.selectionProp);
     if (selection) {
       propIds.add(selection.id);
     }
@@ -1058,6 +1067,231 @@ const assertReadwritePropBindingsSupported = ({
       );
     }
   }
+};
+
+const getObjectPropConflicts = (
+  props: Iterable<Prop>,
+  namespace: string,
+  meta: Extract<PropMeta, { control: "object" }>,
+  metas: [string, PropMeta][],
+  declaredProps: Record<string, PropMeta>
+) => {
+  const rows = new Map<string, { path?: string[]; hasValue: boolean }>();
+  let rootValue = false;
+  for (const prop of props) {
+    if (prop.name === namespace) {
+      rootValue = true;
+      continue;
+    }
+    if (
+      Object.hasOwn(declaredProps, prop.name) ||
+      getObjectPropOwner(prop.name, metas) !== namespace
+    ) {
+      continue;
+    }
+    const row = getObjectPropField(prop.name, namespace, meta);
+    if (!row) {
+      continue;
+    }
+    const entry = rows.get(row.prefix) ?? { hasValue: false };
+    if (
+      (row.field === "path" &&
+        (prop.type === "string[]" || prop.type === "json")) ||
+      (row.field === "name" && prop.type === "string")
+    ) {
+      entry.path = getObjectPropPath(row.field, prop.value);
+    } else if (
+      row.field !== "path" &&
+      row.field !== "name" &&
+      row.field !== "object"
+    ) {
+      entry.hasValue = true;
+    }
+    rows.set(row.prefix, entry);
+  }
+  const configured = [...rows].filter(([, row]) => row.path?.length);
+  const conflicts = new Map<
+    string,
+    { first: string; second: string; parent?: string }
+  >();
+  const record = (a: string, b: string, parent?: string) =>
+    conflicts.set(JSON.stringify([namespace, ...[a, b].sort()]), {
+      first: a,
+      second: b,
+      parent,
+    });
+  for (const [prefix] of configured) {
+    if (rootValue) {
+      record("", prefix, "");
+    }
+  }
+  for (let i = 0; i < configured.length; i++) {
+    const [leftId, left] = configured[i];
+    for (let j = i + 1; j < configured.length; j++) {
+      const [rightId, right] = configured[j];
+      const a = left.path!;
+      const b = right.path!;
+      const shared = a
+        .slice(0, Math.min(a.length, b.length))
+        .every((part, index) => part === b[index]);
+      if (
+        shared &&
+        (a.length === b.length ||
+          (a.length < b.length ? left.hasValue : right.hasValue))
+      ) {
+        record(
+          leftId,
+          rightId,
+          a.length === b.length
+            ? undefined
+            : a.length < b.length
+              ? leftId
+              : rightId
+        );
+      }
+    }
+  }
+  return conflicts;
+};
+
+const assertObjectPropsDoNotConflict = ({
+  instances,
+  props,
+  nextProps,
+}: {
+  instances: Instances;
+  props: Props;
+  nextProps: readonly Prop[];
+}) => {
+  const affected = new Set(nextProps.map((prop) => prop.instanceId));
+  for (const instanceId of affected) {
+    const instance = instances.get(instanceId);
+    const meta = instance && componentMetas.get(instance.component);
+    const allMetas = Object.entries(meta?.props ?? {});
+    const objectMetas = allMetas.filter(
+      ([, item]) => item.control === "object"
+    );
+    if (objectMetas.length === 0) {
+      continue;
+    }
+    const before = [...props.values()].filter(
+      (prop) => prop.instanceId === instanceId
+    );
+    const after = new Map(before.map((prop) => [prop.name, prop]));
+    for (const prop of nextProps) {
+      if (prop.instanceId === instanceId) {
+        after.set(prop.name, prop);
+      }
+    }
+    for (const [namespace, item] of objectMetas) {
+      if (item.control !== "object") {
+        continue;
+      }
+      const existing = getObjectPropConflicts(
+        before,
+        namespace,
+        item,
+        allMetas,
+        meta?.props ?? {}
+      );
+      const next = getObjectPropConflicts(
+        after.values(),
+        namespace,
+        item,
+        allMetas,
+        meta?.props ?? {}
+      );
+      const conflict = [...next].find(([key, { first, second, parent }]) => {
+        if (!existing.has(key)) {
+          return true;
+        }
+        const blocked =
+          parent === undefined
+            ? [first, second]
+            : [parent === first ? second : first];
+        return nextProps.some((prop) => {
+          if (prop.instanceId !== instanceId) {
+            return false;
+          }
+          const row = getObjectPropField(prop.name, namespace, item);
+          return row !== undefined && blocked.includes(row.prefix);
+        });
+      });
+      if (conflict) {
+        const { parent } = conflict[1];
+        const parentName = parent === "" ? namespace : `${parent}value`;
+        const bindingParent =
+          parent !== undefined &&
+          nextProps.some(
+            (prop) =>
+              prop.instanceId === instanceId &&
+              prop.name === parentName &&
+              prop.type === "expression"
+          );
+        const message = bindingParent
+          ? "Remove the child property settings before binding this object."
+          : "This property overlaps an existing property. Remove the existing setting first.";
+        return throwBuilderValidationError(message, [
+          {
+            code: "NESTED_PROPERTY_CONFLICT",
+            path: [],
+            message,
+            constraint: "NESTED_PROPERTY_CONFLICT",
+          },
+        ]);
+      }
+    }
+  }
+};
+
+const assertObjectPropStructure = (
+  instances: Instances,
+  nextProps: readonly Prop[]
+) => {
+  for (const prop of nextProps) {
+    const component = instances.get(prop.instanceId)?.component;
+    const props = component ? componentMetas.get(component)?.props : undefined;
+    const owner = getObjectPropOwner(prop.name, Object.entries(props ?? {}));
+    const meta = owner ? props?.[owner] : undefined;
+    if (!owner || meta?.control !== "object") {
+      continue;
+    }
+    const field = getObjectPropField(prop.name, owner, meta)?.field;
+    if (
+      (field === "path" &&
+        !(
+          (prop.type === "string[]" || prop.type === "json") &&
+          getObjectPropPath("path", prop.value) !== undefined
+        )) ||
+      (field === "object" && prop.type !== "boolean") ||
+      (field === "name" && prop.type !== "string")
+    ) {
+      return throwBuilderValidationError(
+        "Object property paths must be fixed values.",
+        [
+          {
+            code: "INVALID_OBJECT_PROPERTY_PATH",
+            path: [],
+            message: "Object property paths must be fixed values.",
+            constraint: "INVALID_OBJECT_PROPERTY_PATH",
+          },
+        ]
+      );
+    }
+  }
+};
+
+export const assertObjectProps = ({
+  instances,
+  props,
+  nextProps,
+}: {
+  instances: Instances;
+  props: Props;
+  nextProps: readonly Prop[];
+}) => {
+  assertObjectPropStructure(instances, nextProps);
+  assertObjectPropsDoNotConflict({ instances, props, nextProps });
 };
 
 const assertGenericPropMutationAllowed = (
@@ -1462,6 +1696,7 @@ export const replacePropText = (
     ...props.get(propId)!,
     value: after,
   })) as Prop[];
+  assertObjectProps({ instances, props, nextProps });
   assertAncestorReferences(instances, nextProps);
   applyAnimationDefaults({
     instances,

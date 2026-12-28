@@ -167,6 +167,9 @@ const assetFileTypes = {
   html: textFile("text/html", "html"),
   xml: textFile("application/xml", "xml"),
 
+  // Animations
+  riv: binaryFile("application/vnd.rive"),
+
   // Archives
   zip: binaryFile("application/zip"),
   lottie: binaryFile("application/zip+dotlottie"),

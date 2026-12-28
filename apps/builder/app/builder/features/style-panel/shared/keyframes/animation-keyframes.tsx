@@ -51,14 +51,16 @@ const unitOptions = [
 
 const roundOffset = (value: number) => Math.round(value * 1000) / 10;
 
-const OffsetInput = ({
+export const OffsetInput = ({
   id,
+  label = "Offset",
   value,
   placeholder,
   disabled,
   onChange,
 }: {
   id: string;
+  label?: string;
   value: number | undefined;
   placeholder: number;
   disabled?: boolean;
@@ -71,7 +73,7 @@ const OffsetInput = ({
   return (
     <CssValueInput
       id={id}
-      aria-label="Offset"
+      aria-label={label}
       disabled={disabled}
       placeholder={
         value === undefined ? `auto (${roundOffset(placeholder)}%)` : "auto"

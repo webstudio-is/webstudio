@@ -1,3 +1,4 @@
+import type { PropMeta } from "./schema/prop-meta";
 export * from "./resource-loader";
 export {
   loadResourceWithEmail,
@@ -17,6 +18,215 @@ export * from "./managed-form-handler";
 export * from "./managed-form-email";
 export * from "./form-submission";
 export * from "./json-ld";
+
+// Repeated fields are normal props named <namespace>-<row ID>-<field>.
+// A declared namespace can contain hyphens, as can the NanoID itself.
+export const getPropRowField = (
+  name: string,
+  row?: {
+    namespace: string;
+    aliases?: readonly string[];
+    fields?: readonly string[];
+  }
+) => {
+  const namespace = row
+    ? name.startsWith(row.namespace + "-")
+      ? row.namespace
+      : row.aliases?.find((alias) => name.startsWith(alias + "-"))
+    : name.slice(0, name.indexOf("-"));
+  if (!namespace) {
+    return;
+  }
+  const match = /^([a-zA-Z0-9_-]+-)([a-zA-Z]+)$/.exec(
+    name.slice(namespace.length + 1)
+  );
+  if (match && (!row?.fields || row.fields.includes(match[2]))) {
+    return { prefix: namespace + "-" + match[1], namespace, field: match[2] };
+  }
+};
+
+export type ObjectPropNode = {
+  prefix?: string;
+  children: Map<string, ObjectPropNode>;
+};
+
+export const getObjectPropField = (
+  name: string,
+  namespace: string,
+  {
+    legacyNamespace,
+    rowFields,
+  }: { legacyNamespace?: string; rowFields?: string[] }
+) => {
+  const row = getPropRowField(name, {
+    namespace,
+    aliases: legacyNamespace ? [legacyNamespace] : undefined,
+  });
+  if (!row) {
+    return;
+  }
+  if (row.field === "name") {
+    return row.namespace === legacyNamespace ? row : undefined;
+  }
+  if (row.field === "path" || row.field === "object") {
+    return row.namespace === namespace ? row : undefined;
+  }
+  if (row.field === "value" || rowFields?.includes(row.field)) {
+    return row;
+  }
+};
+
+export const getObjectPropOwner = (
+  name: string,
+  metas: Iterable<[string, PropMeta]>
+) => {
+  let owner: string | undefined;
+  let length = 0;
+  for (const [namespace, meta] of metas) {
+    if (name === namespace) {
+      return;
+    }
+    if (meta.control !== "object") {
+      continue;
+    }
+    const field = getObjectPropField(name, namespace, meta);
+    if (field && field.namespace.length > length) {
+      owner = namespace;
+      length = field.namespace.length;
+    }
+  }
+  return owner;
+};
+
+// Paths are literal string arrays. Older row names used slash-separated paths.
+export const getObjectPropPath = (
+  field: string,
+  value: unknown
+): string[] | undefined => {
+  if (field === "name" && typeof value === "string" && value) {
+    return value.split("/");
+  }
+  if (
+    field === "path" &&
+    Array.isArray(value) &&
+    value.every((key) => typeof key === "string")
+  ) {
+    return value;
+  }
+};
+
+export const getObjectPropTree = ({
+  namespace,
+  legacyNamespace,
+  values,
+}: {
+  namespace: string;
+  legacyNamespace?: string;
+  values: ReadonlyMap<string, unknown>;
+}) => {
+  const root: ObjectPropNode = { children: new Map() };
+  for (const [name, value] of values) {
+    const row = getObjectPropField(name, namespace, { legacyNamespace });
+    if (!row) {
+      continue;
+    }
+    const path = getObjectPropPath(row.field, value);
+    if (!path) {
+      continue;
+    }
+    let node = root;
+    for (const key of path) {
+      let child = node.children.get(key);
+      if (!child) {
+        child = { children: new Map() };
+        node.children.set(key, child);
+      }
+      node = child;
+    }
+    node.prefix ??= row.prefix;
+  }
+  return root;
+};
+
+// Canvas values and generated JSX use the same tree. A binding on a parent owns
+// its whole subtree. Never merge into a value supplied by an expression.
+export const projectObjectProps = <T>({
+  metas,
+  values,
+  paths = values,
+  render,
+}: {
+  metas?: Record<string, PropMeta>;
+  values: ReadonlyMap<string, T>;
+  paths?: ReadonlyMap<string, unknown>;
+  render: (entries: Map<string, T>) => T;
+}) => {
+  const objects = Object.entries(metas ?? {});
+  if (!objects.some(([, meta]) => meta.control === "object")) {
+    return values;
+  }
+  const result = new Map(values);
+  const fields = new Map<string, Map<string, unknown>>();
+  for (const [name, value] of paths) {
+    const owner = getObjectPropOwner(name, objects);
+    if (!owner) {
+      continue;
+    }
+    const group = fields.get(owner) ?? new Map<string, unknown>();
+    group.set(name, value);
+    fields.set(owner, group);
+    result.delete(name);
+  }
+  for (const [namespace, group] of fields) {
+    const meta = metas?.[namespace];
+    if (meta?.control !== "object") {
+      continue;
+    }
+    const { legacyNamespace } = meta;
+    const root = getObjectPropTree({
+      namespace,
+      legacyNamespace,
+      values: group,
+    });
+    if ((!root.prefix && !root.children.size) || values.has(namespace)) {
+      continue;
+    }
+    const visit = (node: ObjectPropNode): T => {
+      const entries = new Map<string, T>();
+      for (const [name, child] of node.children) {
+        const { prefix } = child;
+        if (prefix) {
+          // Keep the connection separate from the component's typed value.
+          if (meta.rowFields?.some((field) => group.has(prefix + field))) {
+            for (const field of [
+              "path",
+              ...(legacyNamespace ? ["name"] : []),
+              ...meta.rowFields,
+            ]) {
+              const key = prefix + field;
+              if (group.has(key) && values.has(key)) {
+                result.set(key, values.get(key)!);
+              }
+            }
+          }
+          if (group.has(prefix + "value") && values.has(prefix + "value")) {
+            entries.set(name, values.get(prefix + "value")!);
+            continue;
+          }
+        }
+        if (
+          child.children.size ||
+          (prefix && group.get(prefix + "object") === true)
+        ) {
+          entries.set(name, visit(child));
+        }
+      }
+      return render(entries);
+    };
+    result.set(namespace, visit(root));
+  }
+  return result;
+};
 
 export const tagProperty = "data-ws-tag";
 

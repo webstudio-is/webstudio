@@ -24,6 +24,16 @@ Notes:
 - Destination share link must allow build/import access.
 - Use `--skip-assets` only when asset rows and files should not be imported.
 
+## Inspect a Rive artboard
+
+Commands:
+
+- MCP tool: components.get {"component":"Rive","source":{"assetId":"ASSET_ID","artboard":"Gauge"}}
+
+Notes:
+
+- Read `props.stateMachine.options` and `props.number.options`. Use the exact property path, including any nested View Model names, when configuring the player.
+
 ## Identify current token
 
 Commands:

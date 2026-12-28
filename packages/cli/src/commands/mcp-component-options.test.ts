@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test, vi } from "vitest";
 import { strToU8, zipSync } from "fflate";
 import { createProjectSessionMcpCore } from "@webstudio-is/project-build/mcp";
@@ -6,7 +7,7 @@ import {
   serializeAssetContentDescriptor,
 } from "@webstudio-is/protocol/asset-resource-api";
 import { createProtectedResourceFetch } from "@webstudio-is/sdk/protected-resource-fetch";
-import { readLottieOptions } from "./lottie/lottie-options";
+import { readComponentOptions } from "./component-options-worker";
 import { createComponentOptionsResolver } from "./mcp-component-options";
 
 const json = JSON.stringify({
@@ -79,6 +80,139 @@ const choices = {
     },
   },
 };
+
+const riveFile = async (name: string) =>
+  new Blob([
+    Uint8Array.from(
+      await readFile(
+        new URL(
+          `../../../sdk-components-react/src/fixtures/rive/${name}.riv`,
+          import.meta.url
+        )
+      )
+    ),
+  ]);
+
+test("reads only numbers exposed on the selected Rive artboard", async () => {
+  const file = await riveFile("data_binding_test_2");
+  const read = (selection?: string) =>
+    readComponentOptions({
+      file,
+      component: "rive",
+      selection,
+      signal: AbortSignal.timeout(10000),
+    });
+  const result = await read();
+  expect(result).toMatchObject({
+    artboard: {
+      options: ["artboard-1", "artboard-3", "artboard-2"],
+      value: "artboard-1",
+    },
+    number: { options: ["map-range-num", "num"] },
+  });
+  expect(await read("artboard-3")).toMatchObject({
+    number: { options: ["wrong-pad-type"] },
+  });
+  expect(await read("removed")).toMatchObject({
+    number: { options: [] },
+    stateMachine: { options: [] },
+  });
+});
+
+test("reports nested Rive numbers by their full runtime path", async () => {
+  const file = await riveFile("library_view_model_test");
+  const result = await readComponentOptions({
+    file,
+    component: "rive",
+    signal: AbortSignal.timeout(10000),
+  });
+  expect(result?.number.options).toEqual(["vm2inhost/vm1invm2/size"]);
+});
+
+test("exposes nested Rive model properties through public MCP", async () => {
+  const file = await riveFile("library_view_model_test");
+  const external = createProtectedResourceFetch({
+    deniedHostnames: [],
+    transport: async () => ({ response: new Response(file) }),
+  });
+  const result = await inspect(
+    { url: "https://public.example/file.riv", artboard: "host_artboard" },
+    { external },
+    "Rive"
+  );
+  expect(result.structuredContent.data).toMatchObject({
+    sourceOptions: {
+      modelProperties: {
+        properties: {
+          vm2inhost: {
+            properties: {
+              vm1invm2: {
+                properties: {
+                  size: { type: "number", control: "number" },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+});
+
+test("discovers legacy Rive state machines without a View Model and rejects unreadable files", async () => {
+  const inspectFile = (file: Blob) =>
+    readComponentOptions({
+      file,
+      component: "rive",
+      signal: AbortSignal.timeout(10000),
+    });
+  expect(
+    await inspectFile(await riveFile("multiple_state_machines"))
+  ).toMatchObject({
+    stateMachine: { options: ["four", "three", "two", "one"] },
+    number: { options: [] },
+  });
+  await expect(inspectFile(new Blob(["invalid"]))).rejects.toThrow();
+});
+
+test("reports a Rive file with missing external assets through MCP", async () => {
+  const file = await riveFile("out_of_band");
+  const external = createProtectedResourceFetch({
+    deniedHostnames: [],
+    transport: async () => ({ response: new Response(file) }),
+  });
+  await expect(
+    inspect({ url: "https://public.example/file.riv" }, { external }, "Rive")
+  ).rejects.toMatchObject({ code: "COMPONENT_SOURCE_UNAVAILABLE" });
+});
+
+test("exposes the selected Rive artboard's number and machine options through public MCP", async () => {
+  const file = await riveFile("data_binding_test_2");
+  const external = createProtectedResourceFetch({
+    deniedHostnames: [],
+    transport: async () => ({ response: new Response(file) }),
+  });
+  const result = await inspect(
+    { url: "https://public.example/file.riv", artboard: "artboard-3" },
+    { external },
+    "Rive"
+  );
+  expect(result.structuredContent.data).toMatchObject({
+    found: true,
+    sourceOptions: {
+      riveBoolean: { options: ["bool-prop"] },
+      riveString: { options: ["pad-string"] },
+    },
+    props: {
+      artboard: {
+        options: ["artboard-1", "artboard-3", "artboard-2"],
+        defaultValue: "artboard-3",
+      },
+      number: { options: ["wrong-pad-type"] },
+      stateMachine: { options: ["State Machine 1"] },
+    },
+  });
+});
 
 test("discovers project animation choices through MCP and verifies the returned asset identity", async () => {
   const request = vi.fn<typeof fetch>(async () => projectResponse());
@@ -233,10 +367,128 @@ test("rejects incomplete upload responses and propagates the external reader's s
 test("cancels the player worker and leaves subsequent archive reads independent", async () => {
   const controller = new AbortController();
   const file = new Blob([archive]);
-  const reading = readLottieOptions(file, controller.signal);
+  const reading = readComponentOptions({
+    file,
+    component: "lottie",
+    signal: controller.signal,
+  });
   controller.abort();
   await expect(reading).rejects.toThrow();
   await expect(
-    readLottieOptions(file, AbortSignal.timeout(10000))
+    readComponentOptions({
+      file,
+      component: "lottie",
+      signal: AbortSignal.timeout(10000),
+    })
   ).resolves.toMatchObject({ animationId: { value: "second" } });
+});
+
+test("discovers dotLottie state machines and typed inputs through MCP", async () => {
+  const file = zipSync({
+    "manifest.json": strToU8(
+      JSON.stringify({
+        version: "2",
+        animations: [{ id: "first" }],
+        stateMachines: [{ id: "toggle" }, { id: "other" }],
+        initial: { stateMachine: "toggle" },
+      })
+    ),
+    "a/first.json": strToU8(json),
+    "s/toggle.json": strToU8(
+      JSON.stringify({
+        initial: "start",
+        states: [{ type: "PlaybackState", name: "start", animation: "first" }],
+        inputs: [
+          { name: "pressed", type: "Event" },
+          { name: "enabled", type: "Boolean", value: true },
+          { name: "level", type: "Numeric", value: 5 },
+          { name: "title", type: "String", value: "test" },
+        ],
+      })
+    ),
+  });
+  const external = createProtectedResourceFetch({
+    deniedHostnames: [],
+    transport: async () => ({ response: new Response(file) }),
+  });
+  const url = "https://public.example/file.lottie";
+  const result = await inspect({ url, stateMachine: "Auto" }, { external });
+  expect(result.structuredContent.data).toMatchObject({
+    props: {
+      stateMachine: {
+        control: "select",
+        options: ["None", "Auto", "toggle", "other"],
+        defaultValue: "Auto",
+      },
+      inputs: {
+        control: "object",
+        properties: {
+          pressed: { type: "boolean" },
+          enabled: { type: "boolean" },
+          level: { type: "number" },
+          title: { type: "string" },
+        },
+      },
+      player: { description: expect.stringContaining("Selected: Full.") },
+    },
+  });
+  const legacy = await inspect({ url }, { external });
+  expect(legacy.structuredContent.data).toMatchObject({
+    props: {
+      stateMachine: { defaultValue: "None" },
+      inputs: { properties: {} },
+      player: {
+        description: expect.stringContaining("Selected: Lightweight."),
+      },
+    },
+  });
+});
+
+test("inspects legacy Rive input types for the selected machine through public MCP", async () => {
+  const file = await riveFile("runtime_nested_inputs");
+  const external = createProtectedResourceFetch({
+    deniedHostnames: [],
+    transport: async () => ({ response: new Response(file) }),
+  });
+  const result = await inspect(
+    {
+      url: "https://public.example/file.riv",
+      artboard: "CircleOuter",
+      stateMachine: "CircleStateMachine",
+    },
+    { external },
+    "Rive"
+  );
+  expect(result.structuredContent.data).toMatchObject({
+    sourceOptions: {
+      stateMachineInputs: {
+        properties: {
+          CircleOuterNumber: { type: "number", control: "number" },
+          CircleOuterState: { type: "boolean", control: "boolean" },
+          CircleOuterTrigger: { type: "boolean", control: "boolean" },
+        },
+      },
+      stateMachineTrigger: { options: ["CircleOuterTrigger"] },
+      modelProperties: { properties: {} },
+    },
+  });
+  const missing = await inspect(
+    {
+      url: "https://public.example/file.riv",
+      artboard: "CircleOuter",
+      stateMachine: "missing",
+    },
+    { external },
+    "Rive"
+  );
+  expect(missing.structuredContent.data).toMatchObject({
+    sourceOptions: { stateMachine: { value: "missing" } },
+  });
+  expect(
+    (
+      missing.structuredContent.data as {
+        sourceOptions: { stateMachineInputs: { properties: object } };
+      }
+    ).sourceOptions.stateMachineInputs.properties
+  ).toEqual({});
 });

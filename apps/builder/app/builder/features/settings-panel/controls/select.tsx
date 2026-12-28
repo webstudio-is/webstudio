@@ -6,7 +6,7 @@ import {
 import { useId } from "react";
 import { Select } from "@webstudio-is/design-system";
 import { BindableExpressionControl } from "~/builder/shared/bindable-expression";
-import { type ControlProps, VerticalLayout } from "../shared";
+import { type ControlProps, ResponsiveLayout } from "../shared";
 import { PropertyLabel } from "../property-label";
 import { useStringOptions } from "./use-string-options";
 
@@ -54,7 +54,7 @@ const OptionsSelect = ({
   });
 
   return (
-    <VerticalLayout
+    <ResponsiveLayout
       label={
         <PropertyLabel name={propName} readOnly={overwritable === false} />
       }
@@ -63,8 +63,8 @@ const OptionsSelect = ({
         {...binding}
         renderControl={({ value, readOnly, onChangeValue }) => (
           <Select
-            fullWidth
             id={id}
+            fullWidth
             disabled={readOnly}
             value={value}
             options={options}
@@ -72,6 +72,6 @@ const OptionsSelect = ({
           />
         )}
       />
-    </VerticalLayout>
+    </ResponsiveLayout>
   );
 };

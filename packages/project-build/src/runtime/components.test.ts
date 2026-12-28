@@ -140,6 +140,57 @@ const createIdFactory = () => {
   return () => `generated-${index++}`;
 };
 
+test("validates object paths and overlaps when inserting JSX fragments", async () => {
+  const parent = createParent();
+  const state = createState(parent);
+  const insert = async (jsx: string) =>
+    insertFragment(
+      state,
+      insertFragmentInput.parse({
+        parentInstanceId: parent.id,
+        fragment: await parseWebstudioJsxFragment(jsx),
+      }),
+      { createId: createIdFactory() }
+    );
+  await expect(
+    insert(
+      '<Rive modelProperties-a-path={["price"]} modelProperties-a-value={5} />'
+    )
+  ).resolves.toBeDefined();
+  const expressionPath = await parseWebstudioJsxFragment(
+    '<Rive modelProperties-a-path={["price"]} modelProperties-a-value={5} />'
+  );
+  const path = expressionPath.props.find(
+    (prop) => prop.name === "modelProperties-a-path"
+  )!;
+  expressionPath.props = expressionPath.props.map((prop) =>
+    prop === path ? { ...prop, type: "expression", value: '["price"]' } : prop
+  );
+  expect(() =>
+    insertFragment(
+      state,
+      insertFragmentInput.parse({
+        parentInstanceId: parent.id,
+        fragment: expressionPath,
+      }),
+      { createId: createIdFactory() }
+    )
+  ).toThrow(
+    expect.objectContaining({
+      issues: [
+        expect.objectContaining({ code: "INVALID_OBJECT_PROPERTY_PATH" }),
+      ],
+    })
+  );
+  await expect(
+    insert(
+      '<Rive modelProperties={{}} modelProperties-a-path={["price"]} modelProperties-a-value={5} />'
+    )
+  ).rejects.toMatchObject({
+    issues: [expect.objectContaining({ code: "NESTED_PROPERTY_CONFLICT" })],
+  });
+});
+
 test("rejects Add-panel components inside MDX before changing state, but allows shell and unconnected content", () => {
   const block: Instance = {
     type: "instance",

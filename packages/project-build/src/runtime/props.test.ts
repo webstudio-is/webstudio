@@ -127,7 +127,7 @@ test("does not invalidate props when text replacement finds no matches", () => {
   });
 });
 
-test.each(["Image", "Lottie"])(
+test.each(["Image", "Lottie", "Rive"])(
   "keeps %s Alt when replacing an older shadowed source",
   (component) => {
     const instance = { ...image, component };
@@ -149,7 +149,7 @@ test.each(["Image", "Lottie"])(
   }
 );
 
-test.each(["Image", "Lottie"])(
+test.each(["Image", "Lottie", "Rive"])(
   "clears %s Alt when a source and only a shadowed Alt match",
   (component) => {
     const instance = { ...image, component };
@@ -572,6 +572,238 @@ describe("createPropUpsertPayload", () => {
 });
 
 describe("updateProps", () => {
+  test("requires object paths and markers to be literal values", () => {
+    const rive = { ...image, component: "Rive" };
+    const state = {
+      instances: new Map([[rive.id, rive]]),
+      props: new Map<string, Prop>(),
+    };
+    const context = { createId: () => crypto.randomUUID() };
+    for (const name of [
+      "modelProperties-a-path",
+      "modelProperties-a-object",
+      "rive-a-name",
+    ]) {
+      expect(() =>
+        bindProps(
+          state,
+          {
+            bindings: [
+              {
+                instanceId: rive.id,
+                name,
+                binding: { type: "expression", value: '["price"]' },
+              },
+            ],
+          },
+          context
+        )
+      ).toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+    }
+    expect(() =>
+      updateProps(
+        state,
+        {
+          updates: [
+            {
+              instanceId: rive.id,
+              name: "modelProperties-a-path",
+              type: "string",
+              value: "price",
+            },
+          ],
+        },
+        context
+      )
+    ).toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+    expect(() =>
+      updateProps(
+        state,
+        {
+          updates: [
+            {
+              instanceId: rive.id,
+              name: "modelProperties-a-path",
+              type: "string[]",
+              value: ["price"],
+            },
+          ],
+        },
+        context
+      )
+    ).not.toThrow();
+  });
+  test("rejects object values that overlap configured nested properties", () => {
+    const rive = { ...image, component: "Rive" };
+    const state = {
+      instances: new Map([[rive.id, rive]]),
+      props: new Map<string, Prop>([
+        [
+          "child-path",
+          prop("modelProperties-child-path", {
+            id: "child-path",
+            type: "string[]",
+            value: ["apple", "price"],
+          }),
+        ],
+        [
+          "child-value",
+          prop("modelProperties-child-value", {
+            id: "child-value",
+            type: "number",
+            value: 10,
+          }),
+        ],
+      ]),
+    };
+    const update = (updates: Parameters<typeof updateProps>[1]["updates"]) =>
+      updateProps(state, { updates }, { createId: () => crypto.randomUUID() });
+    expect(() =>
+      update([
+        {
+          instanceId: rive.id,
+          name: "modelProperties",
+          type: "json",
+          value: {},
+        },
+      ])
+    ).toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+    expect(() =>
+      bindProps(
+        state,
+        {
+          bindings: [
+            {
+              instanceId: rive.id,
+              name: "modelProperties",
+              binding: { type: "expression", value: "prices.apple" },
+            },
+          ],
+        },
+        { createId: () => crypto.randomUUID() }
+      )
+    ).toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+    expect(() =>
+      update([
+        {
+          instanceId: rive.id,
+          name: "modelProperties-parent-path",
+          type: "string[]",
+          value: ["apple"],
+        },
+        {
+          instanceId: rive.id,
+          name: "modelProperties-parent-value",
+          type: "json",
+          value: {},
+        },
+      ])
+    ).toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+    expect(() =>
+      update([
+        {
+          instanceId: rive.id,
+          name: "modelProperties-other-path",
+          type: "string[]",
+          value: ["apple", "price"],
+        },
+      ])
+    ).toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+    expect(() =>
+      update([
+        {
+          instanceId: rive.id,
+          name: "modelProperties-parent-path",
+          type: "string[]",
+          value: ["apple"],
+        },
+        {
+          instanceId: rive.id,
+          name: "modelProperties-parent-object",
+          type: "boolean",
+          value: true,
+        },
+      ])
+    ).not.toThrow();
+    state.props.set(
+      "parent",
+      prop("modelProperties", {
+        id: "parent",
+        type: "expression",
+        value: "prices",
+      })
+    );
+    expect(() =>
+      update([
+        {
+          instanceId: rive.id,
+          name: "modelProperties-child-value",
+          type: "number",
+          value: 20,
+        },
+      ])
+    ).toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+    expect(() =>
+      update([
+        { instanceId: rive.id, name: "title", type: "string", value: "ok" },
+      ])
+    ).not.toThrow();
+  });
+
+  test("rejects a text replacement that makes legacy object paths overlap", () => {
+    const rive = { ...image, component: "Rive" };
+    const state = {
+      instances: new Map([[rive.id, rive]]),
+      props: new Map<string, Prop>([
+        ["a", prop("rive-a-name", { id: "a", value: "apple" })],
+        [
+          "value",
+          prop("rive-a-value", { id: "value", type: "number", value: 1 }),
+        ],
+        ["b", prop("rive-b-name", { id: "b", value: "pear/price" })],
+      ]),
+    };
+    expect(() =>
+      replacePropText(
+        state,
+        {
+          find: "pear",
+          replace: "apple",
+          match: "substring",
+          limit: 10,
+        },
+        { createId: () => crypto.randomUUID() }
+      )
+    ).toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+  });
+
+  test("does not mistake hyphenated row IDs for another conflicting row", () => {
+    const rive = { ...image, component: "Rive" };
+    const state = {
+      instances: new Map([[rive.id, rive]]),
+      props: new Map<string, Prop>([
+        ["a", prop("rive-a-name", { id: "a", value: "price" })],
+        ["b", prop("rive-b-name", { id: "b", value: "price" })],
+        ["a-b", prop("rive-a-b-name", { id: "a-b", value: "color" })],
+      ]),
+    };
+    expect(() =>
+      updateProps(
+        state,
+        {
+          updates: [
+            {
+              instanceId: rive.id,
+              name: "rive-a-b-value",
+              type: "string",
+              value: "red",
+            },
+          ],
+        },
+        { createId: () => crypto.randomUUID() }
+      )
+    ).not.toThrow();
+  });
   test.each([
     ["Image", "src", "image", "png", true, true],
     ["Image", "src", "video", "mp4", false, false],
@@ -1011,7 +1243,7 @@ describe("updateProps", () => {
     }
   );
 
-  test.each(["Image", "Lottie"])(
+  test.each(["Image", "Lottie", "Rive"])(
     "only resets %s Alt when the final source changes and no Alt is supplied",
     (component) => {
       const source = prop("src", { type: "asset", value: "old" });
@@ -2840,4 +3072,30 @@ test("connecting by group alone stores the first name and gives unnamed entries 
   expect(action.value.animations[0].name).toBeUndefined();
   expect(update("none")).toBe("");
   expect(update("left")).toBe("1");
+});
+
+test("renaming a group entry updates only its Rive property, including through a nested group", () => {
+  const { state, save } = animationPlayers();
+  state.instances.get("video")!.component = "Rive";
+  for (const [name, value] of [
+    ["rive-a-group", "left"],
+    ["rive-b-group", "nearest"],
+    ["rive-a-animation", "Outro"],
+    ["rive-b-animation", "Outro"],
+    ["modelProperties-c-group", "left"],
+    ["modelProperties-c-animation", "Outro"],
+  ]) {
+    state.props.set(name, {
+      id: name,
+      instanceId: "video",
+      name,
+      type: "string",
+      value,
+    });
+  }
+  save(["Intro", "Finish", "Hold"], { oldName: "Outro", newName: "Finish" });
+  expect(state.props.get("rive-a-animation")?.value).toBe("Finish");
+  expect(state.props.get("rive-b-animation")?.value).toBe("Outro");
+  expect(state.props.get("modelProperties-c-animation")?.value).toBe("Finish");
+  expect(state.props.get("videoanimation")?.value).toBe("Outro");
 });

@@ -50,3 +50,23 @@ test("accepts component text content editor metadata", () => {
     }).textContent
   ).toEqual(textContent);
 });
+
+test("keeps literal property names at every level of an object control", () => {
+  const text = { type: "string", control: "text", required: false };
+  const object = (properties: Record<string, unknown>) => ({
+    type: "object",
+    control: "object",
+    required: false,
+    properties,
+  });
+  const meta = {
+    props: {
+      settings: object({
+        "a.b": object({
+          "a/b": object({ ["__proto__"]: text, constructor: text }),
+        }),
+      }),
+    },
+  };
+  expect(wsComponentMeta.parse(meta)).toEqual(meta);
+});

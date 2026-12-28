@@ -1,3 +1,4 @@
+import { getPropRowField, getObjectPropPath } from "@webstudio-is/sdk/runtime";
 import { createContext } from "react";
 import type { ReadableAtom } from "nanostores";
 
@@ -85,4 +86,52 @@ export const subscribeToPlayback = ({
     unsubscribe();
     unobserve();
   };
+};
+
+export type PlayerProperty = {
+  name?: string;
+  group?: string;
+  animation?: string;
+  start?: unknown;
+  end?: unknown;
+  value?: unknown;
+};
+
+// Connection fields are passed next to the projected property object.
+// Consume only declared fields so other attributes reach the wrapper.
+export const takePlayerProperties = (
+  props: object,
+  row: NonNullable<Parameters<typeof getPropRowField>[1]>,
+  nameFromPath: (path: string[]) => string | undefined
+) => {
+  const rows = new Map<string, PlayerProperty>();
+  for (const [key, value] of Object.entries(props)) {
+    const field = getPropRowField(key, row);
+    if (!field) {
+      continue;
+    }
+    Reflect.deleteProperty(props, key);
+    const legacy = field.namespace !== row.namespace;
+    if (
+      field.field === "object" ||
+      (legacy && field.field === "path") ||
+      (!legacy && field.field === "name")
+    ) {
+      continue;
+    }
+    const property = rows.get(field.prefix) ?? {};
+    if (field.field === "path") {
+      const path = getObjectPropPath(field.field, value);
+      if (path) {
+        property.name = nameFromPath(path);
+      }
+    } else if (
+      ["value", "start", "end"].includes(field.field) ||
+      typeof value === "string"
+    ) {
+      Object.assign(property, { [field.field]: value });
+    }
+    rows.set(field.prefix, property);
+  }
+  return [...rows.values()];
 };

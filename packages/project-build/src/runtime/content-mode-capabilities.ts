@@ -16,6 +16,11 @@ import {
   type Styles,
   type WsComponentMeta,
 } from "@webstudio-is/sdk";
+import {
+  getObjectPropOwner,
+  getObjectPropField,
+  getObjectPropPath,
+} from "@webstudio-is/sdk/runtime";
 import { getMediaAssetPropNames } from "./props";
 import { findProp } from "./prop-utils";
 
@@ -167,15 +172,54 @@ const getInstancePropMetas = ({
   capabilities,
   instance,
   propName,
+  props = capabilities.props,
 }: {
   capabilities: ContentModeCapabilities;
   instance: Instance;
   propName: Prop["name"];
+  props?: Props;
 }) => {
   const propMetas: PropMeta[] = [];
-  const propMeta = capabilities.metas.get(instance.component)?.props?.[
-    propName
-  ];
+  const declared = capabilities.metas.get(instance.component)?.props;
+  const propMeta = declared?.[propName];
+  if (declared && !propMeta && propName.endsWith("-value")) {
+    const metas = Object.entries(declared);
+    const owner = getObjectPropOwner(propName, metas);
+    if (owner) {
+      let meta = declared[owner];
+      if (meta.control !== "object") {
+        return [];
+      }
+      const row = getObjectPropField(propName, owner, meta);
+      if (!row) {
+        return [];
+      }
+      const key = row.namespace === meta.legacyNamespace ? "name" : "path";
+      const field = findProp(props.values(), instance.id, row.prefix + key);
+      if (
+        !field ||
+        field.type === "expression" ||
+        getObjectPropOwner(field.name, metas) !== owner
+      ) {
+        return [];
+      }
+      const path = getObjectPropPath(key, field.value);
+      if (!path?.length) {
+        return [];
+      }
+      for (const key of path) {
+        if (
+          meta.control !== "object" ||
+          meta.contentMode === false ||
+          !Object.hasOwn(meta.properties, key)
+        ) {
+          return [];
+        }
+        meta = meta.properties[key];
+      }
+      return [meta];
+    }
+  }
   if (propMeta !== undefined) {
     propMetas.push(propMeta);
   }
@@ -278,6 +322,7 @@ export const getContentModePropEligibility = ({
     capabilities,
     instance,
     propName: prop.name,
+    props,
   });
   const contentModePropMeta = propMetas.find(
     (propMeta) => propMeta.contentMode === true

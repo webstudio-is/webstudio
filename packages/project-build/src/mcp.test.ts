@@ -12058,6 +12058,8 @@ const createAnimationMcp = (assets: BuilderState["assets"] = new Map()) => {
   let version = 1;
   const contractsByCommand = new Map(
     [
+      "bind-props",
+      "create-variable",
       "list-breakpoints",
       "create-breakpoint",
       "list-keyframes",
@@ -12211,6 +12213,176 @@ test("offers a standalone Video with native playback controls", async () => {
   );
 });
 
+test("inserts a Rive player, connects a named animation, and binds its number through MCP", async () => {
+  const mcp = createAnimationMcp();
+  const details = await mcp.callTool({
+    name: "components.get",
+    input: { component: "Rive" },
+  });
+  expect(details.structuredContent.data).toMatchObject({
+    props: {
+      renderer: {
+        defaultValue: "Canvas",
+        options: ["Canvas", "WebGL2"],
+      },
+    },
+  });
+  const inserted = await mcp.callTool({
+    name: "insert-component",
+    input: { component: "Rive", parentInstanceId: "anim-group" },
+  });
+  const [instanceId] = (
+    inserted.structuredContent.data as { rootInstanceIds: string[] }
+  ).rootInstanceIds;
+  await mcp.callTool({
+    name: "update-props",
+    input: {
+      updates: [
+        {
+          instanceId: "anim-group",
+          name: "action",
+          type: "animationAction",
+          value: { type: "scroll", animations: [{ name: "Gauge" }] },
+        },
+        {
+          instanceId,
+          name: "src",
+          type: "string",
+          value: "https://example.com/gauge.riv",
+        },
+        { instanceId, name: "group", type: "string", value: "nearest" },
+        { instanceId, name: "renderer", type: "string", value: "WebGL2" },
+        { instanceId, name: "timeline", type: "boolean", value: true },
+        { instanceId, name: "rive-a-name", type: "string", value: "width" },
+        {
+          instanceId,
+          name: "rive-a-group",
+          type: "string",
+          value: "anim-group",
+        },
+        {
+          instanceId,
+          name: "modelProperties-b-path",
+          type: "string[]",
+          value: ["apple", "stockChange"],
+        },
+        {
+          instanceId,
+          name: "modelProperties-b-group",
+          type: "string",
+          value: "anim-group",
+        },
+        {
+          instanceId,
+          name: "stateMachineInputs-c-path",
+          type: "string[]",
+          value: ["level"],
+        },
+        {
+          instanceId,
+          name: "stateMachineInputs-c-group",
+          type: "string",
+          value: "anim-group",
+        },
+        { instanceId, name: "number", type: "string", value: "level" },
+        { instanceId, name: "startValue", type: "number", value: 20 },
+        { instanceId, name: "endValue", type: "number", value: 80 },
+      ],
+    },
+  });
+  await mcp.callTool({
+    name: "create-variable",
+    input: {
+      scopeInstanceId: "anim-group",
+      name: "gaugeValue",
+      value: { type: "number", value: 42 },
+    },
+  });
+  await mcp.callTool({
+    name: "bind-props",
+    input: {
+      bindings: [
+        {
+          instanceId,
+          name: "rive-a-start",
+          binding: { type: "expression", value: "gaugeValue" },
+        },
+        {
+          instanceId,
+          name: "modelProperties-b-value",
+          binding: { type: "expression", value: "gaugeValue" },
+        },
+        {
+          instanceId,
+          name: "stateMachineInputs-c-start",
+          binding: { type: "expression", value: "gaugeValue" },
+        },
+        {
+          instanceId,
+          name: "value",
+          binding: { type: "expression", value: "gaugeValue" },
+        },
+      ],
+    },
+  });
+  await expect(
+    mcp.callTool({
+      name: "bind-props",
+      input: {
+        bindings: [
+          {
+            instanceId,
+            name: "modelProperties",
+            binding: { type: "expression", value: "gaugeValue" },
+          },
+        ],
+      },
+    })
+  ).rejects.toMatchObject({
+    issues: [expect.objectContaining({ code: "NESTED_PROPERTY_CONFLICT" })],
+  });
+  const inspected = await mcp.callTool({
+    name: "inspect-instance",
+    input: { instanceId, include: ["props"] },
+  });
+  expect(inspected.structuredContent.data).toMatchObject({
+    props: expect.arrayContaining([
+      expect.objectContaining({ name: "rive-a-animation", value: "Gauge" }),
+      expect.objectContaining({ name: "rive-a-start", type: "expression" }),
+      expect.objectContaining({
+        name: "modelProperties-b-path",
+        value: ["apple", "stockChange"],
+      }),
+      expect.objectContaining({
+        name: "modelProperties-b-animation",
+        value: "Gauge",
+      }),
+      expect.objectContaining({
+        name: "modelProperties-b-value",
+        type: "expression",
+      }),
+      expect.objectContaining({
+        name: "stateMachineInputs-c-path",
+        value: ["level"],
+      }),
+      expect.objectContaining({
+        name: "stateMachineInputs-c-animation",
+        value: "Gauge",
+      }),
+      expect.objectContaining({
+        name: "stateMachineInputs-c-start",
+        type: "expression",
+      }),
+      expect.objectContaining({ name: "animation", value: "Gauge" }),
+      expect.objectContaining({ name: "renderer", value: "WebGL2" }),
+      expect.objectContaining({ name: "number", value: "level" }),
+      expect.objectContaining({ name: "value", type: "expression" }),
+      expect.objectContaining({ name: "startValue", value: 20 }),
+      expect.objectContaining({ name: "endValue", value: 80 }),
+    ]),
+  });
+});
+
 test("inserts Lottie and round-trips its source and playback settings through MCP", async () => {
   const panelItems = flattenBuilderComponentPanelItems(
     listBuilderComponentPanelItems({
@@ -12254,6 +12426,15 @@ test("inserts Lottie and round-trips its source and playback settings through MC
       direction: { defaultValue: "forward" },
       fit: { defaultValue: "contain" },
       animationId: { control: "select" },
+      stateMachine: { type: "string", control: "select" },
+      inputs: {
+        control: "object",
+        rowFields: ["group", "animation", "start", "end"],
+      },
+      slots: {
+        control: "object",
+        rowFields: ["group", "animation", "start", "end"],
+      },
       player: {
         label: "Player",
         type: "string",
@@ -12288,6 +12469,7 @@ test("inserts Lottie and round-trips its source and playback settings through MC
   expect(await inspect()).toMatchObject({
     props: expect.arrayContaining([
       expect.objectContaining({ name: "player", value: "Auto" }),
+      expect.objectContaining({ name: "stateMachine", value: "Auto" }),
     ]),
   });
   await expect(
@@ -12305,6 +12487,7 @@ test("inserts Lottie and round-trips its source and playback settings through MC
   const settings = {
     player: "Lightweight",
     animationId: "logo",
+    stateMachine: "switch",
     group: "anim-group",
     animation: "Intro",
     timeline: true,
@@ -12317,12 +12500,19 @@ test("inserts Lottie and round-trips its source and playback settings through MC
     startFrame: 5,
     endFrame: 20,
   };
-  const updates = Object.entries(settings).map(([name, value]) => ({
-    instanceId,
-    name,
-    type: typeof value,
-    value,
-  }));
+  const updates = [
+    ...Object.entries(settings).map(([name, value]) => ({
+      instanceId,
+      name,
+      type: typeof value,
+      value,
+    })),
+    { instanceId, name: "slots-a-path", type: "string[]", value: ["paint"] },
+    { instanceId, name: "slots-a-group", type: "string", value: "anim-group" },
+    { instanceId, name: "slots-a-animation", type: "string", value: "Intro" },
+    { instanceId, name: "slots-a-start", type: "string", value: "#ff0000" },
+    { instanceId, name: "slots-a-end", type: "string", value: "#0000ff" },
+  ];
   const setSource = (value: string, type = "asset") =>
     adapter.callTool({
       name: "update-props",
@@ -12400,6 +12590,7 @@ test("inserts Lottie and round-trips its source and playback settings through MC
   expect(await inspect()).toMatchObject({
     props: expect.arrayContaining([
       expect.objectContaining({ name: "animation", value: "Reveal" }),
+      expect.objectContaining({ name: "slots-a-animation", value: "Reveal" }),
     ]),
   });
   await expect(

@@ -75,6 +75,7 @@ const EXTENSION_TO_DISPLAY_CATEGORY: Record<
   webm: "Video",
 
   // Images
+  riv: "Images",
   jpg: "Images",
   jpeg: "Images",
   png: "Images",
