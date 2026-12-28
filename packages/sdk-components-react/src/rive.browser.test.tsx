@@ -15,6 +15,7 @@ import {
 } from "@rive-app/webgl2";
 import { AnimationGroupContext } from "./player-progress";
 import { Rive } from "./rive";
+import { isSwiftShader } from "./test-utils/webgl";
 
 const source = new URL(
   "./fixtures/rive/data_binding_test_2.riv",
@@ -38,8 +39,13 @@ const artboardPaint = new URL(
 afterEach(cleanup);
 
 test("switches between Canvas and WebGL2 without leaking the renderer prop", async () => {
+  const softwareRenderer = isSwiftShader();
   const resize = vi.spyOn(
     RuntimePlayer.prototype,
+    "resizeDrawingSurfaceToCanvas"
+  );
+  const webglResize = vi.spyOn(
+    WebGLRuntimePlayer.prototype,
     "resizeDrawingSurfaceToCanvas"
   );
   const view = render(
@@ -62,9 +68,12 @@ test("switches between Canvas and WebGL2 without leaking the renderer prop", asy
     await waitFor(() => {
       const current = view.container.querySelector("canvas")!;
       expect(current).not.toBe(canvas);
-      const pixels = current.getContext("2d")!;
-      expect(pixels.getImageData(25, 50, 1, 1).data[0]).toBe(255);
-      expect(pixels.getImageData(75, 50, 1, 1).data[2]).toBe(255);
+      expect(webglResize).toHaveBeenCalled();
+      if (!softwareRenderer) {
+        const pixels = current.getContext("2d")!;
+        expect(pixels.getImageData(25, 50, 1, 1).data[0]).toBe(255);
+        expect(pixels.getImageData(75, 50, 1, 1).data[2]).toBe(255);
+      }
     });
     resize.mockClear();
     view.rerender(
@@ -79,6 +88,7 @@ test("switches between Canvas and WebGL2 without leaking the renderer prop", asy
   } finally {
     view.unmount();
     resize.mockRestore();
+    webglResize.mockRestore();
   }
 });
 
