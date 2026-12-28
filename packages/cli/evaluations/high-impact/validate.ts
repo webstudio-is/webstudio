@@ -2131,6 +2131,18 @@ const validateFormModesAuthoring = (
         instance.component === "ws:element") &&
       (instance.tag === "form" || getProp(instance.id, "tag") === "form")
   );
+  const hasLabel = (form: EvaluationInstance | undefined, label: string) =>
+    form !== undefined &&
+    (form.label === label || getProp(form.id, "aria-label") === label);
+  recordCheck(
+    checks,
+    failures,
+    "formLabels",
+    hasLabel(contact, "Contact") &&
+      hasLabel(search, "Search") &&
+      hasLabel(native, "Native"),
+    "Label the three forms Contact, Search, and Native."
+  );
   const contactActions = getProp(contact?.id ?? "", "action");
   const searchActions = getProp(search?.id ?? "", "action");
   const inspectedForms = [contact, search, native].every((instance) => {

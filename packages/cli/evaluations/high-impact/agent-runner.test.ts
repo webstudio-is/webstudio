@@ -34,6 +34,12 @@ describe("high-impact agent runner", () => {
     }
   );
 
+  test("can label each form in the Form modes task", () => {
+    expect(getFixtureToolNames(formModesAuthoringFixture)).toContain(
+      "set-instance-label"
+    );
+  });
+
   test("uses visual guidance for the design-reference task", () => {
     const task = createMinimalAgentTask(designInputFixture, {
       kind: "source",

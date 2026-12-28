@@ -1280,6 +1280,7 @@ describe("Form modes evaluation", () => {
     expect(result.checks.resourceFormMode).toBe("passed");
     expect(result.checks.navigationFormMode).toBe("passed");
     expect(result.checks.nativeFormMode).toBe("passed");
+    expect(result.checks.formLabels).toBe("passed");
     expect(result.checks.formModesRegistryDiscovery).toBe(expected);
   });
 });
@@ -2420,8 +2421,37 @@ describe("Form modes authoring evaluation", () => {
     expect(result.checks.resourceFormMode).toBe("passed");
     expect(result.checks.navigationFormMode).toBe("passed");
     expect(result.checks.nativeFormMode).toBe("passed");
+    expect(result.checks.formLabels).toBe("passed");
     expect(result.checks.formModesRegistryDiscovery).toBe("passed");
   });
+  test.each(["contact", "search", "native"])(
+    "requires the correct label on the %s form itself",
+    (id) => {
+      const data = project();
+      const form = data.instances.find((instance) => instance.id === id)!;
+      const label = form.label!;
+      delete form.label;
+      data.instances
+        .find((instance) => instance.id === "form-root")!
+        .children.push({ type: "text", value: "Contact • Search • Native" });
+      data.props.push({
+        id: "unrelated-label",
+        instanceId: id,
+        name: "label",
+        type: "string",
+        value: label,
+      });
+      const evaluate = () =>
+        evaluateHighImpactOutcome({
+          fixture: formModesAuthoringFixture,
+          project: data,
+          toolCalls: calls,
+        }).checks.formLabels;
+      expect(evaluate()).toBe("failed");
+      form.label = id === "search" ? "Contact" : "Search";
+      expect(evaluate()).toBe("failed");
+    }
+  );
   test("requires a named search input inside the Search form", () => {
     const data = project();
     const evaluate = () =>

@@ -88,6 +88,7 @@ const fixtureToolNames = {
     "insert-component",
     "list-instances",
     "inspect-instance",
+    "set-instance-label",
     "update-props",
     "set-text-content",
     "update-text",
