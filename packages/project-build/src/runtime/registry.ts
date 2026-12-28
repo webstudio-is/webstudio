@@ -11,6 +11,7 @@ import {
 } from "../contracts/input-schema";
 import {
   assetType,
+  contentBlockDocumentProp,
   contentBlockSource as contentBlockSourceSchema,
   findWritableContentBlockDocumentBindings,
   instanceFilterInput,
@@ -25,6 +26,7 @@ import * as assetResources from "./asset-resources";
 import * as bindingVerification from "./binding-verification";
 import * as assetFolders from "./asset-folders";
 import * as components from "./components";
+import { findProp } from "./prop-utils";
 import * as collection from "./collection";
 import * as data from "./data";
 import * as fonts from "./fonts";
@@ -512,8 +514,26 @@ export const builderRuntimeOperations = [
         state,
         ...input,
       });
+      const documentProp = findProp(
+        state.props?.values() ?? [],
+        input.blockInstanceId,
+        contentBlockDocumentProp
+      );
+      const parameter =
+        documentProp?.type === "parameter"
+          ? state.dataSources?.get(documentProp.value)
+          : undefined;
       return {
         source: inspected.source,
+        ...(parameter?.type === "parameter" &&
+        parameter.scopeInstanceId === input.blockInstanceId
+          ? {
+              documentParameter: {
+                name: parameter.name,
+                scopeInstanceId: parameter.scopeInstanceId,
+              },
+            }
+          : {}),
         readwriteTextBindings: findWritableContentBlockDocumentBindings({
           instances: state.instances ?? new Map(),
           props: state.props ?? new Map(),

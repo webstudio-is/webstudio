@@ -122,8 +122,28 @@ describe("high-impact fixture API", () => {
           draft: false,
         },
       });
-      await run("reload-content-block-source", occurrence);
-      await run("inspect-content-block-source", occurrence);
+      const reloadAndInspect = async () => {
+        const calls = [
+          { tool: "reload-content-block-source", input: occurrence },
+          { tool: "inspect-content-block-source", input: occurrence },
+        ];
+        const { stdout } = await execFileAsync(
+          process.execPath,
+          [cli, "mcp", "run", JSON.stringify(calls)],
+          { cwd: projectDirectory, env }
+        );
+        const output = JSON.parse(stdout);
+        expect(output).toMatchObject({
+          ok: true,
+          data: { results: calls.map(({ tool }) => ({ tool, ok: true })) },
+        });
+        return output.data.results[1].structuredContent.data;
+      };
+      const { documentParameter } = await reloadAndInspect();
+      expect(documentParameter).toEqual({
+        name: "document",
+        scopeInstanceId: occurrence.blockInstanceId,
+      });
       const document = await parseMarkdownDocumentSource({
         source: api.getAssetSource("article-file")!,
       });
@@ -155,10 +175,9 @@ describe("high-impact fixture API", () => {
         childIndex: 0,
         mode: "expression",
         expressionBindingMode: "readwrite",
-        text: "document.frontmatter.author.name",
+        text: `${documentParameter.name}.frontmatter.author.name`,
       });
-      await run("reload-content-block-source", occurrence);
-      const inspected = await run("inspect-content-block-source", occurrence);
+      const inspected = await reloadAndInspect();
       expect(inspected.readwriteTextBindings).toEqual([
         {
           instanceId: "article-author",

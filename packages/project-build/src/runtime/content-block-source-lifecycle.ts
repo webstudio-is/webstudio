@@ -15,6 +15,7 @@ import type { BuilderPatchChange } from "../contracts/patch";
 import type { BuilderState } from "../state/builder-state";
 import { createInstanceDeletePayload } from "./instances";
 import { mergeBuilderPatchChanges } from "./mutation";
+import { findProp } from "./prop-utils";
 
 export type PreparedContentBlockSourceLifecycle = Readonly<{
   action: "connect" | "switch" | "disconnect";
@@ -146,10 +147,10 @@ const createDocumentParameterPayload = (
   state: BuilderState,
   blockInstanceId: string
 ): BuilderPatchChange[] => {
-  const existing = Array.from(state.props?.values() ?? []).find(
-    (prop) =>
-      prop.instanceId === blockInstanceId &&
-      prop.name === contentBlockDocumentProp
+  const existing = findProp(
+    state.props?.values() ?? [],
+    blockInstanceId,
+    contentBlockDocumentProp
   );
   if (existing?.type === "parameter") {
     return [];
