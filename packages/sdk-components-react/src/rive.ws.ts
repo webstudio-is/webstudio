@@ -5,7 +5,6 @@ import { div } from "@webstudio-is/sdk/normalize.css";
 import { props } from "./__generated__/rive.props";
 import { playerProps } from "./player-meta";
 
-// Picker wording is a placeholder pending review in PR #6816.
 export const meta: WsComponentMeta = {
   icon: RiveIcon,
   category: "media",
