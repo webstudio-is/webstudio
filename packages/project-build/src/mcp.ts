@@ -2788,6 +2788,16 @@ export const mcpArgumentExamples: Record<
   "create-resource": [
     {
       resource: {
+        name: "Submit",
+        method: "post",
+        url: "https://api.example.com/submit",
+        headers: [],
+      },
+      scopeInstanceId: "form-id",
+      exposeAsDataSource: true,
+    },
+    {
+      resource: {
         name: "Posts",
         method: "get",
         url: "https://api.example.com/posts",
@@ -6190,6 +6200,47 @@ const getTemplateRootComponent = (
     : undefined;
 };
 
+const searchFormGuidance =
+  "For a search form, remove unrelated required fields or make them optional so visitors can submit only the search term.";
+
+const formTemplateRecipe = {
+  searchForm: {
+    tool: "update-props",
+    input: {
+      updates: [
+        { instanceId: "<form-id>", name: "action", type: "json", value: [] },
+        {
+          instanceId: "<name-field-id>",
+          name: "name",
+          type: "string",
+          value: "q",
+        },
+        {
+          instanceId: "<name-field-id>",
+          name: "type",
+          type: "string",
+          value: "search",
+        },
+        ...["email", "subject", "message"].map((name) => ({
+          instanceId: `<${name}-field-id>`,
+          name: "required",
+          type: "boolean",
+          value: false,
+        })),
+      ],
+    },
+  },
+  emptyText: {
+    childCount: 0,
+    tool: "set-text-content",
+    input: {
+      operation: "set",
+      instanceId: "<empty-instance-id>",
+      text: "<text>",
+    },
+  },
+};
+
 const getTemplateDetails = (input: unknown) => {
   const requested = getTemplateInput(input);
   const templateName = requested.startsWith("template:")
@@ -6222,13 +6273,11 @@ const getTemplateDetails = (input: unknown) => {
   const template = templates.get(item.meta.component);
   const formUsage =
     item.meta.component === "form"
-      ? " For a search form, remove unrelated required fields or make them optional so visitors can submit only the search term. The Form template adds formProgress: status is idle or pending, loaded and total start at 0 and measure bytes for the whole request; total 0 means unknown. Files contain id, fieldName, name, size, and type without per-file transfer counts. Find its ID with list-variables and read webstudio://project/expressions before binding the editable Progress container or its children with bind-props; style them with update-styles. Browser submission supplies live progress; forms.simulate-submission and preview.submit-form report only final outcomes."
+      ? ` ${searchFormGuidance} The Form template adds formProgress: status is idle or pending, loaded and total start at 0 and measure bytes for the whole request; total 0 means unknown. Files contain id, fieldName, name, size, and type without per-file transfer counts. Find its ID with list-variables and read webstudio://project/expressions before binding the editable Progress container or its children with bind-props; style them with update-styles. Browser submission supplies live progress; forms.simulate-submission and preview.submit-form report only final outcomes.`
       : "";
   return {
     found: true,
     usage: `Use insert-component with component "${item.meta.insert.component}" when you want Webstudio to insert this registered template automatically. The files entry is the shadcn-compatible registry:file representation of the same template payload.${formUsage}`,
-    ...item,
-    template: template?.template,
     recipe: {
       insert: {
         tool: "insert-component",
@@ -6248,7 +6297,10 @@ const getTemplateDetails = (input: unknown) => {
           verbose: true,
         },
       },
+      ...(item.meta.component === "form" ? formTemplateRecipe : {}),
     },
+    ...item,
+    template: template?.template,
   };
 };
 
@@ -7312,10 +7364,14 @@ const metaGoalGuides = [
           tool: "update-text",
           calls: "once per requested designed text field",
         },
-        { tool: "update-content-block-frontmatter", calls: 1 },
+        {
+          tool: "update-content-block-frontmatter",
+          calls: 1,
+          replacesAllProperties: true,
+        },
         { tool: "reload-content-block-source", calls: 1 },
         { tool: "inspect-content-block-source", calls: 1 },
-        { tool: "audit", calls: 1 },
+        { tool: "audit", calls: 1, input: { pagePath: "<page-path>" } },
       ],
       connectSource: {
         blockInstanceId: "<block-instance-id>",
@@ -10148,7 +10204,24 @@ export const createProjectSessionMcpCore = <Command extends string = string>({
       const needsVisualVerification = operation.writeNamespaces.some(
         (namespace) => visualVerificationWriteNamespaces.has(namespace)
       );
+      const clearedFormAction =
+        name === "update-props" &&
+        envelope.state.committed &&
+        envelope.transaction?.payload.some(
+          ({ namespace, patches }) =>
+            namespace === "props" &&
+            patches.some(
+              (patch) =>
+                "value" in patch &&
+                isPlainRecord(patch.value) &&
+                patch.value.name === "action" &&
+                patch.value.type === "json" &&
+                Array.isArray(patch.value.value) &&
+                patch.value.value.length === 0
+            )
+        );
       const next = [
+        ...(clearedFormAction ? [searchFormGuidance] : []),
         ...(needsBindingVerification
           ? [
               "After changing props, variables, or resources, run verify-bindings for the changed page or instance and resolve every finding.",

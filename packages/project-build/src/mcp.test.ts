@@ -46,6 +46,9 @@ import {
   listBuilderComponentPanelItems,
 } from "./runtime/component-catalog";
 import { insertFragmentInput } from "./runtime/components";
+import { propUpdatesInput, updateProps } from "./runtime/props";
+import { resourceCreateInput } from "./runtime/data";
+import { setTextContentInput } from "./runtime/instances";
 import { createEmptyWebstudioFragment } from "./runtime/component-template";
 import {
   projectSessionBusyMessage,
@@ -5365,10 +5368,14 @@ describe("project session mcp adapter", () => {
             tool: "update-text",
             calls: "once per requested designed text field",
           },
-          { tool: "update-content-block-frontmatter", calls: 1 },
+          {
+            tool: "update-content-block-frontmatter",
+            calls: 1,
+            replacesAllProperties: true,
+          },
           { tool: "reload-content-block-source", calls: 1 },
           { tool: "inspect-content-block-source", calls: 1 },
-          { tool: "audit", calls: 1 },
+          { tool: "audit", calls: 1, input: { pagePath: "<page-path>" } },
         ],
         connectSource: {
           blockInstanceId: expect.any(String),
@@ -6340,6 +6347,77 @@ describe("project session mcp adapter", () => {
     );
   });
 
+  test("includes a scoped POST example with no custom headers", () => {
+    const contract = runtimeContractById.get("resources.create")!;
+    const [tool] = listProjectSessionMcpTools([
+      publicOperation({
+        ...contract,
+        description: contract.command,
+        method: "mutation",
+        permit: "edit",
+      }),
+    ]);
+    const examples = tool!.mcpExamples!.map((example) =>
+      resourceCreateInput.parse(example)
+    );
+    expect(examples).toContainEqual(
+      expect.objectContaining({
+        resource: expect.objectContaining({ method: "post", headers: [] }),
+        scopeInstanceId: expect.any(String),
+        exposeAsDataSource: true,
+      })
+    );
+  });
+
+  test("returns search guidance only when committing a cleared Form action", async () => {
+    const template = getComponentTemplates().get("form")!.template;
+    const state = {
+      instances: new Map(template.instances.map((item) => [item.id, item])),
+      props: new Map(template.props.map((item) => [item.id, item])),
+    };
+    const instanceId = template.instances.find(
+      (item) => item.component === "ResourceForm"
+    )!.id;
+    const contract = runtimeContractById.get("instances.updateProps")!;
+    const adapter = createProjectSessionMcpCore({
+      operations: [
+        publicOperation({
+          ...contract,
+          description: contract.command,
+          method: "mutation",
+          permit: "edit",
+        }),
+      ],
+      createProjectSession: createSessionFactory(),
+      executeOperation: async ({ input, dryRun }) => {
+        const { payload, result } = updateProps(
+          state,
+          propUpdatesInput.parse(input),
+          { createId: () => "new-prop" }
+        );
+        return createEnvelope({
+          operationId: contract.id,
+          result,
+          state: { committed: !dryRun, freshness: {} },
+          transaction: { id: "tx", payload },
+        });
+      },
+    });
+    const next = async (value: unknown[], dryRun = false) =>
+      (
+        await adapter.callTool({
+          name: "update-props",
+          input: {
+            dryRun,
+            updates: [{ instanceId, name: "action", type: "json", value }],
+          },
+        })
+      ).structuredContent.meta.next;
+    const contact = await next([{ dataSourceId: "contact" }]);
+    expect(await next([])).toHaveLength((contact?.length ?? 0) + 1);
+    expect(await next([], true)).toBeUndefined();
+  });
+
   test("searches registry-only templates without duplicating component templates", async () => {
     const adapter = createProjectSessionMcpCore({
       operations: publicMcpOperations,
@@ -6392,6 +6470,11 @@ describe("project session mcp adapter", () => {
               parentInstanceId: "<parent-instance-id>",
             },
           },
+          searchForm: expect.objectContaining({ tool: "update-props" }),
+          emptyText: expect.objectContaining({
+            childCount: 0,
+            tool: "set-text-content",
+          }),
           discoverChildren: {
             tool: "list-instances",
             input: {
@@ -6407,6 +6490,32 @@ describe("project session mcp adapter", () => {
         }),
       })
     );
+    const { recipe } = formDetails.structuredContent.data as {
+      recipe: { searchForm: { input: unknown }; emptyText: { input: unknown } };
+    };
+    expect(setTextContentInput.parse(recipe.emptyText.input).operation).toBe(
+      "set"
+    );
+    const { updates } = propUpdatesInput.parse(recipe.searchForm.input);
+    expect(updates).toContainEqual(
+      expect.objectContaining({ name: "action", type: "json", value: [] })
+    );
+    const template = getComponentTemplates().get("form")!.template;
+    const requiredFields = template.props.filter(
+      (prop) => prop.name === "required" && prop.value === true
+    );
+    expect(requiredFields.length).toBeGreaterThan(0);
+    for (const field of requiredFields) {
+      const fieldName = template.props.find(
+        (prop) => prop.instanceId === field.instanceId && prop.name === "name"
+      )?.value;
+      const instanceId = `<${fieldName}-field-id>`;
+      expect(updates).toContainEqual(
+        fieldName === "name"
+          ? { instanceId, name: "type", type: "string", value: "search" }
+          : { instanceId, name: "required", type: "boolean", value: false }
+      );
+    }
     const formIdSearch = await adapter.callTool({
       name: "components.search",
       input: { brief: "template:form" },

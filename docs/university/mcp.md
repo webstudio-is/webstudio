@@ -1561,6 +1561,19 @@ source of truth. For tools with no required arguments, pass `{}`.
 ```json
 {
   "resource": {
+    "name": "Submit",
+    "method": "post",
+    "url": "https://api.example.com/submit",
+    "headers": []
+  },
+  "scopeInstanceId": "form-id",
+  "exposeAsDataSource": true
+}
+```
+
+```json
+{
+  "resource": {
     "name": "Posts",
     "method": "get",
     "url": "https://api.example.com/posts",
