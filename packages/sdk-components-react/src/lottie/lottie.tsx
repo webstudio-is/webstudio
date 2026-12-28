@@ -17,7 +17,6 @@ import {
   inspectLottieData,
   LottieArchiveInspectionError,
   lottieAutoDescriptions,
-  lottiePropertyFields,
   lottiePropertyNamespaces,
   loadLottieData,
   readLottieAnimation,
@@ -35,6 +34,7 @@ import {
   AnimationGroupContext,
   resolveGroup,
   subscribeToPlayback,
+  subscribeToTimeline,
 } from "../player-progress";
 
 type Playback = PlayerSettings & {
@@ -311,9 +311,11 @@ const Player = ({
     const element = canvasRef.current?.parentElement;
     const source = element && controller?.connect(element, animation);
     if (source && timeline) {
-      return source.$progress.subscribe((progress) => {
-        const fraction = Math.min(1, Math.max(0, progress ?? 0));
-        player.setFrame(first + fraction * (final - first));
+      return subscribeToTimeline({
+        $progress: source.$progress,
+        start: first,
+        end: final,
+        update: (value) => player.setFrame(value),
       });
     }
     if (start === end) {
@@ -432,11 +434,7 @@ export const Lottie = forwardRef<HTMLDivElement, Props>(
     const [clickPlayer, setClickPlayer] = useState<DotLottie>();
     const properties = lottiePropertyNamespaces.map((namespace) => ({
       namespace,
-      rows: takePlayerProperties(
-        props,
-        { namespace, fields: ["path", "object", ...lottiePropertyFields] },
-        (path) => (path.length === 1 ? path[0] : undefined)
-      ),
+      rows: takePlayerProperties(props, namespace),
     }));
     return (
       <div

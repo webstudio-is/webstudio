@@ -1,6 +1,6 @@
 import { colord } from "colord";
 
-const color = (value: unknown) => {
+export const parsePlayerColor = (value: unknown) => {
   if (typeof value === "string") {
     const parsed = colord(value);
     if (parsed.isValid()) {
@@ -14,8 +14,8 @@ export const colorRange = (
   end: unknown,
   write: (r: number, g: number, b: number, a: number) => void
 ) => {
-  const from = color(start);
-  const to = start === end ? from : color(end);
+  const from = parsePlayerColor(start);
+  const to = start === end ? from : parsePlayerColor(end);
   if (!from || !to) {
     return;
   }

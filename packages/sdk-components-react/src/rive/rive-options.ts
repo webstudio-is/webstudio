@@ -6,20 +6,6 @@ import type {
 import type { PropMeta } from "@webstudio-is/sdk";
 import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 
-const rowFields = ["group", "animation", "start", "end"];
-export const rivePropertyRow = {
-  namespace: "modelProperties",
-  aliases: ["rive"],
-  rowFields,
-  fields: ["path", "name", "object", ...rowFields, "value"],
-} as const;
-
-export const riveInputRow = {
-  namespace: "stateMachineInputs",
-  rowFields,
-  fields: ["path", "object", ...rowFields, "value"],
-} as const;
-
 // StateMachineInputType values from the pinned runtime; keep the runtime lazy.
 export const riveInputTypes = new Map([
   [56, "number"],

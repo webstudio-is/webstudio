@@ -29,9 +29,8 @@ import {
   applyRiveProperty,
   type PropertyState,
 } from "./rive-progress";
+import { rivePropertyRow, riveInputRow } from "./constants";
 import {
-  rivePropertyRow,
-  riveInputRow,
   riveInputTypes,
   getRiveOptions,
   getModelProperties,
@@ -511,9 +510,7 @@ export const Rive = forwardRef<
     const rows = takePlayerProperties(props, rivePropertyRow, (path) =>
       path.some((key) => key.includes("/")) ? undefined : path.join("/")
     );
-    const inputs = takePlayerProperties(props, riveInputRow, (path) =>
-      path.length === 1 ? path[0] : undefined
-    );
+    const inputs = takePlayerProperties(props, riveInputRow);
     return (
       <div
         {...props}

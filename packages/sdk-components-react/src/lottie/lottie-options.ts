@@ -6,7 +6,6 @@ import type { Data, DotLottie, Manifest } from "@lottiefiles/dotlottie-web";
 import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 import type { LottieAnimation } from "./lottie-player-types";
 
-export const lottiePropertyFields = ["group", "animation", "start", "end"];
 export const lottiePropertyNamespaces = ["inputs", "slots"] as const;
 
 export const lottieAutoDescriptions = {

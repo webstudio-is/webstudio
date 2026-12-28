@@ -3,9 +3,9 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import rive from "@rive-app/canvas";
 import { expect, test } from "vitest";
+import { rivePropertyRow } from "./constants";
 import {
   getHostedAssetUrl,
-  rivePropertyRow,
   getRiveOptions,
   readRiveFile,
 } from "./rive-options";

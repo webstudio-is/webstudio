@@ -1,5 +1,7 @@
 import type { PropMeta } from "@webstudio-is/sdk";
 
+export const playerPropertyFields = ["group", "animation", "start", "end"];
+
 export const playerProps = {
   group: {
     required: false,

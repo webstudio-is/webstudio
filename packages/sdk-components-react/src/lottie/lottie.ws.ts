@@ -1,5 +1,4 @@
-import { lottiePropertyFields } from "./lottie-options";
-import { playerProps } from "../player-meta";
+import { playerPropertyFields, playerProps } from "../player-meta";
 import { LottieIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
@@ -75,7 +74,7 @@ export const meta: WsComponentMeta = {
       control: "object",
       required: false,
       properties: {},
-      rowFields: lottiePropertyFields,
+      rowFields: playerPropertyFields,
     },
     slots: {
       label: "Slots",
@@ -83,7 +82,7 @@ export const meta: WsComponentMeta = {
       control: "object",
       required: false,
       properties: {},
-      rowFields: lottiePropertyFields,
+      rowFields: playerPropertyFields,
     },
     animationId: {
       label: "Animation",
