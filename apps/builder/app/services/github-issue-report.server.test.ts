@@ -81,6 +81,103 @@ const report: IssueReportInput = {
 };
 
 describe("GitHub issue reports", () => {
+  test("adds an approved patch to a matching issue", async () => {
+    const contribution = {
+      approved: true as const,
+      baseCommit: "a".repeat(40),
+      patch: "diff --git a/a b/a\n+```\n",
+      reproduction: "Reproduced and verified.",
+      tests: "Regression passed.",
+    };
+    const requests: Array<{ url: URL; init?: RequestInit }> = [];
+    const request: typeof fetch = async (input, init) => {
+      const url = new URL(input.toString());
+      requests.push({ url, init });
+      return url.pathname === "/search/issues"
+        ? Response.json({
+            items: [
+              {
+                number: 6020,
+                html_url:
+                  "https://github.com/webstudio-is/webstudio/issues/6020",
+              },
+            ],
+          })
+        : Response.json({ id: 1 });
+    };
+    await publishIssueReport(
+      { ...report, contribution },
+      { getInstallationToken: async () => "token", request }
+    );
+    expect(requests[1]?.url.pathname).toBe(
+      "/repos/webstudio-is/webstudio/issues/6020/comments"
+    );
+    const body = JSON.parse(String(requests[1]?.init?.body)).body;
+    expect(body).toContain(contribution.baseCommit);
+    expect(body).toContain(contribution.patch);
+    expect(body).toContain(contribution.reproduction);
+    expect(body).toContain(contribution.tests);
+    expect(body).toContain("````diff");
+  });
+
+  test("reports a failed patch comment instead of claiming success", async () => {
+    const contribution = {
+      approved: true as const,
+      baseCommit: "a".repeat(40),
+      patch: "diff --git a/a b/a\n+fixed\n",
+      reproduction: "Reproduced.",
+      tests: "Passed.",
+    };
+    const request: typeof fetch = async (input) =>
+      new URL(input.toString()).pathname === "/search/issues"
+        ? Response.json({
+            items: [
+              {
+                number: 6020,
+                html_url:
+                  "https://github.com/webstudio-is/webstudio/issues/6020",
+              },
+            ],
+          })
+        : new Response(null, { status: 403 });
+    await expect(
+      publishIssueReport(
+        { ...report, contribution },
+        {
+          getInstallationToken: async () => "token",
+          request,
+        }
+      )
+    ).rejects.toThrow("HTTP 403");
+  });
+
+  test("includes an approved patch in a newly created issue", async () => {
+    const contribution = {
+      approved: true as const,
+      baseCommit: "b".repeat(40),
+      patch: "diff --git a/a b/a\n+fixed\n",
+      reproduction: "Reproduced.",
+      tests: "Passed.",
+    };
+    const requests: Array<{ url: URL; init?: RequestInit }> = [];
+    const request: typeof fetch = async (input, init) => {
+      const url = new URL(input.toString());
+      requests.push({ url, init });
+      return url.pathname === "/search/issues"
+        ? Response.json({ items: [] })
+        : Response.json({
+            number: 6021,
+            html_url: "https://github.com/webstudio-is/webstudio/issues/6021",
+          });
+    };
+    await publishIssueReport(
+      { ...report, contribution },
+      { getInstallationToken: async () => "token", request }
+    );
+    expect(JSON.parse(String(requests[1]?.init?.body)).body).toContain(
+      contribution.patch
+    );
+  });
   test("formats the complete LLM-authored workflow and agent runtime", () => {
     const body = formatIssueReport(report);
 

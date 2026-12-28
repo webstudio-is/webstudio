@@ -216,6 +216,21 @@ export const issueReportInput = z
     agent: issueReportAgent,
     runtime: issueReportRuntime.optional(),
     report: issueReportContent,
+    contribution: z
+      .object({
+        approved: z
+          .literal(true)
+          .describe("The user reviewed and approved this exact submission."),
+        baseCommit: z.string().regex(/^[a-f0-9]{40}$/),
+        patch: z.string().min(1).max(40_000),
+        reproduction: reportText,
+        tests: reportText,
+      })
+      .strict()
+      .optional()
+      .describe(
+        "A user-reviewed proposed fix. Exclude credentials and private project data."
+      ),
   })
   .strict()
   .describe(

@@ -23,6 +23,18 @@ const getReportMarker = (deduplicationKey: string) =>
 const formatItems = (items: readonly string[]) =>
   items.map((item, index) => `${index + 1}. ${item}`).join("\n");
 
+const formatContribution = (
+  contribution: NonNullable<IssueReportInput["contribution"]>
+) => {
+  const fence = "`".repeat(
+    Math.max(
+      3,
+      ...[...contribution.patch.matchAll(/`+/g)].map(([run]) => run.length + 1)
+    )
+  );
+  return `## Proposed fix\n\nBase commit: \`${contribution.baseCommit}\`\n\n### Reproduction\n\n${contribution.reproduction}\n\n### Tests\n\n${contribution.tests}\n\n### Patch\n\n${fence}diff\n${contribution.patch}\n${fence}`;
+};
+
 const formatRuntime = (runtime: IssueReportInput["runtime"]) =>
   [
     "## Technical runtime",
@@ -135,6 +147,7 @@ const formatFailureDiagnostics = (runtime: IssueReportInput["runtime"]) => {
 export const formatIssueReport = ({
   agent,
   category,
+  contribution,
   deduplicationKey,
   report,
   runtime,
@@ -189,6 +202,7 @@ ${formatFailureDiagnostics(runtime)}
 ## Acceptance criteria
 
 ${formatItems(report.acceptanceCriteria)}
+${contribution === undefined ? "" : `\n${formatContribution(contribution)}\n`}
 `;
 
 const requestGitHub = async <Result>({
@@ -303,6 +317,15 @@ export const publishIssueReport = async (
   });
   const existing = search.items?.[0];
   if (existing !== undefined) {
+    if (input.contribution !== undefined) {
+      await requestGitHub({
+        method: "POST",
+        path: `/repos/${reportRepository}/issues/${existing.number}/comments`,
+        request,
+        token,
+        body: { body: formatContribution(input.contribution) },
+      });
+    }
     return {
       status: "existing",
       issueNumber: existing.number,
