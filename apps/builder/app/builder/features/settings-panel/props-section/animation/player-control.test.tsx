@@ -157,6 +157,18 @@ test("aligns property controls and stacks them only for narrow rows or long labe
           {field("src", image.src)}
           {field("direction", lottie.direction)}
           {field("optimize", image.optimize)}
+          <div data-medium-label>
+            {field(
+              "stateMachine",
+              {
+                type: "string",
+                control: "select",
+                required: false,
+                options: ["State Machine 1"],
+              },
+              "State Machine 1"
+            )}
+          </div>
           <div data-long-label>
             {field("animationTimelineSelection", lottie.fit, "contain")}
           </div>
@@ -225,6 +237,16 @@ test("aligns property controls and stacks them only for narrow rows or long labe
       longLabel.getBoundingClientRect().bottom
     );
     expect(longSelect.getBoundingClientRect().width).toBe(panel.width);
+    const medium = container.querySelector("[data-medium-label]")!;
+    const mediumLabel = medium.querySelector("button")!;
+    const mediumSelect = medium.querySelector('[role="combobox"]')!;
+    expect(mediumSelect.getBoundingClientRect().top).toBeLessThan(
+      mediumLabel.getBoundingClientRect().bottom
+    );
+    expect(mediumSelect.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+      mediumLabel.getBoundingClientRect().right
+    );
+    expect(mediumSelect.getBoundingClientRect().right).toBe(panel.right);
 
     await render(longValue);
     expect(select.textContent).toBe(longValue);
@@ -232,6 +254,11 @@ test("aligns property controls and stacks them only for narrow rows or long labe
     for (const width of [216, 140, 96]) {
       container.style.width = `${width}px`;
       expect(container.scrollWidth).toBe(container.clientWidth);
+      if (width < 216) {
+        expect(mediumSelect.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+          mediumLabel.getBoundingClientRect().bottom
+        );
+      }
       for (const control of [select, asset]) {
         const text = control.querySelector("span")!;
         expect(getComputedStyle(text).textOverflow).toBe("ellipsis");

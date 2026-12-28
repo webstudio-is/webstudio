@@ -231,10 +231,10 @@ export const ResponsiveLayout = ({
           flexBasis:
             fitContent || growWithContent !== undefined
               ? "max-content"
-              : `max(${theme.spacing[22]}, 100% - ${labelWidth} - ${gap})`,
+              : theme.spacing[22],
           minWidth:
             growWithContent !== undefined
-              ? `min(100%, max(${theme.spacing[22]}, 100% - ${labelWidth} - ${gap}))`
+              ? `min(100%, ${theme.spacing[22]})`
               : undefined,
           flexGrow: 1,
           maxWidth: "100%",
