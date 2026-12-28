@@ -8,7 +8,7 @@ import {
   defaultReactSdkContext,
 } from "@webstudio-is/react-sdk/runtime";
 import { atom } from "nanostores";
-import { Rive as RuntimePlayer } from "@rive-app/canvas";
+import { Rive as RuntimePlayer, StateMachineInput } from "@rive-app/canvas";
 import { AnimationGroupContext } from "./player-progress";
 import { Rive } from "./rive";
 
@@ -475,4 +475,83 @@ test("switches the rendered artboard and restores it on reverse and removal", as
   view.rerender(configure(false));
   await waitFor(() => expect(renderedColor()).toBe("blue"));
   expect(progress.lc).toBe(0);
+});
+
+test("updates and animates legacy state-machine inputs, restores removed values and releases replaced players", async () => {
+  const src = new URL(
+    "./fixtures/rive/runtime_nested_inputs.riv",
+    import.meta.url
+  ).href;
+  const progress = atom<number | undefined>(0.25);
+  const group = {
+    connect: () => ({ $progress: progress, $visible: atom(true) }),
+  };
+  const play = vi.spyOn(RuntimePlayer.prototype, "play");
+  const fire = vi.spyOn(StateMachineInput.prototype, "fire");
+  const configure = (connected = true, artboard = "CircleOuter") => (
+    <AnimationGroupContext.Provider value={group}>
+      <Rive
+        src={src}
+        artboard={artboard}
+        style={{ width: 200, height: 200 }}
+        {...Object.fromEntries(
+          projectObjectProps({
+            metas: meta.props,
+            values: new Map<string, unknown>(
+              connected
+                ? [
+                    ["stateMachineInputs-b-path", ["CircleOuterState"]],
+                    ["stateMachineInputs-b-value", true],
+                    ["stateMachineInputs-c-path", ["CircleOuterTrigger"]],
+                    ["stateMachineInputs-c-group", "nearest"],
+                    ["stateMachineInputs-c-start", 0.5],
+                    ["stateMachineInputs-a-path", ["CircleOuterNumber"]],
+                    ["stateMachineInputs-a-group", "nearest"],
+                    ["stateMachineInputs-a-start", 0],
+                    ["stateMachineInputs-a-end", 100],
+                  ]
+                : []
+            ),
+            render: Object.fromEntries,
+          })
+        )}
+      />
+    </AnimationGroupContext.Provider>
+  );
+  try {
+    const view = render(configure());
+    const currentPlayer = () =>
+      play.mock.contexts.at(-1) as RuntimePlayer | undefined;
+    const inputValues = () =>
+      currentPlayer()
+        ?.stateMachineInputs("CircleStateMachine")
+        ?.map(({ value }) => value);
+    await waitFor(() => expect(inputValues()).toEqual([25, undefined, true]));
+    expect(
+      view.container.querySelector("[stateMachineInputs-a-path]")
+    ).toBeNull();
+    expect(fire).not.toHaveBeenCalled();
+    progress.set(0.75);
+    await waitFor(() => expect(inputValues()?.[0]).toBe(75));
+    expect(fire).toHaveBeenCalledTimes(1);
+    view.rerender(configure(false));
+    await waitFor(() => expect(inputValues()).toEqual([0, undefined, false]));
+    expect(progress.lc).toBe(0);
+    view.rerender(configure());
+    await waitFor(() => expect(inputValues()?.[0]).toBe(75));
+    const previous = currentPlayer();
+    view.rerender(configure(true, "MainArtboard"));
+    await waitFor(() => expect(currentPlayer()).not.toBe(previous));
+    expect(
+      currentPlayer()
+        ?.stateMachineInputs("MainStateMachine")
+        ?.map(({ name }) => name)
+    ).toEqual(["MainBool"]);
+    expect(progress.lc).toBe(0);
+    view.unmount();
+    expect(progress.lc).toBe(0);
+  } finally {
+    play.mockRestore();
+    fire.mockRestore();
+  }
 });

@@ -204,7 +204,7 @@ const getStandaloneInitialProps = ({
       (item) => item.meta.control === "form-action"
     );
   if (component === "Rive") {
-    const legacy = ["number", "value", "startValue", "endValue"];
+    const legacy = ["timeline", "number", "value", "startValue", "endValue"];
     if (
       !initialProps.some((item) => legacy.includes(item.propName) && item.prop)
     ) {
@@ -284,7 +284,8 @@ const renderProperty = (
       <ObjectControl
         key={propName}
         renderLeaf={
-          component === "Rive" && propName === "modelProperties"
+          component === "Rive" &&
+          ["modelProperties", "stateMachineInputs"].includes(propName)
             ? renderRiveProperty
             : component === "Lottie" && meta.rowFields
               ? (leaf) => renderPlayerProperty(component, leaf)

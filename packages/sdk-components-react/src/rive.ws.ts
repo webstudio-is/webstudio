@@ -1,4 +1,4 @@
-import { rivePropertyRow } from "./rive-options";
+import { riveInputRow, rivePropertyRow } from "./rive-options";
 import { RiveIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
@@ -20,6 +20,7 @@ export const meta: WsComponentMeta = {
     "src",
     "alt",
     "modelProperties",
+    "stateMachineInputs",
     "artboard",
     "stateMachine",
     "autoplay",
@@ -43,12 +44,24 @@ export const meta: WsComponentMeta = {
       legacyNamespace: rivePropertyRow.aliases[0],
       rowFields: rivePropertyRow.rowFields,
     },
+    stateMachineInputs: {
+      type: "object",
+      control: "object",
+      required: false,
+      label: "State machine inputs",
+      properties: {},
+      rowFields: riveInputRow.rowFields,
+    },
     group: {
       ...playerProps.group,
       label: "Group",
       ancestorReference: {
         ...playerProps.group.ancestorReference,
-        rowNamespace: [rivePropertyRow.namespace, ...rivePropertyRow.aliases],
+        rowNamespace: [
+          rivePropertyRow.namespace,
+          ...rivePropertyRow.aliases,
+          riveInputRow.namespace,
+        ],
       },
     },
     timeline: { ...props.timeline, label: "Timeline" },

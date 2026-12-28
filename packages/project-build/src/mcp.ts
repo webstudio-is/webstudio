@@ -5778,12 +5778,12 @@ const getComponentStateUsage = (
 };
 
 const playerGuidance =
-  "Set group on Video, Lottie, or Rive to none, nearest, or an ancestor Animation Group instance ID. Set animation to the name of an animation in that group. Turn Timeline on to follow its progress, or off to play and pause.";
+  "Set group on Video or Lottie to none, nearest, or an ancestor Animation Group instance ID. Set animation to the name of an animation in that group. Turn Timeline on to follow its progress, or off to play and pause.";
 
 const animationComponentGuidanceByComponent = new Map<string, string>([
   [
     "Rive",
-    `${playerGuidance} Inspect a .riv file with components.get, using source.assetId or source.url. Include source.artboard to see that artboard's state machines and number paths. Set artboard, stateMachine and number to exact names from the result. Set value with update-props or bind-props. A connected timeline controls the selected number using startValue and endValue in the file author's units. Leave controls enabled to let visitors pause playback.`,
+    "Inspect a .riv file with components.get using source.assetId or source.url. Include source.artboard and source.stateMachine to discover modelProperties and stateMachineInputs. Use update-props or bind-props to set property rows; each row can select its own group and animation. Number and color ranges use start and end. Set group and animation on Rive to play and pause it with an Animation Group. The older Timeline and Number controls remain available for saved settings. Leave controls enabled to let visitors pause playback.",
   ],
   ["Video", playerGuidance],
   [

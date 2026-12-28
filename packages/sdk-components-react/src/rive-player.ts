@@ -65,4 +65,6 @@ export const loadRiveFile = async (
   })),
   Rive,
   Layout,
+  StateMachineInstance: (await RuntimeLoader.awaitInstance())
+    .StateMachineInstance,
 });

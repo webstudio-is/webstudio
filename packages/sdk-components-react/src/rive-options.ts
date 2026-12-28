@@ -1,5 +1,8 @@
 import type { FileAsset, RiveFile } from "@rive-app/canvas";
-import type { ViewModelInstance } from "@rive-app/canvas/rive_advanced.mjs";
+import type {
+  StateMachineInstance,
+  ViewModelInstance,
+} from "@rive-app/canvas/rive_advanced.mjs";
 import type { PropMeta } from "@webstudio-is/sdk";
 import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 
@@ -10,6 +13,19 @@ export const rivePropertyRow = {
   rowFields,
   fields: ["path", "name", "object", ...rowFields, "value"],
 } as const;
+
+export const riveInputRow = {
+  namespace: "stateMachineInputs",
+  rowFields,
+  fields: ["path", "object", ...rowFields, "value"],
+} as const;
+
+// StateMachineInputType values from the pinned runtime; keep the runtime lazy.
+export const riveInputTypes = new Map([
+  [56, "number"],
+  [58, "trigger"],
+  [59, "boolean"],
+]);
 
 const propertyKeys = new Map<string, string>([
   ["number", "number"],
@@ -194,7 +210,11 @@ const collectProperties = ({
 
 export const getRiveOptions = (
   file: ReturnType<RiveFile["getInstance"]>,
-  artboardName?: string
+  artboardName?: string,
+  inputs?: {
+    StateMachineInstance: typeof StateMachineInstance;
+    stateMachine?: string;
+  }
 ): PropOptions => {
   if (!file) {
     throw new Error();
@@ -222,7 +242,10 @@ export const getRiveOptions = (
     try {
       const options: PropOptions = {
         artboard: { options: artboards, value: artboardName || selected?.name },
-        stateMachine: { options: machines, value: machines[0] },
+        stateMachine: {
+          options: machines,
+          value: inputs?.stateMachine || machines[0],
+        },
       };
       for (const key of propertyKeys.values()) {
         options[key] = { options: [] };
@@ -235,6 +258,34 @@ export const getRiveOptions = (
           options,
         });
       }
+      const properties: Record<string, PropMeta> = Object.create(null);
+      options.stateMachineTrigger = { options: [] };
+      if (selected && inputs) {
+        const machineName = inputs.stateMachine || machines[0];
+        const machine = machineName && selected.stateMachineByName(machineName);
+        if (machine) {
+          const state = new inputs.StateMachineInstance(machine, selected);
+          try {
+            for (let index = 0; index < state.inputCount(); index++) {
+              const input = state.input(index);
+              const type = riveInputTypes.get(input.type);
+              if (!type || !input.name) {
+                continue;
+              }
+              properties[input.name] =
+                type === "number"
+                  ? { type: "number", control: "number", required: false }
+                  : { type: "boolean", control: "boolean", required: false };
+              if (type === "trigger") {
+                options.stateMachineTrigger.options.push(input.name);
+              }
+            }
+          } finally {
+            state.delete();
+          }
+        }
+      }
+      options.stateMachineInputs = { options: [], properties };
       options.modelProperties = {
         options: [],
         properties: getModelProperties(options),

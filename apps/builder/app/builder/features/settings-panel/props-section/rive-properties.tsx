@@ -8,7 +8,9 @@ export const renderRiveProperty = (props: ObjectLeafProps) => {
   const { context, prefix, path, field } = props;
   const { design, instanceId, computed, saved, onChange, remove, options } =
     context;
-  const name = path.join("/");
+  const inputs = context.namespace === "stateMachineInputs";
+  const name = inputs ? path[0] : path.join("/");
+  const triggers = inputs ? options?.stateMachineTrigger : options?.riveTrigger;
   const start = prefix + "start";
   const offset = computed.get(start);
   return renderPlayerProperty("Rive", props, () => (
@@ -44,8 +46,10 @@ export const renderRiveProperty = (props: ObjectLeafProps) => {
           />
         </PropertyLabelContext.Provider>
       )}
-      {!options?.riveTrigger?.options.includes(name) && field("value", "Value")}
-      {options?.riveArtboard?.options.includes(name) && field("end", "End")}
+      {!triggers?.options.includes(name) && field("value", "Value")}
+      {!inputs &&
+        options?.riveArtboard?.options.includes(name) &&
+        field("end", "End")}
     </>
   ));
 };

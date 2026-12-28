@@ -75,6 +75,26 @@ test("expands long text properties across the panel and returns short values to 
     expect(textarea.getBoundingClientRect().left).toBeGreaterThanOrEqual(
       container.getBoundingClientRect().left + 80
     );
+    const probe = document.createElement("span");
+    const font = getComputedStyle(textarea);
+    Object.assign(probe.style, {
+      position: "absolute",
+      visibility: "hidden",
+      whiteSpace: "pre",
+      fontFamily: font.fontFamily,
+      fontSize: font.fontSize,
+      fontWeight: font.fontWeight,
+      letterSpacing: font.letterSpacing,
+    });
+    probe.textContent = "WWWWWWWWWWWW";
+    document.body.appendChild(probe);
+    container.style.width = `${probe.getBoundingClientRect().width + 99}px`;
+    probe.remove();
+    await act(async () => userEvent.fill(textarea, "WWWWWWWWWWWW"));
+    expect(textarea.getBoundingClientRect().left).toBeLessThanOrEqual(
+      container.getBoundingClientRect().left + 1
+    );
+    container.style.width = "216px";
     await act(async () =>
       userEvent.fill(
         textarea,
@@ -743,9 +763,9 @@ test("adds, connects and removes Rive properties independently", async () => {
     const panel = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(panel).toBeTruthy();
     expect(panel.textContent).toContain("No properties added.");
-    const choose = async (label: string, value: string) => {
+    const choose = async (label: string, value: string, target = panel) => {
       const field = [
-        ...panel.querySelectorAll<HTMLElement>('[role="combobox"]'),
+        ...target.querySelectorAll<HTMLElement>('[role="combobox"]'),
       ].findLast((item) => item.textContent?.trim() === label);
       expect(field).toBeDefined();
       field!.scrollIntoView({ block: "center" });
@@ -979,6 +999,54 @@ test("adds, connects and removes Rive properties independently", async () => {
     expect(panel.querySelectorAll("color-input")).toHaveLength(2);
     expect(preview()).toBeUndefined();
     expect(saved()).toBe("#0070ff");
+
+    // Legacy state-machine inputs can share names with model properties.
+    await act(async () => userEvent.keyboard("{Escape}"));
+    act(() =>
+      setModelOptions(selector.join(","), {
+        riveBoolean: { options: ["enabled"] },
+        stateMachineTrigger: { options: ["fire"] },
+        stateMachineInputs: {
+          options: [],
+          properties: {
+            enabled: { type: "boolean", control: "boolean", required: false },
+            fire: { type: "boolean", control: "boolean", required: false },
+          },
+        },
+      })
+    );
+    expect(container.textContent).toContain("State machine inputs");
+    const inputButton = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "0 properties"
+    )!;
+    expect(inputButton).toBeTruthy();
+    await act(async () => userEvent.click(inputButton));
+    await expect
+      .poll(() => document.querySelector('[role="dialog"]'))
+      .toBeTruthy();
+    const inputPanel = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    await add(inputPanel, "enabled");
+    await add(inputPanel, "fire");
+    expect(inputPanel.querySelectorAll('[role="combobox"]').length).toBe(2);
+    await choose("None", "Cards", inputPanel);
+    expect(inputPanel.textContent).toContain("Start");
+    expect(
+      rows()
+        .filter(
+          (prop) =>
+            prop.name.startsWith("stateMachineInputs-") &&
+            prop.name.endsWith("-path")
+        )
+        .map((prop) => prop.value)
+    ).toEqual([["enabled"], ["fire"]]);
+    expect(
+      rows().some(
+        (prop) =>
+          prop.name.startsWith("modelProperties-") &&
+          Array.isArray(prop.value) &&
+          prop.value[0] === "enabled"
+      )
+    ).toBe(true);
   } finally {
     act(() => root.unmount());
     container.remove();

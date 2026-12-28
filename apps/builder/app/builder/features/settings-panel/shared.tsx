@@ -252,6 +252,7 @@ export const ResponsiveLayout = ({
                 height: 0,
                 paddingLeft: theme.spacing[3],
                 paddingRight: theme.spacing[4],
+                borderInline: "1px solid transparent",
               }}
             >
               {growWithContent}

@@ -8,7 +8,12 @@ import {
   useState,
   type ComponentProps,
 } from "react";
-import type { Alignment, Fit, Rive as RuntimePlayer } from "@rive-app/canvas";
+import type {
+  Alignment,
+  Fit,
+  Rive as RuntimePlayer,
+  StateMachineInput,
+} from "@rive-app/canvas";
 import { selectorIdAttribute } from "@webstudio-is/react-sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import {
@@ -26,6 +31,8 @@ import {
 } from "./rive-progress";
 import {
   rivePropertyRow,
+  riveInputRow,
+  riveInputTypes,
   getRiveOptions,
   getModelProperties,
   getRivePropertyTypes,
@@ -60,12 +67,16 @@ type Playback = PlayerSettings & {
   autoplay?: boolean;
   controls?: boolean;
   modelProperties?: Record<string, unknown>;
+  stateMachineInputs?: Record<string, unknown>;
   number?: string;
   value?: number;
   startValue?: number;
   endValue?: number;
 };
-type ConfiguredPlayback = Playback & { riveProperties: PlayerProperty[] };
+type ConfiguredPlayback = Playback & {
+  riveProperties: PlayerProperty[];
+  inputProperties: PlayerProperty[];
+};
 type Source = Awaited<ReturnType<typeof loadRiveFile>>;
 type PlayerProps = ConfiguredPlayback & { loaded: Source; selector?: string };
 
@@ -83,6 +94,8 @@ const Player = ({
   endValue,
   riveProperties,
   modelProperties,
+  stateMachineInputs,
+  inputProperties,
   group,
   animation,
   timeline,
@@ -98,8 +111,12 @@ const Player = ({
   const [manualPlay, setManualPlay] = useState<boolean>();
   const [playing, setPlaying] = useState(false);
   const options = useMemo(
-    () => getRiveOptions(loaded.file, artboard),
-    [loaded, artboard]
+    () =>
+      getRiveOptions(loaded.file, artboard, {
+        StateMachineInstance: loaded.StateMachineInstance,
+        stateMachine,
+      }),
+    [loaded, artboard, stateMachine]
   );
   const selectedMachine = stateMachine || options.stateMachine.value;
   const invalidSelection = Boolean(
@@ -253,26 +270,49 @@ const Player = ({
         }
       }
     }
-    for (const property of configured.values()) {
+    const entries: { property: PlayerProperty; input?: StateMachineInput }[] = [
+      ...configured.values(),
+    ].map((property) => ({ property }));
+    const inputs = new Map(
+      inputProperties.map((property) => [property.name, property])
+    );
+    for (const [name, value] of Object.entries(stateMachineInputs ?? {})) {
+      inputs.set(name, { ...inputs.get(name), name, value });
+    }
+    const activeInputs =
+      inputs.size && selectedMachine
+        ? player.stateMachineInputs(selectedMachine)
+        : [];
+    for (const input of activeInputs ?? []) {
+      const property = inputs.get(input.name);
+      if (property) {
+        entries.push({ property, input });
+      }
+    }
+    for (const { property, input } of entries) {
       const { name, group, animation } = property;
-      if (!name || name === number) {
+      if (!name || (!input && name === number)) {
         continue;
       }
-      const type = propertyTypes.get(name);
+      const type = input
+        ? riveInputTypes.get(input.type)
+        : propertyTypes.get(name);
       if (!type) {
         continue;
       }
       const selected = resolveGroup(ancestor, group);
-      const state = previous.current.get(name) ?? {};
+      const key = JSON.stringify([Boolean(input), name]);
+      const state = previous.current.get(key) ?? {};
       const update = applyRiveProperty({
         player,
+        input,
         name,
         type,
         property,
         state,
         animated: Boolean(selected),
       });
-      next.set(name, state);
+      next.set(key, state);
       if (selected && update) {
         timelines.push({
           progress: selected.connect(root, animation).$progress,
@@ -303,6 +343,9 @@ const Player = ({
     ancestor,
     riveProperties,
     modelProperties,
+    stateMachineInputs,
+    inputProperties,
+    selectedMachine,
     propertyTypes,
     number,
     controller,
@@ -431,6 +474,7 @@ export const Rive = forwardRef<
       autoplay,
       controls,
       modelProperties,
+      stateMachineInputs,
       number,
       value,
       startValue,
@@ -449,6 +493,9 @@ export const Rive = forwardRef<
     const { renderer } = useContext(ReactSdkContext);
     const rows = takePlayerProperties(props, rivePropertyRow, (path) =>
       path.some((key) => key.includes("/")) ? undefined : path.join("/")
+    );
+    const inputs = takePlayerProperties(props, riveInputRow, (path) =>
+      path.length === 1 ? path[0] : undefined
     );
     return (
       <div
@@ -472,6 +519,8 @@ export const Rive = forwardRef<
             startValue={startValue}
             endValue={endValue}
             modelProperties={modelProperties}
+            stateMachineInputs={stateMachineInputs}
+            inputProperties={inputs}
             riveProperties={rows}
             group={group}
             animation={animation}

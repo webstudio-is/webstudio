@@ -12259,6 +12259,18 @@ test("inserts a Rive player, connects a named animation, and binds its number th
           type: "string",
           value: "anim-group",
         },
+        {
+          instanceId,
+          name: "stateMachineInputs-c-path",
+          type: "string[]",
+          value: ["level"],
+        },
+        {
+          instanceId,
+          name: "stateMachineInputs-c-group",
+          type: "string",
+          value: "anim-group",
+        },
         { instanceId, name: "number", type: "string", value: "level" },
         { instanceId, name: "startValue", type: "number", value: 20 },
         { instanceId, name: "endValue", type: "number", value: 80 },
@@ -12285,6 +12297,11 @@ test("inserts a Rive player, connects a named animation, and binds its number th
         {
           instanceId,
           name: "modelProperties-b-value",
+          binding: { type: "expression", value: "gaugeValue" },
+        },
+        {
+          instanceId,
+          name: "stateMachineInputs-c-start",
           binding: { type: "expression", value: "gaugeValue" },
         },
         {
@@ -12329,6 +12346,18 @@ test("inserts a Rive player, connects a named animation, and binds its number th
       }),
       expect.objectContaining({
         name: "modelProperties-b-value",
+        type: "expression",
+      }),
+      expect.objectContaining({
+        name: "stateMachineInputs-c-path",
+        value: ["level"],
+      }),
+      expect.objectContaining({
+        name: "stateMachineInputs-c-animation",
+        value: "Gauge",
+      }),
+      expect.objectContaining({
+        name: "stateMachineInputs-c-start",
         type: "expression",
       }),
       expect.objectContaining({ name: "animation", value: "Gauge" }),

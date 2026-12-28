@@ -283,3 +283,96 @@ test("reconnecting an inactive entry before an active one keeps the player runni
   expect(pauses).toBe(1);
   disconnect?.();
 });
+
+test("updates legacy inputs independently from identically named model properties and resets them", () => {
+  const modelNumber = { value: 7 };
+  const modelBoolean = { value: false };
+  let modelFired = 0;
+  let inputFired = 0;
+  const player = {
+    viewModelInstance: {
+      number: () => modelNumber,
+      boolean: () => modelBoolean,
+      trigger: () => ({ trigger: () => modelFired++ }),
+    },
+  } as unknown as rive.Rive;
+  const number = { value: 12 } as rive.StateMachineInput;
+  const boolean = { value: false } as rive.StateMachineInput;
+  const trigger = {
+    fire: () => inputFired++,
+  } as unknown as rive.StateMachineInput;
+  const numberState: PropertyState = {};
+  const booleanState: PropertyState = {};
+  applyRiveProperty({
+    player,
+    name: "same",
+    type: "number",
+    input: number,
+    property: { value: 40 },
+    state: numberState,
+    animated: false,
+  });
+  applyRiveProperty({
+    player,
+    name: "same",
+    type: "boolean",
+    input: boolean,
+    property: { value: true },
+    state: booleanState,
+    animated: false,
+  });
+  const triggerState: PropertyState = {};
+  const update = () =>
+    applyRiveProperty({
+      player,
+      name: "same",
+      type: "trigger",
+      input: trigger,
+      property: { start: 0.5 },
+      state: triggerState,
+      animated: true,
+    });
+  let advance = update();
+  advance?.(0.5);
+  advance = update();
+  advance?.(1);
+  expect([modelNumber.value, modelBoolean.value, modelFired]).toEqual([
+    7,
+    false,
+    0,
+  ]);
+  expect([number.value, boolean.value, inputFired]).toEqual([40, true, 1]);
+  advance?.(0);
+  advance?.(1);
+  expect(inputFired).toBe(2);
+  numberState.reset?.();
+  booleanState.reset?.();
+  expect([number.value, boolean.value]).toEqual([12, false]);
+  const withoutModel = {} as rive.Rive;
+  applyRiveProperty({
+    player: withoutModel,
+    name: "same",
+    type: "number",
+    input: number,
+    property: { start: 10, end: 30 },
+    state: {},
+    animated: true,
+  })?.(0.25);
+  expect(number.value).toBe(15);
+});
+
+test("restores a boolean input when its binding becomes empty", () => {
+  const input = { value: false } as rive.StateMachineInput;
+  const entry = {
+    player: {} as rive.Rive,
+    name: "enabled",
+    type: "boolean",
+    input,
+    state: {} as PropertyState,
+    animated: false,
+  };
+  applyRiveProperty({ ...entry, property: { value: true } });
+  expect(input.value).toBe(true);
+  applyRiveProperty({ ...entry, property: { value: null } });
+  expect(input.value).toBe(false);
+});

@@ -7,7 +7,11 @@ import {
   readRiveFile,
 } from "@webstudio-is/sdk-components-react/rive-options";
 
-const { file, selection }: { file: Blob; selection?: string } = workerData;
+const {
+  file,
+  selection,
+  stateMachine,
+}: { file: Blob; selection?: string; stateMachine?: string } = workerData;
 const wasm = await readFile(
   createRequire(import.meta.url).resolve("@rive-app/canvas/rive.wasm")
 );
@@ -18,7 +22,13 @@ const { source, file: native } = await readRiveFile(
   await file.arrayBuffer()
 );
 try {
-  parentPort?.postMessage(getRiveOptions(native, selection));
+  parentPort?.postMessage(
+    getRiveOptions(native, selection, {
+      StateMachineInstance: (await rive.RuntimeLoader.awaitInstance())
+        .StateMachineInstance,
+      stateMachine,
+    })
+  );
 } finally {
   source.cleanup();
 }

@@ -106,3 +106,49 @@ test("claims only supported fields in the Rive namespace", () => {
   expect(getPropRowField("rive-a-other", rivePropertyRow)).toBeUndefined();
   expect(getPropRowField("other-a-group", rivePropertyRow)).toBeUndefined();
 });
+
+test("discovers legacy inputs on the selected state machine without changing model options", async () => {
+  const wasm = await readFile(
+    createRequire(import.meta.url).resolve("@rive-app/canvas/rive.wasm")
+  );
+  rive.RuntimeLoader.setWasmBinary(Uint8Array.from(wasm).buffer);
+  rive.RuntimeLoader.setWasmFallbackUrl(null);
+  const bytes = await readFile(
+    new URL("./fixtures/rive/runtime_nested_inputs.riv", import.meta.url)
+  );
+  const { source, file } = await readRiveFile(
+    rive.RiveFile,
+    Uint8Array.from(bytes).buffer
+  );
+  const runtime = await rive.RuntimeLoader.awaitInstance();
+  try {
+    const inputs = { StateMachineInstance: runtime.StateMachineInstance };
+    const options = getRiveOptions(file, "CircleOuter", inputs);
+    expect(options.stateMachineInputs.properties).toEqual({
+      CircleOuterNumber: { type: "number", control: "number", required: false },
+      CircleOuterTrigger: {
+        type: "boolean",
+        control: "boolean",
+        required: false,
+      },
+      CircleOuterState: {
+        type: "boolean",
+        control: "boolean",
+        required: false,
+      },
+    });
+    expect(options.stateMachineTrigger.options).toEqual(["CircleOuterTrigger"]);
+    expect(options.modelProperties.properties).toEqual({});
+    expect(
+      getRiveOptions(file, "CircleOuter", {
+        ...inputs,
+        stateMachine: "missing",
+      }).stateMachineInputs.properties
+    ).toEqual({});
+    expect(
+      getRiveOptions(file, "CircleOuter", inputs).stateMachineInputs
+    ).toEqual(options.stateMachineInputs);
+  } finally {
+    source.cleanup();
+  }
+});

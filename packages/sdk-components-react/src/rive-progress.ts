@@ -1,6 +1,6 @@
 import { colorRange, numberRange } from "./player-range";
 import type { PlayerProperty } from "./player-progress";
-import type { Rive } from "@rive-app/canvas";
+import type { Rive, StateMachineInput } from "@rive-app/canvas";
 import { subscribeToPlayback } from "./player-progress";
 import type { ReadableAtom } from "nanostores";
 
@@ -27,7 +27,9 @@ export const applyRiveProperty = ({
   property,
   state,
   animated,
+  input,
 }: {
+  input?: StateMachineInput;
   player: Rive;
   name: string;
   type: string;
@@ -36,12 +38,12 @@ export const applyRiveProperty = ({
   animated: boolean;
 }) => {
   const model = player.viewModelInstance;
-  if (!model) {
+  if (!model && !input) {
     return;
   }
   const { value, start, end } = property;
   if (type === "number") {
-    const target = model.number(name);
+    const target = input ?? model?.number(name);
     if (!target) {
       return;
     }
@@ -63,7 +65,7 @@ export const applyRiveProperty = ({
     return;
   }
   if (type === "color") {
-    const target = model.color(name);
+    const target = model?.color(name);
     const update =
       target &&
       colorRange(
@@ -98,7 +100,7 @@ export const applyRiveProperty = ({
   // The Rive Web API can set an artboard but cannot read it. Use the
   // explicit initial selection when reversing or removing the connection.
   if (type === "artboard") {
-    const target = model.artboard(name);
+    const target = model?.artboard(name);
     if (!target) {
       return;
     }
@@ -126,7 +128,12 @@ export const applyRiveProperty = ({
     }
     return atPoint((active) => select(active ? end : value));
   }
-  const desired = type === "trigger" && animated ? true : value;
+  const desired =
+    type === "trigger" && animated
+      ? true
+      : type === "boolean" && typeof value !== "boolean"
+        ? undefined
+        : value;
   const apply = (active: boolean) => {
     const next = active ? desired : undefined;
     if (state.applied === next) {
@@ -138,10 +145,14 @@ export const applyRiveProperty = ({
       return;
     }
     if (type === "trigger" && next === true) {
-      model.trigger(name)?.trigger();
+      if (input) {
+        input.fire();
+      } else {
+        model?.trigger(name)?.trigger();
+      }
     }
     if (type === "boolean" && typeof next === "boolean") {
-      const target = model.boolean(name);
+      const target = input ?? model?.boolean(name);
       if (target) {
         remember(state, target);
         target.value = next;
@@ -150,7 +161,7 @@ export const applyRiveProperty = ({
     if (typeof next === "string") {
       if (type === "string" || type === "enumType") {
         const target =
-          type === "string" ? model.string(name) : model.enum(name);
+          type === "string" ? model?.string(name) : model?.enum(name);
         if (target && (!("values" in target) || target.values.includes(next))) {
           remember(state, target);
           target.value = next;

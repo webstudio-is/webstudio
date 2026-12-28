@@ -443,3 +443,52 @@ test("discovers dotLottie state machines and typed inputs through MCP", async ()
     },
   });
 });
+
+test("inspects legacy Rive input types for the selected machine through public MCP", async () => {
+  const file = await riveFile("runtime_nested_inputs");
+  const external = createProtectedResourceFetch({
+    deniedHostnames: [],
+    transport: async () => ({ response: new Response(file) }),
+  });
+  const result = await inspect(
+    {
+      url: "https://public.example/file.riv",
+      artboard: "CircleOuter",
+      stateMachine: "CircleStateMachine",
+    },
+    { external },
+    "Rive"
+  );
+  expect(result.structuredContent.data).toMatchObject({
+    sourceOptions: {
+      stateMachineInputs: {
+        properties: {
+          CircleOuterNumber: { type: "number", control: "number" },
+          CircleOuterState: { type: "boolean", control: "boolean" },
+          CircleOuterTrigger: { type: "boolean", control: "boolean" },
+        },
+      },
+      stateMachineTrigger: { options: ["CircleOuterTrigger"] },
+      modelProperties: { properties: {} },
+    },
+  });
+  const missing = await inspect(
+    {
+      url: "https://public.example/file.riv",
+      artboard: "CircleOuter",
+      stateMachine: "missing",
+    },
+    { external },
+    "Rive"
+  );
+  expect(missing.structuredContent.data).toMatchObject({
+    sourceOptions: { stateMachine: { value: "missing" } },
+  });
+  expect(
+    (
+      missing.structuredContent.data as {
+        sourceOptions: { stateMachineInputs: { properties: object } };
+      }
+    ).sourceOptions.stateMachineInputs.properties
+  ).toEqual({});
+});
