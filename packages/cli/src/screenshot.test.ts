@@ -245,6 +245,44 @@ describe("resolveScreenshotBrowser", () => {
     );
   });
 
+  test("stops discovery at the first executable platform browser", async () => {
+    const dependencies = createDependencies({ platform: "darwin" });
+    await expect(
+      resolveScreenshotBrowser({ browser: "auto" }, dependencies)
+    ).resolves.toMatchObject({ source: "platform" });
+    expect(dependencies.getPlaywrightInstallations).not.toHaveBeenCalled();
+    expect(dependencies.getChromeLauncherInstallations).not.toHaveBeenCalled();
+  });
+
+  test("tries the launcher after unavailable platform and Playwright candidates only once per path", async () => {
+    const dependencies = createDependencies({
+      access: vi.fn(async (path) => {
+        if (path !== "/custom/chrome") {
+          throw new Error("missing");
+        }
+      }),
+      getPlaywrightInstallations: vi.fn(async () => [
+        chromiumPath,
+        "/cache/chromium",
+      ]),
+      getChromeLauncherInstallations: vi.fn(() => [
+        chromePath,
+        "/custom/chrome",
+      ]),
+    });
+    await expect(
+      resolveScreenshotBrowser({ browser: "auto" }, dependencies)
+    ).resolves.toMatchObject({
+      source: "chrome-launcher",
+      path: "/custom/chrome",
+    });
+    const checked = vi
+      .mocked(dependencies.access)
+      .mock.calls.map(([path]) => path);
+    expect(checked.slice(-2)).toEqual(["/cache/chromium", "/custom/chrome"]);
+    expect(new Set(checked).size).toBe(checked.length);
+  });
+
   test("discovers Chromium installed in the Playwright browser cache", async () => {
     const dependencies = createDependencies({
       access: vi.fn(async (path) => {
