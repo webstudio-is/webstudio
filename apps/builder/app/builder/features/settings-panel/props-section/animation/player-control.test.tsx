@@ -125,7 +125,7 @@ test("expands long text properties across the panel and returns short values to 
   }
 });
 
-test("aligns property controls and stacks them only for narrow rows or long labels", async () => {
+test("keeps compact property controls on one row and truncates long labels", async () => {
   const container = document.createElement("div");
   container.style.width = "216px";
   document.body.appendChild(container);
@@ -253,10 +253,12 @@ test("aligns property controls and stacks them only for narrow rows or long labe
     const [longLabel, longSelect] = container.querySelectorAll(
       "[data-long-label] button"
     );
-    expect(longSelect.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-      longLabel.getBoundingClientRect().bottom
+    expect(longSelect.getBoundingClientRect().top).toBeCloseTo(
+      longLabel.getBoundingClientRect().top,
+      -1
     );
-    expect(longSelect.getBoundingClientRect().width).toBe(panel.width);
+    expect(getComputedStyle(longLabel).textOverflow).toBe("ellipsis");
+    expect(longLabel.scrollWidth).toBeGreaterThan(longLabel.clientWidth);
     const medium = container.querySelector("[data-medium-label]")!;
     const mediumLabel = medium.querySelector("button")!;
     const mediumSelect = medium.querySelector('[role="combobox"]')!;
@@ -274,11 +276,10 @@ test("aligns property controls and stacks them only for narrow rows or long labe
     for (const width of [216, 140, 96]) {
       container.style.width = `${width}px`;
       expect(container.scrollWidth).toBe(container.clientWidth);
-      if (width < 216) {
-        expect(mediumSelect.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-          mediumLabel.getBoundingClientRect().bottom
-        );
-      }
+      expect(mediumSelect.getBoundingClientRect().top).toBeCloseTo(
+        mediumLabel.getBoundingClientRect().top,
+        -1
+      );
       for (const control of [select, asset]) {
         const text = control.querySelector("span")!;
         expect(getComputedStyle(text).textOverflow).toBe("ellipsis");
@@ -290,13 +291,7 @@ test("aligns property controls and stacks them only for narrow rows or long labe
         );
       }
     }
-    for (const control of [
-      group,
-      select,
-      number.parentElement!,
-      url.parentElement!,
-      asset,
-    ]) {
+    for (const control of [url.parentElement!, asset]) {
       expect(control.getBoundingClientRect().width).toBe(container.clientWidth);
     }
   } finally {
@@ -886,8 +881,14 @@ test("adds, connects and removes Rive properties independently", async () => {
       0
     );
     container.style.width = "160px";
-    expect(openProperties!.getBoundingClientRect().top).toBeGreaterThan(
-      modelLabel.getBoundingClientRect().top
+    expect(openProperties!.getBoundingClientRect().top).toBeCloseTo(
+      modelLabel.getBoundingClientRect().top,
+      -1
+    );
+    expect(getComputedStyle(modelLabel).textOverflow).toBe("ellipsis");
+    expect(modelLabel.scrollWidth).toBeGreaterThan(modelLabel.clientWidth);
+    expect(modelLabel.getBoundingClientRect().right).toBeLessThanOrEqual(
+      openProperties!.getBoundingClientRect().left
     );
     expect(openProperties!.getBoundingClientRect().right).toBeCloseTo(
       panelLeft + container.clientWidth - inset,

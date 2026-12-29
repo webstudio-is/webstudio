@@ -206,10 +206,11 @@ export const ResponsiveLayout = ({
 }) => {
   const labelWidth = theme.spacing[20];
   const gap = theme.spacing[5];
+  const canWrap = growWithContent !== undefined || align === "start";
   return (
     <Flex
       align={align}
-      wrap="wrap"
+      wrap={canWrap ? "wrap" : "noWrap"}
       css={{
         columnGap: gap,
         rowGap: theme.spacing[3],
@@ -218,8 +219,9 @@ export const ResponsiveLayout = ({
     >
       <Box
         css={{
-          flexBasis: "max-content",
-          minWidth: fitContent ? 0 : `min(100%, ${labelWidth})`,
+          flexBasis: fitContent ? 0 : canWrap ? "max-content" : labelWidth,
+          flexGrow: fitContent ? 1 : 0,
+          minWidth: canWrap ? `min(100%, ${labelWidth})` : 0,
           maxWidth: "100%",
         }}
       >
@@ -227,7 +229,6 @@ export const ResponsiveLayout = ({
       </Box>
       <Box
         css={{
-          // Wrap for long labels or narrow panels, independently of the value.
           flexBasis:
             fitContent || growWithContent !== undefined
               ? "max-content"
@@ -236,7 +237,7 @@ export const ResponsiveLayout = ({
             growWithContent !== undefined
               ? `min(100%, ${theme.spacing[22]})`
               : undefined,
-          flexGrow: 1,
+          flexGrow: fitContent ? 0 : 1,
           maxWidth: "100%",
         }}
       >
