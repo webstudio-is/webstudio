@@ -39,14 +39,7 @@ export const meta: WsComponentMeta = {
   props: {
     ...props,
     ...playerProps,
-    group: {
-      ...playerProps.group,
-      label: "Group",
-      ancestorReference: {
-        ...playerProps.group.ancestorReference,
-        rowNamespace: "uniformOverrides",
-      },
-    },
+    group: { ...playerProps.group, label: "Group" },
     uniformOverrides: {
       required: false,
       type: "object",

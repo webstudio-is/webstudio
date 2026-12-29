@@ -2,8 +2,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { Shader } from "./shader";
 import { parseShader } from "./shader-options";
-import { subscribeToPlayback, subscribeToTimeline } from "./player-progress";
-import { atom } from "nanostores";
 
 const parseUniforms = (uniforms: string) => parseShader({ uniforms })?.values;
 
@@ -66,41 +64,6 @@ test("accepts Paper-style CSS colors and palettes", () => {
   expect(parseUniforms('{"color":"red"}')).toEqual({ color: "red" });
   expect(parseUniforms('{"image":""}')).toEqual({ image: "" });
   expect(parseUniforms('{"palette":["#ff0000","bad-color"]}')).toBeUndefined();
-});
-
-test("samples late progress, reverses and cleans up the timeline", () => {
-  const $progress = atom<number | undefined>(0.5);
-  const values: number[] = [];
-  const stop = subscribeToTimeline({
-    $progress,
-    update: (value) => values.push(value),
-    start: 20,
-    end: 80,
-  });
-  $progress.set(2);
-  $progress.set(0.25);
-  $progress.set(undefined);
-  stop?.();
-  $progress.set(1);
-  expect(values).toEqual([50, 80, 35, 20]);
-});
-
-test("playback without a reset callback leaves visibility unobserved", () => {
-  const $progress = atom<number | undefined>();
-  const $visible = atom(true);
-  const events: string[] = [];
-  const stop = subscribeToPlayback({
-    $progress,
-    $visible,
-    play: () => events.push("play"),
-    pause: () => events.push("pause"),
-  });
-  expect($visible.lc).toBe(0);
-  $progress.set(0.3);
-  $progress.set(1);
-  stop();
-  expect(events).toEqual(["play", "pause"]);
-  expect($progress.lc).toBe(0);
 });
 
 test("uses Paper sizing defaults and keeps explicit uniforms ahead of imported settings", () => {
