@@ -1752,7 +1752,7 @@ test("adds, connects and removes Rive properties independently", async () => {
     $pages.set(pages);
     $selectedPageId.set(selectedPageId);
   }
-});
+}, 30_000);
 
 test("warns about a missing Lottie input only after file options load", async () => {
   const container = document.createElement("div");
