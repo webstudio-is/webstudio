@@ -39,6 +39,18 @@ export const runtimeOperationContractData = [
         source: {
           type: "string",
         },
+        documentParameter: {
+          type: "object",
+          properties: {
+            name: {
+              type: "string",
+            },
+            scopeInstanceId: {
+              type: "string",
+            },
+          },
+          required: ["name", "scopeInstanceId"],
+        },
         readwriteTextBindings: {
           type: "array",
           items: {
@@ -55841,6 +55853,15 @@ export const runtimeOperationContractData = [
         didMergeBreakpointsDueToLimit: {
           type: "boolean",
           const: true,
+        },
+        fieldInstanceIds: {
+          type: "object",
+          propertyNames: {
+            type: "string",
+          },
+          additionalProperties: {
+            type: "string",
+          },
         },
       },
       required: [

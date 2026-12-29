@@ -139,7 +139,11 @@ const allowedComponents = new Set([
 const stringifyProject = (project: EvaluationProject) =>
   JSON.stringify(project);
 
-const descendants = (project: EvaluationProject, rootId: string) => {
+const descendants = (
+  project: EvaluationProject,
+  rootId: string,
+  includeSubtree?: (instance: EvaluationInstance) => boolean
+) => {
   const byId = new Map(
     project.instances.map((instance) => [instance.id, instance])
   );
@@ -153,7 +157,7 @@ const descendants = (project: EvaluationProject, rootId: string) => {
     }
     seen.add(id);
     const instance = byId.get(id);
-    if (instance === undefined) {
+    if (instance === undefined || includeSubtree?.(instance) === false) {
       continue;
     }
     found.push(instance);
@@ -2096,11 +2100,22 @@ const validateFormModesAuthoring = (
   checks: Record<string, "passed" | "failed">,
   failures: string[]
 ) => {
-  const getProp = (id: string, name: string) =>
+  const findProp = (id: string, name: string) =>
     input.project.props.find(
       (prop) => prop.instanceId === id && prop.name === name
-    )?.value;
-  const resourceForms = input.project.instances.filter(
+    );
+  const getProp = (id: string, name: string) => findProp(id, name)?.value;
+  const formModesPage = input.project.pages.find(
+    ({ path }) => path === "/form-modes"
+  );
+  const visibleInstances = formModesPage
+    ? descendants(
+        input.project,
+        formModesPage.rootInstanceId,
+        ({ id }) => getProp(id, "data-ws-show") !== false
+      )
+    : [];
+  const resourceForms = visibleInstances.filter(
     (instance) => instance.component === "ResourceForm"
   );
   const contact = resourceForms.find((instance) => {
@@ -2111,11 +2126,30 @@ const validateFormModesAuthoring = (
     const actions = getProp(instance.id, "action");
     return Array.isArray(actions) && actions.length === 0;
   });
-  const native = input.project.instances.find(
+  const native = visibleInstances.find(
     (instance) =>
       (instance.component === "Element" ||
         instance.component === "ws:element") &&
       (instance.tag === "form" || getProp(instance.id, "tag") === "form")
+  );
+  const hasLabel = (form: EvaluationInstance | undefined, label: string) => {
+    if (form === undefined) {
+      return false;
+    }
+    const ariaLabel = findProp(form.id, "aria-label");
+    return (
+      form.label === label ||
+      (ariaLabel?.type === "string" && ariaLabel.value === label)
+    );
+  };
+  recordCheck(
+    checks,
+    failures,
+    "formLabels",
+    hasLabel(contact, "Contact") &&
+      hasLabel(search, "Search") &&
+      hasLabel(native, "Native"),
+    "Label the three forms Contact, Search, and Native."
   );
   const contactActions = getProp(contact?.id ?? "", "action");
   const searchActions = getProp(search?.id ?? "", "action");
@@ -2150,6 +2184,59 @@ const validateFormModesAuthoring = (
       Array.isArray(searchActions) &&
       searchActions.length === 0,
     "Search must be a Form with an explicitly empty Action array."
+  );
+  const searchFields = search
+    ? descendants(
+        input.project,
+        search.id,
+        ({ id }) => getProp(id, "data-ws-show") !== false
+      )
+    : [];
+  const inputs = searchFields.filter(
+    (instance) =>
+      instance.component === "Input" ||
+      instance.tag === "input" ||
+      getProp(instance.id, "tag") === "input"
+  );
+  const hasSearchType = inputs.some(
+    ({ id }) => getProp(id, "type") === "search"
+  );
+  const searchInputs = inputs.filter((instance) => {
+    const name = getProp(instance.id, "name");
+    const type = getProp(instance.id, "type");
+    return (
+      typeof name === "string" &&
+      name.trim().length > 0 &&
+      (hasSearchType
+        ? type === "search"
+        : type === undefined || type === "text") &&
+      getProp(instance.id, "disabled") !== true &&
+      getProp(instance.id, "readOnly") !== true
+    );
+  });
+  const searchInput =
+    searchInputs.find(({ id }) => getProp(id, "required") === true) ??
+    searchInputs[0];
+  recordCheck(
+    checks,
+    failures,
+    "searchInput",
+    searchInput !== undefined,
+    "Use a named search input in the Search form."
+  );
+  recordCheck(
+    checks,
+    failures,
+    "searchSubmission",
+    searchInput !== undefined &&
+      searchFields.every(
+        ({ id }) =>
+          id === searchInput.id ||
+          getProp(id, "required") !== true ||
+          getProp(id, "disabled") === true ||
+          getProp(id, "type") === "hidden"
+      ),
+    "Search must be submittable without filling unrelated required fields."
   );
   recordCheck(
     checks,

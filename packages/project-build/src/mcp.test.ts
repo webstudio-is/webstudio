@@ -47,6 +47,9 @@ import {
   listBuilderComponentPanelItems,
 } from "./runtime/component-catalog";
 import { insertFragmentInput } from "./runtime/components";
+import { propUpdatesInput, updateProps } from "./runtime/props";
+import { resourceCreateInput } from "./runtime/data";
+import { setTextContentInput } from "./runtime/instances";
 import { createEmptyWebstudioFragment } from "./runtime/component-template";
 import {
   projectSessionBusyMessage,
@@ -4531,6 +4534,7 @@ describe("project session mcp adapter", () => {
       "list-assets",
       "list-variables",
       "get-asset",
+      "list-instances",
     ].map((command) =>
       publicOperation({
         command,
@@ -4542,6 +4546,13 @@ describe("project session mcp adapter", () => {
       operations: [
         ...publicMcpOperations,
         uploadAssetsOperation,
+        publicOperation({
+          command: "update-asset",
+          id: "assets.update",
+          method: "mutation",
+          permit: "edit",
+          description: "Update an asset",
+        }),
         ...contextOperations,
       ],
       createProjectSession: createSessionFactory(session),
@@ -5358,10 +5369,14 @@ describe("project session mcp adapter", () => {
             tool: "update-text",
             calls: "once per requested designed text field",
           },
-          { tool: "update-content-block-frontmatter", calls: 1 },
+          {
+            tool: "update-content-block-frontmatter",
+            calls: 1,
+            replacesAllProperties: true,
+          },
           { tool: "reload-content-block-source", calls: 1 },
           { tool: "inspect-content-block-source", calls: 1 },
-          { tool: "audit", calls: 1 },
+          { tool: "audit", calls: 1, input: { pagePath: "<page-path>" } },
         ],
         connectSource: {
           blockInstanceId: expect.any(String),
@@ -5380,6 +5395,7 @@ describe("project session mcp adapter", () => {
         },
       },
       tools: expect.arrayContaining([
+        expect.objectContaining({ name: "list-instances" }),
         expect.objectContaining({ name: "update-text" }),
         expect.objectContaining({ name: "audit" }),
       ]),
@@ -5460,6 +5476,15 @@ describe("project session mcp adapter", () => {
       expect.objectContaining({
         tools: expect.arrayContaining([
           expect.objectContaining({ name: "verify-font-assets" }),
+          expect.objectContaining({
+            name: "update-asset",
+            mcpExamples: expect.arrayContaining([
+              expect.objectContaining({
+                assetId: expect.any(String),
+                values: expect.objectContaining({ meta: expect.any(Object) }),
+              }),
+            ]),
+          }),
         ]),
       })
     );
@@ -5495,12 +5520,18 @@ describe("project session mcp adapter", () => {
       }
     ).tools) {
       expect(Object.keys(tool)).toEqual(
-        tool.name === "upload-assets" ? ["name", "mcpExamples"] : ["name"]
+        ["upload-assets", "update-asset"].includes(String(tool.name))
+          ? ["name", "mcpExamples"]
+          : ["name"]
       );
     }
     expect(designInputGuide.structuredContent.data).toEqual(
       expect.objectContaining({
         recipe: {
+          createPage: {
+            tool: "create-page",
+            input: { name: "<page-name>", path: "/<page-path>" },
+          },
           insertion: { includeStyles: false },
           tokenReuse: {
             minimumAttachments: 1,
@@ -6321,6 +6352,204 @@ describe("project session mcp adapter", () => {
     );
   });
 
+  test("includes a scoped POST example with no custom headers", () => {
+    const contract = runtimeContractById.get("resources.create")!;
+    const [tool] = listProjectSessionMcpTools([
+      publicOperation({
+        ...contract,
+        description: contract.command,
+        method: "mutation",
+        permit: "edit",
+      }),
+    ]);
+    const examples = tool!.mcpExamples!.map((example) =>
+      resourceCreateInput.parse(example)
+    );
+    expect(examples).toContainEqual(
+      expect.objectContaining({
+        resource: expect.objectContaining({ method: "post", headers: [] }),
+        scopeInstanceId: expect.any(String),
+        exposeAsDataSource: true,
+      })
+    );
+  });
+
+  test("returns search guidance only when committing a cleared Form action", async () => {
+    const template = getComponentTemplates().get("form")!.template;
+    const state = {
+      instances: new Map(template.instances.map((item) => [item.id, item])),
+      props: new Map(template.props.map((item) => [item.id, item])),
+    };
+    const instanceId = template.instances.find(
+      (item) => item.component === "ResourceForm"
+    )!.id;
+    const contract = runtimeContractById.get("instances.updateProps")!;
+    const adapter = createProjectSessionMcpCore({
+      operations: [
+        publicOperation({
+          ...contract,
+          description: contract.command,
+          method: "mutation",
+          permit: "edit",
+        }),
+      ],
+      createProjectSession: createSessionFactory(),
+      executeOperation: async ({ input, dryRun }) => {
+        const { payload, result } = updateProps(
+          state,
+          propUpdatesInput.parse(input),
+          { createId: () => "new-prop" }
+        );
+        return createEnvelope({
+          operationId: contract.id,
+          result,
+          state: { committed: !dryRun, freshness: {} },
+          transaction: { id: "tx", payload },
+        });
+      },
+    });
+    const next = async (value: unknown[], dryRun = false) =>
+      (
+        await adapter.callTool({
+          name: "update-props",
+          input: {
+            dryRun,
+            updates: [{ instanceId, name: "action", type: "json", value }],
+          },
+        })
+      ).structuredContent.meta.next;
+    const contact = await next([{ dataSourceId: "contact" }]);
+    expect(await next([])).toHaveLength((contact?.length ?? 0) + 1);
+    expect(await next([], true)).toBeUndefined();
+  });
+
+  test("retains workflow and insertion guidance on the compact SDK inputs", async () => {
+    const server = await createProjectSessionMcpServer({
+      operations: [
+        publicOperation({
+          ...runtimeContractById.get("instances.insertComponent")!,
+          description: "insert-component",
+          method: "mutation",
+          permit: "edit",
+        }),
+      ],
+      createProjectSession: createSessionFactory(),
+      executeOperation: createExecuteOperation(async () =>
+        createEnvelope({
+          operationId: "instances.insertComponent",
+          state: { committed: true, freshness: {} },
+          result: { rootInstanceIds: ["heading-id"] },
+        })
+      ),
+    });
+    const { client, close } = await createConnectedClient(server);
+    try {
+      const { tools } = await client.listTools();
+      expect(
+        tools.find((t) => t.name === "meta.guide")?.inputSchema.properties
+      ).toMatchObject({
+        taskScope: { description: expect.any(String) },
+        workflow: { description: expect.any(String) },
+      });
+      expect(
+        tools.find((t) => t.name === "insert-component")?.inputSchema.properties
+      ).toMatchObject({
+        component: { description: expect.any(String) },
+        tag: { description: expect.any(String) },
+        templateNameConfirmation: {
+          description: expect.stringContaining(
+            "template_name_change_requires_confirmation"
+          ),
+        },
+      });
+      expect(tools.some(({ name }) => name === "set-text-content")).toBe(false);
+      const inserted = await client.callTool({
+        name: "insert-component",
+        arguments: { component: "heading", parentInstanceId: "body" },
+      });
+      expect(inserted.structuredContent).toMatchObject({
+        ok: true,
+        data: { rootInstanceIds: ["heading-id"] },
+      });
+      expect(inserted.structuredContent).not.toHaveProperty("meta.recipe");
+    } finally {
+      await close();
+    }
+  });
+
+  test("reports invalid discovery input as INVALID_INPUT through MCP", async () => {
+    const server = await createProjectSessionMcpServer({
+      operations: publicMcpOperations,
+      createProjectSession: createSessionFactory(),
+      executeOperation: createExecuteOperation(),
+    });
+    const { client, close } = await createConnectedClient(server);
+    try {
+      const result = await client.callTool({
+        name: "meta.guide",
+        arguments: { brief: {} },
+      });
+      expect(result.structuredContent).toMatchObject({
+        ok: false,
+        error: {
+          code: "INVALID_INPUT",
+          message:
+            "meta.guide input.brief must be a string when provided. Received object.",
+        },
+      });
+    } finally {
+      await close();
+    }
+  });
+
+  test("exposes optional page discovery before template insertion through MCP", async () => {
+    const executeOperation = createExecuteOperation();
+    const server = await createProjectSessionMcpServer({
+      operations: publicMcpOperations,
+      createProjectSession: createSessionFactory(),
+      executeOperation,
+    });
+    const { client, close } = await createConnectedClient(server);
+    try {
+      for (const component of [
+        "form",
+        "@webstudio-is/sdk-components-react-radix:Select",
+      ]) {
+        const result = await client.callTool({
+          name: "templates.get",
+          arguments: { component },
+        });
+        expect(result.structuredContent).toMatchObject({
+          ok: true,
+          data: {
+            recipe: {
+              parentPage: {
+                onlyIfTargetUnknown: true,
+                tool: "list-pages",
+                input: {},
+                createIfMissingAndRequested: {
+                  tool: "create-page",
+                  input: { name: "<page-name>", path: "/<page-path>" },
+                },
+              },
+              ...(component === "form"
+                ? {
+                    emptyText: {
+                      tool: "set-text-content",
+                      input: { operation: "set" },
+                    },
+                  }
+                : {}),
+            },
+          },
+        });
+      }
+      expect(executeOperation).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  });
+
   test("searches registry-only templates without duplicating component templates", async () => {
     const adapter = createProjectSessionMcpCore({
       operations: publicMcpOperations,
@@ -6366,6 +6595,7 @@ describe("project session mcp adapter", () => {
         found: true,
         name: "template:form",
         recipe: {
+          parentPage: expect.any(Object),
           insert: {
             tool: "insert-component",
             input: {
@@ -6373,6 +6603,11 @@ describe("project session mcp adapter", () => {
               parentInstanceId: "<parent-instance-id>",
             },
           },
+          searchForm: expect.objectContaining({ tool: "update-props" }),
+          emptyText: expect.objectContaining({
+            childCount: 0,
+            tool: "set-text-content",
+          }),
           discoverChildren: {
             tool: "list-instances",
             input: {
@@ -6388,6 +6623,32 @@ describe("project session mcp adapter", () => {
         }),
       })
     );
+    const { recipe } = formDetails.structuredContent.data as {
+      recipe: { searchForm: { input: unknown }; emptyText: { input: unknown } };
+    };
+    expect(setTextContentInput.parse(recipe.emptyText.input).operation).toBe(
+      "set"
+    );
+    const { updates } = propUpdatesInput.parse(recipe.searchForm.input);
+    expect(updates).toContainEqual(
+      expect.objectContaining({ name: "action", type: "json", value: [] })
+    );
+    const template = getComponentTemplates().get("form")!.template;
+    const requiredFields = template.props.filter(
+      (prop) => prop.name === "required" && prop.value === true
+    );
+    expect(requiredFields.length).toBeGreaterThan(0);
+    for (const field of requiredFields) {
+      const fieldName = template.props.find(
+        (prop) => prop.instanceId === field.instanceId && prop.name === "name"
+      )?.value;
+      const instanceId = `<insert.fieldInstanceIds.${fieldName}>`;
+      expect(updates).toContainEqual(
+        fieldName === "name"
+          ? { instanceId, name: "type", type: "string", value: "search" }
+          : { instanceId, name: "required", type: "boolean", value: false }
+      );
+    }
     const formIdSearch = await adapter.callTool({
       name: "components.search",
       input: { brief: "template:form" },
@@ -9533,7 +9794,11 @@ describe("project session mcp adapter", () => {
         getSchemaProperties(
           listedTools.tools.find(({ name }) => name === "audit")?.inputSchema
         )
-      ).toEqual({ verbose: { type: "boolean" } });
+      ).toMatchObject({
+        pagePath: { type: "string" },
+        pageId: { type: "string" },
+        verbose: { type: "boolean" },
+      });
       expect(
         getSchemaProperties(
           listedTools.tools.find(({ name }) => name === "define-css-variable")

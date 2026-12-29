@@ -1384,6 +1384,20 @@ export const insertComponent = (
     templates,
     mode: input.mode,
     insertIndex: input.insertIndex,
+    getResultDetails:
+      input.component === "form"
+        ? ({ newInstanceIds }) => ({
+            fieldInstanceIds: Object.fromEntries(
+              resolvedFragment.props.flatMap((prop) => {
+                if (prop.name !== "name" || prop.type !== "string") {
+                  return [];
+                }
+                const id = newInstanceIds.get(prop.instanceId);
+                return id === undefined ? [] : [[prop.value, id]];
+              })
+            ),
+          })
+        : undefined,
     validateContentModel: false,
     confirm: input.templateNameConfirmation,
     context,

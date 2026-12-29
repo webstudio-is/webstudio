@@ -349,48 +349,35 @@ const isExecutable = async (
   }
 };
 
-const uniqueCandidates = (candidates: readonly BrowserCandidate[]) => {
-  const seen = new Set<string>();
-  return candidates.filter((candidate) => {
-    if (seen.has(candidate.path)) {
-      return false;
-    }
-    seen.add(candidate.path);
-    return true;
-  });
-};
-
-const getScreenshotBrowserCandidates = async (
+const getScreenshotBrowserCandidates = async function* (
   options: {
     browser: ScreenshotBrowser;
     browserPath?: string;
   },
   dependencies: ScreenshotDependencies
-) => {
-  const candidates: BrowserCandidate[] = [];
-
+): AsyncGenerator<BrowserCandidate> {
   if (options.browserPath !== undefined) {
-    candidates.push({
+    yield {
       path: options.browserPath,
       source: "option",
       browser:
         options.browser === "auto"
           ? inferBrowser(options.browserPath)
           : options.browser,
-    });
-    return candidates;
+    };
+    return;
   }
 
   const envBrowserPath = dependencies.env.WEBSTUDIO_BROWSER_PATH;
   if (envBrowserPath !== undefined && envBrowserPath.length > 0) {
-    candidates.push({
+    yield {
       path: envBrowserPath,
       source: "env",
       browser:
         options.browser === "auto"
           ? inferBrowser(envBrowserPath)
           : options.browser,
-    });
+    };
   }
 
   for (const { command, browser } of pathCommandCandidates) {
@@ -399,42 +386,35 @@ const getScreenshotBrowserCandidates = async (
     }
     const path = await dependencies.which(command);
     if (path !== undefined) {
-      candidates.push({ path, source: "path", browser });
+      yield { path, source: "path", browser };
     }
   }
 
-  candidates.push(
-    ...(platformPathCandidates[dependencies.platform] ?? []).filter(
-      (candidate) => matchesBrowser(candidate, options.browser)
-    )
-  );
-
-  if (options.browser === "auto" || options.browser === "chromium") {
-    candidates.push(
-      ...(await dependencies.getPlaywrightInstallations()).map((path) => ({
-        path,
-        source: "playwright" as const,
-        browser: "chromium" as const,
-      }))
-    );
+  for (const candidate of platformPathCandidates[dependencies.platform] ?? []) {
+    if (matchesBrowser(candidate, options.browser)) {
+      yield candidate;
+    }
   }
 
-  candidates.push(
-    ...dependencies
-      .getChromeLauncherInstallations()
-      .map((path) => ({
-        path,
-        source: "chrome-launcher" as const,
-        browser: inferBrowser(path),
-      }))
-      .filter((candidate) => matchesBrowser(candidate, options.browser))
-      .sort(
-        (left, right) =>
-          browserPreference[left.browser] - browserPreference[right.browser]
-      )
-  );
+  if (options.browser === "auto" || options.browser === "chromium") {
+    for (const path of await dependencies.getPlaywrightInstallations()) {
+      yield { path, source: "playwright", browser: "chromium" };
+    }
+  }
 
-  return uniqueCandidates(candidates);
+  // On macOS the fallback synchronously scans Launch Services.
+  yield* dependencies
+    .getChromeLauncherInstallations()
+    .map((path) => ({
+      path,
+      source: "chrome-launcher" as const,
+      browser: inferBrowser(path),
+    }))
+    .filter((candidate) => matchesBrowser(candidate, options.browser))
+    .sort(
+      (left, right) =>
+        browserPreference[left.browser] - browserPreference[right.browser]
+    );
 };
 
 const resolveScreenshotBrowserCandidate = async (
@@ -445,21 +425,21 @@ const resolveScreenshotBrowserCandidate = async (
   dependencies: ScreenshotDependencies,
   excludedPaths: ReadonlySet<string>
 ): Promise<BrowserCandidate> => {
-  const checked: string[] = [];
-  for (const candidate of await getScreenshotBrowserCandidates(
+  const checked = new Set<string>();
+  for await (const candidate of getScreenshotBrowserCandidates(
     options,
     dependencies
   )) {
-    if (excludedPaths.has(candidate.path)) {
+    if (excludedPaths.has(candidate.path) || checked.has(candidate.path)) {
       continue;
     }
-    checked.push(candidate.path);
+    checked.add(candidate.path);
     if (await isExecutable(candidate.path, dependencies)) {
       return candidate;
     }
   }
 
-  throw new BrowserNotFoundError(checked);
+  throw new BrowserNotFoundError([...checked]);
 };
 
 export const resolveScreenshotBrowser = async (

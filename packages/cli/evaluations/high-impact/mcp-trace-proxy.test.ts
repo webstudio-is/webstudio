@@ -9,21 +9,95 @@ import {
 import { getInstanceFingerprint } from "./evaluation-trace-contract";
 
 describe("bounded MCP tracing", () => {
-  test("fingerprints an inspected instance without retaining its id", () => {
+  test("records failed guide input shapes without retaining submitted values", () => {
     const request = getMcpTraceRequest({
       id: 1,
       method: "tools/call",
       params: {
-        name: "inspect-instance",
-        arguments: { instanceId: "instance-123", private: "sensitive" },
+        name: "meta.guide",
+        arguments: { brief: ["private"], workflow: 42, privateField: "secret" },
       },
     });
-    expect(request?.call.arguments).toEqual({
-      instanceFingerprint: getInstanceFingerprint("instance-123"),
+    const response = getMcpTraceResponse(
+      { id: 1, result: { isError: true } },
+      new Map([[1, request!.call]])
+    );
+    expect(response?.guideInputShape).toEqual({
+      brief: "array",
+      workflow: "number",
+      unknownFields: 1,
     });
-    expect(JSON.stringify(request)).not.toContain("instance-123");
-    expect(JSON.stringify(request)).not.toContain("sensitive");
+    expect(JSON.stringify(response)).not.toContain("private");
+    expect(JSON.stringify(response)).not.toContain("secret");
+    const success = getMcpTraceResponse(
+      { id: 1, result: {} },
+      new Map([[1, request!.call]])
+    );
+    expect(success?.guideInputShape).toBeUndefined();
   });
+  test("records the selected guide without retaining briefs or arbitrary strings", () => {
+    for (const workflow of ["design-input", "private"]) {
+      const response = getMcpTraceResponse(
+        {
+          id: 1,
+          result: {
+            structuredContent: {
+              data: {
+                taskScope: "visual-change",
+                routing: { workflow },
+                brief: "private",
+              },
+            },
+          },
+        },
+        new Map([[1, { name: "meta.guide", startedAtMs: 0 }]])
+      );
+      expect(response?.guide).toEqual({
+        taskScope: "visual-change",
+        workflow: workflow === "private" ? "other" : workflow,
+      });
+      expect(JSON.stringify(response)).not.toContain("private");
+    }
+  });
+  test("classifies text-content operations without retaining submitted values", () => {
+    for (const [operation, expected] of [
+      ["set", "set"],
+      ["reset", "reset"],
+      ["inlineExpressions", "inlineExpressions"],
+      ["replace", "replace"],
+      ["private-value", "other"],
+      [undefined, "missing"],
+    ] as const) {
+      const request = getMcpTraceRequest({
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "set-text-content",
+          arguments: { operation, text: "private text" },
+        },
+      });
+      expect(request?.call.arguments).toEqual({ textOperation: expected });
+      expect(JSON.stringify(request)).not.toContain("private");
+    }
+  });
+  test.each(["inspect-instance", "update-text", "set-text-content"])(
+    "fingerprints the %s target without retaining its ID or text",
+    (name) => {
+      const request = getMcpTraceRequest({
+        id: 1,
+        method: "tools/call",
+        params: {
+          name,
+          arguments: { instanceId: "instance-123", text: "sensitive" },
+        },
+      });
+      expect(request?.call.arguments).toMatchObject({
+        instanceFingerprint: getInstanceFingerprint("instance-123"),
+      });
+      expect(JSON.stringify(request)).not.toContain("instance-123");
+      expect(JSON.stringify(request)).not.toContain("sensitive");
+    }
+  );
   test("retains only bounded evidence for Form template discovery and insertion", () => {
     expect(
       getMcpTraceRequest({

@@ -27,7 +27,7 @@
     "fixtures:build": "pnpm build:content-runtime",
     "build": "pnpm generate-docs && rm -rf lib && vite build && pnpm build:content-runtime",
     "pretest": "mkdir -p lib && pnpm build:content-runtime",
-    "evaluations": "tsx --import ../../scripts/register-react-global.ts --conditions=webstudio evaluations/high-impact/run-local-agent.ts",
+    "evaluations": "pnpm build:content-runtime && tsx --import ../../scripts/register-react-global.ts --conditions=webstudio evaluations/high-impact/run-local-agent.ts",
     "test": "vitest run",
     "test:ssg-package": "tsx --conditions=webstudio scripts/test-ssg-package.ts",
     "check:published-cli-contract": "tsx --conditions=webstudio scripts/builder-contract-gate.ts",

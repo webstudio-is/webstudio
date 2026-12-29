@@ -668,6 +668,7 @@ test("inserts ws.element component with tag", async () => {
     }
   );
 
+  expect(mutation.result).not.toHaveProperty("fieldInstanceIds");
   expect(mutation.result.rootInstanceIds).toEqual(["generated-0"]);
   expect(getAddedValues<Instance>(mutation, "instances")).toContainEqual(
     expect.objectContaining({
@@ -676,6 +677,35 @@ test("inserts ws.element component with tag", async () => {
       tag: "section",
     })
   );
+});
+
+test("returns the actual field IDs for each inserted Form", () => {
+  const parent = createParent();
+  const state = createState(parent);
+  const context = { createId: createIdFactory() };
+  const seen = new Set<string>();
+  for (let index = 0; index < 2; index++) {
+    const mutation = insertComponent(
+      state,
+      { parentInstanceId: parent.id, component: "form" },
+      context
+    );
+    const props = getAddedValues<Prop>(mutation, "props");
+    const instances = getAddedValues<Instance>(mutation, "instances");
+    for (const name of ["name", "email", "subject", "message", "attachment"]) {
+      const field = props.find(
+        (prop) => prop.name === "name" && prop.value === name
+      )!;
+      expect(mutation.result).toMatchObject({
+        fieldInstanceIds: { [name]: field.instanceId },
+      });
+      expect(
+        instances.find((item) => item.id === field.instanceId)?.component
+      ).toBe(name === "message" ? "Textarea" : "Input");
+      expect(seen.has(field.instanceId)).toBe(false);
+      seen.add(field.instanceId);
+    }
+  }
 });
 
 test("keeps Collection item expressions linked to each inserted parameter", () => {

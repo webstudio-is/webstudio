@@ -66,6 +66,27 @@ const createResult = (
 });
 
 describe("evaluation regression comparison", () => {
+  test.each(["failed", "retries", "broadReads"] as const)(
+    "rejects %s even when the baseline already contains it",
+    (metric) => {
+      const baseline = createResult();
+      baseline.metrics.toolCalls[metric] = 1;
+      const current = structuredClone(baseline);
+      expect(compareEvaluationResult(current, baseline)).toMatchObject({
+        status: "regressed",
+        regressions: [
+          { metric: `metrics.toolCalls.${metric}`, current: 1, allowed: 0 },
+        ],
+      });
+      expect(compareEvaluationResult(current, undefined)).toMatchObject({
+        status: "regressed",
+        regressions: [{ baseline: "unavailable", current: 1, allowed: 0 }],
+      });
+      expect(
+        compareEvaluationResult(current, { ...baseline, model: "other" }).status
+      ).toBe("regressed");
+    }
+  );
   test("reports every numeric delta and blocks configured regressions", () => {
     const baseline = createResult();
     const baselineTokens = baseline.metrics.tokens;
@@ -150,6 +171,99 @@ describe("evaluation regression comparison", () => {
       deltas: [],
       regressions: [],
     });
+  });
+
+  test("rejects baselines that checked different requirements", () => {
+    const baseline = createResult();
+    const current = createResult({
+      checks: { ...baseline.checks, searchSubmission: "passed" },
+    });
+    const comparison = compareEvaluationResult(current, baseline);
+    expect(comparison.status).toBe("incompatible");
+    expect(
+      isEvaluationComparisonAccepted({
+        comparison,
+        requireBaseline: true,
+        updateBaselines: false,
+      })
+    ).toBe(false);
+    const removed = compareEvaluationResult(baseline, current);
+    expect(removed).toMatchObject({
+      status: "regressed",
+      regressions: [
+        {
+          metric: "checks.searchSubmission",
+          baseline: "passed",
+          current: "missing",
+        },
+      ],
+    });
+    expect(
+      isEvaluationComparisonAccepted({
+        comparison: removed,
+        requireBaseline: true,
+        updateBaselines: true,
+      })
+    ).toBe(false);
+    const renamed = createResult({
+      checks: { ...baseline.checks, otherSubmission: "passed" },
+    });
+    const renamedComparison = compareEvaluationResult(renamed, current);
+    expect(renamedComparison).toMatchObject({
+      status: "regressed",
+      regressions: [{ metric: "checks.searchSubmission", current: "missing" }],
+    });
+    expect(
+      isEvaluationComparisonAccepted({
+        comparison: renamedComparison,
+        requireBaseline: true,
+        updateBaselines: true,
+      })
+    ).toBe(false);
+    current.metrics.toolCalls.totalResponseBytes = 20_000;
+    const slower = compareEvaluationResult(current, baseline);
+    expect(slower.status).toBe("regressed");
+    expect(slower.regressions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          metric: "metrics.toolCalls.totalResponseBytes",
+        }),
+      ])
+    );
+    expect(slower.deltas.length).toBeGreaterThan(0);
+    current.metrics.tokens!.output = baseline.metrics.tokens!.output + 1;
+    expect(isAggregateTokenBaselineNonRegressed([current], [baseline])).toBe(
+      true
+    );
+    const failedOldCheck = createResult({
+      outcome: "failed",
+      checks: { ...baseline.checks, obsolete: "failed" },
+    });
+    expect(compareEvaluationResult(baseline, failedOldCheck).status).toBe(
+      "incompatible"
+    );
+  });
+
+  test.each([
+    ["total", 6, 7],
+    ["focusedReads", 2, 3],
+    ["focusedReads", 0, 0],
+    ["total", 20, 23],
+  ] as const)("limits %s from %i to %i", (metric, previous, allowed) => {
+    const baseline = createResult();
+    baseline.metrics.toolCalls[metric] = previous;
+    const current = structuredClone(baseline);
+    current.metrics.toolCalls[metric] = allowed;
+    expect(compareEvaluationResult(current, baseline).status).toBe("passed");
+    current.metrics.toolCalls[metric] += 1;
+    expect(compareEvaluationResult(current, baseline).regressions).toEqual([
+      {
+        metric: `metrics.toolCalls.${metric}`,
+        baseline: previous,
+        current: allowed + 1,
+        allowed,
+      },
+    ]);
   });
 
   test("does not round count tolerances beyond the configured percentage", () => {
@@ -366,6 +480,71 @@ describe("evaluation regression comparison", () => {
       })
     ).toBe(false);
   });
+
+  test.each(["failed", "retries", "broadReads"] as const)(
+    "requires a new baseline when the previous run contained %s",
+    (metric) => {
+      const baseline = createResult();
+      baseline.metrics.toolCalls[metric] = 1;
+      const current = createResult();
+      current.metrics.toolCalls.total = 14;
+      const comparison = compareEvaluationResult(current, baseline);
+      expect(comparison.status).toBe("incompatible");
+      expect(comparison.deltas).toContainEqual(
+        expect.objectContaining({ metric: "metrics.toolCalls.total", delta: 4 })
+      );
+      expect(
+        isEvaluationComparisonAccepted({
+          comparison,
+          requireBaseline: true,
+          updateBaselines: false,
+        })
+      ).toBe(false);
+      expect(
+        isEvaluationComparisonAccepted({
+          comparison,
+          requireBaseline: true,
+          updateBaselines: true,
+        })
+      ).toBe(true);
+      current.metrics.tokens!.output += 1;
+      expect(isAggregateTokenBaselineNonRegressed([current], [baseline])).toBe(
+        true
+      );
+      baseline.checks.searchSubmission = "passed";
+      expect(compareEvaluationResult(current, baseline)).toMatchObject({
+        status: "regressed",
+        regressions: [
+          { metric: "checks.searchSubmission", current: "missing" },
+        ],
+      });
+    }
+  );
+
+  test.each(["outcome", "check"] as const)(
+    "excludes a failed baseline %s even with clean calls",
+    (failure) => {
+      const current = createResult();
+      const baseline = createResult();
+      if (failure === "outcome") {
+        baseline.outcome = "failed";
+      } else {
+        baseline.checks.audit = "failed";
+      }
+      current.metrics.tokens!.output *= 2;
+      expect(compareEvaluationResult(current, baseline).status).toBe(
+        "incompatible"
+      );
+      expect(isAggregateTokenBaselineNonRegressed([current], [baseline])).toBe(
+        true
+      );
+      delete current.checks.guidance;
+      expect(compareEvaluationResult(current, baseline)).toMatchObject({
+        status: "regressed",
+        regressions: [{ metric: "checks.guidance", current: "missing" }],
+      });
+    }
+  );
 
   test("does not ratchet an existing aggregate token baseline upward", () => {
     const withTokens = (

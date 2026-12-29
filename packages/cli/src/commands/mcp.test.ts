@@ -1,6 +1,8 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   blockComponent,
@@ -10,6 +12,7 @@ import {
 } from "@webstudio-is/sdk";
 import {
   createProjectSessionMcpCore,
+  createProjectSessionMcpServer,
   getDetailedProjectSessionMcpInputSchema,
   hiddenMcpOperationCommands,
   listProjectSessionMcpTools,
@@ -314,6 +317,62 @@ const normalizeMcpJsonValueSchemas = (value: unknown): unknown => {
       ])
   );
 };
+
+test("keeps uploads compact and exposes required resource fields through the SDK", async () => {
+  const server = await createProjectSessionMcpServer({
+    operations: publicApiOperations,
+    createProjectSession: () => {
+      throw new Error("Discovery must not start a session");
+    },
+    executeOperation: async () => {
+      throw new Error("Discovery must not run an operation");
+    },
+  });
+  const client = new Client({ name: "discovery", version: "1" });
+  const [transport, peer] = InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(peer);
+    await client.connect(transport);
+    const { tools } = await client.listTools();
+    const properties = (name: string) =>
+      tools.find((tool) => tool.name === name)?.inputSchema.properties;
+    expect(properties("create-resource")).toMatchObject({
+      scopeInstanceId: { type: "string" },
+      resource: {
+        required: expect.arrayContaining(["name", "method", "url", "headers"]),
+        properties: { headers: { type: "array" } },
+      },
+    });
+    expect(properties("update-resource")).toMatchObject({
+      scopeInstanceId: { type: "string" },
+    });
+    const details = await client.callTool({
+      name: "meta.get-more-tools",
+      arguments: { tools: ["upload-asset", "upload-assets"] },
+    });
+    const asset = {
+      properties: { meta: { type: "object" }, folderId: { type: "string" } },
+    };
+    expect(details.structuredContent).toMatchObject({
+      data: {
+        tools: [
+          { name: "upload-asset", inputSchema: { properties: { asset } } },
+          {
+            name: "upload-assets",
+            inputSchema: { properties: { assets: { items: asset } } },
+          },
+        ],
+      },
+    });
+    expect.soft(properties("upload-asset")?.asset).toEqual({ type: "object" });
+    expect
+      .soft(properties("upload-assets")?.assets)
+      .toEqual({ type: "array", items: { type: "object" } });
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
 
 test("keeps every MCP API tool aligned with its public API contract", () => {
   const toolsByName = new Map(

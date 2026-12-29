@@ -370,6 +370,9 @@ const contentBlockSourceLifecycleResult = (
 export const runtimeOutputSchemas = {
   "contentBlocks.inspectSource": looseObject({
     source: z.string(),
+    documentParameter: z
+      .object({ name: z.string(), scopeInstanceId: id })
+      .optional(),
     readwriteTextBindings: z
       .array(
         z.object({
@@ -599,7 +602,9 @@ export const runtimeOutputSchemas = {
     unsupportedConversions: z.array(unsupportedRuntimeConversion),
     warnings: expressionWarnings,
   }),
-  "instances.insertComponent": componentInsertResult,
+  "instances.insertComponent": componentInsertResult.extend({
+    fieldInstanceIds: z.record(z.string(), id).optional(),
+  }),
   "instances.insertCollection": insertCollectionResult.extend({
     warnings: expressionWarnings.optional(),
   }),

@@ -311,6 +311,11 @@ test.each(["Image", "Lottie"])(
 test("viewers can inspect stored readwrite modes without permission to edit frontmatter", () => {
   const inspect = getBuilderRuntimeOperation("contentBlocks.inspectSource");
   expect(inspect.permit).toBe("view");
+  expect(inspect.outputJsonSchema.required).not.toContain("documentParameter");
+  expect(inspect.outputJsonSchema.properties?.documentParameter).toMatchObject({
+    type: "object",
+    required: ["name", "scopeInstanceId"],
+  });
   expect(inspect.outputJsonSchema.required).not.toContain(
     "readwriteTextBindings"
   );
@@ -324,6 +329,71 @@ test("viewers can inspect stored readwrite modes without permission to edit fron
     getBuilderRuntimeOperation("contentBlocks.updateFrontmatter").permit
   ).toBe("edit");
 });
+
+test.each(["block", "other", undefined])(
+  "inspects only the document parameter owned by the block (scope %s)",
+  async (scopeInstanceId) => {
+    const result = await executeBuilderRuntimeOperation({
+      id: "contentBlocks.inspectSource",
+      state: {
+        ...state,
+        props: new Map([
+          [
+            "prop",
+            {
+              id: "prop",
+              instanceId: "block",
+              name: "document",
+              type: "parameter",
+              value: "param",
+            },
+          ],
+        ]),
+        dataSources:
+          scopeInstanceId === undefined
+            ? new Map()
+            : new Map([
+                [
+                  "param",
+                  {
+                    id: "param",
+                    type: "parameter",
+                    name: "article",
+                    scopeInstanceId,
+                  },
+                ],
+              ]),
+      },
+      input: { blockInstanceId: "block", renderScope: "page" },
+      context: {
+        ...context,
+        contentBlockApplication: {
+          inspect: async () => ({
+            source: "",
+            sessionStatus: "saved",
+            identity: {
+              blockInstanceId: "block",
+              assetId: "asset",
+              revision: "1",
+              contentRef: "ref",
+              format: "mdx",
+              renderScope: "page",
+            },
+            diagnostics: [],
+          }),
+        } as unknown as ContentBlockApplication,
+      },
+    });
+    if (scopeInstanceId === "block") {
+      expect(result).toHaveProperty("documentParameter", {
+        name: "article",
+        scopeInstanceId,
+      });
+    } else {
+      expect(result).not.toHaveProperty("documentParameter");
+    }
+  }
+);
 
 test("fragment insertion is available to Content mode editors", () => {
   expect(getBuilderRuntimeOperation("instances.insertFragment").permit).toBe(

@@ -4,12 +4,26 @@ import { authenticatedPageFixture } from "./fixtures";
 import { __testing__ } from "./run-local-agent";
 
 const {
+  selectFixtures,
   getEvaluationContentCompilationInput,
   getEvaluationPrompt,
   getMcpProxyArgs,
 } = __testing__;
 
 describe("high-impact local agent setup", () => {
+  test.each(["managed-form-authoring", "form-modes-authoring"])(
+    "resolves legacy %s selections to the new baseline ID",
+    (name) => {
+      const current = `${name}-v2`;
+      const selected = selectFixtures(`${name}-v1`);
+      expect(selected.map(({ id }) => id)).toEqual([current]);
+      expect(selectFixtures(current)).toEqual(selected);
+      expect(
+        selectFixtures(undefined).filter(({ id }) => id === current)
+      ).toEqual(selected);
+    }
+  );
+
   test("gives the agent the task without asking it to read a file", () => {
     const prompt = getEvaluationPrompt(authenticatedPageFixture, {
       kind: "source",

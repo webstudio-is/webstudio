@@ -108,6 +108,7 @@ import {
   getValidationIssues,
   getZodValidationIssues,
   semanticValidationIssuesJsonSchema,
+  throwBuilderRuntimeError,
   throwBuilderValidationError,
   type SemanticValidationIssue,
 } from "./runtime/errors";
@@ -2790,6 +2791,16 @@ export const mcpArgumentExamples: Record<
   "create-resource": [
     {
       resource: {
+        name: "Submit",
+        method: "post",
+        url: "https://api.example.com/submit",
+        headers: [],
+      },
+      scopeInstanceId: "form-id",
+      exposeAsDataSource: true,
+    },
+    {
+      resource: {
         name: "Posts",
         method: "get",
         url: "https://api.example.com/posts",
@@ -4411,6 +4422,7 @@ type DestructiveConfirmation = {
 type ProjectSessionMcpMeta = {
   session?: ReturnType<typeof serializeProjectSessionMeta>;
   next?: string[];
+  recipe?: ReturnType<typeof emptyTextRecipe>;
   confirmation?: DestructiveConfirmation;
 };
 
@@ -4837,7 +4849,8 @@ const getOptionalStringInput = (
   }
   const value = input[field];
   if (typeof value !== "string") {
-    throw new Error(
+    return throwBuilderRuntimeError(
+      "INVALID_INPUT",
       `${toolName} input.${field} must be a string when provided. Received ${
         Array.isArray(value) ? "array" : typeof value
       }.`
@@ -6191,7 +6204,7 @@ const listRegistryItems = ({
   };
 };
 
-const getTemplateRootComponent = (
+const getTemplateRootInstance = (
   templates: ComponentTemplateRegistry,
   name: string
 ) => {
@@ -6200,8 +6213,58 @@ const getTemplateRootComponent = (
     template?.children.length === 1 ? template.children[0] : undefined;
   return child?.type === "id"
     ? template?.instances.find((instance) => instance.id === child.value)
-        ?.component
     : undefined;
+};
+
+const createPageRecipe = {
+  tool: "create-page",
+  input: { name: "<page-name>", path: "/<page-path>" },
+};
+
+const searchFormGuidance =
+  "For a search form, remove unrelated required fields or make them optional so visitors can submit only the search term.";
+
+const emptyTextRecipe = (instanceId: string) => ({
+  childCount: 0,
+  tool: "set-text-content",
+  input: { operation: "set", instanceId, text: "<text>" },
+});
+
+const textElementTags = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6"]);
+
+const formTemplateRecipe = {
+  searchForm: {
+    tool: "update-props",
+    input: {
+      updates: [
+        {
+          instanceId: "<insert.rootInstanceIds[0]>",
+          name: "action",
+          type: "json",
+          value: [],
+        },
+        {
+          instanceId: "<insert.fieldInstanceIds.name>",
+          name: "name",
+          type: "string",
+          value: "q",
+        },
+        {
+          instanceId: "<insert.fieldInstanceIds.name>",
+          name: "type",
+          type: "string",
+          value: "search",
+        },
+        ...["email", "subject", "message"].map((name) => ({
+          instanceId: `<insert.fieldInstanceIds.${name}>`,
+          name: "required",
+          type: "boolean",
+          value: false,
+        })),
+      ],
+    },
+  },
+  emptyText: emptyTextRecipe("<empty-instance-id>"),
 };
 
 const getTemplateDetails = (input: unknown) => {
@@ -6222,8 +6285,8 @@ const getTemplateDetails = (input: unknown) => {
     items.find(
       (candidate) =>
         candidate.meta.source === "template" &&
-        getTemplateRootComponent(templates, candidate.meta.component) ===
-          requested
+        getTemplateRootInstance(templates, candidate.meta.component)
+          ?.component === requested
     );
   if (item === undefined) {
     return {
@@ -6236,13 +6299,18 @@ const getTemplateDetails = (input: unknown) => {
   const template = templates.get(item.meta.component);
   const formUsage =
     item.meta.component === "form"
-      ? " The Form template adds formProgress: status is idle or pending, loaded and total start at 0 and measure bytes for the whole request; total 0 means unknown. Files contain id, fieldName, name, size, and type without per-file transfer counts. Find its ID with list-variables and read webstudio://project/expressions before binding the editable Progress container or its children with bind-props; style them with update-styles. Browser submission supplies live progress; forms.simulate-submission and preview.submit-form report only final outcomes."
+      ? ` ${searchFormGuidance} The Form template adds formProgress: status is idle or pending, loaded and total start at 0 and measure bytes for the whole request; total 0 means unknown. Files contain id, fieldName, name, size, and type without per-file transfer counts. Find its ID with list-variables and read webstudio://project/expressions before binding the editable Progress container or its children with bind-props; style them with update-styles. Browser submission supplies live progress; forms.simulate-submission and preview.submit-form report only final outcomes.`
       : "";
   return {
     found: true,
-    ...item,
-    template: template?.template,
+    usage: `Use insert-component with component "${item.meta.insert.component}" when you want Webstudio to insert this registered template automatically. The files entry is the shadcn-compatible registry:file representation of the same template payload.${formUsage}`,
     recipe: {
+      parentPage: {
+        onlyIfTargetUnknown: true,
+        tool: "list-pages",
+        input: {},
+        createIfMissingAndRequested: createPageRecipe,
+      },
       insert: {
         tool: "insert-component",
         input: {
@@ -6261,8 +6329,10 @@ const getTemplateDetails = (input: unknown) => {
           verbose: true,
         },
       },
+      ...(item.meta.component === "form" ? formTemplateRecipe : {}),
     },
-    usage: `Use insert-component with component "${item.meta.insert.component}" when you want Webstudio to insert this registered template automatically. The files entry is the shadcn-compatible registry:file representation of the same template payload.${formUsage}`,
+    ...item,
+    template: template?.template,
   };
 };
 
@@ -6877,15 +6947,16 @@ const getComponentDetails = (component: string, choices?: PropOptions) => {
       }
       return (
         item.meta.component === component ||
-        getTemplateRootComponent(templates, item.meta.component) === component
+        getTemplateRootInstance(templates, item.meta.component)?.component ===
+          component
       );
     });
     if (templateItem !== undefined) {
       const template = templates.get(templateItem.meta.component)?.template;
-      const rootComponent = getTemplateRootComponent(
+      const rootComponent = getTemplateRootInstance(
         templates,
         templateItem.meta.component
-      );
+      )?.component;
       const rootMeta = componentMetas.get(rootComponent ?? "");
       return {
         found: true,
@@ -7304,6 +7375,7 @@ const metaGoalGuides = [
   {
     id: "content-block-source",
     tools: [
+      "list-instances",
       "inspect-instance",
       "connect-content-block-source",
       "inspect-content-block-source",
@@ -7314,7 +7386,7 @@ const metaGoalGuides = [
       "audit",
     ],
     workflow: [
-      "Inspect the designed Content Block and its persistent header instances. Connect the Markdown or MDX Asset with connect-content-block-source, then inspect the source to get the actual document parameter name and scope.",
+      "Use supplied Content Block and header instance IDs when available. If the block ID is missing, find it with list-instances. If header IDs are missing, use inspect-instance on the block to find them. Connect the Markdown or MDX Asset with connect-content-block-source, then inspect the source to get the actual document parameter name and scope.",
       "Before changing frontmatter, bind every requested designed header text value directly to the document parameter with update-text and expressionBindingMode readwrite. Use exact frontmatter paths; keep fixed suffixes and labels as separate static text. Use bind-props only for component properties, not text children.",
       "Update frontmatter with update-content-block-frontmatter, preserving every existing property the user did not ask to change. Do not target MDX-rendered descendants with generic instance mutations.",
       "Reload the connected source, inspect the saved frontmatter and diagnostics, then run audit. Confirm each requested header value is still a direct writable binding and remains outside the MDX body.",
@@ -7332,10 +7404,14 @@ const metaGoalGuides = [
           tool: "update-text",
           calls: "once per requested designed text field",
         },
-        { tool: "update-content-block-frontmatter", calls: 1 },
+        {
+          tool: "update-content-block-frontmatter",
+          calls: 1,
+          replacesAllProperties: true,
+        },
         { tool: "reload-content-block-source", calls: 1 },
         { tool: "inspect-content-block-source", calls: 1 },
-        { tool: "audit", calls: 1 },
+        { tool: "audit", calls: 1, input: { pagePath: "<page-path>" } },
       ],
       connectSource: {
         blockInstanceId: "<block-instance-id>",
@@ -7536,6 +7612,7 @@ const metaGoalGuides = [
       'Call insert-fragment-verified exactly once with {"pagePath":"/summer"} so insertion and persisted binding verification share one bounded call; do not guess a page id or alternate input shape. Treat its verification result as the structural and binding checkpoint before attaching tokens or applying fixed style/page updates. If post-commit verification reports an infrastructure failure, do not repeat the insertion; call verify-bindings separately for /summer. Later fixed-value mutations do not require another binding verification. Finish them before asking whether the user wants visual verification, unless they explicitly requested it. If they decline, run a focused static audit and stop without preview or screenshots. If they opt in, call verify-page-responsive once with path "/summer" and exactly the two supplied viewports, 1440x900 and 390x844. It starts or refreshes preview automatically, captures both viewports, and immediately runs the static page audit. Do not call preview.start, screenshot, screenshot.responsive, or audit separately, and do not add exploratory or intermediate captures. Do not mutate, rediscover, or repeat binding verification after this terminal verification begins. The screenshots are the rendered evidence and the bundled audit is the static evidence. Visual similarity is evidence, not permission to discard accessibility or project conventions.',
     ],
     recipe: {
+      createPage: createPageRecipe,
       insertion: { includeStyles: false },
       tokenReuse: {
         minimumAttachments: 1,
@@ -7572,7 +7649,7 @@ const metaGoalGuides = [
   recipe?: unknown;
 }[];
 
-const metaGuideExampleTools = new Set(["upload-assets"]);
+const metaGuideExampleTools = new Set(["upload-assets", "update-asset"]);
 const workflowOnlyGuideToolNames = new Set([
   "inspect-auth-context",
   "inspect-design-context",
@@ -8275,10 +8352,16 @@ const getSdkSchemaProperty = (
   return result;
 };
 
+const sdkGuidanceFields: Record<string, string[]> = {
+  "insert-component": ["component", "tag", "templateNameConfirmation"],
+  "meta.guide": ["taskScope", "workflow"],
+};
+
 const getSdkInputSchema = (
   schema: ProjectSessionMcpInputSchema,
-  includeOptionalProperties: boolean
+  command: string
 ): ProjectSessionMcpInputSchema => {
+  const includeOptionalProperties = sdkDetailedInputToolNames.has(command);
   const required = new Set(schema.required ?? []);
   const properties = Object.fromEntries(
     Object.entries(schema.properties ?? {}).flatMap(([name, value]) =>
@@ -8286,10 +8369,29 @@ const getSdkInputSchema = (
       includeOptionalProperties ||
       sdkDetailedOptionalSchemaProperties.has(name) ||
       isSdkBooleanSchemaProperty(value)
-        ? [[name, getSdkSchemaProperty(value)]]
+        ? [
+            [
+              name,
+              getSdkSchemaProperty(
+                value,
+                command === "create-resource" && name === "resource"
+              ),
+            ],
+          ]
         : []
     )
   );
+  for (const name of sdkGuidanceFields[command] ?? []) {
+    const source = schema.properties?.[name];
+    const compact = properties[name];
+    if (
+      typeof source === "object" &&
+      typeof compact === "object" &&
+      source.description !== undefined
+    ) {
+      compact.description = source.description;
+    }
+  }
   return {
     type: "object",
     additionalProperties:
@@ -8315,7 +8417,10 @@ const getSdkInputSchema = (
 };
 
 const sdkDetailedInputToolNames = new Set([
+  "audit",
   "update-text",
+  "create-resource",
+  "update-resource",
   "templates.get",
   "inspect-instance",
   "insert-component",
@@ -8345,10 +8450,7 @@ const toSdkTool = (tool: ProjectSessionMcpTool): SdkTool => {
   return {
     name: tool.name,
     description: tool.description,
-    inputSchema: getSdkInputSchema(
-      tool.inputSchema,
-      sdkDetailedInputToolNames.has(tool.annotations.command)
-    ),
+    inputSchema: getSdkInputSchema(tool.inputSchema, tool.annotations.command),
     ...(annotations === undefined ? {} : { annotations }),
   };
 };
@@ -8459,6 +8561,7 @@ const toCallResult = (
     verboseSession?: boolean;
     error?: McpStructuredError;
     next?: string[];
+    recipe?: ProjectSessionMcpMeta["recipe"];
     confirmation?: DestructiveConfirmation;
   } = {}
 ): ProjectSessionMcpToolResult => {
@@ -8467,6 +8570,7 @@ const toCallResult = (
       verbose: options.verboseSession,
     }),
     ...(options.next === undefined ? {} : { next: options.next }),
+    ...(options.recipe === undefined ? {} : { recipe: options.recipe }),
     ...(options.confirmation === undefined
       ? {}
       : { confirmation: options.confirmation }),
@@ -10159,7 +10263,50 @@ export const createProjectSessionMcpCore = <Command extends string = string>({
       const needsVisualVerification = operation.writeNamespaces.some(
         (namespace) => visualVerificationWriteNamespaces.has(namespace)
       );
+      let recipe;
+      if (
+        name === "insert-component" &&
+        toolNameIndex.get("set-text-content") !== undefined &&
+        envelope.state.committed &&
+        isPlainRecord(operationInput) &&
+        typeof operationInput.component === "string" &&
+        isPlainRecord(envelope.result) &&
+        Array.isArray(envelope.result.rootInstanceIds)
+      ) {
+        const root = getTemplateRootInstance(
+          getComponentTemplates(),
+          operationInput.component
+        );
+        const tag = operationInput.tag ?? root?.tag;
+        const [instanceId] = envelope.result.rootInstanceIds;
+        if (
+          root?.component === elementComponent &&
+          root.children.length === 0 &&
+          typeof tag === "string" &&
+          textElementTags.has(tag) &&
+          typeof instanceId === "string"
+        ) {
+          recipe = emptyTextRecipe(instanceId);
+        }
+      }
+      const clearedFormAction =
+        name === "update-props" &&
+        envelope.state.committed &&
+        envelope.transaction?.payload.some(
+          ({ namespace, patches }) =>
+            namespace === "props" &&
+            patches.some(
+              (patch) =>
+                "value" in patch &&
+                isPlainRecord(patch.value) &&
+                patch.value.name === "action" &&
+                patch.value.type === "json" &&
+                Array.isArray(patch.value.value) &&
+                patch.value.value.length === 0
+            )
+        );
       const next = [
+        ...(clearedFormAction ? [searchFormGuidance] : []),
         ...(needsBindingVerification
           ? [
               "After changing props, variables, or resources, run verify-bindings for the changed page or instance and resolve every finding.",
@@ -10177,6 +10324,7 @@ export const createProjectSessionMcpCore = <Command extends string = string>({
           : []),
       ];
       return toCallResult(envelope, {
+        recipe,
         ...(operation.method !== "mutation" || dryRun || next.length === 0
           ? {}
           : { next }),
