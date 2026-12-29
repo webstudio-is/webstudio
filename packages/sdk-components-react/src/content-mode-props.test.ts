@@ -34,6 +34,7 @@ test("exposes only authored component content in Content mode", () => {
       "RichTextLink.target",
       "Rive.alt",
       "Rive.src",
+      "Shader.src",
       "Textarea.aria-label",
       "Textarea.placeholder",
       "Time.datetime",
