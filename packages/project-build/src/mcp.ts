@@ -646,6 +646,10 @@ const sourceSelection = {
 };
 const componentSource = z.union([
   z.strictObject({
+    shader: z.string(),
+    timelineUniform: z.string().optional(),
+  }),
+  z.strictObject({
     uniforms: z.string(),
     code: z.string().optional(),
     timelineUniform: z.string().optional(),
@@ -5814,7 +5818,7 @@ const animationComponentGuidanceByComponent = new Map<string, string>([
   ["Video", playerGuidance],
   [
     "Shader",
-    `${playerGuidance} Set code to a complete GLSL ES 3.00 fragment shader with #version 300 es, float precision, an out vec4 and main(). Use gl_FragCoord.xy / u_resolution, u_time in seconds and u_pixelRatio. Set uniforms to a JSON string mapping names to floats, booleans, vectors, matrices or image URLs. With timeline enabled, uniform names the float mapped from startValue to endValue and u_time stays at zero.`,
+    `${playerGuidance} Choose a shader from props.shader.options. For a built-in effect, call components.get with source.shader set to its name to discover uniformOverrides. For Custom, set code to a complete GLSL ES 3.00 fragment shader with #version 300 es, float precision, an out vec4 and main(). Use gl_FragCoord.xy / u_resolution, u_time in seconds and u_pixelRatio. Set uniforms to a JSON string mapping names to floats, booleans, vectors, matrices or image URLs. With timeline enabled, uniform names the float mapped from startValue to endValue and u_time stays at zero.`,
   ],
   [
     "Lottie",
@@ -6995,6 +6999,13 @@ const getComponentDetails = (component: string, choices?: PropOptions) => {
           .join(" "),
       };
       props[name] = prop;
+    }
+    if (
+      prop?.control === "number" &&
+      choice.value !== undefined &&
+      Number.isFinite(Number(choice.value))
+    ) {
+      props[name] = { ...prop, defaultValue: Number(choice.value) };
     }
     if (prop?.control === "object" && choice.properties) {
       props[name] = { ...prop, properties: choice.properties };

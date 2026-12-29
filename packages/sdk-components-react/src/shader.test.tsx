@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { Shader } from "./shader";
-import { parseShader } from "./shader-options";
+import { getShaderOptions, parseShader } from "./shader-options";
+import { paperEffects } from "./__generated__/paper-effects";
 
 const parseUniforms = (uniforms: string) => parseShader({ uniforms })?.values;
 
@@ -93,5 +94,46 @@ test("uses Paper sizing defaults and keeps explicit uniforms ahead of imported s
         code: JSON.stringify({ fragmentShader: "shader", ...data }),
       })
     ).toBeUndefined();
+  }
+});
+
+test("built-in shaders expose editable inputs and keep their rendering defaults", async () => {
+  expect(Object.keys(paperEffects)).toHaveLength(30);
+  for (const [name, effect] of Object.entries(paperEffects)) {
+    const { code } = await effect.load();
+    const parsed = parseShader({
+      code,
+      builtIn: true,
+      uniformOverrides: { u_image: "/image.png" },
+    });
+    expect(parsed, name).toBeDefined();
+    if (!parsed) {
+      continue;
+    }
+    expect(parsed.speed, name).toBe(effect.speed);
+    const properties = getShaderOptions(parsed).uniformOverrides?.properties;
+    expect(properties?.u_fit, name).toMatchObject({ control: "select" });
+    expect(properties?.u_colorsCount, name).toBeUndefined();
+    expect(properties?.u_isImage, name).toBeUndefined();
+    if ("u_image" in parsed.values) {
+      expect(properties?.u_image, name).toMatchObject({ control: "file" });
+      expect(parsed.values.u_image).toBe("/image.png");
+    }
+    if ("u_isImage" in parsed.values) {
+      expect(parsed.values.u_isImage).toBe(true);
+    }
+    if (["Dithering", "Image Dithering", "Dot Grid"].includes(name)) {
+      expect(
+        properties?.[name === "Dot Grid" ? "u_dotSize" : "u_pxSize"]
+      ).toMatchObject({ control: "number" });
+      expect(properties?.u_size).toBeUndefined();
+    }
+    if (["Gem Smoke", "Heatmap", "Liquid Metal"].includes(name)) {
+      expect(parsed.imageMask).toBeDefined();
+      expect(parsed.mipmaps).toEqual(["u_image"]);
+    }
+    if (["Paper Texture", "Warp"].includes(name)) {
+      expect(parsed.noiseTexture).toBe(true);
+    }
   }
 });

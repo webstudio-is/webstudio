@@ -523,3 +523,28 @@ test("discovers typed Shader inputs without loading images or running a renderer
     inspect({ uniforms: '{"u_time":1}' }, {}, "Shader")
   ).rejects.toMatchObject({ code: "COMPONENT_SOURCE_UNAVAILABLE" });
 });
+
+test("discovers the built-in shader's real inputs without a renderer", async () => {
+  const result = await inspect({ shader: "Dithering" }, {}, "Shader");
+  expect(result.structuredContent.data).toMatchObject({
+    props: {
+      uniformOverrides: {
+        properties: {
+          u_pxSize: { control: "number" },
+          u_shape: {
+            control: "select",
+            options: expect.arrayContaining(["warp"]),
+          },
+          u_colorBack: { control: "color" },
+        },
+      },
+    },
+  });
+  const swirl = await inspect({ shader: "Swirl" }, {}, "Shader");
+  expect(swirl.structuredContent.data).toMatchObject({
+    props: { speed: { defaultValue: 0.32 } },
+  });
+  await expect(
+    inspect({ shader: "unknown" }, {}, "Shader")
+  ).rejects.toMatchObject({ code: "COMPONENT_SOURCE_UNAVAILABLE" });
+});

@@ -12696,6 +12696,10 @@ test("inserts Shader and preserves source, uniforms and group settings through M
     found: true,
     standaloneInsertable: true,
     props: {
+      shader: {
+        control: "select",
+        options: expect.arrayContaining(["Custom", "Mesh Gradient"]),
+      },
       code: { control: "code" },
       uniforms: { language: "json" },
       group: { control: "select" },
@@ -12710,6 +12714,7 @@ test("inserts Shader and preserves source, uniforms and group settings through M
     result.structuredContent.data as { rootInstanceIds: string[] }
   ).rootInstanceIds;
   const settings = {
+    shader: "Mesh Gradient",
     code: "#version 300 es\ninvalid code",
     uniforms: '{"amount":0}',
     group: "nearest",

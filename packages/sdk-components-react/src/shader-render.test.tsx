@@ -226,6 +226,89 @@ test("applies and updates rendering quality limits", async () => {
   );
 });
 
+test("switches Paper effects and restores custom shader code", async () => {
+  const { visible, shaderSource, loseContext } = setupRenderer();
+  vi.stubGlobal("matchMedia", () => new EventTarget());
+  const view = render(<Preview shader="Mesh Gradient" code="custom source" />);
+  act(visible);
+  await waitFor(() =>
+    expect(
+      shaderSource.mock.calls.some(([, source]) =>
+        source.includes("u_grainMixer")
+      )
+    ).toBe(true)
+  );
+  view.rerender(<Preview shader="Swirl" code="custom source" />);
+  await waitFor(() =>
+    expect(
+      shaderSource.mock.calls.some(([, source]) =>
+        source.includes("u_bandCount")
+      )
+    ).toBe(true)
+  );
+  expect(loseContext).toHaveBeenCalled();
+  view.rerender(<Preview shader="Custom" code="custom source" />);
+  await waitFor(() =>
+    expect(
+      shaderSource.mock.calls.some(([, source]) => source === "custom source")
+    ).toBe(true)
+  );
+});
+
+test("applies input overrides to a selected Paper effect", async () => {
+  const { visible, uniform1f } = setupRenderer([
+    { name: "u_swirl", size: 1, type: 0x1406 } as WebGLActiveInfo,
+  ]);
+  vi.stubGlobal("matchMedia", () => new EventTarget());
+  const view = render(
+    <Preview shader="Mesh Gradient" uniformOverrides={{ u_swirl: 0.7 }} />
+  );
+  act(visible);
+  await waitFor(() =>
+    expect(uniform1f).toHaveBeenCalledWith({ name: "u_swirl" }, 0.7)
+  );
+  view.rerender(
+    <Preview shader="Mesh Gradient" uniformOverrides={{ u_swirl: 0.3 }} />
+  );
+  await waitFor(() =>
+    expect(uniform1f).toHaveBeenCalledWith({ name: "u_swirl" }, 0.3)
+  );
+  await act(async () =>
+    view.rerender(
+      <Preview
+        shader="Mesh Gradient"
+        speed={0}
+        uniformOverrides={{ u_swirl: 0.3 }}
+      />
+    )
+  );
+  expect(
+    uniform1f.mock.calls
+      .filter(([location]) => location.name === "u_swirl")
+      .at(-1)?.[1]
+  ).toBe(0.3);
+});
+
+test("applies a Paper effect's selected shape", async () => {
+  const { visible, uniform1f } = setupRenderer([
+    { name: "u_shape", size: 1, type: 0x1404 } as WebGLActiveInfo,
+  ]);
+  vi.stubGlobal("matchMedia", () => new EventTarget());
+  const view = render(
+    <Preview shader="Dithering" uniformOverrides={{ u_shape: "warp" }} />
+  );
+  act(visible);
+  await waitFor(() =>
+    expect(uniform1f).toHaveBeenCalledWith({ name: "u_shape" }, 2)
+  );
+  view.rerender(
+    <Preview shader="Dithering" uniformOverrides={{ u_shape: "dots" }} />
+  );
+  await waitFor(() =>
+    expect(uniform1f).toHaveBeenCalledWith({ name: "u_shape" }, 3)
+  );
+});
+
 test("renders and updates an array of Paper-style colors", async () => {
   const { visible, uniform4fv } = setupRenderer();
   vi.stubGlobal("matchMedia", () => new EventTarget());
@@ -269,6 +352,30 @@ const setupTexture = () => {
   );
   return { ...renderer, images, sources };
 };
+
+test("passes a selected image to an image-based Paper effect", async () => {
+  const { visible, images, sources } = setupTexture();
+  const view = render(
+    <Preview shader="Water" uniformOverrides={{ u_image: "/texture.png" }} />
+  );
+  act(visible);
+  await waitFor(() => expect(sources).toContain("/texture.png"));
+
+  view.rerender(
+    <Preview shader="Water" uniformOverrides={{ u_image: "/other.png" }} />
+  );
+  await waitFor(() => expect(sources).toContain("/other.png"));
+  await act(async () => images[0].dispatchEvent(new Event("error")));
+  expect(view.container.textContent).toBe("");
+  await act(async () => images[1].dispatchEvent(new Event("error")));
+  expect(view.container.textContent).not.toBe("");
+  view.rerender(
+    <Preview shader="Water" uniformOverrides={{ u_image: "/fixed.png" }} />
+  );
+  await waitFor(() => expect(sources.at(-1)).toBe("/fixed.png"));
+  await act(async () => images.at(-1)?.dispatchEvent(new Event("load")));
+  expect(view.container.querySelector("canvas")).not.toBeNull();
+});
 
 test.each(["throw", "gl error"])(
   "releases a failed texture upload (%s)",
@@ -948,4 +1055,58 @@ test("matches CSS colors and palette entries to linked vec3 and vec4 uniforms on
   expect(uniform3fv).toHaveBeenCalledWith({ name: "palette[1]" }, [0, 0, 1]);
   expect(uniform4fv).toHaveBeenCalledWith({ name: "overlay" }, [0, 0, 1, 1]);
   expect(uniform4fv).toHaveBeenCalledTimes(2);
+});
+
+test("keeps derived built-in inputs independent of custom overrides and timelines", async () => {
+  const { visible, uniform1f, uniform1i, images, sources } = setupTexture();
+  const $progress = atom<number | undefined>(0.5);
+  const controller = { connect: () => ({ $progress, $visible: atom(true) }) };
+  const preview = (shader: string, timeline?: "row" | "legacy") => (
+    <AnimationGroupContext.Provider value={controller}>
+      <Preview
+        shader={shader}
+        code="custom"
+        uniforms='{"u_colorsCount":4,"u_isImage":true}'
+        uniformOverrides={{
+          u_colorsCount: 0,
+          u_isImage: false,
+          u_image: "/photo.png",
+        }}
+        uniformOverrides-count-path={["u_colorsCount"]}
+        uniformOverrides-count-group={timeline === "row" ? "nearest" : "none"}
+        uniformOverrides-count-start={0}
+        uniformOverrides-count-end={2}
+        group="nearest"
+        timeline={timeline === "legacy"}
+        uniform="u_colorsCount"
+      />
+    </AnimationGroupContext.Provider>
+  );
+  const count = () =>
+    uniform1f.mock.calls
+      .filter(([location]) => location.name === "u_colorsCount")
+      .at(-1)?.[1];
+  const isImage = () =>
+    uniform1i.mock.calls
+      .filter(([location]) => location.name === "u_isImage")
+      .at(-1)?.[1];
+  const view = render(preview("Custom"));
+  act(visible);
+  await waitFor(() => expect(count()).toBe(0));
+  expect(isImage()).toBe(0);
+  view.rerender(preview("Mesh Gradient", "legacy"));
+  await waitFor(() => expect(count()).toBe(4));
+  act(() => $progress.set(0.75));
+  expect(count()).toBe(4);
+  view.rerender(preview("Mesh Gradient", "row"));
+  act(() => $progress.set(0.25));
+  expect(count()).toBe(4);
+  view.rerender(preview("Mesh Gradient"));
+  expect(count()).toBe(4);
+  view.rerender(preview("Paper Texture"));
+  await waitFor(() => expect(sources).toContain("/photo.png"));
+  await act(async () =>
+    images[sources.indexOf("/photo.png")].dispatchEvent(new Event("load"))
+  );
+  await waitFor(() => expect(isImage()).toBe(1));
 });

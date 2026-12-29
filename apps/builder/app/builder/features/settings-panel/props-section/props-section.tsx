@@ -1,3 +1,4 @@
+import { getShaderEffect } from "@webstudio-is/sdk-components-react/shader-options";
 import { getObjectPropOwner } from "@webstudio-is/sdk/runtime";
 import { renderPlayerProperty } from "./player-property";
 import { renderRiveProperty } from "./rive-properties";
@@ -247,6 +248,14 @@ const renderProperty = (
           getInstanceKey(item.instanceSelector)
         ) ?? propValues);
 
+  const effect =
+    component === "Shader"
+      ? getShaderEffect(targetPropValues.get("shader"))
+      : undefined;
+  if (effect && ["code", "uniforms"].includes(propName)) {
+    return;
+  }
+
   if (component === "ResourceForm" && meta.control === "form-action") {
     const redirect = logic.initialProps.find(
       (item) => item.propName === "successRedirect"
@@ -325,7 +334,10 @@ const renderProperty = (
   }
 
   const control = renderControl({
-    key: propName,
+    key:
+      component === "Shader" && propName === "shader"
+        ? `${selectedInstanceKey}:${propName}`
+        : propName,
     instanceId: targetInstanceId,
     meta,
     prop,
@@ -334,8 +346,26 @@ const renderProperty = (
       targetPropValues.get(propName) ??
       // support legacy html props with react names
       targetPropValues.get(standardAttributesToReactProps[propName]) ??
+      (propName === "speed" ? effect?.speed : undefined) ??
       meta.defaultValue,
     propName,
+    onPreview:
+      component === "Shader" && propName === "shader"
+        ? (value) =>
+            setPropPreview(
+              selectedInstanceKey,
+              propName,
+              value === undefined
+                ? undefined
+                : {
+                    id: propName,
+                    instanceId: targetInstanceId,
+                    name: propName,
+                    type: "string",
+                    value,
+                  }
+            )
+        : undefined,
     onChange: (propValue) => {
       logic.handleChange({ prop, propName }, propValue);
     },

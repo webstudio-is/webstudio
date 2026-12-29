@@ -1,3 +1,4 @@
+import { paperEffects } from "./__generated__/paper-effects";
 import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 import type { PropMeta } from "@webstudio-is/sdk";
 import { extend } from "colord";
@@ -83,15 +84,18 @@ const sizingDefaults = {
   worldHeight: 0,
 };
 const fit = { none: 0, contain: 1, cover: 2 };
+const derivedInputs = new Set(["u_colorsCount", "u_isImage"]);
 
 // Accept serialized ShaderMount props as data. Never evaluate pasted JSX or
 // forward arbitrary properties from a project to the DOM or Paper.
 export const parseShader = ({
+  builtIn = false,
   code = "",
   uniforms = "{}",
   uniformOverrides,
   timelineUniform,
 }: {
+  builtIn?: boolean;
   code?: string;
   uniforms?: string;
   uniformOverrides?: Record<string, unknown>;
@@ -191,7 +195,12 @@ export const parseShader = ({
       }
       values[name] = textureUrl(override) ?? url;
     }
-    if (timelineUniform !== undefined && timelineUniform !== "u_time") {
+    const derived = builtIn ? derivedInputs : undefined;
+    if (
+      timelineUniform !== undefined &&
+      timelineUniform !== "u_time" &&
+      !derived?.has(timelineUniform)
+    ) {
       if (
         !isUniformName(timelineUniform) ||
         choices.has(timelineUniform) ||
@@ -212,9 +221,13 @@ export const parseShader = ({
       ) {
         return;
       }
-      if (imageMask !== "heatmap") {
-        values.u_isImage = Boolean(values.u_image);
-      }
+    }
+    if (
+      imageMask === "gemSmoke" ||
+      imageMask === "liquidMetal" ||
+      (builtIn && "u_isImage" in values)
+    ) {
+      values.u_isImage = Boolean(values.u_image);
     }
     const {
       mipmaps = imageMask ? ["u_image"] : [],
@@ -233,6 +246,7 @@ export const parseShader = ({
       return;
     }
     return {
+      derived,
       code: mount.fragmentShader,
       values,
       choices,
@@ -256,13 +270,18 @@ export const parseShader = ({
 };
 
 export const getShaderOptions = ({
+  derived,
   values,
   choices,
   timelineUniform,
 }: NonNullable<ReturnType<typeof parseShader>>): PropOptions => {
   const properties: Record<string, PropMeta> = {};
   for (const [name, value] of Object.entries(values)) {
-    if (name === timelineUniform || Array.isArray(value)) {
+    if (
+      name === timelineUniform ||
+      Array.isArray(value) ||
+      derived?.has(name)
+    ) {
       continue;
     }
     const options = choices.get(name);
@@ -282,4 +301,10 @@ export const getShaderOptions = ({
             : { type: "number", control: "number", required: false };
   }
   return { uniformOverrides: { options: [], properties } };
+};
+
+export const getShaderEffect = (name: unknown) => {
+  if (typeof name === "string" && Object.hasOwn(paperEffects, name)) {
+    return paperEffects[name as keyof typeof paperEffects];
+  }
 };

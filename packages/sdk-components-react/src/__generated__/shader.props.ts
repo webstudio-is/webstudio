@@ -13,6 +13,7 @@ export const props: Record<string, PropMeta> = {
   group: { required: false, control: "text", type: "string" },
   maxPixelCount: { required: false, control: "number", type: "number" },
   minPixelRatio: { required: false, control: "number", type: "number" },
+  shader: { required: false, control: "text", type: "string" },
   speed: { required: false, control: "number", type: "number" },
   startValue: {
     required: false,

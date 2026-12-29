@@ -1,4 +1,5 @@
 import {
+  getShaderEffect,
   parseShader,
   getShaderOptions,
 } from "@webstudio-is/sdk-components-react/shader-options";
@@ -46,15 +47,29 @@ export const createComponentOptionsResolver =
     }: { request?: typeof fetch; external?: ProtectedResourceFetch } = {}
   ) =>
   async (component: string, source: ComponentSource, signal?: AbortSignal) => {
-    if ("uniforms" in source) {
+    if ("uniforms" in source || "shader" in source) {
       if (component !== "Shader") {
         throw new UnsupportedComponentSourceError();
       }
-      const shader = parseShader(source);
+      const effect =
+        "shader" in source ? getShaderEffect(source.shader) : undefined;
+      const shader = effect
+        ? parseShader({
+            builtIn: true,
+            code: (await effect.load()).code,
+            timelineUniform: source.timelineUniform,
+          })
+        : "uniforms" in source
+          ? parseShader(source)
+          : undefined;
       if (!shader) {
         throw new CliError("COMPONENT_SOURCE_UNAVAILABLE", "");
       }
-      return getShaderOptions(shader);
+      const options = getShaderOptions(shader);
+      if (shader.speed !== undefined) {
+        options.speed = { options: [], value: String(shader.speed) };
+      }
+      return options;
     }
     const reader = readers.get(component);
     if (!reader) {

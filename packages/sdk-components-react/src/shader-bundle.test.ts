@@ -52,6 +52,35 @@ test.each(["Box", "Shader"])(
     expect(chunk.code).toContain("Apache License");
 
     expect(gzipSync(chunk.code).length).toBeLessThan(12 * 1024);
+    const effect = result.output.find(
+      (file) =>
+        file.type === "chunk" &&
+        file.moduleIds.some((id) =>
+          id.endsWith("/paper-effects/mesh-gradient.ts")
+        )
+    );
+    assert(effect?.type === "chunk");
+    expect(effect.isDynamicEntry).toBe(true);
+    const chunks = new Map(
+      result.output
+        .filter((file) => file.type === "chunk")
+        .map((file) => [file.fileName, file])
+    );
+    const dependencies = new Set<string>();
+    const collect = (fileName: string) => {
+      if (dependencies.has(fileName)) {
+        return;
+      }
+      dependencies.add(fileName);
+      chunks.get(fileName)?.imports.forEach(collect);
+    };
+    collect(effect.fileName);
+    const loaded = [...dependencies]
+      .map((name) => chunks.get(name)?.code ?? "")
+      .join("\n");
+    expect(loaded).toContain("u_grainMixer");
+    expect(loaded).not.toContain("u_swirlIterations");
+    expect(effect.code).toContain("Apache License");
   },
   60000
 );

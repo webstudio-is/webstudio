@@ -3,6 +3,7 @@ import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
 import { props } from "./__generated__/shader.props";
 import { playerPropertyFields, playerProps } from "./player-meta";
+import { paperEffects } from "./__generated__/paper-effects";
 
 const numberProp = {
   type: "number",
@@ -24,6 +25,7 @@ export const meta: WsComponentMeta = {
     ],
   },
   initialProps: [
+    "shader",
     "group",
     "animation",
     "timeline",
@@ -39,6 +41,14 @@ export const meta: WsComponentMeta = {
   props: {
     ...props,
     ...playerProps,
+    shader: {
+      required: false,
+      type: "string",
+      control: "select",
+      label: "Shader",
+      options: ["Custom", ...Object.keys(paperEffects)],
+      defaultValue: "Custom",
+    },
     group: { ...playerProps.group, label: "Group" },
     uniformOverrides: {
       required: false,

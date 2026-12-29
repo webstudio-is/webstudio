@@ -3,8 +3,8 @@
 Use **Shader** for decorative effects such as a moving background. Paste a fragment shader from a graphics tool or ask an AI assistant to write one. A fragment shader is a small program that calculates the color of each pixel.
 
 1. Add **Shader** from **Media**. Set its size and give it a background in the Style Panel. Visitors see the background while the shader loads or if their device can’t run it.
-2. Open **Settings** and paste the code into **Fragment shader**.
-3. Set **Uniforms** to a JSON object with the inputs the shader uses. Set **Speed** to `0` for a still frame or `1` for normal speed.
+2. Choose a shader under **Shader**. Hover over an option to preview it, then select it to keep it. Open **Uniform overrides** to adjust the available inputs; image-based shaders also let you select an image.
+3. Choose **Custom** to use your own shader code. Paste the code into **Fragment shader** and set **Uniforms** to a JSON object with the inputs the shader uses. Set **Speed** to `0` for a still frame or `1` for normal speed.
 
 ## Prepare the code
 

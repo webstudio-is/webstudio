@@ -16,7 +16,7 @@ import { createDefaultPages } from "@webstudio-is/project-build";
 import { act } from "react-dom/test-utils";
 import { createRoot } from "react-dom/client";
 import { expect, test } from "vitest";
-import { userEvent } from "@vitest/browser/context";
+import { page, userEvent } from "@vitest/browser/context";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 import {
@@ -49,6 +49,146 @@ import { PlayerControl } from "./player-control";
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
 registerContainers();
+
+test("previews a shader only on the selected instance and saves only a selection", async () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const instances = $instances.get();
+  const props = $props.get();
+  const pages = $pages.get();
+  const selectedPageId = $selectedPageId.get();
+  const metas = $registeredComponentMetas.get();
+  const permit = $authPermit.get();
+  const previews = $memoryProps.get();
+  const values = $propValuesByInstanceSelector.get();
+  const shader: Instance = {
+    id: "shader",
+    type: "instance",
+    component: "Shader",
+    children: [],
+  };
+  const other: Instance = {
+    id: "other",
+    type: "instance",
+    component: "Shader",
+    children: [],
+  };
+  const selector = ["shader", "root"];
+  const key = getInstanceKey(selector);
+  try {
+    $pages.set(
+      createDefaultPages({ rootInstanceId: "root", homePageId: "home" })
+    );
+    $selectedPageId.set("home");
+    $instances.set(
+      new Map<string, Instance>([
+        [
+          "root",
+          {
+            id: "root",
+            type: "instance",
+            component: "Box",
+            children: [
+              { type: "id", value: "shader" },
+              { type: "id", value: "other" },
+            ],
+          },
+        ],
+        ["shader", shader],
+        ["other", other],
+      ])
+    );
+    $props.set(new Map());
+    $registeredComponentMetas.set(componentMetas);
+    $authPermit.set("build");
+    selectInstance(selector);
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <PropsSectionContainer
+            selectedInstance={shader}
+            selectedInstanceKey={key}
+          />
+        </TooltipProvider>
+      )
+    );
+    const select = page.getByRole("combobox", { name: "Shader" });
+    const option = page.getByRole("option", { name: "Swirl", exact: true });
+    await act(async () => select.click());
+    await act(async () => option.hover());
+    expect($memoryProps.get().get(key)?.get("shader")?.value).toBe("Swirl");
+    expect(
+      $memoryProps
+        .get()
+        .get(getInstanceKey(["other", "root"]))
+        ?.get("shader")
+    ).toBeUndefined();
+    expect(
+      [...$props.get().values()].some((prop) => prop.name === "shader")
+    ).toBe(false);
+    await act(async () => userEvent.keyboard("{Escape}"));
+    expect($memoryProps.get().get(key)?.get("shader")).toBeUndefined();
+    await act(async () => select.click());
+    await act(async () => option.hover());
+    expect($memoryProps.get().get(key)?.get("shader")?.value).toBe("Swirl");
+    const otherSelector = ["other", "root"];
+    await act(async () => {
+      selectInstance(otherSelector);
+      root.render(
+        <TooltipProvider>
+          <PropsSectionContainer
+            selectedInstance={other}
+            selectedInstanceKey={getInstanceKey(otherSelector)}
+          />
+        </TooltipProvider>
+      );
+    });
+    expect($memoryProps.get().get(key)?.get("shader")).toBeUndefined();
+    expect(
+      $memoryProps.get().get(getInstanceKey(otherSelector))?.get("shader")
+    ).toBeUndefined();
+    await act(async () => {
+      selectInstance(selector);
+      root.render(
+        <TooltipProvider>
+          <PropsSectionContainer
+            selectedInstance={shader}
+            selectedInstanceKey={key}
+          />
+        </TooltipProvider>
+      );
+    });
+    await act(async () => select.click());
+    await act(async () => option.click());
+    expect(
+      [...$props.get().values()].find((prop) => prop.name === "shader")?.value
+    ).toBe("Swirl");
+    expect($memoryProps.get().get(key)?.get("shader")).toBeUndefined();
+    act(() =>
+      $propValuesByInstanceSelector.set(
+        new Map([[key, new Map([["shader", "Swirl"]])]])
+      )
+    );
+    expect(
+      [
+        ...container.querySelectorAll<HTMLInputElement>('input[type="number"]'),
+      ].map((input) => input.valueAsNumber)
+    ).toContain(0.32);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    selectInstance(undefined);
+    $memoryProps.set(previews);
+    $propValuesByInstanceSelector.set(values);
+    $registeredComponentMetas.set(metas);
+    $authPermit.set(permit);
+    $props.set(props);
+    $instances.set(instances);
+    $pages.set(pages);
+    $selectedPageId.set(selectedPageId);
+  }
+});
 
 test("expands long text properties across the panel and returns short values to the column", async () => {
   const container = document.createElement("div");

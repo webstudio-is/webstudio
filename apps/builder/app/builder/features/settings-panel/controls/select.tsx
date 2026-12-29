@@ -3,7 +3,7 @@ import {
   $instancePropOptions,
   $selectedInstanceSelector,
 } from "~/shared/nano-states";
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import { Select } from "@webstudio-is/design-system";
 import { BindableExpressionControl } from "~/builder/shared/bindable-expression";
 import { type ControlProps, ResponsiveLayout } from "../shared";
@@ -41,8 +41,12 @@ const OptionsSelect = ({
   propName,
   computedValue,
   onChange,
+  onPreview,
 }: ControlProps<"select">) => {
   const id = useId();
+  const preview = useRef(onPreview);
+  preview.current = onPreview;
+  useEffect(() => () => preview.current?.(undefined), []);
 
   const { options, overwritable, binding } = useStringOptions({
     meta,
@@ -56,19 +60,32 @@ const OptionsSelect = ({
   return (
     <ResponsiveLayout
       label={
-        <PropertyLabel name={propName} readOnly={overwritable === false} />
+        <PropertyLabel
+          id={id}
+          name={propName}
+          readOnly={overwritable === false}
+        />
       }
     >
       <BindableExpressionControl
         {...binding}
         renderControl={({ value, readOnly, onChangeValue }) => (
           <Select
-            id={id}
+            aria-labelledby={id}
             fullWidth
             disabled={readOnly}
             value={value}
             options={options}
-            onChange={onChangeValue}
+            onItemHighlight={onPreview}
+            onOpenChange={(open) => {
+              if (!open) {
+                onPreview?.(undefined);
+              }
+            }}
+            onChange={(option) => {
+              onPreview?.(undefined);
+              onChangeValue(option);
+            }}
           />
         )}
       />

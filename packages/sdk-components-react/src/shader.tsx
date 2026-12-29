@@ -11,6 +11,7 @@ import { mergeRefs } from "@react-aria/utils";
 import {
   parseShader,
   getShaderOptions,
+  getShaderEffect,
   shaderColor,
   type Uniforms,
 } from "./shader-options";
@@ -31,6 +32,7 @@ import { colorRange, parsePlayerColor } from "./player-range";
 type Props = Omit<ComponentProps<"div">, "children"> &
   PlayerSettings & {
     code?: string;
+    shader?: string;
     uniforms?: string;
     uniformOverrides?: Record<string, unknown>;
     [selectorIdAttribute]?: string;
@@ -113,6 +115,7 @@ const Surface = ({
   imageMask,
   noiseTexture,
   choices,
+  derived,
   timelines,
   uniformOverrides,
   speed,
@@ -142,6 +145,7 @@ const Surface = ({
     noiseTexture?: boolean;
     imageMask?: NonNullable<ReturnType<typeof parseShader>>["imageMask"];
     choices?: Map<string, string[]>;
+    derived?: ReadonlySet<string>;
     timelines: Map<string, PlayerProperty>;
     controller: ReturnType<typeof resolveGroup>;
   }) => {
@@ -294,7 +298,7 @@ const Surface = ({
         Object.entries(values).map(([name, value]) => {
           const color =
             typeof value === "string" && shaderColor(value) !== undefined;
-          if (typeof value === "string" && !color) {
+          if (derived?.has(name) || (typeof value === "string" && !color)) {
             return null;
           }
           const row =
@@ -335,7 +339,8 @@ const Surface = ({
 export const Shader = forwardRef<HTMLDivElement, Props>(
   (
     {
-      code,
+      code: customCode,
+      shader: shaderName = "Custom",
       uniforms = "{}",
       uniformOverrides,
       uniform = "u_progress",
@@ -366,6 +371,35 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
     const root = useRef<HTMLDivElement>(null);
     const mergedRef = useMemo(() => mergeRefs(ref, root), [ref]);
     const [visible, setVisible] = useState(false);
+    const effect = getShaderEffect(shaderName);
+    const [loaded, setLoaded] = useState<{ name: string; code?: string }>();
+    useEffect(() => {
+      if (!effect || (!visible && !setPropOptions) || isSafeMode) {
+        return;
+      }
+      let stale = false;
+      effect
+        .load()
+        .then(({ code }) => {
+          if (!stale) {
+            setLoaded({ name: shaderName, code });
+          }
+        })
+        .catch(() => {
+          if (!stale) {
+            setLoaded({ name: shaderName });
+          }
+        });
+      return () => {
+        stale = true;
+      };
+    }, [visible, setPropOptions, isSafeMode, shaderName, effect]);
+    const custom = shaderName === "Custom";
+    const code = custom
+      ? customCode
+      : loaded?.name === shaderName
+        ? loaded.code
+        : undefined;
     useEffect(() => {
       if (!root.current) {
         return;
@@ -387,15 +421,20 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
       });
     }
     const shader = useMemo(() => {
-      if (setPropOptions || (visible && code && !isSafeMode)) {
+      if (
+        (custom || code) &&
+        (setPropOptions || (visible && code && !isSafeMode))
+      ) {
         return parseShader({
+          builtIn: !custom,
           code,
-          uniforms,
+          uniforms: custom ? uniforms : undefined,
           uniformOverrides,
           timelineUniform: scrubbing ? uniform : undefined,
         });
       }
     }, [
+      custom,
       setPropOptions,
       visible,
       code,
@@ -423,7 +462,7 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
             visible && (
               <Surface
                 key={JSON.stringify([
-                  shader?.code,
+                  custom ? shader?.code : shaderName,
                   shader?.mipmaps,
                   shader?.imageMask,
                   shader?.noiseTexture,
@@ -443,6 +482,7 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
                 imageMask={shader?.imageMask}
                 noiseTexture={shader?.noiseTexture}
                 choices={shader?.choices}
+                derived={shader?.derived}
                 values={values}
                 timelines={timelines}
                 uniformOverrides={uniformOverrides}
@@ -460,7 +500,11 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
                 endValue={endValue}
               />
             )
-          : renderer === "canvas" && "Paste a fragment shader in Settings."}
+          : renderer === "canvas" &&
+            (custom
+              ? "Paste a fragment shader in Settings."
+              : (!effect || loaded?.name === shaderName) &&
+                "Could not load the shader renderer.")}
       </div>
     );
   }

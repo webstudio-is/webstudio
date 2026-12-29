@@ -80,6 +80,7 @@ export type ControlProps<Control> = {
   propName: string;
   computedValue: unknown;
   computedProps?: ReadonlyMap<string, unknown>;
+  onPreview?: (value: string | undefined) => void;
   onChange: (value: PropValue) => void;
 };
 
