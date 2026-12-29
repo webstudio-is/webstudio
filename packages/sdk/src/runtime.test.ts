@@ -188,9 +188,9 @@ describe("createAnimationBreakpointMatcher", () => {
 });
 
 test("identifies a repeated prop without splitting hyphenated row IDs", () => {
-  expect(getPropRowField("item-a-b_C3-title")).toEqual({
-    namespace: "item",
-    prefix: "item-a-b_C3-",
+  expect(getPropRowField("item-list-a-b_C3-title", "item-list")).toEqual({
+    namespace: "item-list",
+    prefix: "item-list-a-b_C3-",
     field: "title",
   });
   for (const name of [
@@ -200,7 +200,7 @@ test("identifies a repeated prop without splitting hyphenated row IDs", () => {
     "item-a-",
     "item-a-field/other",
   ]) {
-    expect(getPropRowField(name)).toBeUndefined();
+    expect(getPropRowField(name, "item")).toBeUndefined();
   }
 });
 
@@ -210,8 +210,8 @@ test("projects nested properties without interpreting keys or mutating bound obj
     ["settings-a-value", 0],
     ["settings-b-path", ["a.b", "sibling"]],
     ["settings-b-value", false],
-    ["old-c-name", "other/title"],
-    ["old-c-value", "legacy"],
+    ["settings-c-path", ["other", "title"]],
+    ["settings-c-value", "nested"],
     ["other-attribute-name", "unrelated"],
   ]);
   const project = () =>
@@ -223,7 +223,6 @@ test("projects nested properties without interpreting keys or mutating bound obj
           control: "object",
           required: false,
           properties: {},
-          legacyNamespace: "old",
         },
       },
       render: Object.fromEntries,
@@ -235,7 +234,7 @@ test("projects nested properties without interpreting keys or mutating bound obj
         "a/b": { ["__proto__"]: { constructor: { "a-b": 0 } } },
         sibling: false,
       },
-      other: { title: "legacy" },
+      other: { title: "nested" },
     },
     "other-attribute-name": "unrelated",
   });
@@ -244,7 +243,7 @@ test("projects nested properties without interpreting keys or mutating bound obj
   values.set("settings-d-value", bound);
   expect(project().get("settings")).toEqual({
     "a.b": bound,
-    other: { title: "legacy" },
+    other: { title: "nested" },
   });
   values.set("settings", bound);
   expect(project().get("settings")).toBe(bound);
@@ -282,16 +281,11 @@ test("projects explicit empty objects and omits unset leaves", () => {
   expect(project()).toEqual({ settings: { nested: { text: "Hello" } } });
 });
 
-test("uses slash-delimited names only for a legacy namespace", () => {
+test("uses literal paths and leaves unrelated attributes alone", () => {
   const values = new Map<string, unknown>([
     ["settings-a-name", "unrelated/key"],
     ["settings-a-path", ["actual/key"]],
     ["settings-a-value", 1],
-    ["old-b-name", "old/key"],
-    ["old-b-path", ["ignored"]],
-    ["old-d-name", "unset"],
-    ["old-d-object", true],
-    ["old-b-value", 2],
   ]);
   const projected = projectObjectProps({
     metas: {
@@ -300,7 +294,6 @@ test("uses slash-delimited names only for a legacy namespace", () => {
         control: "object",
         required: false,
         properties: {},
-        legacyNamespace: "old",
       },
     },
     values,
@@ -308,7 +301,6 @@ test("uses slash-delimited names only for a legacy namespace", () => {
   });
   expect(projected.get("settings")).toEqual({
     "actual/key": 1,
-    old: { key: 2 },
   });
   expect(projected.get("settings-a-name")).toBe("unrelated/key");
 });
@@ -348,14 +340,14 @@ test("matches the longest declared namespace before parsing row IDs", () => {
   });
 });
 
-test("keeps explicitly declared scalar props separate from rows and respects the first legacy row", () => {
+test("keeps explicitly declared scalar props separate and respects the first row", () => {
   const values = new Map<string, unknown>([
     ["settings-a-path", ["shadowed"]],
     ["settings-a-value", 8],
-    ["old-b-name", "cost"],
-    ["old-b-value", 12],
-    ["old-c-name", "cost"],
-    ["old-c-value", 13],
+    ["settings-b-path", ["cost"]],
+    ["settings-b-value", 12],
+    ["settings-c-path", ["cost"]],
+    ["settings-c-value", 13],
   ]);
   const projected = projectObjectProps({
     metas: {
@@ -364,7 +356,6 @@ test("keeps explicitly declared scalar props separate from rows and respects the
         control: "object",
         required: false,
         properties: {},
-        legacyNamespace: "old",
       },
       "settings-a-value": {
         type: "number",

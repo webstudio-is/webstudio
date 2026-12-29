@@ -13,26 +13,26 @@ import {
   Rive as WebGLRuntimePlayer,
   StateMachineInput as WebGLStateMachineInput,
 } from "@rive-app/webgl2";
-import { AnimationGroupContext } from "./player-progress";
+import { AnimationGroupContext } from "../player-progress";
 import { Rive } from "./rive";
-import { isSwiftShader } from "./test-utils/webgl";
+import { isSwiftShader } from "../test-utils/webgl";
 
 const source = new URL(
-  "./fixtures/rive/data_binding_test_2.riv",
+  "../fixtures/rive/data_binding_test_2.riv",
   import.meta.url
 ).href;
 const legacy = new URL(
-  "./fixtures/rive/multiple_state_machines.riv",
+  "../fixtures/rive/multiple_state_machines.riv",
   import.meta.url
 ).href;
-const hosted = new URL("./fixtures/rive/hosted_font_file.riv", import.meta.url)
+const hosted = new URL("../fixtures/rive/hosted_font_file.riv", import.meta.url)
   .href;
 const hostedFont = new URL(
-  "../../../fixtures/webstudio-features/public/assets/cabinsketch-bold_TLCbytfxf8ENHwZ6ze3Jj.ttf",
+  "../../../../fixtures/webstudio-features/public/assets/cabinsketch-bold_TLCbytfxf8ENHwZ6ze3Jj.ttf",
   import.meta.url
 ).href;
 const artboardPaint = new URL(
-  "./fixtures/rive/paint_artboard_bind.riv",
+  "../fixtures/rive/paint_artboard_bind.riv",
   import.meta.url
 ).href;
 
@@ -298,11 +298,11 @@ test.each(["Canvas", "WebGL2"] as const)(
               projectObjectProps({
                 metas: meta.props,
                 values: new Map<string, unknown>([
-                  ["rive-a-name", "num"],
-                  ["rive-a-group", "nearest"],
-                  ["rive-a-animation", "first"],
-                  ["rive-a-start", 0],
-                  ["rive-a-end", 100],
+                  ["modelProperties-a-path", ["num"]],
+                  ["modelProperties-a-group", "nearest"],
+                  ["modelProperties-a-animation", "first"],
+                  ["modelProperties-a-start", 0],
+                  ["modelProperties-a-end", 100],
                   ["modelProperties-b-path", ["map-range-num"]],
                   ["modelProperties-b-group", "nearest"],
                   ["modelProperties-b-animation", "second"],
@@ -365,17 +365,17 @@ test("drives Rive numbers from different ancestor groups", async () => {
         <Rive
           src={source}
           artboard="artboard-1"
-          rive-a-name="num"
-          rive-a-group="nearest"
-          rive-a-animation="first"
-          rive-a-start={0}
-          rive-a-end={100}
-          rive-b-name="map-range-num"
+          modelProperties-a-path={["num"]}
+          modelProperties-a-group="nearest"
+          modelProperties-a-animation="first"
+          modelProperties-a-start={0}
+          modelProperties-a-end={100}
+          modelProperties-b-path={["map-range-num"]}
           autoplay={false}
-          rive-b-group="outer"
-          rive-b-animation="second"
-          rive-b-start={0}
-          rive-b-end={100}
+          modelProperties-b-group="outer"
+          modelProperties-b-animation="second"
+          modelProperties-b-start={0}
+          modelProperties-b-end={100}
         />
       </AnimationGroupContext.Provider>
     );
@@ -404,7 +404,7 @@ test("drives Rive numbers from different ancestor groups", async () => {
 test("updates nested text, enum and color properties without restarting the player", async () => {
   const play = vi.spyOn(RuntimePlayer.prototype, "play");
   const src = new URL(
-    "./fixtures/rive/library_view_model_test.riv",
+    "../fixtures/rive/library_view_model_test.riv",
     import.meta.url
   ).href;
   const configure = (text: string, value = "#ff00ff") => (
@@ -412,19 +412,20 @@ test("updates nested text, enum and color properties without restarting the play
       src={src}
       artboard="host_artboard"
       modelProperties={{ vm2inhost: { vm1invm2: { eventstring: text } } }}
-      rive-b-name="vm2inhost/vm1invm2/place"
-      rive-b-path={["invalid"]}
-      rive-b-object="unrelated"
-      rive-b-value="uk"
-      rive-d-name="vm2inhost/vm1invm2/place"
-      rive-d-value="usa"
-      rive-c-name="vm2inhost/vm1invm2/color"
-      rive-c-value={value}
+      modelProperties-b-path={["vm2inhost", "vm1invm2", "place"]}
+      modelProperties-b-object="unrelated"
+      modelProperties-b-value="uk"
+      modelProperties-d-path={["vm2inhost", "vm1invm2", "place"]}
+      modelProperties-d-value="usa"
+      modelProperties-c-path={["vm2inhost", "vm1invm2", "color"]}
+      modelProperties-c-value={value}
     />
   );
   try {
     const view = render(configure("one"));
-    expect(view.container.querySelector("[rive-b-object]")).toBeNull();
+    expect(
+      view.container.querySelector("[modelProperties-b-object]")
+    ).toBeNull();
     await waitFor(() => expect(play).toHaveBeenCalled());
     const player = play.mock.contexts.at(-1) as RuntimePlayer;
     const model = player.viewModelInstance!;
@@ -456,7 +457,7 @@ test("plays while any timeline is active and restores authored values when rows 
   };
   const play = vi.spyOn(RuntimePlayer.prototype, "play");
   const src = new URL(
-    "./fixtures/rive/library_view_model_test.riv",
+    "../fixtures/rive/library_view_model_test.riv",
     import.meta.url
   ).href;
   const configure = (active: boolean) => (
@@ -467,12 +468,16 @@ test("plays while any timeline is active and restores authored values when rows 
         group="nearest"
         animation="primary"
         timeline
-        rive-a-name={active ? "vm2inhost/vm1invm2/color" : undefined}
-        rive-a-group="nearest"
-        rive-a-start="#ff000000"
-        rive-a-end="#0000ff"
-        rive-b-name={active ? "vm2inhost/vm1invm2/eventstring" : undefined}
-        rive-b-value="sample"
+        modelProperties-a-path={
+          active ? ["vm2inhost", "vm1invm2", "color"] : undefined
+        }
+        modelProperties-a-group="nearest"
+        modelProperties-a-start="#ff000000"
+        modelProperties-a-end="#0000ff"
+        modelProperties-b-path={
+          active ? ["vm2inhost", "vm1invm2", "eventstring"] : undefined
+        }
+        modelProperties-b-value="sample"
       />
     </AnimationGroupContext.Provider>
   );
@@ -504,7 +509,7 @@ test("plays while any timeline is active and restores authored values when rows 
 });
 
 test("switches the rendered artboard and restores it on reverse and removal", async () => {
-  const src = new URL("./fixtures/rive/artboard_db_test.riv", import.meta.url)
+  const src = new URL("../fixtures/rive/artboard_db_test.riv", import.meta.url)
     .href;
   const progress = atom<number | undefined>(0);
   const group = {
@@ -516,13 +521,13 @@ test("switches the rendered artboard and restores it on reverse and removal", as
         src={src}
         style={{ width: 300, height: 300 }}
         artboard="Main"
-        rive-a-name={connected ? "artboard_1" : undefined}
-        rive-a-group="nearest"
-        rive-a-start={0.5}
-        rive-a-value="ArtboardBlue"
-        rive-a-end="ArtboardRed"
-        rive-b-name="artboard_2"
-        rive-b-value="ArtboardGreen"
+        modelProperties-a-path={connected ? ["artboard_1"] : undefined}
+        modelProperties-a-group="nearest"
+        modelProperties-a-start={0.5}
+        modelProperties-a-value="ArtboardBlue"
+        modelProperties-a-end="ArtboardRed"
+        modelProperties-b-path={["artboard_2"]}
+        modelProperties-b-value="ArtboardGreen"
       />
     </AnimationGroupContext.Provider>
   );
@@ -554,7 +559,7 @@ test.each(["Canvas", "WebGL2"] as const)(
   "updates legacy inputs and releases replaced %s players",
   async (renderer) => {
     const src = new URL(
-      "./fixtures/rive/runtime_nested_inputs.riv",
+      "../fixtures/rive/runtime_nested_inputs.riv",
       import.meta.url
     ).href;
     const progress = atom<number | undefined>(0.25);

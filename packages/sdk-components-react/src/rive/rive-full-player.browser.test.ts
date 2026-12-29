@@ -1,13 +1,13 @@
 import { expect, test, vi } from "vitest";
 import { loadFullRiveFile } from "./rive-full-player";
-import { isSwiftShader } from "./test-utils/webgl";
+import { isSwiftShader } from "../test-utils/webgl";
 
 test("the full renderer draws artboard paints and releases its player", async ({
   skip,
 }) => {
   skip(isSwiftShader(), "Rive artboard paints are blank on SwiftShader.");
   const response = await fetch(
-    new URL("./fixtures/rive/paint_artboard_bind.riv", import.meta.url)
+    new URL("../fixtures/rive/paint_artboard_bind.riv", import.meta.url)
   );
   const resource = await loadFullRiveFile(
     await response.arrayBuffer(),
@@ -51,7 +51,7 @@ test("the full renderer draws artboard paints and releases its player", async ({
 test("the full renderer can draw many players with a shared context", async () => {
   const softwareRenderer = isSwiftShader();
   const response = await fetch(
-    new URL("./fixtures/rive/data_binding_test_2.riv", import.meta.url)
+    new URL("../fixtures/rive/data_binding_test_2.riv", import.meta.url)
   );
   const resource = await loadFullRiveFile(
     await response.arrayBuffer(),
@@ -102,11 +102,11 @@ test("the full renderer can draw many players with a shared context", async () =
 test("the full renderer loads hosted assets and rejects a missing asset", async () => {
   const file = await (
     await fetch(
-      new URL("./fixtures/rive/hosted_font_file.riv", import.meta.url)
+      new URL("../fixtures/rive/hosted_font_file.riv", import.meta.url)
     )
   ).arrayBuffer();
   const font = new URL(
-    "../../../fixtures/webstudio-features/public/assets/cabinsketch-bold_TLCbytfxf8ENHwZ6ze3Jj.ttf",
+    "../../../../fixtures/webstudio-features/public/assets/cabinsketch-bold_TLCbytfxf8ENHwZ6ze3Jj.ttf",
     import.meta.url
   );
   const cdn =

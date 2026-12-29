@@ -656,9 +656,8 @@ test("extracting and sharing a Slot keeps only player connections within that Sl
     });
   }
   for (const [name, value] of [
-    ["rive-a-group", "outer"],
-    ["rive-a-animation", "Fade"],
-    ["rive-a-name", "size"],
+    ["modelProperties-a-group", "outer"],
+    ["modelProperties-a-animation", "Fade"],
   ]) {
     props.set(name, {
       type: "string",
@@ -668,6 +667,13 @@ test("extracting and sharing a Slot keeps only player connections within that Sl
       value,
     });
   }
+  props.set("path", {
+    id: "path",
+    instanceId: "player",
+    name: "modelProperties-a-path",
+    type: "string[]",
+    value: ["size"],
+  });
   const ids = ["slot", "fragment", "copy"];
   const context = { createId: () => ids.shift() ?? "unused" };
   const extracted = extractSharedSlot(
@@ -678,9 +684,9 @@ test("extracting and sharing a Slot keeps only player connections within that Sl
   const state = applyBuilderPatchTransactions({ instances, props }, [
     { id: "extract", payload: extracted.payload },
   ]).state;
-  expect(state.props?.has("rive-a-group")).toBe(false);
-  expect(state.props?.has("rive-a-animation")).toBe(false);
-  expect(state.props?.has("rive-a-name")).toBe(true);
+  expect(state.props?.has("modelProperties-a-group")).toBe(false);
+  expect(state.props?.has("modelProperties-a-animation")).toBe(false);
+  expect(state.props?.get("path")?.value).toEqual(["size"]);
   expect(state.props?.has("standalone")).toBe(false);
   expect(state.props?.has("standalonename")).toBe(false);
   expect(state.props?.get("player")?.value).toBe("inner");
@@ -701,7 +707,7 @@ test("extracting and sharing a Slot keeps only player connections within that Sl
       },
       context
     );
-  expect(() => connect("outer", "rive-a-group")).toThrow();
+  expect(() => connect("outer", "modelProperties-a-group")).toThrow();
   expect(() => connect("outer")).toThrow(
     "Choose an Animation Group above the player without crossing a Slot."
   );

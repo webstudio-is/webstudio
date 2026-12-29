@@ -1702,7 +1702,8 @@ test("ignore unused global variables", () => {
   );
 });
 
-test("preserves the instance ID only on components that request it", () => {
+test("preserves the instance ID only on components that request it", async () => {
+  const id = 'group "A" &amp; B';
   const jsx = generateWebstudioComponent({
     classesMap: new Map(),
     scope: createScope(),
@@ -1712,12 +1713,25 @@ test("preserves the instance ID only on components that request it", () => {
     metas: new Map([["Box", { includeInstanceId: true }]]),
     ...renderData(
       <Body ws:id="body">
-        <Box ws:id="group" />
+        <Box ws:id={id} />
       </Body>
     ),
   });
-  expect(jsx).toContain('data-ws-id="group"');
-  expect(jsx).not.toContain('data-ws-id="body"');
+  const { code } = await transform(jsx, {
+    loader: "tsx",
+    jsxFactory: "createElement",
+  });
+  const Page = new Function(
+    "createElement",
+    "Body",
+    "Box",
+    `${code}return Page;`
+  )(createElement, "main", "div");
+  expect(renderToStaticMarkup(createElement(Page))).toBe(
+    renderToStaticMarkup(
+      createElement("main", {}, createElement("div", { "data-ws-id": id }))
+    )
+  );
 });
 
 test("makes the Navigator name available only to components that request it", () => {

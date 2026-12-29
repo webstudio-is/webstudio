@@ -17,7 +17,6 @@ import {
   inspectLottieData,
   LottieArchiveInspectionError,
   lottieAutoDescriptions,
-  lottiePropertyFields,
   lottiePropertyNamespaces,
   loadLottieData,
   readLottieAnimation,
@@ -25,7 +24,7 @@ import {
 } from "./lottie-options";
 import type { FullPlayer } from "./lottie-player";
 import type { LightweightPlayer } from "./lottie-light-player";
-import type { LottieAnimation, LottiePlayer } from "./lottie-player-types";
+import type { LottieAnimation } from "./lottie-player-types";
 
 import {
   type PlayerSettings,
@@ -35,7 +34,8 @@ import {
   AnimationGroupContext,
   resolveGroup,
   subscribeToPlayback,
-} from "./player-progress";
+  subscribeToTimeline,
+} from "../player-progress";
 
 type Playback = PlayerSettings & {
   player: "Auto" | "Lightweight" | "Full";
@@ -103,6 +103,7 @@ const Player = ({
   const [autoDescription, setAutoDescription] = useState<string>();
   const { renderer, setPropOptions } = useContext(ReactSdkContext);
   const isBuilder = useRef(renderer !== undefined);
+  const autoMachine = playerType === "Auto" ? stateMachine : undefined;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -111,7 +112,7 @@ const Player = ({
     }
     const controller = new AbortController();
     const { signal } = controller;
-    let instance: LottiePlayer | undefined;
+    let instance: FullPlayer | LightweightPlayer | undefined;
     const fetchSource = async () => {
       const response = await fetch(src, { signal });
       if (!response.ok) {
@@ -135,7 +136,7 @@ const Player = ({
         return player;
       }
       const data = source.then(decodeLottieData);
-      const input = { data, signal, animationId, stateMachine };
+      const input = { data, signal, animationId, stateMachine: autoMachine };
       let animation: LottieAnimation;
       let lightweight: typeof import("./lottie-light-player") | undefined;
       if (playerType === "Auto") {
@@ -199,7 +200,7 @@ const Player = ({
       controller.abort();
       instance?.destroy();
     };
-  }, [src, animationId, playerType, stateMachine]);
+  }, [src, animationId, playerType, autoMachine]);
 
   useEffect(() => {
     if (renderer !== "canvas" || !autoDecision) {
@@ -311,9 +312,11 @@ const Player = ({
     const element = canvasRef.current?.parentElement;
     const source = element && controller?.connect(element, animation);
     if (source && timeline) {
-      return source.$progress.subscribe((progress) => {
-        const fraction = Math.min(1, Math.max(0, progress ?? 0));
-        player.setFrame(first + fraction * (final - first));
+      return subscribeToTimeline({
+        $progress: source.$progress,
+        start: first,
+        end: final,
+        update: (value) => player.setFrame(value),
       });
     }
     if (start === end) {
@@ -432,11 +435,7 @@ export const Lottie = forwardRef<HTMLDivElement, Props>(
     const [clickPlayer, setClickPlayer] = useState<DotLottie>();
     const properties = lottiePropertyNamespaces.map((namespace) => ({
       namespace,
-      rows: takePlayerProperties(
-        props,
-        { namespace, fields: ["path", "object", ...lottiePropertyFields] },
-        (path) => (path.length === 1 ? path[0] : undefined)
-      ),
+      rows: takePlayerProperties(props, namespace),
     }));
     return (
       <div
@@ -477,7 +476,12 @@ export const Lottie = forwardRef<HTMLDivElement, Props>(
       >
         {src ? (
           <Player
-            key={JSON.stringify([src, animationId, player, stateMachine])}
+            key={JSON.stringify([
+              src,
+              animationId,
+              player,
+              player === "Auto" ? stateMachine : undefined,
+            ])}
             src={src}
             player={player}
             autoplay={autoplay}

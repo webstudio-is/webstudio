@@ -1,7 +1,7 @@
 import { useEffect, useId, type ReactNode } from "react";
 import {
   getObjectPropTree,
-  getObjectPropField,
+  getPropRowField,
   type ObjectPropNode,
 } from "@webstudio-is/sdk/runtime";
 import { parseColor } from "@webstudio-is/css-data";
@@ -114,52 +114,38 @@ export type ObjectLeafProps = {
   field: (key: string, label: string) => ReactNode;
 };
 
-type ObjectContext = {
+type ObjectControlBindings = {
   renderLeaf?: (props: ObjectLeafProps) => ReactNode;
   missingMessage?: (path: string[], options: PropOptions) => ReactNode;
-  options?: PropOptions;
   instanceKey: string;
   instanceId: string;
   namespace: string;
   canEditRow: (namespace: string, prefix: string) => boolean;
   createRowPrefix: (namespace: string) => string | undefined;
-  rootMeta: ObjectMeta;
+  onChange: (name: string, value: PropValue) => void;
+};
+
+type ObjectContext = ObjectControlBindings & {
+  options?: PropOptions;
   design: boolean;
   saved: Map<string, Prop>;
   computed: Map<string, unknown>;
-  onChange: (name: string, value: PropValue) => void;
   remove: (names: string[]) => void;
 };
 
 export const ObjectControl = ({
-  instanceKey,
-  instanceId,
-  renderLeaf,
-  missingMessage,
-  namespace,
-  canEditRow,
-  createRowPrefix,
   values,
   fields,
-  onChange,
   meta,
   prop,
-}: Pick<
-  ObjectContext,
-  | "instanceKey"
-  | "instanceId"
-  | "renderLeaf"
-  | "missingMessage"
-  | "namespace"
-  | "onChange"
-  | "canEditRow"
-  | "createRowPrefix"
-> & {
+  ...bindings
+}: ObjectControlBindings & {
   values: Map<string, unknown>;
   fields: Prop[];
   meta: ObjectMeta;
   prop?: Prop;
 }) => {
+  const { namespace, instanceId } = bindings;
   const design = useStore($isDesignMode);
   const selector = useStore($selectedInstanceSelector);
   const options = useStore($instancePropOptions).get(selector?.join(",") ?? "");
@@ -180,17 +166,15 @@ export const ObjectControl = ({
       paths.set(item.name, item.value);
     } else {
       // Content mode only exposes writable leaves, not their path props.
-      const field = getObjectPropField(item.name, namespace, meta);
+      const field = getPropRowField(item.name, namespace, meta);
       if (field) {
-        for (const key of ["path", "name"]) {
-          paths.set(field.prefix + key, values.get(field.prefix + key));
-        }
+        const key = field.prefix + "path";
+        paths.set(key, values.get(key));
       }
     }
   }
   const node = getObjectPropTree({
     namespace,
-    legacyNamespace: meta.legacyNamespace,
     values: paths,
   });
   if (
@@ -212,22 +196,7 @@ export const ObjectControl = ({
   return (
     <Box css={{ paddingInline: design ? theme.panel.paddingInline : 0 }}>
       <ObjectPanel
-        context={{
-          instanceKey,
-          instanceId,
-          renderLeaf,
-          missingMessage,
-          options,
-          namespace,
-          canEditRow,
-          createRowPrefix,
-          rootMeta: meta,
-          design,
-          saved,
-          computed,
-          onChange,
-          remove,
-        }}
+        context={{ ...bindings, options, design, saved, computed, remove }}
         node={node}
         properties={properties}
         path={[]}
@@ -399,10 +368,7 @@ const ObjectPanel = ({
           collect(child);
           remove(
             [...saved.keys()].filter((key) =>
-              prefixes.has(
-                getObjectPropField(key, namespace, context.rootMeta)?.prefix ??
-                  ""
-              )
+              prefixes.has(getPropRowField(key, namespace)?.prefix ?? "")
             )
           );
         };

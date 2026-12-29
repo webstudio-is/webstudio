@@ -17,7 +17,7 @@ test("maps late and backward progress to a real Rive shape and releases its subs
   rive.RuntimeLoader.setWasmBinary(Uint8Array.from(wasm).buffer);
   rive.RuntimeLoader.setWasmFallbackUrl(null);
   const bytes = await readFile(
-    new URL("./fixtures/rive/data_binding_test_2.riv", import.meta.url)
+    new URL("../fixtures/rive/data_binding_test_2.riv", import.meta.url)
   );
   const file = new rive.RiveFile({
     buffer: Uint8Array.from(bytes).buffer,

@@ -1,8 +1,9 @@
 import {
-  lottiePropertyFields,
-  lottiePropertyNamespaces,
-} from "./lottie-options";
-import { playerProps } from "./player-meta";
+  playerObject,
+  playerProps,
+  playerSelect,
+  playerSource,
+} from "../player-meta";
 import { LottieIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
@@ -37,14 +38,7 @@ export const meta: WsComponentMeta = {
   props: {
     ...props,
     ...playerProps,
-    group: {
-      ...playerProps.group,
-      label: "Group",
-      ancestorReference: {
-        ...playerProps.group.ancestorReference,
-        rowNamespace: [...lottiePropertyNamespaces],
-      },
-    },
+    group: { ...playerProps.group, label: "Group" },
     player: {
       ...props.player,
       label: "Player",
@@ -64,44 +58,10 @@ export const meta: WsComponentMeta = {
     fit: { ...props.fit, label: "Fit" },
     startFrame: { ...props.startFrame, label: "Start frame" },
     endFrame: { ...props.endFrame, label: "End frame" },
-    src: {
-      label: "Source",
-      type: "string",
-      control: "file",
-      required: false,
-      accept: ".json,.lottie",
-      contentMode: true,
-    },
-    stateMachine: {
-      label: "State machine",
-      type: "string",
-      control: "select",
-      required: false,
-      options: [],
-    },
-    inputs: {
-      label: "Inputs",
-      type: "object",
-      control: "object",
-      required: false,
-      properties: {},
-      rowFields: lottiePropertyFields,
-    },
-    slots: {
-      label: "Slots",
-      type: "object",
-      control: "object",
-      required: false,
-      properties: {},
-      rowFields: lottiePropertyFields,
-    },
-    animationId: {
-      label: "Animation",
-      type: "string",
-      control: "select",
-      required: false,
-      options: [],
-      contentMode: true,
-    },
+    src: playerSource(".json,.lottie"),
+    stateMachine: playerSelect("State machine"),
+    inputs: playerObject("Inputs"),
+    slots: playerObject("Slots"),
+    animationId: { ...playerSelect("Animation"), contentMode: true },
   },
 };

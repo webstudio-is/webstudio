@@ -55,24 +55,29 @@ export const MultipleProperties = () => {
     const selected = $allSelectedInstanceSelectors.get();
     const settings = new Map<string, Prop>([[action.id, action]]);
     for (const [name, value] of Object.entries({
-      "rive-a-name": "apple/stockChange",
-      "rive-a-group": "stocks",
-      "rive-a-animation": "Price",
-      "rive-a-start": -25,
-      "rive-a-end": 100,
-      "rive-b-name": "rootColor",
-      "rive-b-group": "stocks",
-      "rive-b-animation": "Background",
-      "rive-b-start": "#233559",
-      "rive-b-end": "#6c87cb",
-      "rive-c-name": "details",
-      "rive-c-group": "stocks",
-      "rive-c-animation": "Details",
-      "rive-c-start": 0.5,
-      "rive-c-value": true,
+      "modelProperties-a-path": ["apple", "stockChange"],
+      "modelProperties-a-group": "stocks",
+      "modelProperties-a-animation": "Price",
+      "modelProperties-a-start": -25,
+      "modelProperties-a-end": 100,
+      "modelProperties-b-path": ["rootColor"],
+      "modelProperties-b-group": "stocks",
+      "modelProperties-b-animation": "Background",
+      "modelProperties-b-start": "#233559",
+      "modelProperties-b-end": "#6c87cb",
+      "modelProperties-c-path": ["details"],
+      "modelProperties-c-group": "stocks",
+      "modelProperties-c-animation": "Details",
+      "modelProperties-c-start": 0.5,
+      "modelProperties-c-value": true,
     })) {
-      const type = typeof value;
-      if (type === "number" || type === "string" || type === "boolean") {
+      const type = Array.isArray(value) ? "string[]" : typeof value;
+      if (
+        type === "number" ||
+        type === "string" ||
+        type === "boolean" ||
+        type === "string[]"
+      ) {
         settings.set(
           name,
           createPropValue({

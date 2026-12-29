@@ -1,4 +1,4 @@
-import { getPropRowField, getObjectPropOwner } from "@webstudio-is/sdk/runtime";
+import { getObjectPropRow } from "@webstudio-is/sdk/runtime";
 import {
   coreMetas,
   type Instance,
@@ -22,18 +22,11 @@ export const getAncestorReferenceMeta = (
   value?: string
 ) => {
   const props = component ? componentMetas.get(component)?.props : undefined;
-  const owner =
+  const metas =
     props && !props[propName] && propName.includes("-")
-      ? getObjectPropOwner(propName, Object.entries(props))
+      ? Object.entries(props)
       : undefined;
-  const row = props?.[propName]
-    ? undefined
-    : getPropRowField(
-        propName,
-        owner && propName.startsWith(owner + "-")
-          ? { namespace: owner }
-          : undefined
-      );
+  const row = metas && getObjectPropRow(propName, metas);
   const prop = props?.[row?.field ?? propName];
   if (
     prop?.control === "select" &&
@@ -41,18 +34,18 @@ export const getAncestorReferenceMeta = (
     (value === undefined || !prop.options.includes(value))
   ) {
     const reference = prop.ancestorReference;
-    if (!row) {
+    if (!row || !metas) {
       return reference;
     }
+    const selectionProp = row.prefix + reference.selectionProp;
+    const object = props?.[row.namespace];
     if (
-      Array.isArray(reference.rowNamespace)
-        ? reference.rowNamespace.includes(row.namespace)
-        : row.namespace === reference.rowNamespace
+      object?.control === "object" &&
+      object.rowFields?.includes(row.field) &&
+      object.rowFields.includes(reference.selectionProp) &&
+      getObjectPropRow(selectionProp, metas)?.namespace === row.namespace
     ) {
-      return {
-        ...reference,
-        selectionProp: row.prefix + reference.selectionProp,
-      };
+      return { ...reference, selectionProp };
     }
   }
 };

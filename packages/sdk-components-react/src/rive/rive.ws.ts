@@ -1,9 +1,13 @@
-import { riveInputRow, rivePropertyRow } from "./rive-options";
 import { RiveIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
 import { props } from "./__generated__/rive.props";
-import { playerProps } from "./player-meta";
+import {
+  playerObject,
+  playerProps,
+  playerSelect,
+  playerSource,
+} from "../player-meta";
 
 export const meta: WsComponentMeta = {
   icon: RiveIcon,
@@ -35,65 +39,14 @@ export const meta: WsComponentMeta = {
   props: {
     ...props,
     ...playerProps,
-    modelProperties: {
-      type: "object",
-      control: "object",
-      required: false,
-      label: "Model properties",
-      properties: {},
-      legacyNamespace: rivePropertyRow.aliases[0],
-      rowFields: rivePropertyRow.rowFields,
-    },
-    stateMachineInputs: {
-      type: "object",
-      control: "object",
-      required: false,
-      label: "State machine inputs",
-      properties: {},
-      rowFields: riveInputRow.rowFields,
-    },
-    group: {
-      ...playerProps.group,
-      label: "Group",
-      ancestorReference: {
-        ...playerProps.group.ancestorReference,
-        rowNamespace: [
-          rivePropertyRow.namespace,
-          ...rivePropertyRow.aliases,
-          riveInputRow.namespace,
-        ],
-      },
-    },
+    modelProperties: playerObject("Model properties"),
+    stateMachineInputs: playerObject("State machine inputs"),
+    group: { ...playerProps.group, label: "Group" },
     timeline: { ...props.timeline, label: "Timeline" },
-    src: {
-      label: "Source",
-      type: "string",
-      control: "file",
-      required: false,
-      accept: ".riv",
-      contentMode: true,
-    },
-    artboard: {
-      label: "Artboard",
-      type: "string",
-      control: "select",
-      required: false,
-      options: [],
-    },
-    stateMachine: {
-      label: "State machine",
-      type: "string",
-      control: "select",
-      required: false,
-      options: [],
-    },
-    number: {
-      label: "Number",
-      type: "string",
-      control: "select",
-      required: false,
-      options: [],
-    },
+    src: playerSource(".riv"),
+    artboard: playerSelect("Artboard"),
+    stateMachine: playerSelect("State machine"),
+    number: playerSelect("Number"),
     alt: {
       ...props.alt,
       label: "Alt",

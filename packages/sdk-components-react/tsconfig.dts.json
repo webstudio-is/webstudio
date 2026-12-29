@@ -8,7 +8,7 @@
     "src/build-hooks.ts",
     "src/canvas-components.ts",
     "src/metas.ts",
-    "src/lottie-web.d.ts",
+    "src/lottie/lottie-web.d.ts",
     "src/create-link.tsx"
   ],
   "compilerOptions": {

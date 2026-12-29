@@ -6,7 +6,6 @@ import type { Data, DotLottie, Manifest } from "@lottiefiles/dotlottie-web";
 import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 import type { LottieAnimation } from "./lottie-player-types";
 
-export const lottiePropertyFields = ["group", "animation", "start", "end"];
 export const lottiePropertyNamespaces = ["inputs", "slots"] as const;
 
 export const lottieAutoDescriptions = {
@@ -156,7 +155,7 @@ export const readLottieAnimation = async ({
 export const inspectLottieData = async (source: LottieSource) => {
   const [animation, { default: supportsLightweight }] = await Promise.all([
     readLottieAnimation({ ...source, inlineAssets: false }),
-    import("./__generated__/lottie-validator.js"),
+    import("../__generated__/lottie-validator.js"),
   ]);
   source.signal.throwIfAborted();
   const supported =

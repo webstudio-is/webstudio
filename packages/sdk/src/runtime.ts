@@ -23,25 +23,27 @@ export * from "./json-ld";
 // A declared namespace can contain hyphens, as can the NanoID itself.
 export const getPropRowField = (
   name: string,
-  row?: {
-    namespace: string;
-    aliases?: readonly string[];
-    fields?: readonly string[];
-  }
+  namespace: string,
+  meta?: { rowFields?: string[] }
 ) => {
-  const namespace = row
-    ? name.startsWith(row.namespace + "-")
-      ? row.namespace
-      : row.aliases?.find((alias) => name.startsWith(alias + "-"))
-    : name.slice(0, name.indexOf("-"));
-  if (!namespace) {
+  if (!namespace || !name.startsWith(namespace + "-")) {
     return;
   }
   const match = /^([a-zA-Z0-9_-]+-)([a-zA-Z]+)$/.exec(
     name.slice(namespace.length + 1)
   );
-  if (match && (!row?.fields || row.fields.includes(match[2]))) {
-    return { prefix: namespace + "-" + match[1], namespace, field: match[2] };
+  if (!match) {
+    return;
+  }
+  const [, id, field] = match;
+  if (
+    !meta ||
+    field === "path" ||
+    field === "object" ||
+    field === "value" ||
+    meta.rowFields?.includes(field)
+  ) {
+    return { prefix: namespace + "-" + id, namespace, field };
   }
 };
 
@@ -50,38 +52,11 @@ export type ObjectPropNode = {
   children: Map<string, ObjectPropNode>;
 };
 
-export const getObjectPropField = (
-  name: string,
-  namespace: string,
-  {
-    legacyNamespace,
-    rowFields,
-  }: { legacyNamespace?: string; rowFields?: string[] }
-) => {
-  const row = getPropRowField(name, {
-    namespace,
-    aliases: legacyNamespace ? [legacyNamespace] : undefined,
-  });
-  if (!row) {
-    return;
-  }
-  if (row.field === "name") {
-    return row.namespace === legacyNamespace ? row : undefined;
-  }
-  if (row.field === "path" || row.field === "object") {
-    return row.namespace === namespace ? row : undefined;
-  }
-  if (row.field === "value" || rowFields?.includes(row.field)) {
-    return row;
-  }
-};
-
-export const getObjectPropOwner = (
+export const getObjectPropRow = (
   name: string,
   metas: Iterable<[string, PropMeta]>
 ) => {
-  let owner: string | undefined;
-  let length = 0;
+  let row: ReturnType<typeof getPropRowField>;
   for (const [namespace, meta] of metas) {
     if (name === namespace) {
       return;
@@ -89,48 +64,39 @@ export const getObjectPropOwner = (
     if (meta.control !== "object") {
       continue;
     }
-    const field = getObjectPropField(name, namespace, meta);
-    if (field && field.namespace.length > length) {
-      owner = namespace;
-      length = field.namespace.length;
+    const field = getPropRowField(name, namespace, meta);
+    if (field && (!row || field.namespace.length > row.namespace.length)) {
+      row = field;
     }
   }
-  return owner;
+  return row;
 };
 
-// Paths are literal string arrays. Older row names used slash-separated paths.
-export const getObjectPropPath = (
-  field: string,
-  value: unknown
-): string[] | undefined => {
-  if (field === "name" && typeof value === "string" && value) {
-    return value.split("/");
-  }
-  if (
-    field === "path" &&
-    Array.isArray(value) &&
-    value.every((key) => typeof key === "string")
-  ) {
+export const getObjectPropOwner = (
+  name: string,
+  metas: Iterable<[string, PropMeta]>
+) => getObjectPropRow(name, metas)?.namespace;
+
+export const getObjectPropPath = (value: unknown): string[] | undefined => {
+  if (Array.isArray(value) && value.every((key) => typeof key === "string")) {
     return value;
   }
 };
 
 export const getObjectPropTree = ({
   namespace,
-  legacyNamespace,
   values,
 }: {
   namespace: string;
-  legacyNamespace?: string;
   values: ReadonlyMap<string, unknown>;
 }) => {
   const root: ObjectPropNode = { children: new Map() };
   for (const [name, value] of values) {
-    const row = getObjectPropField(name, namespace, { legacyNamespace });
-    if (!row) {
+    const row = getPropRowField(name, namespace);
+    if (row?.field !== "path") {
       continue;
     }
-    const path = getObjectPropPath(row.field, value);
+    const path = getObjectPropPath(value);
     if (!path) {
       continue;
     }
@@ -182,12 +148,7 @@ export const projectObjectProps = <T>({
     if (meta?.control !== "object") {
       continue;
     }
-    const { legacyNamespace } = meta;
-    const root = getObjectPropTree({
-      namespace,
-      legacyNamespace,
-      values: group,
-    });
+    const root = getObjectPropTree({ namespace, values: group });
     if ((!root.prefix && !root.children.size) || values.has(namespace)) {
       continue;
     }
@@ -198,11 +159,7 @@ export const projectObjectProps = <T>({
         if (prefix) {
           // Keep the connection separate from the component's typed value.
           if (meta.rowFields?.some((field) => group.has(prefix + field))) {
-            for (const field of [
-              "path",
-              ...(legacyNamespace ? ["name"] : []),
-              ...meta.rowFields,
-            ]) {
+            for (const field of ["path", ...meta.rowFields]) {
               const key = prefix + field;
               if (group.has(key) && values.has(key)) {
                 result.set(key, values.get(key)!);

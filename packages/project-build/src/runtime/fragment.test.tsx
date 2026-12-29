@@ -3818,7 +3818,11 @@ test("copying a Group with a player remaps the chosen ancestor and preserves the
   const source = renderData(
     <Box ws:id="group">
       <Lottie ws:id="player" group="group" animation="entry" />
-      <Rive ws:id="rive" rive-a-group="group" rive-a-animation="entry" />
+      <Rive
+        ws:id="rive"
+        modelProperties-a-group="group"
+        modelProperties-a-animation="entry"
+      />
     </Box>
   );
   source.props.set("action", {
@@ -3855,7 +3859,7 @@ test("copying a Group with a player remaps the chosen ancestor and preserves the
   expect([...target.props.values()]).toContainEqual(
     expect.objectContaining({
       instanceId: newInstanceIds.get("rive"),
-      name: "rive-a-group",
+      name: "modelProperties-a-group",
       value: newInstanceIds.get("group"),
     })
   );

@@ -23,15 +23,13 @@ import {
   type PlayerSettings,
   type PlayerProperty,
   takePlayerProperties,
-} from "./player-progress";
+} from "../player-progress";
 import {
   connectRivePlayback,
   applyRiveProperty,
   type PropertyState,
 } from "./rive-progress";
 import {
-  rivePropertyRow,
-  riveInputRow,
   riveInputTypes,
   getRiveOptions,
   getModelProperties,
@@ -112,15 +110,17 @@ const Player = ({
   const [failed, setFailed] = useState(false);
   const [manualPlay, setManualPlay] = useState<boolean>();
   const [playing, setPlaying] = useState(false);
+  const includeEditorOptions = Boolean(selector && setPropOptions);
   const options = useMemo(
     () =>
       getRiveOptions(loaded.file, artboard, {
         StateMachineInstance: loaded.StateMachineInstance,
         stateMachine,
+        includeEditorOptions,
       }),
-    [loaded, artboard, stateMachine]
+    [loaded, artboard, stateMachine, includeEditorOptions]
   );
-  const selectedMachine = stateMachine || options.stateMachine.value;
+  const selectedMachine = options.stateMachine.value;
   const invalidSelection = Boolean(
     (artboard && !options.artboard.options.includes(artboard)) ||
     (stateMachine && !options.stateMachine.options.includes(stateMachine))
@@ -133,7 +133,6 @@ const Player = ({
     if (selector && setPropOptions) {
       setPropOptions(selector, {
         ...options,
-        stateMachine: { ...options.stateMachine, value: selectedMachine },
         number: { ...options.number, value: number },
         modelProperties: number
           ? { options: [], properties: getModelProperties(options, number) }
@@ -141,7 +140,7 @@ const Player = ({
       });
       return () => setPropOptions(selector, undefined);
     }
-  }, [selector, setPropOptions, options, selectedMachine, number]);
+  }, [selector, setPropOptions, options, number]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -153,6 +152,11 @@ const Player = ({
       return;
     }
     let active = true;
+    const stop = () => {
+      if (active) {
+        setPlaying(false);
+      }
+    };
     const instance = new loaded.Rive({
       canvas,
       riveFile: loaded.source,
@@ -178,16 +182,8 @@ const Player = ({
           setPlaying(true);
         }
       },
-      onPause: () => {
-        if (active) {
-          setPlaying(false);
-        }
-      },
-      onStop: () => {
-        if (active) {
-          setPlaying(false);
-        }
-      },
+      onPause: stop,
+      onStop: stop,
       onLoadError: () => {
         if (active) {
           setPlayer(undefined);
@@ -508,12 +504,14 @@ export const Rive = forwardRef<
     ref
   ) => {
     const { renderer } = useContext(ReactSdkContext);
-    const rows = takePlayerProperties(props, rivePropertyRow, (path) =>
-      path.some((key) => key.includes("/")) ? undefined : path.join("/")
-    );
-    const inputs = takePlayerProperties(props, riveInputRow, (path) =>
-      path.length === 1 ? path[0] : undefined
-    );
+    const rows = takePlayerProperties(props, "modelProperties", {
+      includeValue: true,
+      nameFromPath: (path) =>
+        path.some((key) => key.includes("/")) ? undefined : path.join("/"),
+    });
+    const inputs = takePlayerProperties(props, "stateMachineInputs", {
+      includeValue: true,
+    });
     return (
       <div
         {...props}

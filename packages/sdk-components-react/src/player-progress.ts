@@ -1,6 +1,8 @@
 import { getPropRowField, getObjectPropPath } from "@webstudio-is/sdk/runtime";
 import { createContext } from "react";
 import type { ReadableAtom } from "nanostores";
+import { playerPropertyFields } from "./player-meta";
+import { numberRange } from "./player-range";
 
 type PlaybackSource = {
   $progress: Pick<ReadableAtom<number | undefined>, "subscribe">;
@@ -41,6 +43,25 @@ export type PlayerProgressProps = Partial<PlaybackSource> & {
   $timeline?: boolean;
 };
 
+export const subscribeToTimeline = ({
+  $progress,
+  start,
+  end,
+  update,
+}: Pick<PlaybackSource, "$progress"> & {
+  start: unknown;
+  end: unknown;
+  update: (value: number) => void;
+}) => {
+  const apply = numberRange(start, end, update);
+  if (!apply) {
+    return;
+  }
+  return $progress.subscribe((progress) => {
+    apply(Math.min(1, Math.max(0, progress ?? 0)));
+  });
+};
+
 export const subscribeToPlayback = ({
   $progress,
   $visible,
@@ -61,10 +82,12 @@ export const subscribeToPlayback = ({
       reset?.();
     }
   };
-  const unobserve = $visible.subscribe((value) => {
-    visible = value;
-    resetIfHidden();
-  });
+  const unobserve =
+    reset &&
+    $visible.subscribe((value) => {
+      visible = value;
+      resetIfHidden();
+    });
   const unsubscribe = $progress.subscribe((progress) => {
     // Saved Video Animation wrappers start on their first notification,
     // including the initial undefined progress, and allow easing overshoot.
@@ -84,7 +107,7 @@ export const subscribeToPlayback = ({
   });
   return () => {
     unsubscribe();
-    unobserve();
+    unobserve?.();
   };
 };
 
@@ -101,27 +124,29 @@ export type PlayerProperty = {
 // Consume only declared fields so other attributes reach the wrapper.
 export const takePlayerProperties = (
   props: object,
-  row: NonNullable<Parameters<typeof getPropRowField>[1]>,
-  nameFromPath: (path: string[]) => string | undefined
+  namespace: string,
+  {
+    includeValue = false,
+    nameFromPath = (path) => (path.length === 1 ? path[0] : undefined),
+  }: {
+    includeValue?: boolean;
+    nameFromPath?: (path: string[]) => string | undefined;
+  } = {}
 ) => {
+  const meta = { rowFields: playerPropertyFields };
   const rows = new Map<string, PlayerProperty>();
   for (const [key, value] of Object.entries(props)) {
-    const field = getPropRowField(key, row);
-    if (!field) {
+    const field = getPropRowField(key, namespace, meta);
+    if (!field || (!includeValue && field.field === "value")) {
       continue;
     }
     Reflect.deleteProperty(props, key);
-    const legacy = field.namespace !== row.namespace;
-    if (
-      field.field === "object" ||
-      (legacy && field.field === "path") ||
-      (!legacy && field.field === "name")
-    ) {
+    if (field.field === "object") {
       continue;
     }
     const property = rows.get(field.prefix) ?? {};
     if (field.field === "path") {
-      const path = getObjectPropPath(field.field, value);
+      const path = getObjectPropPath(value);
       if (path) {
         property.name = nameFromPath(path);
       }

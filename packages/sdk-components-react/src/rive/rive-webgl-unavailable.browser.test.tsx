@@ -30,7 +30,7 @@ test("reports an unavailable WebGL2 renderer in the Builder", async () => {
       >
         <Rive
           src={
-            new URL("./fixtures/rive/paint_artboard_bind.riv", import.meta.url)
+            new URL("../fixtures/rive/paint_artboard_bind.riv", import.meta.url)
               .href
           }
           renderer="WebGL2"

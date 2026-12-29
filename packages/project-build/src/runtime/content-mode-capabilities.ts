@@ -18,7 +18,7 @@ import {
 } from "@webstudio-is/sdk";
 import {
   getObjectPropOwner,
-  getObjectPropField,
+  getObjectPropRow,
   getObjectPropPath,
 } from "@webstudio-is/sdk/runtime";
 import { getMediaAssetPropNames } from "./props";
@@ -184,26 +184,21 @@ const getInstancePropMetas = ({
   const propMeta = declared?.[propName];
   if (declared && !propMeta && propName.endsWith("-value")) {
     const metas = Object.entries(declared);
-    const owner = getObjectPropOwner(propName, metas);
-    if (owner) {
-      let meta = declared[owner];
+    const row = getObjectPropRow(propName, metas);
+    if (row) {
+      let meta = declared[row.namespace];
       if (meta.control !== "object") {
         return [];
       }
-      const row = getObjectPropField(propName, owner, meta);
-      if (!row) {
-        return [];
-      }
-      const key = row.namespace === meta.legacyNamespace ? "name" : "path";
-      const field = findProp(props.values(), instance.id, row.prefix + key);
+      const field = findProp(props.values(), instance.id, row.prefix + "path");
       if (
         !field ||
         field.type === "expression" ||
-        getObjectPropOwner(field.name, metas) !== owner
+        getObjectPropOwner(field.name, metas) !== row.namespace
       ) {
         return [];
       }
-      const path = getObjectPropPath(key, field.value);
+      const path = getObjectPropPath(field.value);
       if (!path?.length) {
         return [];
       }

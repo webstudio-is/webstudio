@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { expect, test } from "vitest";
-import supportsLightweight from "./__generated__/lottie-validator.js";
+import supportsLightweight from "../__generated__/lottie-validator.js";
 import { getLottieCompatibilityReason } from "./lottie-compatibility-reason";
 
 test("the checked-in player compatibility profile is current", () => {

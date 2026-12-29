@@ -1,11 +1,10 @@
-import { getPropRowField } from "@webstudio-is/sdk/runtime";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import rive from "@rive-app/canvas";
 import { expect, test } from "vitest";
+import { takePlayerProperties } from "../player-progress";
 import {
   getHostedAssetUrl,
-  rivePropertyRow,
   getRiveOptions,
   readRiveFile,
 } from "./rive-options";
@@ -17,7 +16,7 @@ test("finds typed properties in nested view models", async () => {
   rive.RuntimeLoader.setWasmBinary(Uint8Array.from(wasm).buffer);
   rive.RuntimeLoader.setWasmFallbackUrl(null);
   const bytes = await readFile(
-    new URL("./fixtures/rive/library_view_model_test.riv", import.meta.url)
+    new URL("../fixtures/rive/library_view_model_test.riv", import.meta.url)
   );
   const { source, file } = await readRiveFile(
     rive.RiveFile,
@@ -63,7 +62,7 @@ test("inspects files with hosted assets without downloading them", async () => {
   rive.RuntimeLoader.setWasmBinary(Uint8Array.from(wasm).buffer);
   rive.RuntimeLoader.setWasmFallbackUrl(null);
   const bytes = await readFile(
-    new URL("./fixtures/rive/hosted_font_file.riv", import.meta.url)
+    new URL("../fixtures/rive/hosted_font_file.riv", import.meta.url)
   );
   const { source, file } = await readRiveFile(
     rive.RiveFile,
@@ -75,7 +74,7 @@ test("inspects files with hosted assets without downloading them", async () => {
     source.cleanup();
   }
   const referenced = await readFile(
-    new URL("./fixtures/rive/out_of_band.riv", import.meta.url)
+    new URL("../fixtures/rive/out_of_band.riv", import.meta.url)
   );
   await expect(
     readRiveFile(rive.RiveFile, Uint8Array.from(referenced).buffer)
@@ -97,14 +96,21 @@ test("allows only Rive's asset endpoints", () => {
 });
 
 test("claims only supported fields in the Rive namespace", () => {
+  const props = {
+    "modelProperties-a-b-group": "nearest",
+    "modelProperties-a-b-value": false,
+    "modelProperties-a-other": "unknown",
+    "rive-a-b-group": "legacy",
+    "other-a-group": "unrelated",
+  };
   expect(
-    getPropRowField("modelProperties-a-b-group", rivePropertyRow)?.prefix
-  ).toBe("modelProperties-a-b-");
-  expect(getPropRowField("rive-a-b-group", rivePropertyRow)?.prefix).toBe(
-    "rive-a-b-"
-  );
-  expect(getPropRowField("rive-a-other", rivePropertyRow)).toBeUndefined();
-  expect(getPropRowField("other-a-group", rivePropertyRow)).toBeUndefined();
+    takePlayerProperties(props, "modelProperties", { includeValue: true })
+  ).toEqual([{ group: "nearest", value: false }]);
+  expect(props).toEqual({
+    "modelProperties-a-other": "unknown",
+    "rive-a-b-group": "legacy",
+    "other-a-group": "unrelated",
+  });
 });
 
 test("discovers legacy inputs on the selected state machine without changing model options", async () => {
@@ -114,7 +120,7 @@ test("discovers legacy inputs on the selected state machine without changing mod
   rive.RuntimeLoader.setWasmBinary(Uint8Array.from(wasm).buffer);
   rive.RuntimeLoader.setWasmFallbackUrl(null);
   const bytes = await readFile(
-    new URL("./fixtures/rive/runtime_nested_inputs.riv", import.meta.url)
+    new URL("../fixtures/rive/runtime_nested_inputs.riv", import.meta.url)
   );
   const { source, file } = await readRiveFile(
     rive.RiveFile,
@@ -124,6 +130,13 @@ test("discovers legacy inputs on the selected state machine without changing mod
   try {
     const inputs = { StateMachineInstance: runtime.StateMachineInstance };
     const options = getRiveOptions(file, "CircleOuter", inputs);
+    const playback = getRiveOptions(file, "CircleOuter", {
+      ...inputs,
+      includeEditorOptions: false,
+    });
+    expect(playback.stateMachine).toEqual(options.stateMachine);
+    expect(playback.stateMachineInputs).toBeUndefined();
+    expect(playback.modelProperties).toBeUndefined();
     expect(options.stateMachineInputs.properties).toEqual({
       CircleOuterNumber: { type: "number", control: "number", required: false },
       CircleOuterTrigger: {
