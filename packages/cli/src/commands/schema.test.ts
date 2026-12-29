@@ -165,7 +165,7 @@ test("prints compact mcp tool summaries as json by default", () => {
   // rootStyleConflictResolution add compact schema fields. Keyframe list,
   // rename, and deletion add their inputs. Issue fix contributions add an
   // optional reviewed patch and reproduction details. Shader discovery adds
-  // 176 characters for the uniforms source on components.get.
+  // a parameters source on components.get.
   expect(JSON.stringify(handshakePayload).length).toBeLessThan(239_026);
   expect(
     JSON.stringify(
@@ -182,11 +182,11 @@ test("prints compact mcp tool summaries as json by default", () => {
       {
         type: "object",
         properties: {
-          uniforms: { type: "string" },
+          parameters: { type: "string" },
           code: { type: "string" },
-          timelineUniform: { type: "string" },
+          timelineParameter: { type: "string" },
         },
-        required: ["uniforms"],
+        required: ["parameters"],
         additionalProperties: false,
       },
     ]),

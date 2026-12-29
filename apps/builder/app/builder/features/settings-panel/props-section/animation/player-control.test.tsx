@@ -107,7 +107,7 @@ test("previews a shader only on the selected instance and saves only a selection
           {
             id: "override",
             instanceId: shader.id,
-            name: "uniformOverrides-example-path",
+            name: "parameterOverrides-example-path",
             type: "string[]",
             value: ["amount"],
           },
@@ -209,9 +209,9 @@ test("previews a shader only on the selected instance and saves only a selection
         )
       );
     expect(container.textContent).not.toContain("Fragment");
-    const openUniforms = async () => {
+    const openParameters = async () => {
       expect(
-        page.getByText("Uniforms", { exact: true }).elements()
+        page.getByText("Parameters", { exact: true }).elements()
       ).toHaveLength(1);
       await act(async () =>
         page.getByRole("button", { name: "1 property" }).click()
@@ -225,7 +225,7 @@ test("previews a shader only on the selected instance and saves only a selection
     };
     await act(async () =>
       setPropOptions(selector.join(","), {
-        uniformOverrides: {
+        parameterOverrides: {
           options: [],
           properties: {
             amount: { type: "number", control: "number", required: false },
@@ -234,7 +234,7 @@ test("previews a shader only on the selected instance and saves only a selection
         },
       })
     );
-    let panel = await openUniforms();
+    let panel = await openParameters();
     const input = () =>
       panel.querySelector<HTMLInputElement>('input[type="number"]')!;
     const edit = async (json: string) => {
@@ -264,7 +264,7 @@ test("previews a shader only on the selected instance and saves only a selection
     const savedRows = $props.get();
     const boundRoot: Prop = {
       id: "object",
-      name: "uniformOverrides",
+      name: "parameterOverrides",
       type: "expression",
       instanceId: shader.id,
       value: '{"amount": 5,"stale":2}',
@@ -277,7 +277,7 @@ test("previews a shader only on the selected instance and saves only a selection
             key,
             new Map<string, unknown>([
               ["shader", "Swirl"],
-              ["uniformOverrides", { amount: 5, stale: 2 }],
+              ["parameterOverrides", { amount: 5, stale: 2 }],
             ]),
           ],
         ])
@@ -304,7 +304,7 @@ test("previews a shader only on the selected instance and saves only a selection
     await expect.poll(json).toBe("{}");
     await edit('{"vector":[1,2]}');
     const stored = () =>
-      [...$props.get().values()].find((prop) => prop.name === "uniforms");
+      [...$props.get().values()].find((prop) => prop.name === "parameters");
     await expect.poll(() => stored()?.value).toBe('{"vector":[1,2]}');
     expect($props.get().get(boundRoot.id)).toEqual(boundRoot);
     await act(async () => userEvent.keyboard("{Escape}"));
@@ -312,7 +312,7 @@ test("previews a shader only on the selected instance and saves only a selection
     await expect.poll(() => $props.get().has(boundRoot.id)).toBe(false);
     expect(
       [...$props.get().values()].find(
-        (prop) => prop.name === "uniformOverrides-example-value"
+        (prop) => prop.name === "parameterOverrides-example-value"
       )?.value
     ).toBe(7);
     expect($props.get().has(boundRoot.id)).toBe(false);
@@ -357,11 +357,11 @@ test("previews a shader only on the selected instance and saves only a selection
       select.element().getBoundingClientRect().top
     );
     expect(container.textContent).toContain("Source");
-    expect(container.textContent).toContain("Uniforms");
+    expect(container.textContent).toContain("Parameters");
     expect(container.textContent).not.toContain("Fragment");
     const source: Prop = {
       id: "base",
-      name: "uniforms",
+      name: "parameters",
       instanceId: shader.id,
       type: "string",
       value: '{"amount":1,"vector":[1,2]}',
@@ -369,7 +369,7 @@ test("previews a shader only on the selected instance and saves only a selection
     await act(async () => {
       $props.set(new Map($props.get()).set(source.id, source));
     });
-    panel = await openUniforms();
+    panel = await openParameters();
     await expect.poll(json).toContain('"amount": 7');
     await edit('{"amount":8,"vector":[3,4]}');
     await expect.poll(() => input().value).toBe("8");
@@ -377,11 +377,11 @@ test("previews a shader only on the selected instance and saves only a selection
       '{"amount":1,"vector":[3,4]}'
     );
     const row = [...$props.get().values()].find(
-      (prop) => prop.name === "uniformOverrides-example-value"
+      (prop) => prop.name === "parameterOverrides-example-value"
     )!;
     const animation: Prop = {
       id: "timeline",
-      name: "uniformOverrides-example-group",
+      name: "parameterOverrides-example-group",
       instanceId: shader.id,
       type: "string",
       value: "nearest",
@@ -455,7 +455,7 @@ test("previews a shader only on the selected instance and saves only a selection
               key,
               new Map<string, unknown>([
                 ["shader", "File"],
-                ["uniforms", result],
+                ["parameters", result],
                 [row.name, 9],
               ]),
             ],
@@ -481,7 +481,7 @@ test("previews a shader only on the selected instance and saves only a selection
     await expect.element(select).toHaveTextContent("Inline");
     expect(container.textContent).not.toContain("Source");
     expect(page.getByText("Fragment", { exact: true }).element()).toBeVisible();
-    expect(container.textContent).toContain("Uniforms");
+    expect(container.textContent).toContain("Parameters");
     await act(async () => select.click());
     expect(
       page.getByRole("option", { name: "Custom" }).elements()
@@ -527,10 +527,10 @@ test("previews a shader only on the selected instance and saves only a selection
       .poll(() => $props.get().get(saved.id))
       .toMatchObject({ type: "string", value: "Inline" });
     const help =
-      componentMetas.get("Shader")!.props!.uniformOverrides.description;
+      componentMetas.get("Shader")!.props!.parameterOverrides.description;
     expect(help).toBeTruthy();
     await act(async () =>
-      page.getByRole("button", { name: "Uniforms", exact: true }).hover()
+      page.getByRole("button", { name: "Parameters", exact: true }).hover()
     );
     await expect
       .poll(() => document.querySelector('[role="tooltip"]')?.textContent)

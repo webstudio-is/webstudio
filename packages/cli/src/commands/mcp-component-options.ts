@@ -47,7 +47,7 @@ export const createComponentOptionsResolver =
     }: { request?: typeof fetch; external?: ProtectedResourceFetch } = {}
   ) =>
   async (component: string, source: ComponentSource, signal?: AbortSignal) => {
-    if ("uniforms" in source || "shader" in source) {
+    if ("parameters" in source || "shader" in source) {
       if (component !== "Shader") {
         throw new UnsupportedComponentSourceError();
       }
@@ -57,9 +57,9 @@ export const createComponentOptionsResolver =
         ? parseShader({
             builtIn: true,
             code: (await effect.load()).code,
-            timelineUniform: source.timelineUniform,
+            timelineParameter: source.timelineParameter,
           })
-        : "uniforms" in source
+        : "parameters" in source
           ? parseShader(source)
           : undefined;
       if (!shader) {

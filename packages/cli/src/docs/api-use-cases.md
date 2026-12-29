@@ -714,18 +714,18 @@ Commands:
 
 ## Add a shader
 
-Call `components.get` for `Shader` and choose a name from `props.shader.options`. For a built-in effect, pass the name as `source.shader` to see the available inputs under `props.uniformOverrides.properties`. Insert the component and set its `shader` prop to that name.
+Call `components.get` for `Shader` and choose a name from `props.shader.options`. For a built-in effect, pass the name as `source.shader` to see the available inputs under `props.parameterOverrides.properties`. Insert the component and set its `shader` prop to that name.
 
-For `File`, set `src` to a `.frag` asset reference or URL. Keep inputs in `uniforms`. Pass the same JSON string as `source.uniforms` to `components.get` to discover controls without fetching the file.
+For `File`, set `src` to a `.frag` asset reference or URL. Keep inputs in `parameters`. Pass the same JSON string as `source.parameters` to `components.get` to discover controls without fetching the file.
 
-For `Inline`, set `code` to a complete GLSL ES 3.00 fragment shader with `#version 300 es`, precision, an `out vec4` and `main()`. Set `uniforms` to a JSON string containing the shader inputs. Use `u_resolution` for pixel size and `u_time` for seconds. To drive a float with a group, use `update-props` to set `group`, `animation`, `timeline: true`, `uniform`, `startValue` and `endValue`. The clock stays at zero while scrubbing.
+For `Inline`, set `code` to a complete GLSL ES 3.00 fragment shader with `#version 300 es`, precision, an `out vec4` and `main()`. Set `parameters` to a JSON string containing the shader inputs. Use `u_resolution` for pixel size and `u_time` for seconds. To drive a float with a group, use `update-props` to set `group`, `animation`, `timeline: true`, `parameter`, `startValue` and `endValue`. The clock stays at zero while scrubbing.
 
 Commands:
 
 - MCP tool: components.get {"component":"Shader"}
 - MCP tool: components.get {"component":"Shader","source":{"shader":"Mesh Gradient"}}
 - MCP tool: insert-component {"component":"Shader","parentInstanceId":"<parentInstanceId>"}
-- MCP tool: update-props {"updates":[{"instanceId":"<shaderInstanceId>","name":"code","type":"string","value":"#version 300 es\nprecision mediump float;\nuniform float amount;\nout vec4 color;\nvoid main() { color = vec4(amount, 0.0, 0.0, 1.0); }"},{"instanceId":"<shaderInstanceId>","name":"uniforms","type":"string","value":"{\"amount\":0.5}"}]}
+- MCP tool: update-props {"updates":[{"instanceId":"<shaderInstanceId>","name":"code","type":"string","value":"#version 300 es\nprecision mediump float;\nuniform float amount;\nout vec4 color;\nvoid main() { color = vec4(amount, 0.0, 0.0, 1.0); }"},{"instanceId":"<shaderInstanceId>","name":"parameters","type":"string","value":"{\"amount\":0.5}"}]}
 
 ## Create and use keyframe animations
 

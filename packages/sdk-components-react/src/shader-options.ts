@@ -10,7 +10,7 @@ const isUniformName = (name: string) =>
   !(name in Object.prototype) &&
   !["u_time", "u_resolution", "u_pixelRatio"].includes(name);
 
-export type Uniforms = Record<
+export type ShaderParameters = Record<
   string,
   boolean | number | number[] | number[][] | string
 >;
@@ -73,7 +73,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 // Saved sources are strings. A binding can also supply a JSON object directly.
-export const parseUniformInputs = (source: unknown) => {
+export const parseShaderParameters = (source: unknown) => {
   try {
     const data =
       typeof source === "string" ? JSON.parse(source || "{}") : source;
@@ -104,21 +104,21 @@ const derivedInputs = new Set(["u_colorsCount", "u_isImage"]);
 export const parseShader = ({
   builtIn = false,
   code = "",
-  uniforms = "{}",
-  uniformOverrides,
-  timelineUniform,
+  parameters = "{}",
+  parameterOverrides,
+  timelineParameter,
 }: {
   builtIn?: boolean;
   code?: string;
-  uniforms?: string | Record<string, unknown>;
-  uniformOverrides?: Record<string, unknown>;
-  timelineUniform?: string;
+  parameters?: string | Record<string, unknown>;
+  parameterOverrides?: Record<string, unknown>;
+  timelineParameter?: string;
 }) => {
   try {
     const mount: unknown = code.trimStart().startsWith("{")
       ? JSON.parse(code)
       : { fragmentShader: code };
-    const inputs = parseUniformInputs(uniforms);
+    const inputs = parseShaderParameters(parameters);
     if (
       !isObject(mount) ||
       typeof mount.fragmentShader !== "string" ||
@@ -147,7 +147,7 @@ export const parseShader = ({
         sizing["u_" + name] = value;
       }
     }
-    const values: Uniforms = {};
+    const values: ShaderParameters = {};
     const choices = new Map<
       string,
       { options: string[]; defaultValue: string }
@@ -160,7 +160,7 @@ export const parseShader = ({
       if (!isUniformName(name)) {
         return;
       }
-      const override = uniformOverrides?.[name];
+      const override = parameterOverrides?.[name];
       if (
         Array.isArray(value) &&
         value.length &&
@@ -216,19 +216,19 @@ export const parseShader = ({
     }
     const derived = builtIn ? derivedInputs : undefined;
     if (
-      timelineUniform !== undefined &&
-      timelineUniform !== "u_time" &&
-      !derived?.has(timelineUniform)
+      timelineParameter !== undefined &&
+      timelineParameter !== "u_time" &&
+      !derived?.has(timelineParameter)
     ) {
       if (
-        !isUniformName(timelineUniform) ||
-        choices.has(timelineUniform) ||
-        (timelineUniform in values &&
-          typeof values[timelineUniform] !== "number")
+        !isUniformName(timelineParameter) ||
+        choices.has(timelineParameter) ||
+        (timelineParameter in values &&
+          typeof values[timelineParameter] !== "number")
       ) {
         return;
       }
-      values[timelineUniform] = 0;
+      values[timelineParameter] = 0;
     }
     const { imageMask } = mount;
     if (imageMask !== undefined) {
@@ -273,7 +273,7 @@ export const parseShader = ({
       noiseTexture:
         mount.noiseTexture === true && !("u_noiseTexture" in values),
       mipmaps,
-      timelineUniform,
+      timelineParameter,
       speed:
         typeof speed === "number" && Number.isFinite(speed) ? speed : undefined,
       frame:
@@ -292,12 +292,12 @@ export const getShaderOptions = ({
   derived,
   values,
   choices,
-  timelineUniform,
+  timelineParameter,
 }: NonNullable<ReturnType<typeof parseShader>>): PropOptions => {
   const properties: Record<string, PropMeta> = {};
   for (const [name, value] of Object.entries(values)) {
     if (
-      name === timelineUniform ||
+      name === timelineParameter ||
       Array.isArray(value) ||
       derived?.has(name)
     ) {
@@ -320,7 +320,7 @@ export const getShaderOptions = ({
             : { type: "number", control: "number", required: false };
     properties[name].defaultValue ??= value;
   }
-  return { uniformOverrides: { options: [], properties } };
+  return { parameterOverrides: { options: [], properties } };
 };
 
 // Projects saved before the Inline rename still use Custom.

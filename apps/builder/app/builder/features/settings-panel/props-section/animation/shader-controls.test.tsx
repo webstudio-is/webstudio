@@ -44,22 +44,24 @@ test("Shader shows Speed unless a timeline resolves to a group with animations",
   const controls = (group: string) =>
     renderToStaticMarkup(
       <>
-        {["speed", "frame", "uniform", "startValue", "endValue"].map((name) => (
-          <PlayerControl
-            component="Shader"
-            key={name}
-            name={name}
-            instanceId="shader"
-            values={
-              new Map<string, unknown>([
-                ["group", group],
-                ["timeline", true],
-              ])
-            }
-          >
-            {name}
-          </PlayerControl>
-        ))}
+        {["speed", "frame", "parameter", "startValue", "endValue"].map(
+          (name) => (
+            <PlayerControl
+              component="Shader"
+              key={name}
+              name={name}
+              instanceId="shader"
+              values={
+                new Map<string, unknown>([
+                  ["group", group],
+                  ["timeline", true],
+                ])
+              }
+            >
+              {name}
+            </PlayerControl>
+          )
+        )}
       </>
     );
   expect(controls("nearest")).toBe("speedframe");
@@ -78,6 +80,6 @@ test("Shader shows Speed unless a timeline resolves to a group with animations",
     ])
   );
   expect(controls("missing")).toBe("speedframe");
-  expect(controls("nearest")).toBe("uniformstartValueendValue");
-  expect(controls("group")).toBe("uniformstartValueendValue");
+  expect(controls("nearest")).toBe("parameterstartValueendValue");
+  expect(controls("group")).toBe("parameterstartValueendValue");
 });

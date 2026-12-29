@@ -13,6 +13,18 @@ export const props: Record<string, PropMeta> = {
   group: { required: false, control: "text", type: "string" },
   maxPixelCount: { required: false, control: "number", type: "number" },
   minPixelRatio: { required: false, control: "number", type: "number" },
+  parameter: {
+    required: false,
+    control: "text",
+    type: "string",
+    defaultValue: "u_progress",
+  },
+  parameters: {
+    required: false,
+    control: "text",
+    type: "string",
+    defaultValue: "{}",
+  },
   shader: { required: false, control: "text", type: "string" },
   speed: { required: false, control: "number", type: "number" },
   src: {
@@ -32,17 +44,5 @@ export const props: Record<string, PropMeta> = {
     control: "boolean",
     type: "boolean",
     defaultValue: false,
-  },
-  uniform: {
-    required: false,
-    control: "text",
-    type: "string",
-    defaultValue: "u_progress",
-  },
-  uniforms: {
-    required: false,
-    control: "text",
-    type: "string",
-    defaultValue: "{}",
   },
 };

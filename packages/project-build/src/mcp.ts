@@ -647,12 +647,12 @@ const sourceSelection = {
 const componentSource = z.union([
   z.strictObject({
     shader: z.string(),
-    timelineUniform: z.string().optional(),
+    timelineParameter: z.string().optional(),
   }),
   z.strictObject({
-    uniforms: z.string(),
+    parameters: z.string(),
     code: z.string().optional(),
-    timelineUniform: z.string().optional(),
+    timelineParameter: z.string().optional(),
   }),
   z.strictObject({ assetId: z.string().min(1), ...sourceSelection }),
   z.strictObject({ url: z.url(), ...sourceSelection }),
@@ -5818,7 +5818,7 @@ const animationComponentGuidanceByComponent = new Map<string, string>([
   ["Video", playerGuidance],
   [
     "Shader",
-    `${playerGuidance} Choose a shader from props.shader.options. For a built-in effect, call components.get with source.shader set to its name to discover uniformOverrides. For File, set src to a .frag asset reference or URL. Keep inputs in uniforms. Pass the same JSON string as source.uniforms to components.get to discover controls without fetching the file. For Inline, set code to a complete GLSL ES 3.00 fragment shader with #version 300 es, float precision, an out vec4 and main(). Use gl_FragCoord.xy / u_resolution, u_time in seconds and u_pixelRatio. Set uniforms to a JSON string mapping names to floats, booleans, vectors, matrices or image URLs. With timeline enabled, uniform names the float mapped from startValue to endValue and u_time stays at zero.`,
+    `${playerGuidance} Choose a shader from props.shader.options. For a built-in effect, call components.get with source.shader set to its name to discover parameterOverrides. For File, set src to a .frag asset reference or URL. Keep inputs in parameters. Pass the same JSON string as source.parameters to components.get to discover controls without fetching the file. For Inline, set code to a complete GLSL ES 3.00 fragment shader with #version 300 es, float precision, an out vec4 and main(). Use gl_FragCoord.xy / u_resolution, u_time in seconds and u_pixelRatio. Set parameters to a JSON string mapping names to floats, booleans, vectors, matrices or image URLs. With timeline enabled, parameter names the float mapped from startValue to endValue and u_time stays at zero.`,
   ],
   [
     "Lottie",

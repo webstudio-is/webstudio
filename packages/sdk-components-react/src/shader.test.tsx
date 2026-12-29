@@ -5,12 +5,13 @@ import { meta } from "./shader.ws";
 import { getShaderOptions, parseShader } from "./shader-options";
 import { paperEffects } from "./__generated__/paper-effects";
 
-const parseUniforms = (uniforms: string) => parseShader({ uniforms })?.values;
+const parseParameters = (parameters: string) =>
+  parseShader({ parameters })?.values;
 
-test("reads a bound JSON object like a saved uniform string", () => {
-  const uniforms = { amount: 0.4, offset: [1, 2] };
-  expect(parseShader({ uniforms })?.values).toEqual(
-    parseUniforms(JSON.stringify(uniforms))
+test("reads a bound JSON object like a saved parameter string", () => {
+  const parameters = { amount: 0.4, offset: [1, 2] };
+  expect(parseShader({ parameters })?.values).toEqual(
+    parseParameters(JSON.stringify(parameters))
   );
 });
 
@@ -35,10 +36,10 @@ test("server output keeps the styled fallback and omits the shader source", () =
         src="/assets/water.frag"
         $webstudio$canvasOnly$assetId="asset"
         code="private source"
-        uniforms='{"amount":3}'
-        uniformOverrides={{ amount: 9 }}
-        uniformOverrides-a-path={["amount"]}
-        uniformOverrides-a-group="nearest"
+        parameters='{"amount":3}'
+        parameterOverrides={{ amount: 9 }}
+        parameterOverrides-a-path={["amount"]}
+        parameterOverrides-a-group="nearest"
         group="nearest"
         timeline
         speed={2}
@@ -58,7 +59,7 @@ test("accepts supported shader values and rejects invalid or reserved inputs", (
     ],
     image: "https://example.org/a.png",
   };
-  expect(parseUniforms(JSON.stringify(values))).toEqual(values);
+  expect(parseParameters(JSON.stringify(values))).toEqual(values);
   for (const source of [
     "{",
     "null",
@@ -73,31 +74,33 @@ test("accepts supported shader values and rejects invalid or reserved inputs", (
     '{"constructor":0}',
     '{"image":"invalid"}',
   ]) {
-    expect(parseUniforms(source)).toBeUndefined();
+    expect(parseParameters(source)).toBeUndefined();
   }
 });
 
 test("accepts Paper-style CSS colors and palettes", () => {
   expect(
-    parseUniforms('{"color":"#ff0000","palette":["#ff0000","#00ff00"]}')
+    parseParameters('{"color":"#ff0000","palette":["#ff0000","#00ff00"]}')
   ).toEqual({
     color: "#ff0000",
     "palette[0]": "#ff0000",
     "palette[1]": "#00ff00",
   });
-  expect(parseUniforms('{"color":"red"}')).toEqual({ color: "red" });
-  expect(parseUniforms('{"image":""}')).toEqual({ image: "" });
-  expect(parseUniforms('{"palette":["#ff0000","bad-color"]}')).toBeUndefined();
+  expect(parseParameters('{"color":"red"}')).toEqual({ color: "red" });
+  expect(parseParameters('{"image":""}')).toEqual({ image: "" });
+  expect(
+    parseParameters('{"palette":["#ff0000","bad-color"]}')
+  ).toBeUndefined();
 });
 
-test("uses Paper sizing defaults and keeps explicit uniforms ahead of imported settings", () => {
+test("uses Paper sizing defaults and keeps explicit parameters ahead of imported settings", () => {
   const code = JSON.stringify({
     fragmentShader: "source",
     sizing: { fit: "cover", rotation: 30, offsetX: 0.3 },
     uniforms: { u_colors: ["red", "green"] },
   });
   expect(
-    parseShader({ code, uniforms: '{"u_rotation":10}' })?.values
+    parseShader({ code, parameters: '{"u_rotation":10}' })?.values
   ).toMatchObject({
     u_fit: 2,
     u_rotation: 10,
@@ -127,14 +130,14 @@ test("built-in shaders expose editable inputs and keep their rendering defaults"
     const parsed = parseShader({
       code,
       builtIn: true,
-      uniformOverrides: { u_image: "/image.png" },
+      parameterOverrides: { u_image: "/image.png" },
     });
     expect(parsed, name).toBeDefined();
     if (!parsed) {
       continue;
     }
     expect(parsed.speed, name).toBe(effect.speed);
-    const properties = getShaderOptions(parsed).uniformOverrides?.properties;
+    const properties = getShaderOptions(parsed).parameterOverrides?.properties;
     expect(properties?.u_fit, name).toMatchObject({ control: "select" });
     expect(properties?.u_colorsCount, name).toBeUndefined();
     expect(properties?.u_isImage, name).toBeUndefined();

@@ -12686,12 +12686,15 @@ test("inserts a Rive player, connects a named animation, and binds its number th
   });
 });
 
-test("inserts Shader and preserves source, uniforms and group settings through MCP", async () => {
+test("inserts Shader and preserves source, parameters and group settings through MCP", async () => {
   const adapter = createAnimationMcp(new Map());
   const details = await adapter.callTool({
     name: "components.get",
     input: { component: "Shader" },
   });
+  for (const name of ["uniform", "uniforms", "uniformOverrides"]) {
+    expect(details.structuredContent.data).not.toHaveProperty(["props", name]);
+  }
   expect(details.structuredContent.data).toMatchObject({
     found: true,
     standaloneInsertable: true,
@@ -12703,7 +12706,9 @@ test("inserts Shader and preserves source, uniforms and group settings through M
       },
       src: { control: "file", accept: ".frag" },
       code: { control: "code", label: "Fragment" },
-      uniforms: { language: "json" },
+      parameters: { language: "json", label: "Parameters" },
+      parameter: { label: "Parameter" },
+      parameterOverrides: { label: "Parameters", control: "object" },
       group: { control: "select" },
       timeline: { type: "boolean" },
     },
@@ -12719,10 +12724,10 @@ test("inserts Shader and preserves source, uniforms and group settings through M
     shader: "Mesh Gradient",
     src: "https://example.org/water.frag",
     code: "#version 300 es\ninvalid code",
-    uniforms: '{"amount":0}',
+    parameters: '{"amount":0}',
     group: "nearest",
     timeline: true,
-    uniform: "amount",
+    parameter: "amount",
     startValue: 20,
     endValue: 80,
     speed: 2,
@@ -12748,7 +12753,7 @@ test("inserts Shader and preserves source, uniforms and group settings through M
   });
 });
 
-test("Shader uniforms keep separate group selections and reject duplicate paths through MCP", async () => {
+test("Shader parameters keep separate group selections and reject duplicate paths through MCP", async () => {
   const mcp = createAnimationMcp();
   const insert = async (component: string, parentInstanceId: string) => {
     const result = await mcp.callTool({
@@ -12776,13 +12781,13 @@ test("Shader uniforms keep separate group selections and reject duplicate paths 
   await mcp.callTool({ name: "update-props", input: { updates } });
   const path = (id: string, name: string) => ({
     instanceId,
-    name: "uniformOverrides-" + id + "-path",
+    name: "parameterOverrides-" + id + "-path",
     type: "string[]",
     value: [name],
   });
   const group = (id: string, value: string) => ({
     instanceId,
-    name: "uniformOverrides-" + id + "-group",
+    name: "parameterOverrides-" + id + "-group",
     type: "string",
     value,
   });
@@ -12792,7 +12797,7 @@ test("Shader uniforms keep separate group selections and reject duplicate paths 
       updates: [
         {
           instanceId,
-          name: "uniforms",
+          name: "parameters",
           type: "string",
           value: '{"amount":3,"scale":1}',
         },
@@ -12812,7 +12817,7 @@ test("Shader uniforms keep separate group selections and reject duplicate paths 
     ).structuredContent.data;
   const selection = (id: string, value: string) =>
     expect.objectContaining({
-      name: "uniformOverrides-" + id + "-animation",
+      name: "parameterOverrides-" + id + "-animation",
       value,
     });
   expect(await inspect()).toMatchObject({
@@ -12829,7 +12834,7 @@ test("Shader uniforms keep separate group selections and reject duplicate paths 
   ).rejects.toMatchObject({
     issues: [expect.objectContaining({ code: "NESTED_PROPERTY_CONFLICT" })],
   });
-  const deletions = [{ instanceId, name: "uniformOverrides-a-group" }];
+  const deletions = [{ instanceId, name: "parameterOverrides-a-group" }];
   const plan = await mcp.callTool({
     name: "delete-props",
     input: { deletions, dryRun: true },
@@ -12848,7 +12853,7 @@ test("Shader uniforms keep separate group selections and reject duplicate paths 
   });
   expect(result).toMatchObject({
     props: expect.not.arrayContaining([
-      expect.objectContaining({ name: "uniformOverrides-a-animation" }),
+      expect.objectContaining({ name: "parameterOverrides-a-animation" }),
     ]),
   });
 });

@@ -175,7 +175,7 @@ Animation Group is the controller for all animation helper components. Put regul
 
 Text Animation, Stagger Animation, and Video Animation should be direct children of Animation Group because they consume the group’s progress. The actual animated CSS properties still belong in the Animation Group keyframes.
 
-Place a [Shader](shader.md) inside the group to animate one numeric input. Choose the animation, turn on **Timeline**, and enter the uniform name and its start and end values.
+Place a [Shader](shader.md) inside the group to animate one numeric input. Choose the animation, turn on **Timeline**, and enter the parameter name and its start and end values.
 
 ## Structure
 

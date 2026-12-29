@@ -94,7 +94,7 @@ test("loads protocol-relative external textures with cross-origin access", async
     }
   );
   const view = render(
-    <Shader code="test" uniforms='{"image":"//example.org/texture.png"}' />
+    <Shader code="test" parameters='{"image":"//example.org/texture.png"}' />
   );
   act(() => visible(true));
   await waitFor(() => expect(crossOrigin).toBe("anonymous"));
@@ -257,8 +257,8 @@ test("loads visible files, cancels stale requests and restores pasted code", asy
       shader={shader}
       src={origin + src}
       code="pasted"
-      uniforms='{"amount":3}'
-      uniformOverrides={{ amount: 7 }}
+      parameters='{"amount":3}'
+      parameterOverrides={{ amount: 7 }}
     />
   );
   const view = render(preview("/first.frag"));
@@ -276,6 +276,34 @@ test("loads visible files, cancels stale requests and restores pasted code", asy
     expect(shaderSource).toHaveBeenCalledWith(expect.anything(), "pasted")
   );
   expect(requests).toEqual(["GET /first.frag", "GET /download?v=2"]);
+});
+
+test("loads relative files without inheriting credentials from the page", async () => {
+  const { visible, shaderSource } = setupRenderer();
+  vi.stubGlobal("matchMedia", () => new EventTarget());
+  const origin = await serveShader((request, response) => {
+    if (
+      request.url === "/cgi/asset/water.frag" &&
+      !request.headers.authorization
+    ) {
+      response.end("water");
+      return;
+    }
+    response.writeHead(400).end();
+  });
+  const page = new URL("/nested/page", origin);
+  page.username = "test";
+  page.password = "test";
+  const base = document.createElement("base");
+  base.href = page.href;
+  document.head.prepend(base);
+  onTestFinished(() => base.remove());
+
+  render(<Shader shader="File" src="/cgi/asset/water.frag" />);
+  act(visible);
+  await waitFor(() =>
+    expect(shaderSource).toHaveBeenCalledWith(expect.anything(), "water")
+  );
 });
 
 test("rejects unsafe URLs and bounds failed file reads", async () => {
@@ -375,14 +403,14 @@ test("applies input overrides to a selected Paper effect", async () => {
   ]);
   vi.stubGlobal("matchMedia", () => new EventTarget());
   const view = render(
-    <Preview shader="Mesh Gradient" uniformOverrides={{ u_swirl: 0.7 }} />
+    <Preview shader="Mesh Gradient" parameterOverrides={{ u_swirl: 0.7 }} />
   );
   act(visible);
   await waitFor(() =>
     expect(uniform1f).toHaveBeenCalledWith({ name: "u_swirl" }, 0.7)
   );
   view.rerender(
-    <Preview shader="Mesh Gradient" uniformOverrides={{ u_swirl: 0.3 }} />
+    <Preview shader="Mesh Gradient" parameterOverrides={{ u_swirl: 0.3 }} />
   );
   await waitFor(() =>
     expect(uniform1f).toHaveBeenCalledWith({ name: "u_swirl" }, 0.3)
@@ -392,7 +420,7 @@ test("applies input overrides to a selected Paper effect", async () => {
       <Preview
         shader="Mesh Gradient"
         speed={0}
-        uniformOverrides={{ u_swirl: 0.3 }}
+        parameterOverrides={{ u_swirl: 0.3 }}
       />
     )
   );
@@ -409,14 +437,14 @@ test("applies a Paper effect's selected shape", async () => {
   ]);
   vi.stubGlobal("matchMedia", () => new EventTarget());
   const view = render(
-    <Preview shader="Dithering" uniformOverrides={{ u_shape: "warp" }} />
+    <Preview shader="Dithering" parameterOverrides={{ u_shape: "warp" }} />
   );
   act(visible);
   await waitFor(() =>
     expect(uniform1f).toHaveBeenCalledWith({ name: "u_shape" }, 2)
   );
   view.rerender(
-    <Preview shader="Dithering" uniformOverrides={{ u_shape: "dots" }} />
+    <Preview shader="Dithering" parameterOverrides={{ u_shape: "dots" }} />
   );
   await waitFor(() =>
     expect(uniform1f).toHaveBeenCalledWith({ name: "u_shape" }, 3)
@@ -427,7 +455,7 @@ test("renders and updates an array of Paper-style colors", async () => {
   const { visible, uniform4fv } = setupRenderer();
   vi.stubGlobal("matchMedia", () => new EventTarget());
   const view = render(
-    <Preview code="shader" uniforms='{"u_colors":[[1,0,0,1],[0,1,0,1]]}' />
+    <Preview code="shader" parameters='{"u_colors":[[1,0,0,1],[0,1,0,1]]}' />
   );
   act(visible);
   await waitFor(() =>
@@ -437,7 +465,7 @@ test("renders and updates an array of Paper-style colors", async () => {
     )
   );
   view.rerender(
-    <Preview code="shader" uniforms='{"u_colors":[[0,0,1,1],[1,1,0,1]]}' />
+    <Preview code="shader" parameters='{"u_colors":[[0,0,1,1],[1,1,0,1]]}' />
   );
   await waitFor(() =>
     expect(uniform4fv).toHaveBeenCalledWith(
@@ -470,13 +498,13 @@ const setupTexture = () => {
 test("passes a selected image to an image-based Paper effect", async () => {
   const { visible, images, sources } = setupTexture();
   const view = render(
-    <Preview shader="Water" uniformOverrides={{ u_image: "/texture.png" }} />
+    <Preview shader="Water" parameterOverrides={{ u_image: "/texture.png" }} />
   );
   act(visible);
   await waitFor(() => expect(sources).toContain("/texture.png"));
 
   view.rerender(
-    <Preview shader="Water" uniformOverrides={{ u_image: "/other.png" }} />
+    <Preview shader="Water" parameterOverrides={{ u_image: "/other.png" }} />
   );
   await waitFor(() => expect(sources).toContain("/other.png"));
   await act(async () => images[0].dispatchEvent(new Event("error")));
@@ -484,7 +512,7 @@ test("passes a selected image to an image-based Paper effect", async () => {
   await act(async () => images[1].dispatchEvent(new Event("error")));
   expect(view.container.textContent).not.toBe("");
   view.rerender(
-    <Preview shader="Water" uniformOverrides={{ u_image: "/fixed.png" }} />
+    <Preview shader="Water" parameterOverrides={{ u_image: "/fixed.png" }} />
   );
   await waitFor(() => expect(sources.at(-1)).toBe("/fixed.png"));
   await act(async () => images.at(-1)?.dispatchEvent(new Event("load")));
@@ -504,7 +532,7 @@ test.each(["throw", "gl error"])(
       getError.mockReturnValueOnce(1281);
     }
     const view = render(
-      <Preview code="shader" uniforms='{"image":"/texture.png"}' />
+      <Preview code="shader" parameters='{"image":"/texture.png"}' />
     );
     act(visible);
     await waitFor(() => expect(images).toHaveLength(1));
@@ -528,7 +556,7 @@ test("keeps textures and timeline position across edits during and after loading
         code="shader"
         group="nearest"
         timeline
-        uniforms={JSON.stringify({ image, amount })}
+        parameters={JSON.stringify({ image, amount })}
       />
     </AnimationGroupContext.Provider>
   );
@@ -561,7 +589,7 @@ test("updates a color without reloading the image texture", async () => {
   const preview = (color: string) => (
     <Preview
       code="shader"
-      uniforms={JSON.stringify({ image: "/texture.png", color })}
+      parameters={JSON.stringify({ image: "/texture.png", color })}
     />
   );
   const view = render(preview("#ff0000"));
@@ -602,7 +630,7 @@ void main() { color = vec4(amount, 0.0, 0.0, 1.0); }`;
           src={origin + "/water.frag"}
           group="nearest"
           timeline
-          uniform="amount"
+          parameter="amount"
           startValue={20}
           endValue={80}
         />
@@ -634,7 +662,7 @@ test("scrubs shader time in seconds and reverses with the animation", async () =
         code="shader"
         group="nearest"
         timeline
-        uniform="u_time"
+        parameter="u_time"
         startValue={2}
         endValue={6}
         frame={frame}
@@ -691,21 +719,21 @@ test("connects independent uniforms and restores their JSON defaults without res
     <AnimationGroupContext.Provider value={group}>
       <Preview
         code="shader"
-        uniforms='{"amount":3,"group":4,"speed":5,"u_progress":7}'
+        parameters='{"amount":3,"group":4,"speed":5,"u_progress":7}'
         group="nearest"
         timeline
-        uniformOverrides={{ amount: value, speed: value, u_progress: 99 }}
+        parameterOverrides={{ amount: value, speed: value, u_progress: 99 }}
         {...(first && {
-          "uniformOverrides-a-b-path": ["amount"],
-          "uniformOverrides-a-b-group": "nearest",
-          "uniformOverrides-a-b-animation": "scroll",
-          "uniformOverrides-a-b-start": 20,
-          "uniformOverrides-a-b-end": 80,
+          "parameterOverrides-a-b-path": ["amount"],
+          "parameterOverrides-a-b-group": "nearest",
+          "parameterOverrides-a-b-animation": "scroll",
+          "parameterOverrides-a-b-start": 20,
+          "parameterOverrides-a-b-end": 80,
         })}
-        uniformOverrides-c-path={["group"]}
-        uniformOverrides-c-group="outer"
-        uniformOverrides-c-start={1}
-        uniformOverrides-c-end={-1}
+        parameterOverrides-c-path={["group"]}
+        parameterOverrides-c-group="outer"
+        parameterOverrides-c-start={1}
+        parameterOverrides-c-end={-1}
       />
     </AnimationGroupContext.Provider>
   );
@@ -750,7 +778,7 @@ test("offers numeric and boolean JSON inputs outside the active timeline before 
           <Shader
             data-ws-selector="hero"
             code="shader"
-            uniforms='{"amount":1,"u_progress":0,"color":"#ff0000","enabled":true,"image":"/image.png"}'
+            parameters='{"amount":1,"u_progress":0,"color":"#ff0000","enabled":true,"image":"/image.png"}'
             timeline
             group="nearest"
           />
@@ -760,7 +788,7 @@ test("offers numeric and boolean JSON inputs outside the active timeline before 
   };
   const view = render(<Options />);
   expect(setPropOptions).toHaveBeenCalledWith("hero", {
-    uniformOverrides: {
+    parameterOverrides: {
       options: [],
       properties: {
         amount: expect.objectContaining({ control: "number" }),
@@ -782,14 +810,14 @@ test("uses a selected texture and restores its source when the override is remov
       {
         id: "path",
         instanceId: "shader",
-        name: "uniformOverrides-a-path",
+        name: "parameterOverrides-a-path",
         type: "string[]",
         value: ["image"],
       },
       {
         id: "value",
         instanceId: "shader",
-        name: "uniformOverrides-a-value",
+        name: "parameterOverrides-a-value",
         type: "asset",
         value: "asset",
       },
@@ -825,13 +853,13 @@ test("uses a selected texture and restores its source when the override is remov
     values: new Map(props.map(({ name, value }) => [name, value])),
     render: Object.fromEntries,
   });
-  const image = (projected.get("uniformOverrides") as Record<string, string>)
+  const image = (projected.get("parameterOverrides") as Record<string, string>)
     .image;
   const shader = (image?: string) => (
     <Preview
       code="shader"
-      uniforms='{"image":""}'
-      uniformOverrides={image === undefined ? undefined : { image }}
+      parameters='{"image":""}'
+      parameterOverrides={image === undefined ? undefined : { image }}
     />
   );
   const view = render(shader(image));
@@ -859,11 +887,11 @@ test("animates and restores a CSS color uniform", async () => {
     <AnimationGroupContext.Provider value={group}>
       <Preview
         code="shader"
-        uniforms='{"color":"#00ff00"}'
-        uniformOverrides-a-path={["color"]}
-        uniformOverrides-a-group={connected ? "nearest" : "none"}
-        uniformOverrides-a-start="#ff0000"
-        uniformOverrides-a-end="#0000ff"
+        parameters='{"color":"#00ff00"}'
+        parameterOverrides-a-path={["color"]}
+        parameterOverrides-a-group={connected ? "nearest" : "none"}
+        parameterOverrides-a-start="#ff0000"
+        parameterOverrides-a-end="#0000ff"
       />
     </AnimationGroupContext.Provider>
   );
@@ -889,8 +917,8 @@ test("updates and restores a boolean uniform override", async () => {
   const shader = (override?: boolean) => (
     <Preview
       code="shader"
-      uniforms='{"enabled":true}'
-      uniformOverrides={
+      parameters='{"enabled":true}'
+      parameterOverrides={
         override === undefined ? undefined : { enabled: override }
       }
     />
@@ -927,11 +955,11 @@ test("editing a fallback preserves the last sample until the range is cleared", 
       <Preview
         code="shader"
         speed={0}
-        uniforms={JSON.stringify({ amount })}
-        uniformOverrides-a-path={["amount"]}
-        uniformOverrides-a-group="nearest"
-        uniformOverrides-a-start={1}
-        uniformOverrides-a-end={end}
+        parameters={JSON.stringify({ amount })}
+        parameterOverrides-a-path={["amount"]}
+        parameterOverrides-a-group="nearest"
+        parameterOverrides-a-start={1}
+        parameterOverrides-a-end={end}
       />
     </AnimationGroupContext.Provider>
   );
@@ -989,15 +1017,15 @@ test("paused uniforms draw once together and skip the pending draw after unmount
       <Preview
         code="shader"
         speed={0}
-        uniforms='{"amount":0,"scale":0}'
-        uniformOverrides-a-path={["amount"]}
-        uniformOverrides-a-group="nearest"
-        uniformOverrides-a-start={0}
-        uniformOverrides-a-end={2}
-        uniformOverrides-b-path={["scale"]}
-        uniformOverrides-b-group="nearest"
-        uniformOverrides-b-start={0}
-        uniformOverrides-b-end={4}
+        parameters='{"amount":0,"scale":0}'
+        parameterOverrides-a-path={["amount"]}
+        parameterOverrides-a-group="nearest"
+        parameterOverrides-a-start={0}
+        parameterOverrides-a-end={2}
+        parameterOverrides-b-path={["scale"]}
+        parameterOverrides-b-group="nearest"
+        parameterOverrides-b-start={0}
+        parameterOverrides-b-end={4}
       />
     </AnimationGroupContext.Provider>
   );
@@ -1031,11 +1059,11 @@ test("draws the last uniform sample when the same group pauses playback", async 
       <Preview
         code="shader"
         group="nearest"
-        uniforms='{"amount":0}'
-        uniformOverrides-a-path={["amount"]}
-        uniformOverrides-a-group="nearest"
-        uniformOverrides-a-start={0}
-        uniformOverrides-a-end={100}
+        parameters='{"amount":0}'
+        parameterOverrides-a-path={["amount"]}
+        parameterOverrides-a-group="nearest"
+        parameterOverrides-a-start={0}
+        parameterOverrides-a-end={100}
       />
     </AnimationGroupContext.Provider>
   );
@@ -1068,14 +1096,14 @@ test("imports ShaderMount data and updates its palette and fit without reloading
     mipmaps: ["u_image"],
   });
   const shader = (
-    uniformOverrides?: Record<string, unknown>,
+    parameterOverrides?: Record<string, unknown>,
     frame?: number
   ) => (
     <Preview
       code={code}
       frame={frame}
-      uniforms='{"u_scale":3}'
-      uniformOverrides={uniformOverrides}
+      parameters='{"u_scale":3}'
+      parameterOverrides={parameterOverrides}
     />
   );
   const view = render(shader());
@@ -1159,7 +1187,7 @@ test("matches CSS colors and palette entries to linked vec3 and vec4 uniforms on
   const shader = (color: string) => (
     <Preview
       code="shader"
-      uniforms={JSON.stringify({
+      parameters={JSON.stringify({
         tint: color,
         overlay: color,
         palette: ["blue", color],
@@ -1189,19 +1217,19 @@ test("keeps derived built-in inputs independent of custom overrides and timeline
       <Preview
         shader={shader}
         code="custom"
-        uniforms='{"u_colorsCount":4,"u_isImage":true}'
-        uniformOverrides={{
+        parameters='{"u_colorsCount":4,"u_isImage":true}'
+        parameterOverrides={{
           u_colorsCount: 0,
           u_isImage: false,
           u_image: "/photo.png",
         }}
-        uniformOverrides-count-path={["u_colorsCount"]}
-        uniformOverrides-count-group={timeline === "row" ? "nearest" : "none"}
-        uniformOverrides-count-start={0}
-        uniformOverrides-count-end={2}
+        parameterOverrides-count-path={["u_colorsCount"]}
+        parameterOverrides-count-group={timeline === "row" ? "nearest" : "none"}
+        parameterOverrides-count-start={0}
+        parameterOverrides-count-end={2}
         group="nearest"
         timeline={timeline === "legacy"}
-        uniform="u_colorsCount"
+        parameter="u_colorsCount"
       />
     </AnimationGroupContext.Provider>
   );

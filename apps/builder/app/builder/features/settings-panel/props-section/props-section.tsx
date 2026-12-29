@@ -6,7 +6,7 @@ import { getObjectPropOwner } from "@webstudio-is/sdk/runtime";
 import { renderPlayerProperty } from "./player-property";
 import { renderRiveProperty } from "./rive-properties";
 import { ObjectControl } from "./object-control";
-import { UniformCode } from "./uniform-code";
+import { ParameterCode } from "./parameter-code";
 import { getAncestorReferenceMeta } from "@webstudio-is/sdk-components-registry/metas";
 import { PlayerControl } from "./animation/player-control";
 import { useMemo, useState } from "react";
@@ -258,7 +258,7 @@ const renderProperty = (
   if (
     (component === "Shader" && propName === "src" && shader !== "File") ||
     (propName === "code" && (effect || shader === "File")) ||
-    (component === "Shader" && propName === "uniforms")
+    (component === "Shader" && propName === "parameters")
   ) {
     return;
   }
@@ -296,22 +296,22 @@ const renderProperty = (
   }
 
   if (meta.control === "object") {
-    const uniforms =
-      component === "Shader" && propName === "uniformOverrides"
-        ? logic.initialProps.find((item) => item.propName === "uniforms")
+    const parameters =
+      component === "Shader" && propName === "parameterOverrides"
+        ? logic.initialProps.find((item) => item.propName === "parameters")
         : undefined;
     return (
       <ObjectControl
         key={propName}
-        readOnlyRows={!effect && uniforms?.prop?.type === "expression"}
+        readOnlyRows={!effect && parameters?.prop?.type === "expression"}
         renderFooter={
-          uniforms && !(effect && prop)
+          parameters && !(effect && prop)
             ? (context, node) => (
-                <UniformCode
+                <ParameterCode
                   key={selectedInstanceKey + ":" + String(shader)}
                   context={context}
                   node={node}
-                  source={uniforms.prop}
+                  source={parameters.prop}
                   preset={Boolean(effect)}
                 />
               )
@@ -419,7 +419,7 @@ const renderProperty = (
     );
   if (
     component === "Shader" &&
-    ["speed", "frame", "uniform", "startValue", "endValue"].includes(propName)
+    ["speed", "frame", "parameter", "startValue", "endValue"].includes(propName)
   ) {
     return (
       <PlayerControl

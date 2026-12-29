@@ -20,7 +20,7 @@ import {
   getShaderEffect,
   normalizeShaderName,
   shaderColor,
-  type Uniforms,
+  type ShaderParameters,
 } from "./shader-options";
 import { selectorIdAttribute } from "@webstudio-is/react-sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
@@ -42,10 +42,10 @@ type Props = Omit<ComponentProps<"div">, "children"> &
     src?: string;
     $webstudio$canvasOnly$assetId?: string;
     shader?: string;
-    uniforms?: string;
-    uniformOverrides?: Record<string, unknown>;
+    parameters?: string;
+    parameterOverrides?: Record<string, unknown>;
     [selectorIdAttribute]?: string;
-    uniform?: string;
+    parameter?: string;
     speed?: number;
     frame?: number;
     minPixelRatio?: number;
@@ -67,8 +67,8 @@ const Uniform = ({
 }: {
   player: Player;
   name: string;
-  value: Uniforms[string];
-  initial: Uniforms[string];
+  value: ShaderParameters[string];
+  initial: ShaderParameters[string];
   row?: PlayerProperty;
 }) => {
   const controller = resolveGroup(useContext(AnimationGroupContext), group);
@@ -121,7 +121,10 @@ const fileError = "Could not load shader file.";
 const selectFile = "Select a .frag file.";
 
 const loadFragment = async (src: string, signal: AbortSignal) => {
-  const url = new URL(src, document.baseURI);
+  const base = new URL(document.baseURI);
+  base.username = "";
+  base.password = "";
+  const url = new URL(src, base);
   // The picker filters uploaded files. Signed URLs may have no extension.
   if (
     !["http:", "https:"].includes(url.protocol) ||
@@ -159,7 +162,7 @@ const Surface = ({
   choices,
   derived,
   timelines,
-  uniformOverrides,
+  parameterOverrides,
   speed,
   frame,
   minPixelRatio,
@@ -167,7 +170,7 @@ const Surface = ({
   controller,
   animation,
   timeline,
-  uniform,
+  parameter,
   startValue,
   endValue,
 }: Required<
@@ -176,14 +179,14 @@ const Surface = ({
   Pick<
     Props,
     | "src"
-    | "uniformOverrides"
+    | "parameterOverrides"
     | "animation"
     | "timeline"
-    | "uniform"
+    | "parameter"
     | "startValue"
     | "endValue"
   > & {
-    values: Uniforms | undefined;
+    values: ShaderParameters | undefined;
     mipmaps?: string[];
     noiseTexture?: boolean;
     imageMask?: NonNullable<ReturnType<typeof parseShader>>["imageMask"];
@@ -197,7 +200,7 @@ const Surface = ({
   const [player, setPlayer] = useState<Player>();
   const [error, setError] = useState<string>();
   const scrubTime =
-    controller !== undefined && timeline && uniform === "u_time";
+    controller !== undefined && timeline && parameter === "u_time";
   // Paper loads images whenever its uniforms prop changes. Supply them once,
   // then apply the latest non-texture values even if loading was still pending.
   const [initialValues] = useState(values);
@@ -342,7 +345,7 @@ const Surface = ({
 
   if (error || !initialValues || !values) {
     return renderer === "canvas"
-      ? (error ?? "Check the uniform names and JSON values.")
+      ? (error ?? "Check the parameter names and JSON values.")
       : null;
   }
   if (!Paper || !source) {
@@ -381,9 +384,9 @@ const Surface = ({
               : undefined;
           const override =
             !choices?.has(name) &&
-            uniformOverrides &&
-            Object.hasOwn(uniformOverrides, name)
-              ? uniformOverrides[name]
+            parameterOverrides &&
+            Object.hasOwn(parameterOverrides, name)
+              ? parameterOverrides[name]
               : undefined;
           return (
             <Uniform
@@ -417,9 +420,9 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
       src,
       $webstudio$canvasOnly$assetId: _,
       shader: name = "Inline",
-      uniforms = "{}",
-      uniformOverrides,
-      uniform = "u_progress",
+      parameters = "{}",
+      parameterOverrides,
+      parameter = "u_progress",
       startValue = 0,
       endValue = 1,
       speed,
@@ -437,7 +440,7 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
       useContext(ReactSdkContext);
     const controller = resolveGroup(useContext(AnimationGroupContext), group);
     const selector = props[selectorIdAttribute];
-    const rows = takePlayerProperties(props, "uniformOverrides");
+    const rows = takePlayerProperties(props, "parameterOverrides");
     const timelines = new Map<string, PlayerProperty>();
     for (const row of rows) {
       if (row.name && !timelines.has(row.name)) {
@@ -490,8 +493,8 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
     }, []);
     const scrubbing = timeline && controller !== undefined;
     // The original single-input binding owns its float when active.
-    if (scrubbing && group && uniform !== "u_time") {
-      timelines.set(uniform, {
+    if (scrubbing && group && parameter !== "u_time") {
+      timelines.set(parameter, {
         group,
         animation,
         start: startValue,
@@ -506,9 +509,9 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
         return parseShader({
           builtIn: Boolean(effect),
           code,
-          uniforms: effect ? undefined : uniforms,
-          uniformOverrides,
-          timelineUniform: scrubbing ? uniform : undefined,
+          parameters: effect ? undefined : parameters,
+          parameterOverrides,
+          timelineParameter: scrubbing ? parameter : undefined,
         });
       }
     }, [
@@ -519,9 +522,9 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
       visible,
       code,
       isSafeMode,
-      uniforms,
-      uniform,
-      uniformOverrides,
+      parameters,
+      parameter,
+      parameterOverrides,
       scrubbing,
     ]);
     const values = shader?.values;
@@ -567,7 +570,7 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
                 derived={shader?.derived}
                 values={values}
                 timelines={timelines}
-                uniformOverrides={uniformOverrides}
+                parameterOverrides={parameterOverrides}
                 speed={speed ?? shader?.speed ?? 1}
                 frame={frame ?? shader?.frame ?? 0}
                 minPixelRatio={Number.isFinite(ratio) && ratio > 0 ? ratio : 1}
@@ -577,7 +580,7 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
                 controller={controller}
                 animation={animation}
                 timeline={timeline}
-                uniform={uniform}
+                parameter={parameter}
                 startValue={startValue}
                 endValue={endValue}
               />

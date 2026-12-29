@@ -30,12 +30,12 @@ export const meta: WsComponentMeta = {
     "src",
     "animation",
     "timeline",
-    "uniform",
+    "parameter",
     "startValue",
     "endValue",
     "code",
-    "uniforms",
-    "uniformOverrides",
+    "parameters",
+    "parameterOverrides",
     "speed",
     "frame",
   ],
@@ -72,11 +72,11 @@ export const meta: WsComponentMeta = {
       description:
         "Turn on to match a shader input to the animation’s progress. Turn off to play and pause the shader with the group.",
     },
-    uniformOverrides: {
+    parameterOverrides: {
       required: false,
       type: "object",
       control: "object",
-      label: "Uniforms",
+      label: "Parameters",
       description:
         "Change individual inputs without editing the shader. Connect a number or color to an Animation Group to animate it.",
       properties: {},
@@ -91,19 +91,19 @@ export const meta: WsComponentMeta = {
       description:
         "Paste WebGL2 fragment shader code. Start with #version 300 es and include main() and a vec4 output.",
     },
-    uniforms: {
+    parameters: {
       required: false,
       control: "code",
       type: "string",
       language: "json",
-      label: "Uniforms",
+      label: "Parameters",
       defaultValue: "{}",
       description:
         'Set input names and values as JSON, for example {"amount": 0.5, "color": [1, 0, 0]}.',
     },
-    uniform: {
-      ...props.uniform,
-      label: "Uniform",
+    parameter: {
+      ...props.parameter,
+      label: "Parameter",
       description:
         "Enter the name of a float input, or use u_time to control time in seconds.",
     },

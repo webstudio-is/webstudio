@@ -495,7 +495,7 @@ test("inspects legacy Rive input types for the selected machine through public M
 
 test("discovers typed Shader inputs without loading images or running a renderer", async () => {
   const source = {
-    uniforms: JSON.stringify({
+    parameters: JSON.stringify({
       u_image: "//example.org/image.png",
       u_colors: ["red", "green"],
       u_fit: "contain",
@@ -505,9 +505,17 @@ test("discovers typed Shader inputs without loading images or running a renderer
     }),
   };
   const result = await inspect(source, {}, "Shader");
+  const animated = await inspect(
+    { ...source, timelineParameter: "u_scale" },
+    {},
+    "Shader"
+  );
+  expect(animated.structuredContent.data).not.toHaveProperty(
+    "props.parameterOverrides.properties.u_scale"
+  );
   expect(result.structuredContent.data).toMatchObject({
     props: {
-      uniformOverrides: {
+      parameterOverrides: {
         properties: {
           u_image: { control: "file" },
           "u_colors[1]": { control: "color" },
@@ -520,15 +528,23 @@ test("discovers typed Shader inputs without loading images or running a renderer
     },
   });
   await expect(
-    inspect({ uniforms: '{"u_time":1}' }, {}, "Shader")
+    inspect({ parameters: '{"u_time":1}' }, {}, "Shader")
   ).rejects.toMatchObject({ code: "COMPONENT_SOURCE_UNAVAILABLE" });
 });
 
 test("discovers the built-in shader's real inputs without a renderer", async () => {
   const result = await inspect({ shader: "Dithering" }, {}, "Shader");
+  const animated = await inspect(
+    { shader: "Dithering", timelineParameter: "u_pxSize" },
+    {},
+    "Shader"
+  );
+  expect(animated.structuredContent.data).not.toHaveProperty(
+    "props.parameterOverrides.properties.u_pxSize"
+  );
   expect(result.structuredContent.data).toMatchObject({
     props: {
-      uniformOverrides: {
+      parameterOverrides: {
         properties: {
           u_pxSize: { control: "number" },
           u_shape: {

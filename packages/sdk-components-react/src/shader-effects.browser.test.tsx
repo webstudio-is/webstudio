@@ -5,14 +5,14 @@ import { paperEffects } from "./__generated__/paper-effects";
 
 afterEach(cleanup);
 
-test("plays a .frag file from a URL with separate uniforms", async () => {
+test("plays a .frag file from a URL with separate parameters", async () => {
   const src = new URL("./fixtures/water.frag?v=2", import.meta.url).href;
   const view = render(
     <Shader
       shader="File"
       src={src}
       code="unused"
-      uniforms='{"amount":0.5}'
+      parameters='{"amount":0.5}'
       style={{ width: 200, height: 200 }}
     />
   );

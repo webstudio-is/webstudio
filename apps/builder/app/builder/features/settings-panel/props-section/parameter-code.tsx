@@ -7,7 +7,7 @@ import {
 } from "@webstudio-is/project-build/runtime";
 import {
   parseShader,
-  parseUniformInputs,
+  parseShaderParameters,
   shaderColor,
   textureUrl,
 } from "@webstudio-is/sdk-components-react/shader-options";
@@ -19,9 +19,9 @@ import { CodeControl, type CodeControlBehavior } from "../controls/code";
 import { PropertyLabelContext } from "../property-label";
 import type { ObjectContext } from "./object-control";
 
-const message = "Check the uniform names and JSON values.";
+const message = "Check the parameter names and JSON values.";
 
-export const UniformCode = ({
+export const ParameterCode = ({
   context,
   node,
   source,
@@ -35,9 +35,9 @@ export const UniformCode = ({
   const { namespace, instanceId, computed, saved, options } = context;
   const root = saved.has(namespace);
   const prop = preset ? undefined : source;
-  const target = preset ? namespace : "uniforms";
+  const target = preset ? namespace : "parameters";
   const raw = prop?.type === "expression" ? computed.get(target) : prop?.value;
-  const base = parseUniformInputs(raw ?? "{}");
+  const base = parseShaderParameters(raw ?? "{}");
   const values = { ...base };
   const properties = options?.[namespace]?.properties ?? {};
   const rows = new Map<string, string>();
@@ -55,7 +55,7 @@ export const UniformCode = ({
   // The source defines inputs for pasted shaders and files. Keep row edits
   // separate so removing an override still restores its original default.
   const plan = (input: unknown) => {
-    const next = parseUniformInputs(input);
+    const next = parseShaderParameters(input);
     if (!next) {
       return;
     }
@@ -133,7 +133,7 @@ export const UniformCode = ({
       updates.push(update.data);
     }
     if (!preset && !equal(inputs, base)) {
-      if (!parseShader({ uniforms: inputs })) {
+      if (!parseShader({ parameters: inputs })) {
         return;
       }
       updates.push({
@@ -171,10 +171,10 @@ export const UniformCode = ({
       };
     },
     validateBinding: (value) => {
-      const uniforms = parseUniformInputs(value);
+      const parameters = parseShaderParameters(value);
       if (
-        !uniforms ||
-        (preset ? typeof value === "string" : !parseShader({ uniforms }))
+        !parameters ||
+        (preset ? typeof value === "string" : !parseShader({ parameters }))
       ) {
         return message;
       }
@@ -185,7 +185,7 @@ export const UniformCode = ({
       value:
         typeof value === "string"
           ? value
-          : JSON.stringify(parseUniformInputs(value) ?? {}),
+          : JSON.stringify(parseShaderParameters(value) ?? {}),
     }),
   };
   return (
