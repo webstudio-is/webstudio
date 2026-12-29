@@ -1,4 +1,4 @@
-import { GradientLinearIcon } from "@webstudio-is/icons/svg";
+import { ShaderIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
 import { props } from "./__generated__/shader.props";
@@ -12,7 +12,7 @@ const numberProp = {
 } as const;
 
 export const meta: WsComponentMeta = {
-  icon: GradientLinearIcon,
+  icon: ShaderIcon,
   category: "media",
   label: "Shader",
   description:

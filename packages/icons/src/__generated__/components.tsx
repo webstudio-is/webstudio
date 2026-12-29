@@ -1,4 +1,4 @@
-import { forwardRef } from "react";
+import { forwardRef, useId } from "react";
 import type { IconComponent } from "../types";
 
 export const AccordionIcon: IconComponent = forwardRef(
@@ -4901,6 +4901,41 @@ export const SettingsIcon: IconComponent = forwardRef(
   }
 );
 SettingsIcon.displayName = "SettingsIcon";
+
+/*! icons/shader.svg is adapted from Material Icon Theme.
+
+The MIT License (MIT)
+Copyright (c) 2025 Material Extensions
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+export const ShaderIcon: IconComponent = /* @__PURE__ */ (() => {
+  const Icon: IconComponent = forwardRef(
+    ({ fill = "none", size = 16, ...props }, forwardedRef) => {
+      const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+      return (
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 24 24"
+          width={size}
+          height={size}
+          fill={fill}
+          {...props}
+          ref={forwardedRef}
+          dangerouslySetInnerHTML={{
+            __html: `<defs><linearGradient id="${id}__c5e6fddc5__shader-mist-base" x1="0" x2="1" y1="0" y2="1"><stop stop-color="currentColor" stop-opacity=".55"/><stop offset="1" stop-color="currentColor" stop-opacity=".23"/></linearGradient><clipPath id="${id}__c5e6fddc5__shader-mist-clip"><use href="#${id}__c5e6fddc5__shader-mist-shape"/></clipPath><filter id="${id}__c5e6fddc5__shader-mist-smoke" width="140%" height="140%" x="-20%" y="-20%"><feTurbulence baseFrequency=".18 .12" numOctaves="2" result="noise" seed="6" type="fractalNoise"/><feDisplacementMap in="SourceGraphic" in2="noise" scale="3.2"/><feGaussianBlur stdDeviation=".6"/></filter><path id="${id}__c5e6fddc5__shader-mist-shape" d="M10.469 17.102a4.083 4.083 0 1 1-8.166 0 4.083 4.083 0 0 1 8.166 0m5.069-9.666a4.083 4.083 0 1 0-5.446 3.296c3.13 1.231 3.867 2.474 3.475 5.828a4.083 4.083 0 1 0 5.446-3.295c-3.13-1.232-3.869-2.475-3.475-5.829"/></defs><use fill="url(#${id}__c5e6fddc5__shader-mist-base)" href="#${id}__c5e6fddc5__shader-mist-shape"/><g stroke="currentColor" stroke-linecap="round" clip-path="url(#${id}__c5e6fddc5__shader-mist-clip)" filter="url(#${id}__c5e6fddc5__shader-mist-smoke)"><path stroke-width="5" d="M4 0c0 5 3 7 8 8s4 2 3 5 1 4 7 6" opacity=".43"/><path stroke-width="2" d="M12 1c-3 3-2 6 2 7s2 3 1 5 2 3 7 3" opacity=".75"/><path stroke-width="3.5" d="M1 12c4 0 4 3 5 5s2 3 4 4" opacity=".5"/></g>`,
+          }}
+        />
+      );
+    }
+  );
+  Icon.displayName = "ShaderIcon";
+  return Icon;
+})();
 
 export const ShadowInsetIcon: IconComponent = forwardRef(
   ({ fill = "none", size = 16, ...props }, forwardedRef) => {

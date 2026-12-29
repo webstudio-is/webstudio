@@ -364,6 +364,21 @@ export const SelectIcon = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" v
 
 export const SettingsIcon = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 16 16" width="100%" height="100%" style="display: block;"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" d="M9.32 6H1.932M14 10.5H6.5"/><rect width="4" height="4" x="1.932" y="8.534" stroke="currentColor" rx="2"/><rect width="4" height="4" x="10.068" y="4" stroke="currentColor" rx="2"/></svg>`;
 
+/*! icons/shader.svg is adapted from Material Icon Theme.
+
+The MIT License (MIT)
+Copyright (c) 2025 Material Extensions
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+const renderShaderIcon = (id: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" width="100%" height="100%" style="display: block;"><defs><linearGradient id="${id}__c5e6fddc5__shader-mist-base" x1="0" x2="1" y1="0" y2="1"><stop stop-color="currentColor" stop-opacity=".55"/><stop offset="1" stop-color="currentColor" stop-opacity=".23"/></linearGradient><clipPath id="${id}__c5e6fddc5__shader-mist-clip"><use href="#${id}__c5e6fddc5__shader-mist-shape"/></clipPath><filter id="${id}__c5e6fddc5__shader-mist-smoke" width="140%" height="140%" x="-20%" y="-20%"><feTurbulence baseFrequency=".18 .12" numOctaves="2" result="noise" seed="6" type="fractalNoise"/><feDisplacementMap in="SourceGraphic" in2="noise" scale="3.2"/><feGaussianBlur stdDeviation=".6"/></filter><path id="${id}__c5e6fddc5__shader-mist-shape" d="M10.469 17.102a4.083 4.083 0 1 1-8.166 0 4.083 4.083 0 0 1 8.166 0m5.069-9.666a4.083 4.083 0 1 0-5.446 3.296c3.13 1.231 3.867 2.474 3.475 5.828a4.083 4.083 0 1 0 5.446-3.295c-3.13-1.232-3.869-2.475-3.475-5.829"/></defs><use fill="url(#${id}__c5e6fddc5__shader-mist-base)" href="#${id}__c5e6fddc5__shader-mist-shape"/><g stroke="currentColor" stroke-linecap="round" clip-path="url(#${id}__c5e6fddc5__shader-mist-clip)" filter="url(#${id}__c5e6fddc5__shader-mist-smoke)"><path stroke-width="5" d="M4 0c0 5 3 7 8 8s4 2 3 5 1 4 7 6" opacity=".43"/><path stroke-width="2" d="M12 1c-3 3-2 6 2 7s2 3 1 5 2 3 7 3" opacity=".75"/><path stroke-width="3.5" d="M1 12c4 0 4 3 5 5s2 3 4 4" opacity=".5"/></g></svg>`;
+export const ShaderIcon: string = /* @__PURE__ */ renderShaderIcon("icon");
+
 export const ShadowInsetIcon = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 16 16" width="100%" height="100%" style="display: block;"><rect width="13" height="13" x="1.5" y="1.5" stroke="currentColor" rx="6.5"/><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" d="M3.804 7.833a4.196 4.196 0 1 1 8.392 0"/></svg>`;
 
 export const ShadowNormalIcon = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 16 16" width="100%" height="100%" style="display: block;"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" d="M8 12.327a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11Z"/><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" d="M15 10v0c-2.774 5.944-11.226 5.944-14 0v0"/></svg>`;
@@ -473,3 +488,10 @@ export const YoutubeIcon = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" 
 export const ZAxisRotateIcon = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 16 17" width="100%" height="100%" style="display: block;"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" d="M14 9.28a5.993 5.993 0 0 1-2.007 3.736 6.04 6.04 0 0 1-7.962-.024 5.98 5.98 0 0 1-.988-7.867A6.025 6.025 0 0 1 6.526 2.69a6.049 6.049 0 0 1 4.23.462 6.01 6.01 0 0 1 2.868 3.129M14 2.53v3.75h-3.766"/></svg>`;
 
 export const ZAxisIcon = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 16 16" width="100%" height="100%" style="display: block;"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" d="M5.636 2.09v8.274h8.275M2.09 13.91l3.546-3.546m-3.547 3.547h3.547m-3.547 0v-3.744"/></svg>`;
+
+export const getIconMarkup = (icon: string, id: string): string => {
+  if (icon === ShaderIcon) {
+    return renderShaderIcon(id.replace(/[^a-zA-Z0-9_-]/g, ""));
+  }
+  return icon;
+};
