@@ -18,6 +18,7 @@ import {
   parseShader,
   getShaderOptions,
   getShaderEffect,
+  normalizeShaderName,
   shaderColor,
   type Uniforms,
 } from "./shader-options";
@@ -186,7 +187,7 @@ const Surface = ({
     mipmaps?: string[];
     noiseTexture?: boolean;
     imageMask?: NonNullable<ReturnType<typeof parseShader>>["imageMask"];
-    choices?: Map<string, string[]>;
+    choices?: NonNullable<ReturnType<typeof parseShader>>["choices"];
     derived?: ReadonlySet<string>;
     timelines: Map<string, PlayerProperty>;
     controller: ReturnType<typeof resolveGroup>;
@@ -415,7 +416,7 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
       code: customCode,
       src,
       $webstudio$canvasOnly$assetId: _,
-      shader: shaderName = "Custom",
+      shader: name = "Inline",
       uniforms = "{}",
       uniformOverrides,
       uniform = "u_progress",
@@ -446,6 +447,7 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
     const root = useRef<HTMLDivElement>(null);
     const mergedRef = useMemo(() => mergeRefs(ref, root), [ref]);
     const [visible, setVisible] = useState(false);
+    const shaderName = normalizeShaderName(name);
     const effect = getShaderEffect(shaderName);
     const [loaded, setLoaded] = useState<{ name: string; code?: string }>();
     useEffect(() => {
@@ -469,7 +471,7 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
         stale = true;
       };
     }, [visible, setPropOptions, isSafeMode, shaderName, effect]);
-    const custom = shaderName === "Custom";
+    const custom = shaderName === "Inline";
     const file = shaderName === "File";
     const code = custom
       ? customCode

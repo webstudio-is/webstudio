@@ -1,10 +1,30 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { Shader } from "./shader";
+import { meta } from "./shader.ws";
 import { getShaderOptions, parseShader } from "./shader-options";
 import { paperEffects } from "./__generated__/paper-effects";
 
 const parseUniforms = (uniforms: string) => parseShader({ uniforms })?.values;
+
+test("reads a bound JSON object like a saved uniform string", () => {
+  const uniforms = { amount: 0.4, offset: [1, 2] };
+  expect(parseShader({ uniforms })?.values).toEqual(
+    parseUniforms(JSON.stringify(uniforms))
+  );
+});
+
+test("provides help for each Shader setting, including conditional and optional controls", () => {
+  const props = meta.props!;
+  for (const name of [
+    ...meta.initialProps!,
+    "minPixelRatio",
+    "maxPixelCount",
+  ]) {
+    expect(props[name].description?.trim(), name).toBeTruthy();
+  }
+  expect(props.shader.description).toContain(".frag");
+});
 
 test("server output keeps the styled fallback and omits the shader source", () => {
   expect(

@@ -115,6 +115,8 @@ export type ObjectLeafProps = {
 };
 
 type ObjectControlBindings = {
+  readOnlyRows?: boolean;
+  renderFooter?: (context: ObjectContext, node: ObjectPropNode) => ReactNode;
   renderLeaf?: (props: ObjectLeafProps) => ReactNode;
   missingMessage?: (path: string[], options: PropOptions) => ReactNode;
   instanceKey: string;
@@ -125,7 +127,7 @@ type ObjectControlBindings = {
   onChange: (name: string, value: PropValue) => void;
 };
 
-type ObjectContext = ObjectControlBindings & {
+export type ObjectContext = ObjectControlBindings & {
   options?: PropOptions;
   design: boolean;
   saved: Map<string, Prop>;
@@ -159,7 +161,7 @@ export const ObjectControl = ({
   }
   for (const item of fields) {
     saved.set(item.name, item);
-    if (item.type !== "expression") {
+    if (item.type !== "expression" && item.type !== "asset") {
       computed.set(item.name, item.value);
     }
     if (design) {
@@ -178,6 +180,7 @@ export const ObjectControl = ({
     values: paths,
   });
   if (
+    !(design && bindings.renderFooter) &&
     !prop &&
     !node.prefix &&
     !node.children.size &&
@@ -315,7 +318,10 @@ const ObjectPanel = ({
           if (!design && !prop) {
             return;
           }
-          const computedValue = computed.get(propName);
+          const computedValue =
+            !prop && key === "value"
+              ? (computed.get(propName) ?? meta.defaultValue)
+              : computed.get(propName);
           const control = {
             instanceId,
             propName,
@@ -405,7 +411,7 @@ const ObjectPanel = ({
                   {title}
                 </Text>
               )}
-              {design && (
+              {design && !context.readOnlyRows && (
                 <SmallIconButton
                   type="button"
                   variant="destructive"
@@ -421,7 +427,8 @@ const ObjectPanel = ({
                 {missingMessage}
               </Text>
             )}
-            {editable &&
+            {!context.readOnlyRows &&
+              editable &&
               !nested &&
               meta &&
               prefix &&
@@ -443,6 +450,7 @@ const ObjectPanel = ({
     return content;
   }
   const boundValue = computed.get(target);
+  const footer = path.length === 0 && context.renderFooter?.(context, node);
   const size =
     prop && boundValue && typeof boundValue === "object"
       ? Object.keys(boundValue).length
@@ -451,7 +459,8 @@ const ObjectPanel = ({
     <FloatingPanel
       title={label}
       titleSuffix={
-        !prop && (
+        !prop &&
+        !context.readOnlyRows && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <SectionTitleButton
@@ -472,20 +481,27 @@ const ObjectPanel = ({
         )
       }
       content={
-        prop ? (
-          <Text
-            variant="mono"
-            css={{
-              whiteSpace: "pre-wrap",
-              overflowWrap: "anywhere",
-              padding: theme.panel.paddingInline,
-            }}
-          >
-            {formatJsonValue(boundValue)}
-          </Text>
-        ) : (
-          content
-        )
+        <>
+          {!prop && content}
+          {prop && (
+            <Text
+              variant="mono"
+              css={{
+                whiteSpace: "pre-wrap",
+                overflowWrap: "anywhere",
+                padding: theme.panel.paddingInline,
+              }}
+            >
+              {formatJsonValue(boundValue)}
+            </Text>
+          )}
+          {footer && (
+            <>
+              <Separator />
+              <Box css={{ padding: theme.panel.paddingInline }}>{footer}</Box>
+            </>
+          )}
+        </>
       }
     >
       <Button
@@ -502,7 +518,8 @@ const ObjectPanel = ({
     <BindableExpressionControl
       {...binding}
       showBinding={
-        (node.children.size === 0 || Boolean(prop)) && binding.showBinding
+        ((!footer && node.children.size === 0) || Boolean(prop)) &&
+        binding.showBinding
       }
       value={boundValue}
       onChangeValue={(value) => onChange(target, { type: "json", value })}
@@ -535,7 +552,9 @@ const ObjectPanel = ({
         <PropertyLabelContext.Provider value={label}>
           <PropertyLabel
             name={marker ?? namespace}
-            onDelete={() => remove([...saved.keys()])}
+            metaName={namespace}
+            deletable={!context.readOnlyRows || Boolean(prop)}
+            onDelete={() => remove(prop ? [target] : [...saved.keys()])}
           />
         </PropertyLabelContext.Provider>
       }

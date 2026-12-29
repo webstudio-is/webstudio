@@ -4,6 +4,7 @@ import {
   type Ref,
   type ComponentProps,
   type JSX,
+  Fragment,
   useMemo,
   forwardRef,
   useState,
@@ -177,6 +178,7 @@ type TriggerPassThroughProps = Omit<
 
 export type SelectProps<Option = SelectOption> = {
   options: readonly Option[];
+  separatorAfter?: string;
   defaultValue?: Option;
   value?: Option;
   onChange?: (option: Option) => void;
@@ -218,6 +220,7 @@ const SelectBase = <Option,>(
     onChange,
     onOpenChange,
     onItemHighlight,
+    separatorAfter,
     open,
     getLabel = defaultGetValue,
     getValue = defaultGetValue,
@@ -302,7 +305,7 @@ const SelectBase = <Option,>(
                   options.map((option, index) => {
                     const value = getValue(option) ?? "";
                     const { textValue, ...rest } = getItemProps?.(option) ?? {};
-                    return (
+                    const item = (
                       <SelectItem
                         key={value ?? index}
                         value={value}
@@ -320,6 +323,14 @@ const SelectBase = <Option,>(
                       >
                         {getLabel(option)}
                       </SelectItem>
+                    );
+                    return value === separatorAfter ? (
+                      <Fragment key={value}>
+                        {item}
+                        <SelectSeparator />
+                      </Fragment>
+                    ) : (
+                      item
                     );
                   })}
               </SelectViewport>

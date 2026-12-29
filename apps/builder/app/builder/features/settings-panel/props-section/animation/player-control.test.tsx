@@ -11,7 +11,8 @@ import {
   type Instance,
 } from "@webstudio-is/sdk";
 import { $externalContentRoots } from "~/shared/external-content-mutations";
-import { registerContainers } from "~/shared/sync/sync-stores";
+import { registerContainers, serverSyncStore } from "~/shared/sync/sync-stores";
+import { replaceCodeEditorValue } from "~/shared/test-utils";
 import { createDefaultPages } from "@webstudio-is/project-build";
 import { act } from "react-dom/test-utils";
 import { createRoot } from "react-dom/client";
@@ -99,7 +100,20 @@ test("previews a shader only on the selected instance and saves only a selection
         ["other", other],
       ])
     );
-    $props.set(new Map());
+    $props.set(
+      new Map([
+        [
+          "override",
+          {
+            id: "override",
+            instanceId: shader.id,
+            name: "uniformOverrides-example-path",
+            type: "string[]",
+            value: ["amount"],
+          },
+        ],
+      ])
+    );
     $registeredComponentMetas.set(componentMetas);
     $authPermit.set("build");
     selectInstance(selector);
@@ -115,7 +129,20 @@ test("previews a shader only on the selected instance and saves only a selection
     );
     const select = page.getByRole("combobox", { name: "Shader" });
     const option = page.getByRole("option", { name: "Swirl", exact: true });
+    await expect.element(select).toHaveTextContent("Inline");
     await act(async () => select.click());
+    const file = page.getByRole("option", { name: "File" });
+    const separator = file.element().nextElementSibling;
+    expect(separator?.getAttribute("aria-hidden")).toBe("true");
+    const preset = separator?.nextElementSibling;
+    expect(preset?.getAttribute("role")).toBe("option");
+    await act(async () => userEvent.keyboard("{ArrowDown}"));
+    expect($memoryProps.get().get(key)?.get("shader")?.value).toBe("File");
+    await act(async () => userEvent.keyboard("{ArrowDown}"));
+    expect(document.activeElement).toBe(preset);
+    expect($memoryProps.get().get(key)?.get("shader")?.value).toBe(
+      preset?.textContent
+    );
     await act(async () => option.hover());
     expect($memoryProps.get().get(key)?.get("shader")?.value).toBe("Swirl");
     expect(
@@ -181,26 +208,339 @@ test("previews a shader only on the selected instance and saves only a selection
           new Map([[key, new Map([["shader", name]])]])
         )
       );
-    expect(container.textContent).not.toContain("Fragment shader");
-    expect(container.textContent).not.toContain("Uniforms");
+    expect(container.textContent).not.toContain("Fragment");
+    const openUniforms = async () => {
+      expect(
+        page.getByText("Uniforms", { exact: true }).elements()
+      ).toHaveLength(1);
+      await act(async () =>
+        page.getByRole("button", { name: "1 property" }).click()
+      );
+      await expect
+        .poll(() => document.querySelector('[role="dialog"] .cm-content'))
+        .toBeTruthy();
+      const panel = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(panel.textContent).toContain("Code");
+      return panel;
+    };
+    await act(async () =>
+      setPropOptions(selector.join(","), {
+        uniformOverrides: {
+          options: [],
+          properties: {
+            amount: { type: "number", control: "number", required: false },
+            flag: { type: "boolean", control: "boolean", required: false },
+          },
+        },
+      })
+    );
+    let panel = await openUniforms();
+    const input = () =>
+      panel.querySelector<HTMLInputElement>('input[type="number"]')!;
+    const edit = async (json: string) => {
+      await replaceCodeEditorValue(json, panel);
+      await act(async () =>
+        panel.querySelector<HTMLElement>(".cm-content")!.blur()
+      );
+    };
+    await edit('{"amount":3}');
+    await expect.poll(() => input()?.value).toBe("3");
+    await act(async () => {
+      await userEvent.fill(input(), "7");
+      input().blur();
+    });
+    const json = () => panel.querySelector(".cm-content")?.textContent;
+    await expect.poll(json).toContain('"amount": 7');
+    await edit('{"flag":true}');
+    await expect
+      .poll(() => panel.querySelector('[title="flag"]'))
+      .not.toBeNull();
+    expect(panel.querySelector('[title="amount"]')).toBeNull();
+    await act(async () => {
+      serverSyncStore.undo();
+    });
+    await expect.poll(json).toContain('"amount": 7');
+    expect(panel.querySelector('[title="flag"]')).toBeNull();
+    const savedRows = $props.get();
+    const boundRoot: Prop = {
+      id: "object",
+      name: "uniformOverrides",
+      type: "expression",
+      instanceId: shader.id,
+      value: '{"amount": 5,"stale":2}',
+    };
+    await act(async () => {
+      $props.set(new Map(savedRows).set(boundRoot.id, boundRoot));
+      $propValuesByInstanceSelector.set(
+        new Map([
+          [
+            key,
+            new Map<string, unknown>([
+              ["shader", "Swirl"],
+              ["uniformOverrides", { amount: 5, stale: 2 }],
+            ]),
+          ],
+        ])
+      );
+    });
+    await expect.poll(() => panel.textContent).toContain('"amount": 5');
+    expect(panel.querySelector('[aria-label="Add property"]')).toBeNull();
+    const unbind = async (target = panel) => {
+      await act(async () =>
+        target
+          .querySelector<HTMLButtonElement>('button[data-variant="bound"]')!
+          .click()
+      );
+      await expect
+        .poll(() => document.querySelector('[aria-label="Reset binding"]'))
+        .toBeTruthy();
+      await act(async () =>
+        document
+          .querySelector<HTMLButtonElement>('[aria-label="Reset binding"]')!
+          .click()
+      );
+    };
+    await show("Inline");
+    await expect.poll(json).toBe("{}");
+    await edit('{"vector":[1,2]}');
+    const stored = () =>
+      [...$props.get().values()].find((prop) => prop.name === "uniforms");
+    await expect.poll(() => stored()?.value).toBe('{"vector":[1,2]}');
+    expect($props.get().get(boundRoot.id)).toEqual(boundRoot);
+    await act(async () => userEvent.keyboard("{Escape}"));
+    await unbind(container);
+    await expect.poll(() => $props.get().has(boundRoot.id)).toBe(false);
+    expect(
+      [...$props.get().values()].find(
+        (prop) => prop.name === "uniformOverrides-example-value"
+      )?.value
+    ).toBe(7);
+    expect($props.get().has(boundRoot.id)).toBe(false);
+    await act(async () => {
+      serverSyncStore.undo();
+    });
+    expect($props.get().get(boundRoot.id)).toEqual(boundRoot);
+    await act(async () => {
+      $props.set(savedRows);
+    });
+    await show("Swirl");
     await act(async () => select.click());
     await act(async () => page.getByRole("option", { name: "File" }).click());
     expect(
       [...$props.get().values()].find((prop) => prop.name === "shader")?.value
     ).toBe("File");
-    await show("File");
+    await act(async () => {
+      $props.set(
+        new Map($props.get()).set("group", {
+          id: "group",
+          name: "group",
+          instanceId: shader.id,
+          type: "string",
+          value: "nearest",
+        })
+      );
+      $propValuesByInstanceSelector.set(
+        new Map([
+          [
+            key,
+            new Map([
+              ["shader", "File"],
+              ["group", "nearest"],
+            ]),
+          ],
+        ])
+      );
+    });
+    await expect.element(select).toHaveTextContent("File");
+    const group = page.getByText("Nearest", { exact: true }).element();
+    expect(group.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      select.element().getBoundingClientRect().top
+    );
     expect(container.textContent).toContain("Source");
     expect(container.textContent).toContain("Uniforms");
-    expect(container.textContent).not.toContain("Fragment shader");
+    expect(container.textContent).not.toContain("Fragment");
+    const source: Prop = {
+      id: "base",
+      name: "uniforms",
+      instanceId: shader.id,
+      type: "string",
+      value: '{"amount":1,"vector":[1,2]}',
+    };
+    await act(async () => {
+      $props.set(new Map($props.get()).set(source.id, source));
+    });
+    panel = await openUniforms();
+    await expect.poll(json).toContain('"amount": 7');
+    await edit('{"amount":8,"vector":[3,4]}');
+    await expect.poll(() => input().value).toBe("8");
+    expect($props.get().get(source.id)?.value).toBe(
+      '{"amount":1,"vector":[3,4]}'
+    );
+    const row = [...$props.get().values()].find(
+      (prop) => prop.name === "uniformOverrides-example-value"
+    )!;
+    const animation: Prop = {
+      id: "timeline",
+      name: "uniformOverrides-example-group",
+      instanceId: shader.id,
+      type: "string",
+      value: "nearest",
+    };
+    await act(async () => {
+      $props.set(new Map($props.get()).set(animation.id, animation));
+    });
+    await act(async () =>
+      page
+        .getByRole("button", { name: "Code", exact: true })
+        .click({ modifiers: ["Alt"] })
+    );
+    expect($props.get().get(source.id)?.value).toBe(
+      '{"amount":1,"vector":[3,4]}'
+    );
+    await edit('{"vector":[3,4]}');
+    await expect.poll(() => $props.get().has(row.id)).toBe(false);
+    expect($props.get().get(source.id)?.value).toBe(
+      '{"amount":1,"vector":[3,4]}'
+    );
+    expect($props.get().get(animation.id)).toEqual(animation);
+    expect($props.get().has("override")).toBe(true);
+    await act(async () => {
+      serverSyncStore.undo();
+    });
+    expect($props.get().get(row.id)).toEqual(row);
+    const boundRow: Prop = {
+      id: row.id,
+      name: row.name,
+      instanceId: shader.id,
+      type: "expression",
+      value: "9",
+    };
+    await act(async () => {
+      $props.set(new Map($props.get()).set(row.id, boundRow));
+      $propValuesByInstanceSelector.set(
+        new Map([
+          [
+            key,
+            new Map<string, unknown>([
+              ["shader", "File"],
+              [row.name, 9],
+            ]),
+          ],
+        ])
+      );
+    });
+    await expect.poll(json).toContain('"amount": 9');
+    await edit('{"amount":11}');
+    await expect
+      .poll(() => panel.querySelector('[aria-invalid="true"]'))
+      .toBeTruthy();
+    expect($props.get().get(row.id)).toEqual(boundRow);
+    expect($props.get().get(source.id)?.value).toBe(
+      '{"amount":1,"vector":[3,4]}'
+    );
+    for (const result of [source.value, null, "{bad"]) {
+      await act(async () => {
+        $props.set(
+          new Map($props.get()).set(source.id, {
+            id: source.id,
+            name: source.name,
+            instanceId: shader.id,
+            type: "expression",
+            value: JSON.stringify(result),
+          })
+        );
+        $propValuesByInstanceSelector.set(
+          new Map([
+            [
+              key,
+              new Map<string, unknown>([
+                ["shader", "File"],
+                ["uniforms", result],
+                [row.name, 9],
+              ]),
+            ],
+          ])
+        );
+      });
+      expect(panel.querySelector('[aria-label="Add property"]')).toBeNull();
+      expect(input()).toBeNull();
+      expect(panel.querySelector('[aria-label="Remove"]')).toBeNull();
+      expect(
+        panel.querySelector('.cm-content[contenteditable="false"]')
+      ).toBeTruthy();
+      expect(panel.querySelector('button[data-variant="bound"]')).toBeTruthy();
+      await unbind();
+      await expect
+        .poll(() => $props.get().get(source.id))
+        .toMatchObject({ ...source, value: result ?? "{}" });
+      expect($props.get().get(row.id)).toEqual(boundRow);
+      expect($props.get().get(animation.id)).toEqual(animation);
+    }
+    await act(async () => userEvent.keyboard("{Escape}"));
     await show("Custom");
+    await expect.element(select).toHaveTextContent("Inline");
     expect(container.textContent).not.toContain("Source");
-    expect(container.textContent).toContain("Fragment shader");
+    expect(page.getByText("Fragment", { exact: true }).element()).toBeVisible();
     expect(container.textContent).toContain("Uniforms");
+    await act(async () => select.click());
+    expect(
+      page.getByRole("option", { name: "Custom" }).elements()
+    ).toHaveLength(0);
+    await act(async () => userEvent.keyboard("{Escape}"));
+    await show("File");
+    await act(async () => select.click());
+    await act(async () => page.getByRole("option", { name: "Inline" }).click());
+    expect(
+      [...$props.get().values()].find((prop) => prop.name === "shader")?.value
+    ).toBe("Inline");
+    const saved = [...$props.get().values()].find(
+      (prop) => prop.name === "shader"
+    )!;
+    await act(async () => {
+      $props.set(
+        new Map($props.get()).set(saved.id, {
+          id: saved.id,
+          name: "shader",
+          instanceId: shader.id,
+          type: "expression",
+          value: '"Custom"',
+        })
+      );
+    });
+    await show("Custom");
+    const bound = container.querySelector<HTMLButtonElement>(
+      'button[data-variant="bound"]'
+    )!;
+    await expect.element(select).toHaveTextContent("Inline");
+    await act(async () => bound.click());
+    await expect
+      .poll(() => document.querySelector('[role="dialog"]'))
+      .not.toBeNull();
+    const reset = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Reset binding"]'
+    )!;
+    expect(reset).not.toBeNull();
+    expect(bound.querySelector('[data-variant="error"]')).toBeNull();
+    expect($props.get().get(saved.id)?.value).toBe('"Custom"');
+    await act(async () => reset.click());
+    await expect
+      .poll(() => $props.get().get(saved.id))
+      .toMatchObject({ type: "string", value: "Inline" });
+    const help =
+      componentMetas.get("Shader")!.props!.uniformOverrides.description;
+    expect(help).toBeTruthy();
+    await act(async () =>
+      page.getByRole("button", { name: "Uniforms", exact: true }).hover()
+    );
+    await expect
+      .poll(() => document.querySelector('[role="tooltip"]')?.textContent)
+      .toContain(help);
   } finally {
     act(() => root.unmount());
     container.remove();
     selectInstance(undefined);
     $memoryProps.set(previews);
+    setPropOptions(selector.join(","), undefined);
     $propValuesByInstanceSelector.set(values);
     $registeredComponentMetas.set(metas);
     $authPermit.set(permit);

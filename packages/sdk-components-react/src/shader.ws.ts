@@ -25,9 +25,9 @@ export const meta: WsComponentMeta = {
     ],
   },
   initialProps: [
+    "group",
     "shader",
     "src",
-    "group",
     "animation",
     "timeline",
     "uniform",
@@ -47,16 +47,38 @@ export const meta: WsComponentMeta = {
       type: "string",
       control: "select",
       label: "Shader",
-      options: ["Custom", "File", ...Object.keys(paperEffects)],
-      defaultValue: "Custom",
+      description:
+        "Choose a preset, load a .frag asset or URL with File, or paste code with Inline.",
+      options: ["Inline", "File", ...Object.keys(paperEffects)],
+      defaultValue: "Inline",
     },
-    src: playerSource(".frag"),
-    group: { ...playerProps.group, label: "Group" },
+    src: {
+      ...playerSource(".frag"),
+      description:
+        "Select a .frag file or enter a URL. External hosts must allow requests from the Builder and your published site.",
+    },
+    group: {
+      ...playerProps.group,
+      label: "Group",
+      description:
+        "Choose an Animation Group above the shader to control playback. Choose None to run it independently.",
+    },
+    animation: {
+      ...playerProps.animation,
+      description: "Choose which animation in the group controls the shader.",
+    },
+    timeline: {
+      ...props.timeline,
+      description:
+        "Turn on to match a shader input to the animation’s progress. Turn off to play and pause the shader with the group.",
+    },
     uniformOverrides: {
       required: false,
       type: "object",
       control: "object",
-      label: "Uniform overrides",
+      label: "Uniforms",
+      description:
+        "Change individual inputs without editing the shader. Connect a number or color to an Animation Group to animate it.",
       properties: {},
       rowFields: playerPropertyFields,
     },
@@ -65,9 +87,9 @@ export const meta: WsComponentMeta = {
       control: "code",
       type: "string",
       language: "glsl",
-      label: "Fragment shader",
+      label: "Fragment",
       description:
-        "Start with #version 300 es. Include main() and a vec4 output. Use u_time for seconds and u_resolution for pixel size.",
+        "Paste WebGL2 fragment shader code. Start with #version 300 es and include main() and a vec4 output.",
     },
     uniforms: {
       required: false,
@@ -77,25 +99,35 @@ export const meta: WsComponentMeta = {
       label: "Uniforms",
       defaultValue: "{}",
       description:
-        'Set shader inputs as JSON, for example {"amount": 0.5, "color": [1, 0, 0]}.',
+        'Set input names and values as JSON, for example {"amount": 0.5, "color": [1, 0, 0]}.',
     },
     uniform: {
       ...props.uniform,
       label: "Uniform",
-      description: "Name the float input that follows the timeline.",
+      description:
+        "Enter the name of a float input, or use u_time to control time in seconds.",
     },
-    startValue: { ...props.startValue, label: "Start value" },
-    endValue: { ...props.endValue, label: "End value" },
+    startValue: {
+      ...props.startValue,
+      label: "Start value",
+      description: "Set the input value at the start of the animation.",
+    },
+    endValue: {
+      ...props.endValue,
+      label: "End value",
+      description: "Set the input value at the end of the animation.",
+    },
     speed: {
       ...numberProp,
       defaultValue: 1,
-      description: "Set to 0 for a still frame.",
+      description: "Set how quickly the shader plays. Use 0 for a still frame.",
     },
     frame: {
       ...numberProp,
       defaultValue: 0,
       label: "Frame",
-      description: "Starting time in milliseconds.",
+      description:
+        "Set the starting time in milliseconds. Set Speed to 0 to hold this frame.",
     },
     minPixelRatio: {
       ...numberProp,
@@ -107,7 +139,8 @@ export const meta: WsComponentMeta = {
       ...numberProp,
       defaultValue: 2073600,
       label: "Maximum pixels",
-      description: "Limit the number of pixels rendered by the shader.",
+      description:
+        "Limit how many pixels the shader draws. Lower values can improve performance but reduce detail.",
     },
   },
 };

@@ -576,7 +576,7 @@ test("updates a color without reloading the image texture", async () => {
   expect(loseContext).not.toHaveBeenCalled();
 });
 
-test.each(["File", "Custom"])(
+test.each(["File", "Inline", "Custom"])(
   "renders %s and updates a uniform from animation progress",
   async (shader) => {
     const { visible, shaderSource, uniform1f, drawArrays, loseContext } =

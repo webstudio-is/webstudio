@@ -3,9 +3,9 @@
 Use **Shader** for decorative effects such as a moving background. Paste a fragment shader from a graphics tool or ask an AI assistant to write one. A fragment shader is a small program that calculates the color of each pixel.
 
 1. Add **Shader** from **Media**. Set its size and give it a background in the Style Panel. Visitors see the background while the shader loads or if their device can’t run it.
-2. Choose a shader under **Shader**. Hover over an option to preview it, then select it to keep it. Open **Uniform overrides** to adjust the available inputs; image-based shaders also let you select an image.
-3. Choose **File** to select a `.frag` file from Assets or paste its URL under **Source**. Choose **Custom** to paste code into **Fragment shader**. Switching between these options keeps your file selection and pasted code.
-4. For **File** and **Custom**, set **Uniforms** to a JSON object with the inputs the shader uses. Set **Speed** to `0` for a still frame or `1` for normal speed.
+2. Choose a shader under **Shader**. Hover over an option to preview it, then select it to keep it. Open **Uniforms** to adjust inputs with the controls or edit their JSON under **Code**. Image-based shaders also let you select an image.
+3. Choose **File** to select a `.frag` file from Assets or paste its URL under **Source**. Choose **Inline** to paste code into **Fragment**. Switching between these options keeps your file selection and pasted code.
+4. For **File** and **Inline**, enter a JSON object with the inputs the shader uses under **Code**. Set **Speed** to `0` for a still frame or `1` for normal speed.
 
 Save fragment shaders as UTF-8 text up to 1 MiB. The browser loads the file when the component comes into view and stops waiting after 10 seconds. External URLs must allow cross-origin requests from the Builder and your published site.
 

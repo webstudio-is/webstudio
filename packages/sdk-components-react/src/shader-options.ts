@@ -24,7 +24,7 @@ export const shaderColor = (value: unknown) => {
   return parsed && [parsed.r / 255, parsed.g / 255, parsed.b / 255, parsed.a];
 };
 
-const textureUrl = (value: unknown) => {
+export const textureUrl = (value: unknown) => {
   if (typeof value !== "string") {
     return;
   }
@@ -72,6 +72,19 @@ const isUniformArray = (value: unknown): value is number[] | number[][] => {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+// Saved sources are strings. A binding can also supply a JSON object directly.
+export const parseUniformInputs = (source: unknown) => {
+  try {
+    const data =
+      typeof source === "string" ? JSON.parse(source || "{}") : source;
+    if (isObject(data)) {
+      return data;
+    }
+  } catch {
+    return;
+  }
+};
+
 const sizingDefaults = {
   fit: "contain",
   scale: 1,
@@ -97,7 +110,7 @@ export const parseShader = ({
 }: {
   builtIn?: boolean;
   code?: string;
-  uniforms?: string;
+  uniforms?: string | Record<string, unknown>;
   uniformOverrides?: Record<string, unknown>;
   timelineUniform?: string;
 }) => {
@@ -105,11 +118,11 @@ export const parseShader = ({
     const mount: unknown = code.trimStart().startsWith("{")
       ? JSON.parse(code)
       : { fragmentShader: code };
-    const inputs: unknown = JSON.parse(uniforms || "{}");
+    const inputs = parseUniformInputs(uniforms);
     if (
       !isObject(mount) ||
       typeof mount.fragmentShader !== "string" ||
-      !isObject(inputs) ||
+      !inputs ||
       (mount.uniforms !== undefined && !isObject(mount.uniforms))
     ) {
       return;
@@ -135,7 +148,10 @@ export const parseShader = ({
       }
     }
     const values: Uniforms = {};
-    const choices = new Map<string, string[]>();
+    const choices = new Map<
+      string,
+      { options: string[]; defaultValue: string }
+    >();
     for (const [name, value] of Object.entries({
       ...sizing,
       ...mount.uniforms,
@@ -172,7 +188,10 @@ export const parseShader = ({
         ) {
           return;
         }
-        choices.set(name, Object.keys(options));
+        choices.set(name, {
+          options: Object.keys(options),
+          defaultValue: selected,
+        });
         const key =
           typeof override === "string" && Object.hasOwn(options, override)
             ? override
@@ -284,9 +303,9 @@ export const getShaderOptions = ({
     ) {
       continue;
     }
-    const options = choices.get(name);
-    properties[name] = options
-      ? { type: "string", control: "select", options, required: false }
+    const choice = choices.get(name);
+    properties[name] = choice
+      ? { type: "string", control: "select", ...choice, required: false }
       : typeof value === "string" && shaderColor(value)
         ? { type: "string", control: "color", required: false }
         : typeof value === "string"
@@ -299,9 +318,14 @@ export const getShaderOptions = ({
           : typeof value === "boolean"
             ? { type: "boolean", control: "boolean", required: false }
             : { type: "number", control: "number", required: false };
+    properties[name].defaultValue ??= value;
   }
   return { uniformOverrides: { options: [], properties } };
 };
+
+// Projects saved before the Inline rename still use Custom.
+export const normalizeShaderName = (name: string) =>
+  name === "Custom" ? "Inline" : name;
 
 export const getShaderEffect = (name: unknown) => {
   if (typeof name === "string" && Object.hasOwn(paperEffects, name)) {

@@ -1,8 +1,12 @@
-import { getShaderEffect } from "@webstudio-is/sdk-components-react/shader-options";
+import {
+  getShaderEffect,
+  normalizeShaderName,
+} from "@webstudio-is/sdk-components-react/shader-options";
 import { getObjectPropOwner } from "@webstudio-is/sdk/runtime";
 import { renderPlayerProperty } from "./player-property";
 import { renderRiveProperty } from "./rive-properties";
 import { ObjectControl } from "./object-control";
+import { UniformCode } from "./uniform-code";
 import { getAncestorReferenceMeta } from "@webstudio-is/sdk-components-registry/metas";
 import { PlayerControl } from "./animation/player-control";
 import { useMemo, useState } from "react";
@@ -254,7 +258,7 @@ const renderProperty = (
   if (
     (component === "Shader" && propName === "src" && shader !== "File") ||
     (propName === "code" && (effect || shader === "File")) ||
-    (propName === "uniforms" && effect)
+    (component === "Shader" && propName === "uniforms")
   ) {
     return;
   }
@@ -292,9 +296,27 @@ const renderProperty = (
   }
 
   if (meta.control === "object") {
+    const uniforms =
+      component === "Shader" && propName === "uniformOverrides"
+        ? logic.initialProps.find((item) => item.propName === "uniforms")
+        : undefined;
     return (
       <ObjectControl
         key={propName}
+        readOnlyRows={!effect && uniforms?.prop?.type === "expression"}
+        renderFooter={
+          uniforms && !(effect && prop)
+            ? (context, node) => (
+                <UniformCode
+                  key={selectedInstanceKey + ":" + String(shader)}
+                  context={context}
+                  node={node}
+                  source={uniforms.prop}
+                  preset={Boolean(effect)}
+                />
+              )
+            : undefined
+        }
         missingMessage={
           (component === "Rive" || component === "Lottie") && meta.rowFields
             ? (path, options) => {
@@ -336,11 +358,11 @@ const renderProperty = (
     );
   }
 
+  const shaderSelect = component === "Shader" && propName === "shader";
   const control = renderControl({
-    key:
-      component === "Shader" && propName === "shader"
-        ? `${selectedInstanceKey}:${propName}`
-        : propName,
+    key: shaderSelect ? `${selectedInstanceKey}:${propName}` : propName,
+    separatorAfter: shaderSelect ? "File" : undefined,
+    normalizeOption: shaderSelect ? normalizeShaderName : undefined,
     instanceId: targetInstanceId,
     meta,
     prop,
@@ -352,23 +374,22 @@ const renderProperty = (
       (propName === "speed" ? effect?.speed : undefined) ??
       meta.defaultValue,
     propName,
-    onPreview:
-      component === "Shader" && propName === "shader"
-        ? (value) =>
-            setPropPreview(
-              selectedInstanceKey,
-              propName,
-              value === undefined
-                ? undefined
-                : {
-                    id: propName,
-                    instanceId: targetInstanceId,
-                    name: propName,
-                    type: "string",
-                    value,
-                  }
-            )
-        : undefined,
+    onPreview: shaderSelect
+      ? (value) =>
+          setPropPreview(
+            selectedInstanceKey,
+            propName,
+            value === undefined
+              ? undefined
+              : {
+                  id: propName,
+                  instanceId: targetInstanceId,
+                  name: propName,
+                  type: "string",
+                  value,
+                }
+          )
+      : undefined,
     onChange: (propValue) => {
       logic.handleChange({ prop, propName }, propValue);
     },

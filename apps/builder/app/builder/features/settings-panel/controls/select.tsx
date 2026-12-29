@@ -42,6 +42,8 @@ const OptionsSelect = ({
   computedValue,
   onChange,
   onPreview,
+  separatorAfter,
+  normalizeOption,
 }: ControlProps<"select">) => {
   const id = useId();
   const preview = useRef(onPreview);
@@ -55,6 +57,7 @@ const OptionsSelect = ({
     computedValue,
     onChange,
     allowEmptyValue: true,
+    normalizeOption,
   });
 
   return (
@@ -76,6 +79,7 @@ const OptionsSelect = ({
             disabled={readOnly}
             value={value}
             options={options}
+            separatorAfter={separatorAfter}
             onItemHighlight={onPreview}
             onOpenChange={(open) => {
               if (!open) {

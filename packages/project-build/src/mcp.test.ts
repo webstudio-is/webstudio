@@ -12698,10 +12698,11 @@ test("inserts Shader and preserves source, uniforms and group settings through M
     props: {
       shader: {
         control: "select",
-        options: expect.arrayContaining(["Custom", "File", "Mesh Gradient"]),
+        options: expect.arrayContaining(["Inline", "File", "Mesh Gradient"]),
+        defaultValue: "Inline",
       },
       src: { control: "file", accept: ".frag" },
-      code: { control: "code" },
+      code: { control: "code", label: "Fragment" },
       uniforms: { language: "json" },
       group: { control: "select" },
       timeline: { type: "boolean" },

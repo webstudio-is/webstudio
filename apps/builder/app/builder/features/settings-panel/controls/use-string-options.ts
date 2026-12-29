@@ -6,12 +6,18 @@ export const useStringOptions = ({
   prop,
   propName,
   computedValue,
+  normalizeOption,
   onChange,
   allowEmptyValue = false,
 }: Omit<ControlProps<"radio" | "inline-radio" | "select">, "instanceId"> & {
   allowEmptyValue?: boolean;
 }) => {
-  const value = computedValue === undefined ? undefined : String(computedValue);
+  const normalize = (input: unknown) =>
+    normalizeOption && typeof input === "string"
+      ? normalizeOption(input)
+      : input;
+  const normalized = normalize(computedValue);
+  const value = normalized === undefined ? undefined : String(normalized);
   const options =
     value === undefined ||
     (allowEmptyValue && value.length === 0) ||
@@ -21,7 +27,7 @@ export const useStringOptions = ({
   const label = humanizeAttribute(meta.label || propName);
   const binding = useBindableControl({
     boundExpression: prop?.type === "expression" ? prop : undefined,
-    fallbackExpression: JSON.stringify(computedValue),
+    fallbackExpression: JSON.stringify(normalized),
   });
 
   return {
@@ -34,7 +40,7 @@ export const useStringOptions = ({
       validate: (value: unknown) => {
         if (
           value !== undefined &&
-          meta.options.includes(String(value)) === false
+          meta.options.includes(String(normalize(value))) === false
         ) {
           const formatter = new Intl.ListFormat(undefined, {
             type: "disjunction",
@@ -47,7 +53,7 @@ export const useStringOptions = ({
       onChangeExpression: (value: string) =>
         onChange({ type: "expression", value }),
       onRemove: (value: unknown) =>
-        onChange({ type: "string", value: String(value) }),
+        onChange({ type: "string", value: String(normalize(value)) }),
     },
   };
 };

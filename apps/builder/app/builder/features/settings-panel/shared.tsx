@@ -81,6 +81,8 @@ export type ControlProps<Control> = {
   computedValue: unknown;
   computedProps?: ReadonlyMap<string, unknown>;
   onPreview?: (value: string | undefined) => void;
+  separatorAfter?: string;
+  normalizeOption?: (value: string) => string;
   onChange: (value: PropValue) => void;
 };
 

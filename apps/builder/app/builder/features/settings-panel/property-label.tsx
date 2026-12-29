@@ -98,17 +98,19 @@ export const PropertyLabelContext = createContext<string | undefined>(
 export const PropertyLabel = ({
   id,
   name,
+  metaName = name,
   readOnly,
   deletable = true,
   onDelete,
 }: {
   id?: string;
   name: string;
+  metaName?: string;
   readOnly?: boolean;
   deletable?: boolean;
   onDelete?: () => void;
 }) => {
-  const propMeta = usePropMeta(name);
+  const propMeta = usePropMeta(metaName);
   const prop = useProp(name);
   const descriptionStore = useMemo(
     () =>
@@ -116,10 +118,10 @@ export const PropertyLabel = ({
         [$selectedInstanceSelector, $instancePropOptions],
         (selector, options) =>
           selector
-            ? options.get(selector.join(","))?.[name]?.description
+            ? options.get(selector.join(","))?.[metaName]?.description
             : undefined
       ),
-    [name]
+    [metaName]
   );
   const description = useStore(descriptionStore);
   const label =
