@@ -4,6 +4,7 @@ import { useStore } from "@nanostores/react";
 import {
   getCollectionTemplateValidationError,
   getCollectionFieldLimitsIssue,
+  getCollectionNumberBounds,
   getCollectionEntryCreationError,
   parseCollectionConfig,
   serializeCollectionConfig,
@@ -26,6 +27,7 @@ import {
   Flex,
   Grid,
   InputField,
+  NumberField,
   InfoTooltip,
   Label,
   List,
@@ -169,11 +171,6 @@ const setFieldType = (
     control: type === "Long text" ? "textarea" : "text",
   };
 };
-
-const optionalNumber = (value: string) =>
-  value.trim() === "" || Number.isFinite(Number(value)) === false
-    ? undefined
-    : Number(value);
 
 export const updateCollectionConfigAndTemplateName = async ({
   projectId,
@@ -1032,6 +1029,21 @@ export const CollectionSettingsDialog = ({
                       const numberField =
                         field.type === "number" || field.type === "integer";
                       const limitsIssue = getCollectionFieldLimitsIssue(field);
+                      // Ignore the other limit while an invalid range is being repaired.
+                      const bounds = limitsIssue
+                        ? undefined
+                        : stringField
+                          ? { min: field.minLength, max: field.maxLength }
+                          : getCollectionNumberBounds(field);
+                      const lengthLimit = stringField
+                        ? Number.MAX_SAFE_INTEGER
+                        : undefined;
+                      const minForMaximum = stringField
+                        ? Math.max(
+                            field.control === "slug" ? 1 : 0,
+                            bounds?.min ?? 0
+                          )
+                        : bounds?.min;
                       return (
                         <Grid key={field.rowId} css={{ alignContent: "start" }}>
                           <PanelContent as={Grid} gap={3}>
@@ -1323,14 +1335,16 @@ export const CollectionSettingsDialog = ({
                                           : ""
                                       }
                                     >
-                                      <InputField
+                                      <NumberField
                                         aria-label={`${field.label} ${
                                           stringField
                                             ? "minimum length"
                                             : "minimum"
                                         }`}
-                                        type="number"
+                                        step={stringField ? 1 : "any"}
+                                        clampOnCommit={false}
                                         placeholder="No minimum"
+                                        max={bounds?.max ?? lengthLimit}
                                         min={stringField ? 0 : undefined}
                                         color={
                                           limitsIssue?.input ===
@@ -1346,26 +1360,19 @@ export const CollectionSettingsDialog = ({
                                               ? "minLength"
                                               : "minimum") || undefined
                                         }
-                                        value={String(
-                                          stringField
-                                            ? (field.minLength ?? "")
-                                            : (field.minimum ?? "")
-                                        )}
+                                        value={
+                                          (stringField
+                                            ? field.minLength
+                                            : field.minimum) ?? ""
+                                        }
                                         disabled={formDisabled}
-                                        onChange={(event) =>
+                                        onValueChange={(value) =>
                                           updateField(index, {
                                             ...field,
-                                            ...(stringField
-                                              ? {
-                                                  minLength: optionalNumber(
-                                                    event.target.value
-                                                  ),
-                                                }
-                                              : {
-                                                  minimum: optionalNumber(
-                                                    event.target.value
-                                                  ),
-                                                }),
+                                            [stringField
+                                              ? "minLength"
+                                              : "minimum"]:
+                                              value === "" ? undefined : value,
                                           })
                                         }
                                       />
@@ -1391,15 +1398,17 @@ export const CollectionSettingsDialog = ({
                                           : ""
                                       }
                                     >
-                                      <InputField
+                                      <NumberField
                                         aria-label={`${field.label} ${
                                           stringField
                                             ? "maximum length"
                                             : "maximum"
                                         }`}
-                                        type="number"
+                                        step={stringField ? 1 : "any"}
+                                        clampOnCommit={false}
                                         placeholder="No maximum"
-                                        min={stringField ? 0 : undefined}
+                                        min={minForMaximum}
+                                        max={lengthLimit}
                                         color={
                                           limitsIssue?.input ===
                                           (stringField
@@ -1414,26 +1423,19 @@ export const CollectionSettingsDialog = ({
                                               ? "maxLength"
                                               : "maximum") || undefined
                                         }
-                                        value={String(
-                                          stringField
-                                            ? (field.maxLength ?? "")
-                                            : (field.maximum ?? "")
-                                        )}
+                                        value={
+                                          (stringField
+                                            ? field.maxLength
+                                            : field.maximum) ?? ""
+                                        }
                                         disabled={formDisabled}
-                                        onChange={(event) =>
+                                        onValueChange={(value) =>
                                           updateField(index, {
                                             ...field,
-                                            ...(stringField
-                                              ? {
-                                                  maxLength: optionalNumber(
-                                                    event.target.value
-                                                  ),
-                                                }
-                                              : {
-                                                  maximum: optionalNumber(
-                                                    event.target.value
-                                                  ),
-                                                }),
+                                            [stringField
+                                              ? "maxLength"
+                                              : "maximum"]:
+                                              value === "" ? undefined : value,
                                           })
                                         }
                                       />

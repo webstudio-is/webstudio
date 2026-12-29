@@ -77,7 +77,13 @@ afterEach(() => {
 
 test("colors only populated entry fields, including zero and false", () => {
   const schema = JSON.parse(createDefaultCollectionConfig());
-  schema.properties.count = { type: "number", title: "Count" };
+  schema.properties.count = { type: "number", title: "Count", minimum: -0.5 };
+  schema.properties.rank = {
+    type: "integer",
+    title: "Rank",
+    minimum: 1.2,
+    maximum: 4.9,
+  };
   render(
     <CreateCollectionEntryDialog
       open
@@ -103,6 +109,16 @@ test("colors only populated entry fields, including zero and false", () => {
   const title = document.querySelector<HTMLInputElement>(
     "#collection-entry-title"
   )!;
+  const count = document.querySelector<HTMLInputElement>(
+    "#collection-entry-count"
+  )!;
+  expect([count.min, count.step]).toEqual(["-0.5", "any"]);
+  const rank = document.querySelector<HTMLInputElement>(
+    "#collection-entry-rank"
+  )!;
+  expect([rank.min, rank.max, rank.step]).toEqual(["2", "4", "1"]);
+  input(rank, "2");
+  expect(rank.validity.valid).toBe(true);
   const getLabel = () =>
     document.querySelector<HTMLLabelElement>(
       'label[for="collection-entry-title"]'

@@ -19,6 +19,7 @@ export const PlayerControl = ({
   instanceId,
   values,
   prefix = "",
+  onGroupChange,
   children,
 }: {
   component: string;
@@ -26,6 +27,7 @@ export const PlayerControl = ({
   instanceId: string;
   values: Map<string, unknown>;
   prefix?: string;
+  onGroupChange?: (value: string) => void;
   children?: React.ReactNode;
 }) => {
   const selector = useStore($selectedInstanceSelector);
@@ -124,7 +126,7 @@ export const PlayerControl = ({
               ? "nearest"
               : (findGroup(selection)?.instanceId ?? "none")
           }
-          onChange={connect}
+          onChange={onGroupChange ?? connect}
         />
       </ResponsiveLayout>
     );

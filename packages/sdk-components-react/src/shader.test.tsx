@@ -123,6 +123,20 @@ test("uses Paper sizing defaults and keeps explicit parameters ahead of imported
   }
 });
 
+test("a preset palette override sets its stop count without changing the preset", async () => {
+  const { code } = await paperEffects.Swirl.load();
+  const parsed = parseShader({
+    code,
+    builtIn: true,
+    maxColorCount: paperEffects.Swirl.maxColorCount,
+    parameterOverrides: { u_colors: ["red", "blue"] },
+  });
+  expect(parsed?.values.u_colorsCount).toBe(2);
+  expect(parsed?.values["u_colors[1]"]).toBe("blue");
+  expect(parsed?.values["u_colors[2]"]).toBeUndefined();
+  expect(parseShader({ code, builtIn: true })?.values.u_colorsCount).toBe(3);
+});
+
 test("built-in shaders expose editable inputs and keep their rendering defaults", async () => {
   expect(Object.keys(paperEffects)).toHaveLength(30);
   for (const [name, effect] of Object.entries(paperEffects)) {

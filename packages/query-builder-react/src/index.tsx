@@ -19,6 +19,7 @@ import {
   Flex,
   Grid,
   InputField,
+  NumberField,
   Label,
   Popover,
   PopoverContent,
@@ -64,6 +65,40 @@ export type QueryValueEditorProps = {
   exclusiveMin?: boolean;
   exclusiveMax?: boolean;
   integer?: boolean;
+};
+
+// HTML limits are inclusive. Move an open endpoint by one representable
+// value, since adding a fixed epsilon can skip valid numbers or do nothing.
+const adjacentNumber = (value: number, direction: 1 | -1) => {
+  if (value === 0) {
+    return direction * Number.MIN_VALUE;
+  }
+  const numbers = new Float64Array([value]);
+  const bits = new BigUint64Array(numbers.buffer);
+  bits[0] += Math.sign(value) === direction ? 1n : -1n;
+  return numbers[0];
+};
+
+export const getQueryNumberProps = ({
+  min,
+  max,
+  exclusiveMin,
+  exclusiveMax,
+  integer,
+}: Pick<
+  QueryValueEditorProps,
+  "min" | "max" | "exclusiveMin" | "exclusiveMax" | "integer"
+>) => {
+  const lower =
+    exclusiveMin && min !== undefined ? adjacentNumber(min, 1) : min;
+  const upper =
+    exclusiveMax && max !== undefined ? adjacentNumber(max, -1) : max;
+  return {
+    min: integer && lower !== undefined ? Math.ceil(lower) : lower,
+    max: integer && upper !== undefined ? Math.floor(upper) : upper,
+    step: integer ? 1 : "any",
+    clampOnCommit: false,
+  } as const;
 };
 
 export type QuerySourceEditorProps = {
@@ -577,22 +612,17 @@ const QueryParameters = ({
       field.type === "number" ? (
         <Grid key={field.key} gap={1}>
           <Label>{field.label}</Label>
-          <InputField
+          <NumberField
             aria-label={field.label}
-            type="number"
-            min={field.min}
-            max={field.max}
-            step={field.integer === true ? 1 : "any"}
+            {...getQueryNumberProps(field)}
             value={
-              current[field.key] === undefined ? "" : String(current[field.key])
+              current[field.key] === undefined ? "" : Number(current[field.key])
             }
-            onChange={(event) =>
+            onValueChange={(value) =>
               onChange(parameter.key, {
                 ...current,
                 [field.key]:
-                  field.optional && event.target.value === ""
-                    ? undefined
-                    : Number(event.target.value),
+                  field.optional && value === "" ? undefined : Number(value),
               })
             }
           />
@@ -985,20 +1015,22 @@ const defaultExpressionEditor = ({
   value,
   onChange,
   input,
-  min,
-  max,
-  integer,
-}: QueryValueEditorProps) => (
-  <InputField
-    aria-label={ariaLabel}
-    type={input === "number" ? "number" : "text"}
-    min={input === "number" ? min : undefined}
-    max={input === "number" ? max : undefined}
-    step={input === "number" ? (integer === true ? 1 : "any") : undefined}
-    value={value}
-    onChange={(event) => onChange(event.target.value)}
-  />
-);
+  ...constraints
+}: QueryValueEditorProps) =>
+  input === "number" ? (
+    <NumberField
+      aria-label={ariaLabel}
+      {...getQueryNumberProps(constraints)}
+      value={value === "" ? "" : Number(value)}
+      onValueChange={(value) => onChange(String(value))}
+    />
+  ) : (
+    <InputField
+      aria-label={ariaLabel}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  );
 
 const defaultSourceEditor = ({
   "aria-label": ariaLabel,

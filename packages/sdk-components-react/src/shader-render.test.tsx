@@ -984,21 +984,23 @@ test("editing a fallback preserves the last sample until the range is cleared", 
 test("context loss disposes the player and subscriptions while the fallback stays mounted", async () => {
   const { visible, loseContext } = setupRenderer();
   const $progress = atom<number | undefined>(0.5);
+  const connect = vi.fn(() => ({ $progress, $visible: atom(true) }));
   const view = render(
-    <AnimationGroupContext.Provider
-      value={{ connect: () => ({ $progress, $visible: atom(true) }) }}
-    >
+    <AnimationGroupContext.Provider value={{ connect }}>
       <Preview code="shader" group="nearest" timeline />
     </AnimationGroupContext.Provider>
   );
+  const root = view.container.firstElementChild;
   act(visible);
   await waitFor(() => expect($progress.lc).toBe(1));
+  expect(connect).toHaveBeenCalledWith(root, undefined);
   const canvas = view.container.querySelector("canvas")!;
   const remove = vi.spyOn(canvas, "removeEventListener");
   act(() => {
     canvas.dispatchEvent(new Event("webglcontextlost"));
   });
   expect(view.container.querySelector("canvas")).toBeNull();
+  expect(view.container.firstElementChild).toBe(root);
   expect(view.container.textContent).not.toBe("");
   expect(loseContext).toHaveBeenCalledOnce();
   expect($progress.lc).toBe(0);

@@ -3,11 +3,13 @@
 Use **Shader** for decorative effects such as a moving background. Paste a fragment shader from a graphics tool or ask an AI assistant to write one. A fragment shader is a small program that calculates the color of each pixel.
 
 1. Add **Shader** from **Media**. Set its size and give it a background in the Style Panel. Visitors see the background while the shader loads or if their device can’t run it.
-2. Choose a shader under **Shader**. Hover over an option to preview it, then select it to keep it. Open **Parameters** to adjust inputs with the controls or edit their JSON under **Code**. Image-based shaders also let you select an image.
+2. Choose a shader under **Shader**. Hover over an option to preview it, then select it to keep it. Open **Parameters** to adjust inputs with the controls. Image-based shaders also let you select an image.
 3. Choose **File** to select a `.frag` file from Assets or paste its URL under **Source**. Choose **Inline** to paste code into **Fragment**. Switching between these options keeps your file selection and pasted code.
-4. For **File** and **Inline**, enter a JSON object with the inputs the shader uses under **Code**. Set **Speed** to `0` for a still frame or `1` for normal speed.
+4. Set **Speed** to `0` for a still frame or `1` for normal speed.
 
 Save fragment shaders as UTF-8 text up to 1 MiB. The browser loads the file when the component comes into view and stops waiting after 10 seconds. External URLs must allow cross-origin requests from the Builder and your published site.
+
+Parameters shows the preset’s editable defaults. For File and Inline, the preview can also find active numbers, switches and images.
 
 ## Prepare the code
 
@@ -20,8 +22,6 @@ Use `gl_FragCoord.xy / u_resolution` for coordinates from 0 to 1. Declare the bu
 | `u_resolution` | `vec2` | Width and height in pixels |
 | `u_time` | `float` | Elapsed time in seconds, adjusted by speed |
 | `u_pixelRatio` | `float` | Render scale |
-
-For your own inputs, match each name and type in the code. For example, `{"amount": 0.5, "color": [1, 0, 0]}` sets a float and a three-channel color. You can also use booleans, vectors of two or four numbers, flat matrices of nine or sixteen numbers, and image URLs for textures. External images must allow cross-origin loading.
 
 If the code fails to compile, check the message on the canvas. Edit pasted code in Settings or select a corrected file under **Source**.
 

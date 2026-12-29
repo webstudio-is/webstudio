@@ -53,7 +53,9 @@ export const FileControl = ({
   const localStringValue = useDraftValue(
     // use undefined for asset type to not delete
     // when url is reset by asset selector
-    prop?.type === "string" || prop?.type === "expression"
+    prop?.type === "string" ||
+      prop?.type === "expression" ||
+      (!prop && typeof computedValue === "string")
       ? String(computedValue)
       : undefined,
     (value) => {

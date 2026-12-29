@@ -18,10 +18,10 @@ overrides:
 
 patchedDependencies:
   '@paper-design/shaders-react@0.0.84':
-    hash: td2fyxhfzeps5yd7vh7fijima4
+    hash: qmkqxy64kmcrjskdjyozfzr5ke
     path: patches/@paper-design__shaders-react@0.0.84.patch
   '@paper-design/shaders@0.0.84':
-    hash: trew4htaludfkvuclr4stb7cka
+    hash: 4zwosr3ugyu7nu2jupw4xjmk44
     path: patches/@paper-design__shaders@0.0.84.patch
   '@radix-ui/react-scroll-area@1.0.5':
     hash: 5y6bqj6dymxto7bikr5opyo7lm
@@ -2896,7 +2896,7 @@ importers:
         version: 0.3.2
       '@paper-design/shaders-react':
         specifier: 0.0.84
-        version: 0.0.84(patch_hash=td2fyxhfzeps5yd7vh7fijima4)(@types/react@18.2.79)(react@18.3.0-canary-14898b6a9-20240318)
+        version: 0.0.84(patch_hash=qmkqxy64kmcrjskdjyozfzr5ke)(@types/react@18.2.79)(react@18.3.0-canary-14898b6a9-20240318)
       '@testing-library/dom':
         specifier: ^10.4.0
         version: 10.4.0
@@ -16006,14 +16006,14 @@ snapshots:
   '@oxlint/binding-win32-x64-msvc@1.73.0':
     optional: true
 
-  '@paper-design/shaders-react@0.0.84(patch_hash=td2fyxhfzeps5yd7vh7fijima4)(@types/react@18.2.79)(react@18.3.0-canary-14898b6a9-20240318)':
+  '@paper-design/shaders-react@0.0.84(patch_hash=qmkqxy64kmcrjskdjyozfzr5ke)(@types/react@18.2.79)(react@18.3.0-canary-14898b6a9-20240318)':
     dependencies:
-      '@paper-design/shaders': 0.0.84(patch_hash=trew4htaludfkvuclr4stb7cka)
+      '@paper-design/shaders': 0.0.84(patch_hash=4zwosr3ugyu7nu2jupw4xjmk44)
       react: 18.3.0-canary-14898b6a9-20240318
     optionalDependencies:
       '@types/react': 18.2.79
 
-  '@paper-design/shaders@0.0.84(patch_hash=trew4htaludfkvuclr4stb7cka)': {}
+  '@paper-design/shaders@0.0.84(patch_hash=4zwosr3ugyu7nu2jupw4xjmk44)': {}
 
   '@parcel/watcher-android-arm64@2.5.0':
     optional: true

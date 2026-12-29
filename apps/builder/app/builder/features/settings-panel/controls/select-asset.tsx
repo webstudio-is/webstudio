@@ -52,6 +52,7 @@ export const SelectAsset = ({
   return (
     <Flex gap={2} css={{ flex: 1 }} align="center">
       <FloatingPanel
+        placement="bottom-within"
         open={open}
         onOpenChange={setOpen}
         title={title ?? (acceptsImages ? "Images" : "Assets")}

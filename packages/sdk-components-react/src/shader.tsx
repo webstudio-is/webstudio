@@ -17,6 +17,7 @@ import {
 import {
   parseShader,
   getShaderOptions,
+  getLinkedInputs,
   getShaderEffect,
   normalizeShaderName,
   shaderColor,
@@ -95,19 +96,19 @@ const Uniform = ({
         player.setUniforms({ [name]: uniformValue });
       }
     };
-    const element = player.parentElement.parentElement;
     if (fallback !== undefined) {
       update(fallback);
       return;
     }
-    if (element && controller) {
+    if (controller) {
       const applyColor = isColor
         ? colorRange(start, end, (r, g, b, a) =>
             update([r / 255, g / 255, b / 255, a])
           )
         : undefined;
       return subscribeToTimeline({
-        $progress: controller.connect(element, animation).$progress,
+        $progress: controller.connect(player.parentElement, animation)
+          .$progress,
         start: isColor ? 0 : start,
         end: isColor ? 1 : end,
         update: applyColor ?? update,
@@ -153,6 +154,8 @@ const loadFragment = async (src: string, signal: AbortSignal) => {
 };
 
 const Surface = ({
+  hostRef,
+  onLink,
   code,
   src,
   values,
@@ -186,6 +189,8 @@ const Surface = ({
     | "startValue"
     | "endValue"
   > & {
+    hostRef: Mount["hostRef"];
+    onLink?: (parameters?: ShaderParameters) => void;
     values: ShaderParameters | undefined;
     mipmaps?: string[];
     noiseTexture?: boolean;
@@ -291,6 +296,13 @@ const Surface = ({
   }, [initialValues, imageMask, noiseTexture, code, src]);
 
   useEffect(() => {
+    if (player && onLink) {
+      onLink(getLinkedInputs(player.canvasElement));
+      return () => onLink();
+    }
+  }, [player, onLink]);
+
+  useEffect(() => {
     if (!player) {
       return;
     }
@@ -304,8 +316,7 @@ const Surface = ({
   }, [player]);
 
   useEffect(() => {
-    const element = player?.parentElement.parentElement;
-    if (!player || !element || error) {
+    if (!player || error) {
       return;
     }
     player.setSpeed(0);
@@ -315,7 +326,7 @@ const Surface = ({
       }
       return;
     }
-    const source = controller?.connect(element, animation);
+    const source = controller?.connect(player.parentElement, animation);
     if (source) {
       return subscribeToPlayback({
         ...source,
@@ -331,12 +342,11 @@ const Surface = ({
   }, [player, controller, animation, timeline, scrubTime, speed, error]);
 
   useEffect(() => {
-    const element = player?.parentElement.parentElement;
-    if (!player || !element || !controller || !scrubTime || error) {
+    if (!player || !controller || !scrubTime || error) {
       return;
     }
     return subscribeToTimeline({
-      $progress: controller.connect(element, animation).$progress,
+      $progress: controller.connect(player.parentElement, animation).$progress,
       start: startValue,
       end: endValue,
       update: (seconds) => player.setFrame(seconds * 1000),
@@ -355,11 +365,9 @@ const Surface = ({
     <>
       <Paper
         {...source}
+        hostRef={hostRef}
         mipmaps={mipmaps}
-        width="100%"
-        height="100%"
         frame={controller && timeline ? 0 : frame}
-        aria-hidden="true"
         minPixelRatio={minPixelRatio}
         maxPixelCount={maxPixelCount}
         onShaderReady={setPlayer}
@@ -450,6 +458,7 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
     const root = useRef<HTMLDivElement>(null);
     const mergedRef = useMemo(() => mergeRefs(ref, root), [ref]);
     const [visible, setVisible] = useState(false);
+    const [linked, setLinked] = useState<ShaderParameters>();
     const shaderName = normalizeShaderName(name);
     const effect = getShaderEffect(shaderName);
     const [loaded, setLoaded] = useState<{ name: string; code?: string }>();
@@ -508,6 +517,7 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
       ) {
         return parseShader({
           builtIn: Boolean(effect),
+          maxColorCount: effect?.maxColorCount,
           code,
           parameters: effect ? undefined : parameters,
           parameterOverrides,
@@ -534,9 +544,12 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
       if (!selector || !setPropOptions || !shader) {
         return;
       }
-      setPropOptions(selector, getShaderOptions(shader));
+      setPropOptions(
+        selector,
+        getShaderOptions(shader, effect ? undefined : linked)
+      );
       return () => setPropOptions(selector, undefined);
-    }, [selector, setPropOptions, shader]);
+    }, [selector, setPropOptions, shader, effect, linked]);
 
     return (
       <div {...props} ref={mergedRef}>
@@ -544,6 +557,10 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
           ? !isSafeMode &&
             visible && (
               <Surface
+                hostRef={root}
+                onLink={
+                  !effect && selector && setPropOptions ? setLinked : undefined
+                }
                 key={JSON.stringify([
                   custom ? shader?.code : shaderName,
                   file ? src : undefined,

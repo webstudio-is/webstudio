@@ -1,5 +1,5 @@
-import { useId, useState } from "react";
-import { InputField, Tooltip } from "@webstudio-is/design-system";
+import { useId, useRef, useState } from "react";
+import { NumberField, Tooltip } from "@webstudio-is/design-system";
 import { useDraftValue } from "~/builder/shared/use-draft-value";
 import { BindableExpressionControl } from "~/builder/shared/bindable-expression";
 import {
@@ -17,10 +17,12 @@ export const NumberControl = ({
   computedValue,
   onChange,
   renderInput,
+  numberProps,
 }: ControlProps<"number"> & {
   renderInput?: (id: string, readOnly: boolean) => React.ReactElement;
 }) => {
   const id = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const [isInvalid, setIsInvalid] = useState(false);
   const number = Number(computedValue);
@@ -28,8 +30,8 @@ export const NumberControl = ({
     boundExpression: prop?.type === "expression" ? prop : undefined,
     fallbackExpression: JSON.stringify(computedValue),
   });
-  const localValue = useDraftValue(
-    Number.isNaN(number) ? "" : number,
+  const localValue = useDraftValue<number | "">(
+    Number.isFinite(number) ? number : "",
     (value) => {
       if (binding.bindingState.overwritable === false) {
         return;
@@ -82,10 +84,11 @@ export const NumberControl = ({
               content={binding.fieldError ?? ""}
               open={binding.fieldError === undefined ? false : undefined}
             >
-              <InputField
+              <NumberField
                 id={id}
                 disabled={readOnly}
-                type="number"
+                inputRef={inputRef}
+                {...(numberProps ?? { scrubStep: 0.05 })}
                 value={localValue.value}
                 color={
                   isInvalid || binding.fieldError !== undefined
@@ -95,17 +98,22 @@ export const NumberControl = ({
                 aria-invalid={
                   isInvalid || binding.fieldError !== undefined || undefined
                 }
-                onChange={({ target: { valueAsNumber, value } }) => {
-                  localValue.set(
-                    Number.isNaN(valueAsNumber) ? value : valueAsNumber
-                  );
+                onValueChange={(value, source) => {
+                  // A scrub stays in the field's draft until release, even during a pause.
+                  // A typed value may still be outside its bounds until Enter or blur.
+                  if (
+                    source !== "scrub" &&
+                    (source !== "input" || inputRef.current?.validity.valid)
+                  ) {
+                    localValue.set(value);
+                  }
                   setIsInvalid(false);
                 }}
-                onBlur={localValue.save}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    localValue.save();
+                onChangeComplete={(value) => {
+                  if (value !== localValue.value) {
+                    localValue.set(value);
                   }
+                  localValue.flush();
                 }}
               />
             </Tooltip>

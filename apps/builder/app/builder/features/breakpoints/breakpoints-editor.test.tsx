@@ -19,9 +19,15 @@ const { BreakpointEditorItem } = __testing__;
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-test.each(["enter", "tab", "click"])(
-  "keeps the breakpoint draft until %s commits it",
-  async (commit) => {
+test.each([
+  ["enter", "899", 899],
+  ["tab", "899", 899],
+  ["click", "899", 899],
+  ["enter", "", 0],
+  ["tab", "-1", 0],
+] as const)(
+  "keeps the breakpoint draft until %s commits %s",
+  async (commit, text, expected) => {
     const onChangeComplete = vi.fn();
     const container = document.createElement("div");
     document.body.appendChild(container);
@@ -50,7 +56,7 @@ test.each(["enter", "tab", "click"])(
       expect(onChangeComplete).not.toHaveBeenCalled();
       expect(document.activeElement).toBe(input);
       await act(async () => {
-        await userEvent.fill(input, "899");
+        await userEvent.fill(input, text);
       });
       await act(async () => {
         if (commit === "click") {
@@ -66,7 +72,7 @@ test.each(["enter", "tab", "click"])(
       expect(onChangeComplete).toHaveBeenLastCalledWith({
         id: "tablet",
         label: "Tablet",
-        maxWidth: 899,
+        maxWidth: expected,
       });
     } finally {
       act(() => root.unmount());

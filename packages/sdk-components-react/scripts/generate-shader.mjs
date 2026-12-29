@@ -37,8 +37,9 @@ await writeFile(
   new URL("paper.d.ts", dir),
   `${header}
 import type { PaperShaderElement, ShaderMountProps } from "@paper-design/shaders-react";
-import type { ComponentType } from "react";
+import type { ComponentType, RefObject } from "react";
 export declare const ShaderMount: ComponentType<ShaderMountProps & {
+  hostRef: RefObject<HTMLDivElement>;
   onShaderReady: (player: NonNullable<PaperShaderElement["paperShaderMount"]>) => void;
   onShaderError: (error: unknown) => void;
 }>;
@@ -86,7 +87,8 @@ const core = pathToFileURL(
   createRequire(entry).resolve("@paper-design/shaders")
 ).href;
 // Paper exports each select as a map from names to numeric uniform values.
-const options = Object.entries(await import(core)).filter(
+const definitions = await import(core);
+const options = Object.entries(definitions).filter(
   ([, value]) =>
     value &&
     typeof value === "object" &&
@@ -176,7 +178,13 @@ for (const file of (await readdir(new URL("./shaders/", entry))).sort()) {
     frame,
     noiseTexture: Object.hasOwn(uniforms, "u_noiseTexture"),
   });
-  effects.push({ slug, label, speed, code });
+  const maxColorCount =
+    definitions[component[0].toLowerCase() + component.slice(1) + "Meta"]
+      ?.maxColorCount ?? 0;
+  if (uniforms.u_colors && maxColorCount < uniforms.u_colors.length) {
+    throw new Error("Missing palette capacity for " + label);
+  }
+  effects.push({ slug, label, speed, code, maxColorCount });
 }
 await rm(effectsDir, { recursive: true, force: true });
 await mkdir(effectsDir, { recursive: true });
@@ -188,5 +196,5 @@ for (const { slug, code } of effects) {
 }
 await writeFile(
   new URL("paper-effects.ts", dir),
-  `${header}\nexport const paperEffects = {\n${effects.map(({ label, slug, speed }) => `  ${JSON.stringify(label)}: { speed: ${speed}, load: () => import("./paper-effects/${slug}") },`).join("\n")}\n};\n`
+  `${header}\nexport const paperEffects = {\n${effects.map(({ label, slug, speed, maxColorCount }) => `  ${JSON.stringify(label)}: { speed: ${speed}, maxColorCount: ${maxColorCount}, load: () => import("./paper-effects/${slug}") },`).join("\n")}\n};\n`
 );

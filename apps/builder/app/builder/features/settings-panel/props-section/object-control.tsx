@@ -1,4 +1,5 @@
-import { useEffect, useId, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, type ReactNode } from "react";
+import type { PropValueInput } from "@webstudio-is/project-build/runtime";
 import {
   getObjectPropTree,
   getPropRowField,
@@ -38,7 +39,7 @@ import {
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import { renderControl } from "../controls/combined";
 import { PropertyLabel, PropertyLabelContext } from "../property-label";
-import { ResponsiveLayout, type PropValue } from "../shared";
+import { ResponsiveLayout, type PropValue, type ControlProps } from "../shared";
 import { setPropPreview } from "./use-props-logic";
 
 const toHex = (style: StyleValue) => {
@@ -52,6 +53,7 @@ const ObjectColor = ({
   instanceKey,
   instanceId,
   name,
+  previewPath,
   text,
   disabled,
   onChange,
@@ -60,14 +62,21 @@ const ObjectColor = ({
   instanceKey: string;
   instanceId: string;
   name: string;
+  previewPath?: { name: string; value: string };
   text: string;
   disabled: boolean;
   onChange: (value: PropValue) => void;
   onReset: () => void;
 }) => {
   const parsed = parseColor(text);
-  useEffect(() => () => setPropPreview(instanceKey, name), [instanceKey, name]);
-  const clear = () => setPropPreview(instanceKey, name);
+  const path = previewPath?.name;
+  const clear = useCallback(() => {
+    setPropPreview(instanceKey, name);
+    if (path) {
+      setPropPreview(instanceKey, path);
+    }
+  }, [instanceKey, name, path]);
+  useEffect(() => clear, [clear]);
   return (
     <ColorPickerControl
       property="color"
@@ -79,6 +88,15 @@ const ObjectColor = ({
         if (!value || (parsed && value === toHex(parsed))) {
           clear();
           return;
+        }
+        if (path && previewPath) {
+          setPropPreview(instanceKey, path, {
+            id: path,
+            instanceId,
+            name: path,
+            type: "string[]",
+            value: [previewPath.value],
+          });
         }
         setPropPreview(instanceKey, name, {
           id: name,
@@ -112,11 +130,23 @@ export type ObjectLeafProps = {
   path: string[];
   meta: PropMeta;
   field: (key: string, label: string) => ReactNode;
+  initialize?: (key: string, value: PropValue) => void;
 };
 
 type ObjectControlBindings = {
-  readOnlyRows?: boolean;
-  renderFooter?: (context: ObjectContext, node: ObjectPropNode) => ReactNode;
+  getNumberProps?: (name: string) => ControlProps<"number">["numberProps"];
+  renderProperties?: (
+    context: ObjectContext,
+    node: ObjectPropNode,
+    render: (name: string, label: string) => ReactNode
+  ) => ReactNode;
+  initialUpdates?: (
+    context: ObjectContext,
+    name: string,
+    meta: PropMeta
+  ) => PropValueInput[];
+  resetProp?: string;
+  resetBinding?: (value: unknown) => void;
   renderLeaf?: (props: ObjectLeafProps) => ReactNode;
   missingMessage?: (path: string[], options: PropOptions) => ReactNode;
   instanceKey: string;
@@ -180,7 +210,7 @@ export const ObjectControl = ({
     values: paths,
   });
   if (
-    !(design && bindings.renderFooter) &&
+    !(design && bindings.renderProperties) &&
     !prop &&
     !node.prefix &&
     !node.children.size &&
@@ -225,6 +255,7 @@ const ObjectPanel = ({
   labelId?: string;
 }) => {
   const id = useId();
+  const pending = useRef(new Map<string, string>());
   const {
     namespace,
     renderLeaf,
@@ -276,6 +307,203 @@ const ObjectPanel = ({
       },
     });
   };
+  const all = design && !path.length && context.renderProperties;
+  const names = all ? Object.keys(properties) : [...node.children.keys()];
+  const renderRow = (name: string, display?: string) => {
+    const child = node.children.get(name) ?? {
+      children: new Map(),
+      prefix: undefined,
+    };
+    const meta = Object.hasOwn(properties, name) ? properties[name] : undefined;
+    const missingMessage =
+      !meta && context.options?.[namespace]?.properties !== undefined
+        ? context.missingMessage?.([...path, name], context.options)
+        : undefined;
+    if (!design && !meta) {
+      return null;
+    }
+    const title = display ?? meta?.label ?? name;
+    const childLabelId = `${id}-${encodeURIComponent(name)}`;
+    let prefix = child.prefix;
+    if (all && meta && !prefix) {
+      prefix = pending.current.get(name) ?? context.createRowPrefix(namespace);
+      if (prefix) {
+        pending.current.set(name, prefix);
+      }
+    }
+    const initial =
+      all && meta ? context.initialUpdates?.(context, name, meta) : undefined;
+    const initialize =
+      all && meta && prefix && (!child.prefix || initial?.length)
+        ? (key: string, value: PropValue) => {
+            const row = child.prefix ?? context.createRowPrefix(namespace);
+            if (!row) {
+              return;
+            }
+            executeRuntimeMutation({
+              id: "instances.updateProps",
+              input: {
+                updates: [
+                  ...(initial ?? []),
+                  ...(!child.prefix
+                    ? [
+                        {
+                          instanceId,
+                          name: row + "path",
+                          type: "string[]" as const,
+                          value: [...path, name],
+                        },
+                      ]
+                    : []),
+                  { instanceId, name: row + key, ...value },
+                ],
+              },
+            });
+          }
+        : undefined;
+    const field = (key: string, label: string) => {
+      if (!meta || !prefix) {
+        return null;
+      }
+      const propName = prefix + key;
+      const prop = saved.get(propName);
+      if (!design && !prop) {
+        return;
+      }
+      const computedValue =
+        !prop && key === "value"
+          ? (computed.get(propName) ?? meta.defaultValue)
+          : computed.get(propName);
+      const control = {
+        numberProps:
+          meta.control === "number"
+            ? context.getNumberProps?.(name)
+            : undefined,
+        instanceId,
+        propName,
+        prop,
+        computedValue,
+        onChange: (value: PropValue) =>
+          initialize ? initialize(key, value) : onChange(propName, value),
+      };
+      if (meta.control === "color") {
+        return (
+          <PropertyLabelContext.Provider value={label} key={key}>
+            <TextControl
+              {...control}
+              meta={{
+                type: "string",
+                control: "text",
+                required: false,
+                label,
+              }}
+              renderInput={(readOnly) => (
+                <ObjectColor
+                  instanceKey={instanceKey}
+                  instanceId={instanceId}
+                  name={propName}
+                  previewPath={
+                    child.prefix
+                      ? undefined
+                      : { name: prefix! + "path", value: name }
+                  }
+                  text={typeof computedValue === "string" ? computedValue : ""}
+                  disabled={readOnly}
+                  onChange={control.onChange}
+                  onReset={() => remove([propName])}
+                />
+              )}
+            />
+          </PropertyLabelContext.Provider>
+        );
+      }
+      return (
+        <PropertyLabelContext.Provider value={label} key={key}>
+          {renderControl({ ...control, meta: { ...meta, label } })}
+        </PropertyLabelContext.Provider>
+      );
+    };
+    const removeChild = () => {
+      const prefixes = new Set<string>();
+      const collect = (node: ObjectPropNode) => {
+        if (node.prefix) {
+          prefixes.add(node.prefix);
+        }
+        node.children.forEach(collect);
+      };
+      collect(child);
+      remove(
+        [...saved.keys()].filter((key) =>
+          prefixes.has(getPropRowField(key, namespace)?.prefix ?? "")
+        )
+      );
+    };
+    const editable = !prefix || context.canEditRow(namespace, prefix);
+    const nested =
+      meta?.control === "object" ||
+      child.children.size > 0 ||
+      (prefix && computed.get(prefix + "object") === true);
+    const nestedPanel = nested && editable && (
+      <ObjectPanel
+        key={name}
+        context={context}
+        node={child}
+        properties={meta?.control === "object" ? meta.properties : {}}
+        path={[...path, name]}
+        label={title}
+        labelId={childLabelId}
+      />
+    );
+    if (!design && nestedPanel) {
+      return nestedPanel;
+    }
+    return (
+      <Flex key={name} direction="column" gap="1">
+        {name !== names[0] && <Separator />}
+        <Flex justify="between" align="center" gap="2">
+          {nestedPanel || (
+            <Text
+              id={childLabelId}
+              truncate
+              title={title}
+              css={{ minWidth: 0 }}
+            >
+              {title}
+            </Text>
+          )}
+          {design && node.children.has(name) && (
+            <SmallIconButton
+              type="button"
+              variant="destructive"
+              aria-label="Remove"
+              aria-describedby={childLabelId}
+              icon={<MinusIcon />}
+              onClick={removeChild}
+            />
+          )}
+        </Flex>
+        {design && missingMessage && (
+          <Text role="alert" color="destructive" variant="tiny">
+            {missingMessage}
+          </Text>
+        )}
+        {editable &&
+          !nested &&
+          meta &&
+          prefix &&
+          (renderLeaf
+            ? renderLeaf({
+                context,
+                prefix,
+                path: [...path, name],
+                meta,
+                field,
+                initialize,
+              })
+            : field("value", "Value"))}
+      </Flex>
+    );
+  };
   const content = (
     <Flex
       direction="column"
@@ -292,175 +520,29 @@ const ObjectPanel = ({
           {label}
         </Text>
       )}
-      {design && node.children.size === 0 && (
+      {design && names.length === 0 && (
         <Text color="moreSubtle">No properties added.</Text>
       )}
-      {[...node.children].map(([name, child], index) => {
-        const meta = Object.hasOwn(properties, name)
-          ? properties[name]
-          : undefined;
-        const missingMessage =
-          !meta && context.options?.[namespace]?.properties !== undefined
-            ? context.missingMessage?.([...path, name], context.options)
-            : undefined;
-        if (!design && !meta) {
-          return null;
-        }
-        const title = meta?.label ?? name;
-        const childLabelId = `${id}-${index}`;
-        const prefix = child.prefix;
-        const field = (key: string, label: string) => {
-          if (!meta || !prefix) {
-            return null;
-          }
-          const propName = prefix + key;
-          const prop = saved.get(propName);
-          if (!design && !prop) {
-            return;
-          }
-          const computedValue =
-            !prop && key === "value"
-              ? (computed.get(propName) ?? meta.defaultValue)
-              : computed.get(propName);
-          const control = {
-            instanceId,
-            propName,
-            prop,
-            computedValue,
-            onChange: (value: PropValue) => onChange(propName, value),
-          };
-          if (meta.control === "color") {
-            return (
-              <PropertyLabelContext.Provider value={label} key={key}>
-                <TextControl
-                  {...control}
-                  meta={{
-                    type: "string",
-                    control: "text",
-                    required: false,
-                    label,
-                  }}
-                  renderInput={(readOnly) => (
-                    <ObjectColor
-                      instanceKey={instanceKey}
-                      instanceId={instanceId}
-                      name={propName}
-                      text={
-                        typeof computedValue === "string" ? computedValue : ""
-                      }
-                      disabled={readOnly}
-                      onChange={control.onChange}
-                      onReset={() => remove([propName])}
-                    />
-                  )}
-                />
-              </PropertyLabelContext.Provider>
-            );
-          }
-          return (
-            <PropertyLabelContext.Provider value={label} key={key}>
-              {renderControl({ ...control, meta: { ...meta, label } })}
-            </PropertyLabelContext.Provider>
-          );
-        };
-        const removeChild = () => {
-          const prefixes = new Set<string>();
-          const collect = (node: ObjectPropNode) => {
-            if (node.prefix) {
-              prefixes.add(node.prefix);
-            }
-            node.children.forEach(collect);
-          };
-          collect(child);
-          remove(
-            [...saved.keys()].filter((key) =>
-              prefixes.has(getPropRowField(key, namespace)?.prefix ?? "")
-            )
-          );
-        };
-        const editable = !prefix || context.canEditRow(namespace, prefix);
-        const nested =
-          meta?.control === "object" ||
-          child.children.size > 0 ||
-          (prefix && computed.get(prefix + "object") === true);
-        const nestedPanel = nested && editable && (
-          <ObjectPanel
-            key={name}
-            context={context}
-            node={child}
-            properties={meta?.control === "object" ? meta.properties : {}}
-            path={[...path, name]}
-            label={title}
-            labelId={childLabelId}
-          />
-        );
-        if (!design && nestedPanel) {
-          return nestedPanel;
-        }
-        return (
-          <Flex key={name} direction="column" gap="1">
-            {index > 0 && <Separator />}
-            <Flex justify="between" align="center" gap="2">
-              {nestedPanel || (
-                <Text
-                  id={childLabelId}
-                  truncate
-                  title={title}
-                  css={{ minWidth: 0 }}
-                >
-                  {title}
-                </Text>
-              )}
-              {design && !context.readOnlyRows && (
-                <SmallIconButton
-                  type="button"
-                  variant="destructive"
-                  aria-label="Remove"
-                  aria-describedby={childLabelId}
-                  icon={<MinusIcon />}
-                  onClick={removeChild}
-                />
-              )}
-            </Flex>
-            {design && missingMessage && (
-              <Text role="alert" color="destructive" variant="tiny">
-                {missingMessage}
-              </Text>
-            )}
-            {!context.readOnlyRows &&
-              editable &&
-              !nested &&
-              meta &&
-              prefix &&
-              (renderLeaf
-                ? renderLeaf({
-                    context,
-                    prefix,
-                    path: [...path, name],
-                    meta,
-                    field,
-                  })
-                : field("value", "Value"))}
-          </Flex>
-        );
-      })}
+      {all
+        ? all(context, node, renderRow)
+        : names.map((name) => renderRow(name))}
     </Flex>
   );
   if (!design) {
     return content;
   }
-  const boundValue = computed.get(target);
-  const footer = path.length === 0 && context.renderFooter?.(context, node);
+  const boundValue = computed.get(prop?.name ?? target);
   const size =
     prop && boundValue && typeof boundValue === "object"
       ? Object.keys(boundValue).length
-      : node.children.size;
+      : names.length;
   const panel = (
     <FloatingPanel
+      placement="bottom-within"
       title={label}
       titleSuffix={
         !prop &&
-        !context.readOnlyRows && (
+        !all && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <SectionTitleButton
@@ -495,12 +577,6 @@ const ObjectPanel = ({
               {formatJsonValue(boundValue)}
             </Text>
           )}
-          {footer && (
-            <>
-              <Separator />
-              <Box css={{ padding: theme.panel.paddingInline }}>{footer}</Box>
-            </>
-          )}
         </>
       }
     >
@@ -518,15 +594,14 @@ const ObjectPanel = ({
     <BindableExpressionControl
       {...binding}
       showBinding={
-        ((!footer && node.children.size === 0) || Boolean(prop)) &&
-        binding.showBinding
+        (node.children.size === 0 || Boolean(prop)) && binding.showBinding
       }
       value={boundValue}
       onChangeValue={(value) => onChange(target, { type: "json", value })}
       onChangeExpression={(value) =>
-        onChange(target, { type: "expression", value })
+        onChange(prop?.name ?? target, { type: "expression", value })
       }
-      onRemove={() => remove([target])}
+      onRemove={context.resetBinding ?? (() => remove([target]))}
       renderControl={() => panel}
     />
   );
@@ -551,10 +626,15 @@ const ObjectPanel = ({
       label={
         <PropertyLabelContext.Provider value={label}>
           <PropertyLabel
-            name={marker ?? namespace}
+            name={context.resetProp ?? marker ?? namespace}
             metaName={namespace}
-            deletable={!context.readOnlyRows || Boolean(prop)}
-            onDelete={() => remove(prop ? [target] : [...saved.keys()])}
+            onDelete={() =>
+              context.resetProp
+                ? remove([context.resetProp])
+                : context.resetBinding
+                  ? context.resetBinding(boundValue)
+                  : remove(prop ? [target] : [...saved.keys()])
+            }
           />
         </PropertyLabelContext.Provider>
       }

@@ -42,7 +42,6 @@ export type CodeControlBehavior = {
     value: string
   ) =>
     | { success: false; issue: CodeIssue }
-    | { success: true; commit: () => void; issue?: CodeIssue }
     | { success: true; value: string; issue?: CodeIssue };
   validateBinding: (value: unknown, label: string) => string | undefined;
   getFixedValue: (
@@ -104,9 +103,7 @@ export const CodeControl = ({
   computedProps,
   onChange,
   behavior,
-  allowReplace = true,
 }: (ControlProps<"code"> | ControlProps<"codetext">) & {
-  allowReplace?: boolean;
   behavior?: CodeControlBehavior;
 }) => {
   const [error, setError] = useState<CodeIssue>();
@@ -142,10 +139,6 @@ export const CodeControl = ({
         const result = behavior.processValue(value);
         setError(result.issue);
         if (result.success === false) {
-          return;
-        }
-        if ("commit" in result) {
-          result.commit();
           return;
         }
         storedValue = result.value;
@@ -195,7 +188,6 @@ export const CodeControl = ({
         <Flex gap="1" align="center">
           <PropertyLabel
             name={propName}
-            deletable={allowReplace}
             readOnly={binding.bindingState.overwritable === false}
           />
           {errorInfo}
@@ -204,7 +196,6 @@ export const CodeControl = ({
     >
       <BindableExpressionControl
         {...binding}
-        showBinding={(allowReplace || binding.bound) && binding.showBinding}
         value={localValue.value}
         validate={(value) =>
           behavior

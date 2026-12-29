@@ -29,6 +29,7 @@ import { getContentModePropNamesByTag } from "@webstudio-is/project-build/runtim
 import type { PropMeta, Prop, Asset, WsComponentMeta } from "@webstudio-is/sdk";
 import {
   Label as BaseLabel,
+  type NumberField,
   useIsTruncated,
   Tooltip,
   Box,
@@ -83,6 +84,10 @@ export type ControlProps<Control> = {
   onPreview?: (value: string | undefined) => void;
   separatorAfter?: string;
   normalizeOption?: (value: string) => string;
+  numberProps?: Pick<
+    ComponentProps<typeof NumberField>,
+    "min" | "max" | "step" | "increment"
+  >;
   onChange: (value: PropValue) => void;
 };
 

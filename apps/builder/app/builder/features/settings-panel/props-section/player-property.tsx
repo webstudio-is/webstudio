@@ -5,7 +5,7 @@ import type { ObjectLeafProps } from "./object-control";
 
 export const renderPlayerProperty = (
   component: string,
-  { context, prefix, field, meta }: ObjectLeafProps,
+  { context, prefix, field, meta, initialize }: ObjectLeafProps,
   renderDiscrete?: () => ReactNode
 ) => {
   const { design, computed, instanceId } = context;
@@ -21,6 +21,11 @@ export const renderPlayerProperty = (
         component={component}
         name={key}
         prefix={prefix}
+        onGroupChange={
+          initialize && !animated
+            ? (value) => initialize("group", { type: "string", value })
+            : undefined
+        }
         instanceId={instanceId}
         values={computed}
       />

@@ -16,35 +16,31 @@
 
 import { clamp } from "@react-aria/utils";
 import { css } from "../../stitches.config";
-import { cssVar } from "../../css-var";
 
-const cursorForeground = cssVar("--foreground-primary");
-const cursorBackground = cssVar("--background-primary");
-const cursorShadow = `oklch(from ${cursorForeground} l c h / 40%)`;
+const scrubCursor = (caret: string, arrows: string, fallback: string) => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" fill="#fff" stroke="#111"><path paint-order="stroke" stroke-width="2" d="${caret}"/><path d="${arrows}"/></svg>`;
+  const src = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  const cursor = `url("${src}") 16 16, ${fallback}!important`;
+  return { src, style: css({ cursor, "*": { cursor } }) };
+};
+
+const cursors = {
+  horizontal: scrubCursor(
+    "M12 3.25h8v1.5h-3.25v22.5H20v1.5h-8v-1.5h3.25V4.75H12z",
+    "M3 16l5-4v8zm26 0-5-4v8z",
+    "ew-resize"
+  ),
+  vertical: scrubCursor(
+    "M12 8.25h8v1.5h-3.25v12.5H20v1.5h-8v-1.5h3.25V9.75H12z",
+    "M16 2l-4 5h8zm0 28-4-5h8z",
+    "ns-resize"
+  ),
+};
 
 const scrubUI = css({
   "*": {
     userSelect: "none!important",
     touchAction: "none!important",
-  },
-});
-
-const cursorUI = css({
-  variants: {
-    direction: {
-      horizontal: {
-        cursor: "ew-resize!important",
-        "*": {
-          cursor: "ew-resize!important",
-        },
-      },
-      vertical: {
-        cursor: "ns-resize!important",
-        "*": {
-          cursor: "ns-resize!important",
-        },
-      },
-    },
   },
 });
 
@@ -66,7 +62,7 @@ export type NumericScrubOptions = {
   getAcceleration?: () => number | undefined;
   minValue?: NumericScrubValue;
   maxValue?: NumericScrubValue;
-  distanceThreshold?: number;
+  distanceThreshold?: number | { pixels: number };
   getInitialValue: () => number;
   onStart?: () => void;
   getValue?: (
@@ -84,7 +80,7 @@ export type NumericScrubOptions = {
 
 type NumericScrubState = {
   value: number;
-  cursor?: SVGElement;
+  cursor?: HTMLImageElement;
   direction: NumericScrubDirection;
   status: "idle" | "scrubbing";
   /**
@@ -137,23 +133,6 @@ const addScrubUi = () => {
   };
 };
 
-const addCursorUI = (direction: NumericScrubDirection) => {
-  const cursorClassNames = cursorUI({ direction }).toString().split(" ");
-
-  const timerId = setTimeout(() => {
-    for (const cursorClassName of cursorClassNames) {
-      window.document.documentElement.classList.add(cursorClassName);
-    }
-  }, scrubTimeout);
-
-  return () => {
-    for (const cursorClassName of cursorClassNames) {
-      window.document.documentElement.classList.remove(cursorClassName);
-    }
-    clearTimeout(timerId);
-  };
-};
-
 const isWindows = () => {
   if (typeof window !== "undefined") {
     return navigator.platform.toLowerCase().includes("win");
@@ -169,7 +148,6 @@ export const numericScrubControl = (
   const {
     getInitialValue,
     onStart,
-    getValue = getValueDefault,
     direction = "horizontal",
     distanceThreshold = 0,
     onValueInput,
@@ -211,7 +189,23 @@ export const numericScrubControl = (
     }
   };
 
-  let disposeCursorUI: () => void | undefined;
+  const cancel = () => {
+    const scrubbing = state.status === "scrubbing";
+    cleanup();
+    if (scrubbing) {
+      onAbort?.();
+    }
+  };
+
+  const cursor = cursors[direction];
+  const cursorClass = cursor.style().toString();
+  const canScrub = (node: EventTarget | null): node is Element =>
+    node instanceof Element &&
+    !node.matches(":disabled") &&
+    shouldHandleEvent?.(node) !== false;
+
+  const removeCursor = () =>
+    document.documentElement.classList.remove(cursorClass);
 
   // Called on ESC key press or in cases of third-party pointer lock exit.
   const handlePointerLockChange = () => {
@@ -222,7 +216,22 @@ export const numericScrubControl = (
       return;
     }
 
-    disposeCursorUI?.();
+    removeCursor();
+    if (!state.cursor) {
+      const image = document.createElement("img");
+      image.src = cursor.src;
+      image.alt = "";
+      Object.assign(image.style, {
+        position: "fixed",
+        pointerEvents: "none",
+        zIndex: Number.MAX_SAFE_INTEGER.toString(),
+        left: `${mouseState.x}px`,
+        top: `${mouseState.y}px`,
+        transform: "translate(-50%, -50%)",
+      });
+      document.documentElement.appendChild(image);
+      state.cursor = image;
+    }
   };
 
   // Cannot define `event:` as PointerEvent,
@@ -256,10 +265,7 @@ export const numericScrubControl = (
       case "pointerdown": {
         cleanup();
 
-        if (
-          event.target &&
-          shouldHandleEvent?.(event.target as Node) === false
-        ) {
+        if (!canScrub(event.target)) {
           return;
         }
         // light touches don't register corresponding pointerup
@@ -271,15 +277,14 @@ export const numericScrubControl = (
         mouseState.y = event.clientY;
 
         onStart?.();
-        state.value = getInitialValue();
+        state.value =
+          typeof distanceThreshold === "number" ? getInitialValue() : 0;
 
-        disposeOnCleanup(() =>
-          requestPointerLock(state, mouseState, event, targetNode)
-        );
+        disposeOnCleanup(() => requestPointerLock(state, event, targetNode));
         disposeOnCleanup(() => addScrubUi());
 
-        disposeCursorUI = addCursorUI(options.direction ?? "horizontal");
-        disposeOnCleanup(() => disposeCursorUI);
+        document.documentElement.classList.add(cursorClass);
+        disposeOnCleanup(() => removeCursor);
 
         disposeOnCleanup(() => {
           const abortController = new AbortController();
@@ -326,11 +331,32 @@ export const numericScrubControl = (
 
         const movement = direction === "horizontal" ? movementX : -movementY;
 
-        // console.log("movement", movement, event);
-        mouseState.x = event.clientX;
-        mouseState.y = event.clientY;
+        // A locked pointer moves freely on both axes, even when the value is clamped.
+        if (state.cursor) {
+          mouseState.x = wrapAround(
+            mouseState.x + movementX,
+            0,
+            globalThis.innerWidth
+          );
+          mouseState.y = wrapAround(
+            mouseState.y + movementY,
+            0,
+            globalThis.innerHeight
+          );
+          state.cursor.style.left = `${mouseState.x}px`;
+          state.cursor.style.top = `${mouseState.y}px`;
+        } else {
+          mouseState.x = event.clientX;
+          mouseState.y = event.clientY;
+        }
 
-        const nextValue = getValue(state, movement, options);
+        // Accumulate pointer distance separately from the value's scale and precision.
+        const pixels =
+          state.status === "idle" && typeof distanceThreshold !== "number";
+        const getValue = options.getValue ?? getValueDefault;
+        const nextValue = pixels
+          ? state.value + movement
+          : getValue(state, movement, options);
         if (nextValue === state.value) {
           break;
         }
@@ -339,7 +365,11 @@ export const numericScrubControl = (
         if (state.status !== "scrubbing") {
           const initialValue = getInitialValue();
           // If the value is not changing enough, we don't want to start scrubbing.
-          if (Math.abs(initialValue - nextValue) < distanceThreshold) {
+          if (
+            typeof distanceThreshold === "number"
+              ? Math.abs(initialValue - nextValue) < distanceThreshold
+              : Math.abs(nextValue) < distanceThreshold.pixels
+          ) {
             return;
           }
           // We need to reset the value to the initial so that the actual value starts from the initial value
@@ -355,30 +385,11 @@ export const numericScrubControl = (
           preventDefault: () => event.preventDefault(),
         });
 
-        if (state.cursor) {
-          // When cursor moves out of the browser window
-          // we want it to come back from the other side
-          const top = wrapAround(
-            Number.parseFloat(state.cursor.style.top) + movementY,
-            0,
-            globalThis.innerHeight
-          );
-          const left = wrapAround(
-            Number.parseFloat(state.cursor.style.left) + movementX,
-            0,
-            globalThis.innerWidth
-          );
-
-          // We allow movement on both axis to allow user to
-          // move cursor away from the value text to not obscure it
-          state.cursor.style.top = `${top}px`;
-          state.cursor.style.left = `${left}px`;
-        }
         break;
       }
 
       case "pointercancel": {
-        cleanup();
+        cancel();
         break;
       }
 
@@ -392,7 +403,7 @@ export const numericScrubControl = (
         }
 
         if (document.pointerLockElement === null) {
-          cleanup();
+          cancel();
         }
         break;
       }
@@ -401,6 +412,29 @@ export const numericScrubControl = (
 
   const abortController = new AbortController();
   const eventOptions = { signal: abortController.signal };
+
+  let hovered: Element | undefined;
+  const setHover = (node?: Element) => {
+    if (node !== hovered) {
+      hovered?.classList.remove(cursorClass);
+      hovered = node;
+      hovered?.classList.add(cursorClass);
+    }
+  };
+  // Spacing handles attach the control after the pointer has already entered.
+  if (targetNode.matches(":hover")) {
+    const node =
+      targetNode.querySelector(":hover:not(:has(:hover))") ?? targetNode;
+    if (canScrub(node)) {
+      setHover(node);
+    }
+  }
+  const updateHover = (event: Event) => {
+    setHover(canScrub(event.target) ? event.target : undefined);
+  };
+  targetNode.addEventListener("pointerover", updateHover, eventOptions);
+  targetNode.addEventListener("pointermove", updateHover, eventOptions);
+  targetNode.addEventListener("pointerout", () => setHover(), eventOptions);
 
   const eventNames = [
     "pointerup",
@@ -424,6 +458,7 @@ export const numericScrubControl = (
 
   return () => {
     abortController.abort();
+    setHover();
     cleanup();
   };
 };
@@ -441,7 +476,6 @@ const requestPointerLockSafe = async (targetNode: HTMLElement | SVGElement) => {
 
 const requestPointerLock = (
   state: NumericScrubState,
-  mouseState: { x: number; y: number },
   event: PointerEvent,
   targetNode: HTMLElement | SVGElement
 ) => {
@@ -473,7 +507,7 @@ const requestPointerLock = (
 
   // Safari supports pointer lock well, but the issue lies with the pointer lock banner.
   // It shifts the entire page down, which creates a poor user experience.
-  if (!isSafari) {
+  if (!isSafari && typeof targetNode.requestPointerLock === "function") {
     disposeOnCleanup(() => {
       const timerId = window.setTimeout(() => {
         state.pointerCaptureRequested = true;
@@ -481,47 +515,11 @@ const requestPointerLock = (
           .then(() => {
             state.pointerCaptureRequested = false;
 
-            if (isDisposed) {
-              if (targetNode.ownerDocument.pointerLockElement === targetNode) {
-                targetNode.ownerDocument.exitPointerLock();
-              }
-              return;
-            }
-
-            const cursorNode =
-              (targetNode.ownerDocument.querySelector(
-                "#numeric-guesture-control-cursor"
-              ) as SVGElement) ||
-              (new DOMParser().parseFromString(
-                `
-              <svg id="numeric-guesture-control-cursor" version="1.1" xmlns="http://www.w3.org/2000/svg" width="46" height="15">
-               <g transform="translate(2 3)">
-                 <path d="M 15 4.5L 15 2L 11.5 5.5L 15 9L 15 6.5L 31 6.5L 31 9L 34.5 5.5L 31 2L 31 4.5Z" fill="${cursorForeground}" fill-rule="evenodd" stroke="${cursorBackground}" stroke-width="2"></path>
-                  <path d="M 15 4.5L 15 2L 11.5 5.5L 15 9L 15 6.5L 31 6.5L 31 9L 34.5 5.5L 31 2L 31 4.5Z" fill="${cursorForeground}" fill-rule="evenodd"></path>
-                </g>
-              </svg>`,
-                "application/xml"
-              ).documentElement as Element as SVGElement);
-
-            cursorNode.style.filter = `drop-shadow(${
-              state.direction === "horizontal" ? "0 1px" : "1px 0"
-            } 1.1px ${cursorShadow})`;
-            cursorNode.style.position = "fixed";
-            cursorNode.style.zIndex = Number.MAX_SAFE_INTEGER.toString();
-
-            cursorNode.style.left = `${mouseState.x}px`;
-            cursorNode.style.top = `${mouseState.y}px`;
-
-            cursorNode.style.transform = `translate(-50%, -50%) ${
-              state.direction === "horizontal"
-                ? "rotate(0deg)"
-                : "rotate(90deg)"
-            }`;
-            state.cursor = cursorNode;
-            if (state.cursor) {
-              targetNode.ownerDocument.documentElement.appendChild(
-                state.cursor
-              );
+            if (
+              isDisposed &&
+              targetNode.ownerDocument.pointerLockElement === targetNode
+            ) {
+              targetNode.ownerDocument.exitPointerLock();
             }
           })
           .catch((error) => {

@@ -1,5 +1,5 @@
 diff --git a/dist/shader-mount.js b/dist/shader-mount.js
-index 8dbf661edce1785ade6b78ca71602c4e8450be02..a7aaaf8d1f4ba81f0d5381e52fbad872ab6b7279 100644
+index 8dbf661edce1785ade6b78ca71602c4e8450be02..6e0237b65840850124ffd84f632d84b54ea8e31d 100644
 --- a/dist/shader-mount.js
 +++ b/dist/shader-mount.js
 @@ -4,6 +4,7 @@
@@ -155,3 +155,34 @@ index 8dbf661edce1785ade6b78ca71602c4e8450be02..a7aaaf8d1f4ba81f0d5381e52fbad872
    }
    gl.detachShader(program, vertexShader);
    gl.detachShader(program, fragmentShader);
+@@ -474,21 +509,15 @@ function createProgram(gl, vertexShaderSource2, fragmentShaderSource) {
+   return program;
+ }
+ const defaultStyle = `@layer paper-shaders {
+-  :where([data-paper-shader]) {
+-    isolation: isolate;
+-    position: relative;
+-
+-    & > canvas {
+-      contain: strict;
+-      display: block;
+-      position: absolute;
+-      inset: 0;
+-      z-index: -1;
+-      width: 100%;
+-      height: 100%;
+-      border-radius: inherit;
+-      corner-shape: inherit;
+-    }
++  :where([data-paper-shader]) > canvas {
++    contain: strict;
++    display: block;
++    width: 100%;
++    /* Fill a sized host without giving an auto-height host the bitmap's intrinsic height. */
++    height: 0;
++    min-height: 100%;
++    border-radius: inherit;
++    corner-shape: inherit;
+   }
+ }`;
+ function isPaperShaderElement(element) {

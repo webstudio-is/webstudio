@@ -12,7 +12,6 @@ import {
 } from "@webstudio-is/sdk";
 import { $externalContentRoots } from "~/shared/external-content-mutations";
 import { registerContainers, serverSyncStore } from "~/shared/sync/sync-stores";
-import { replaceCodeEditorValue } from "~/shared/test-utils";
 import { createDefaultPages } from "@webstudio-is/project-build";
 import { act } from "react-dom/test-utils";
 import { createRoot } from "react-dom/client";
@@ -25,6 +24,7 @@ import {
   $builderMode,
   $propValuesByInstanceSelector,
   $memoryProps,
+  $instancePropOptions,
   $propValuesByInstanceSelectorWithMemoryProps,
   $registeredComponentMetas,
   $selectedPageId,
@@ -51,6 +51,15 @@ import { PlayerControl } from "./player-control";
 
 registerContainers();
 
+const expectPickerOver = (parent: HTMLElement, picker: HTMLElement) => {
+  const panel = parent.getBoundingClientRect();
+  const bounds = picker.getBoundingClientRect();
+  expect
+    .soft(bounds.left + bounds.width / 2)
+    .toBeCloseTo(panel.left + panel.width / 2, 0);
+  expect.soft(bounds.bottom).toBeLessThanOrEqual(window.innerHeight + 1);
+};
+
 test("previews a shader only on the selected instance and saves only a selection", async () => {
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -62,6 +71,7 @@ test("previews a shader only on the selected instance and saves only a selection
   const metas = $registeredComponentMetas.get();
   const permit = $authPermit.get();
   const previews = $memoryProps.get();
+  const shaderAssets = $assets.get();
   const values = $propValuesByInstanceSelector.get();
   const shader: Instance = {
     id: "shader",
@@ -214,13 +224,14 @@ test("previews a shader only on the selected instance and saves only a selection
         page.getByText("Parameters", { exact: true }).elements()
       ).toHaveLength(1);
       await act(async () =>
-        page.getByRole("button", { name: "1 property" }).click()
+        page.getByRole("button", { name: "5 properties" }).click()
       );
       await expect
-        .poll(() => document.querySelector('[role="dialog"] .cm-content'))
+        .poll(() => document.querySelector('[role="dialog"]'))
         .toBeTruthy();
       const panel = document.querySelector<HTMLElement>('[role="dialog"]')!;
-      expect(panel.textContent).toContain("Code");
+      expect(panel.querySelector(".cm-content")).toBeNull();
+      expect(panel.textContent).not.toContain("Code");
       return panel;
     };
     await act(async () =>
@@ -228,39 +239,205 @@ test("previews a shader only on the selected instance and saves only a selection
         parameterOverrides: {
           options: [],
           properties: {
-            amount: { type: "number", control: "number", required: false },
-            flag: { type: "boolean", control: "boolean", required: false },
+            amount: {
+              type: "number",
+              control: "number",
+              required: false,
+              defaultValue: 1,
+            },
+            u_innerGlow: {
+              type: "number",
+              control: "number",
+              required: false,
+              defaultValue: 0.3,
+            },
+            "u_colors[0]": {
+              type: "string",
+              control: "color",
+              required: false,
+              defaultValue: "#ffffff",
+            },
+            "u_colors[1]": {
+              type: "string",
+              control: "color",
+              required: false,
+              defaultValue: "#123456",
+            },
+            u_image: {
+              type: "string",
+              control: "file",
+              required: false,
+              accept: "image/*",
+              defaultValue: "",
+            },
           },
         },
       })
     );
+    const before = $props.get();
     let panel = await openParameters();
+    const innerGlow = () =>
+      panel.querySelectorAll<HTMLInputElement>('input[type="number"]')[1];
+    show("Heatmap");
+    expect(innerGlow().min).toBe("0");
+    expect(innerGlow().max).toBe("");
+    show("Inline");
+    expect(innerGlow().min).toBe("");
+    show("Swirl");
+    expect(panel.textContent).toContain("Inner glow");
+    expect(panel.textContent).toContain("Colors");
+    expect(panel.textContent).toContain("Choose source");
+    expect(panel.querySelector('[aria-label="Add property"]')).toBeNull();
+    expect($props.get()).toBe(before);
+    await act(async () => {
+      $assets.set(
+        new Map([
+          [
+            "texture",
+            {
+              id: "texture",
+              projectId: "project",
+              type: "image",
+              name: "texture.png",
+              filename: "texture",
+              format: "png",
+              size: 10,
+              meta: { width: 16, height: 16 },
+              createdAt: "",
+            },
+          ],
+        ])
+      );
+      await page.getByRole("button", { name: "Choose source" }).click();
+    });
+    await expect
+      .poll(() =>
+        document.querySelector("[data-asset-manager-thumbnail-button]")
+      )
+      .not.toBeNull();
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>("[data-asset-manager-thumbnail-button]")!
+        .dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+        );
+    });
+    await expect
+      .poll(() =>
+        [...$props.get().values()].some(
+          (prop) => prop.type === "asset" && prop.value === "texture"
+        )
+      )
+      .toBe(true);
+    await act(async () => {
+      serverSyncStore.undo();
+    });
+    expect($props.get().size).toBe(before.size);
+    const colorChange = async (value: string) => {
+      await act(async () =>
+        panel.querySelector<HTMLElement>('[data-id="u_colors[0]"]')!.click()
+      );
+      await expect
+        .poll(() => document.querySelector("color-input"))
+        .not.toBeNull();
+      const color = document.querySelector("color-input")!;
+      expectPickerOver(
+        panel,
+        color.closest<HTMLElement>("[data-floating-panel]")!
+      );
+      await act(async () => {
+        color.dispatchEvent(new Event("open"));
+        color.dispatchEvent(
+          new CustomEvent("change", { detail: { value, colorspace: "srgb" } })
+        );
+      });
+      const preview = [...($memoryProps.get().get(key)?.values() ?? [])];
+      await act(async () => {
+        document.dispatchEvent(new PointerEvent("pointerup"));
+        color.dispatchEvent(new Event("close"));
+      });
+      await act(async () => userEvent.keyboard("{Escape}"));
+      return preview;
+    };
+    const preview = await colorChange("#112233");
+    const pathFor = (name: string) =>
+      [...$props.get().values()].find(
+        (prop) => prop.type === "string[]" && prop.value[0] === name
+      );
+    const first = pathFor("u_colors[0]")!;
+    expect(first).toBeDefined();
+    const [top, bottom] =
+      panel.querySelectorAll<HTMLElement>("[data-list-item]");
+    top.scrollIntoView({ block: "center" });
+    const { x, y } = top.getBoundingClientRect();
+    const destination = bottom.getBoundingClientRect();
+    const point = {
+      clientX: x + 12,
+      clientY: destination.bottom - 2,
+      bubbles: true,
+    };
+    await act(async () => {
+      top.dispatchEvent(
+        new PointerEvent("pointerdown", { ...point, clientY: y + 4 })
+      );
+      bottom.dispatchEvent(new PointerEvent("pointermove", point));
+      await new Promise(requestAnimationFrame);
+    });
+    await act(async () => {
+      bottom.dispatchEvent(new PointerEvent("pointerup", point));
+      bottom.click();
+    });
+    expect(pathFor("u_colors[1]")?.id).toBe(first.id);
+    await colorChange("#334455");
+    expect.soft(pathFor("u_colors[1]")?.id).toBe(first.id);
+    expect.soft(pathFor("u_colors[0]")?.id).not.toBe(first.id);
+    expect
+      .soft(preview)
+      .toContainEqual(
+        expect.objectContaining({ type: "string[]", value: ["u_colors[0]"] })
+      );
+    expect($memoryProps.get().get(key)?.size ?? 0).toBe(0);
+    await act(async () => {
+      $props.set(before);
+    });
+    const glow = panel.querySelectorAll<HTMLInputElement>(
+      'input[type="number"]'
+    )[1];
+    expect(glow.value).toBe("0.3");
+    await act(async () => {
+      await userEvent.fill(glow, "0.75");
+      glow.blur();
+    });
+    const glowPath = [...$props.get().values()].find(
+      (prop) => prop.type === "string[]" && prop.value[0] === "u_innerGlow"
+    );
+    expect(glowPath).toBeDefined();
+    expect(
+      [...$props.get().values()].find(
+        (prop) => prop.name === glowPath!.name.slice(0, -4) + "value"
+      )?.value
+    ).toBe(0.75);
+    await act(async () => {
+      serverSyncStore.undo();
+    });
+    expect($props.get().size).toBe(before.size);
     const input = () =>
       panel.querySelector<HTMLInputElement>('input[type="number"]')!;
-    const edit = async (json: string) => {
-      await replaceCodeEditorValue(json, panel);
-      await act(async () =>
-        panel.querySelector<HTMLElement>(".cm-content")!.blur()
-      );
-    };
-    await edit('{"amount":3}');
-    await expect.poll(() => input()?.value).toBe("3");
+    await act(async () =>
+      panel.querySelector<HTMLElement>('[aria-label="Add"]')!.click()
+    );
+    const palette = pathFor("u_colors")!;
+    expect(
+      [...$props.get().values()].find(
+        (prop) => prop.name === palette.name.slice(0, -4) + "value"
+      )?.value
+    ).toEqual(["#ffffff", "#123456", "#123456"]);
+    await act(async () => serverSyncStore.undo());
+    expect(pathFor("u_colors")).toBeUndefined();
     await act(async () => {
       await userEvent.fill(input(), "7");
       input().blur();
     });
-    const json = () => panel.querySelector(".cm-content")?.textContent;
-    await expect.poll(json).toContain('"amount": 7');
-    await edit('{"flag":true}');
-    await expect
-      .poll(() => panel.querySelector('[title="flag"]'))
-      .not.toBeNull();
-    expect(panel.querySelector('[title="amount"]')).toBeNull();
-    await act(async () => {
-      serverSyncStore.undo();
-    });
-    await expect.poll(json).toContain('"amount": 7');
-    expect(panel.querySelector('[title="flag"]')).toBeNull();
     const savedRows = $props.get();
     const boundRoot: Prop = {
       id: "object",
@@ -301,11 +478,8 @@ test("previews a shader only on the selected instance and saves only a selection
       );
     };
     await show("Inline");
-    await expect.poll(json).toBe("{}");
-    await edit('{"vector":[1,2]}');
     const stored = () =>
       [...$props.get().values()].find((prop) => prop.name === "parameters");
-    await expect.poll(() => stored()?.value).toBe('{"vector":[1,2]}');
     expect($props.get().get(boundRoot.id)).toEqual(boundRoot);
     await act(async () => userEvent.keyboard("{Escape}"));
     await unbind(container);
@@ -366,48 +540,33 @@ test("previews a shader only on the selected instance and saves only a selection
       type: "string",
       value: '{"amount":1,"vector":[1,2]}',
     };
+    const previousOptions = $instancePropOptions.get().get(selector.join(","))!;
+    await act(async () =>
+      setPropOptions(selector.join(","), {
+        ...previousOptions,
+        parameters: { options: ["amount"] },
+      })
+    );
+    panel = await openParameters();
+    await act(async () => {
+      await userEvent.fill(input(), "8");
+      input().blur();
+    });
+    expect.soft(stored()?.value).toBe('{"amount":1}');
+    await act(async () => userEvent.keyboard("{Escape}"));
+    await act(async () => {
+      serverSyncStore.undo();
+      setPropOptions(selector.join(","), previousOptions);
+    });
     await act(async () => {
       $props.set(new Map($props.get()).set(source.id, source));
     });
     panel = await openParameters();
-    await expect.poll(json).toContain('"amount": 7');
-    await edit('{"amount":8,"vector":[3,4]}');
-    await expect.poll(() => input().value).toBe("8");
-    expect($props.get().get(source.id)?.value).toBe(
-      '{"amount":1,"vector":[3,4]}'
-    );
+    expect(input().value).toBe("7");
+    expect($props.get().get(source.id)).toEqual(source);
     const row = [...$props.get().values()].find(
       (prop) => prop.name === "parameterOverrides-example-value"
     )!;
-    const animation: Prop = {
-      id: "timeline",
-      name: "parameterOverrides-example-group",
-      instanceId: shader.id,
-      type: "string",
-      value: "nearest",
-    };
-    await act(async () => {
-      $props.set(new Map($props.get()).set(animation.id, animation));
-    });
-    await act(async () =>
-      page
-        .getByRole("button", { name: "Code", exact: true })
-        .click({ modifiers: ["Alt"] })
-    );
-    expect($props.get().get(source.id)?.value).toBe(
-      '{"amount":1,"vector":[3,4]}'
-    );
-    await edit('{"vector":[3,4]}');
-    await expect.poll(() => $props.get().has(row.id)).toBe(false);
-    expect($props.get().get(source.id)?.value).toBe(
-      '{"amount":1,"vector":[3,4]}'
-    );
-    expect($props.get().get(animation.id)).toEqual(animation);
-    expect($props.get().has("override")).toBe(true);
-    await act(async () => {
-      serverSyncStore.undo();
-    });
-    expect($props.get().get(row.id)).toEqual(row);
     const boundRow: Prop = {
       id: row.id,
       name: row.name,
@@ -429,15 +588,10 @@ test("previews a shader only on the selected instance and saves only a selection
         ])
       );
     });
-    await expect.poll(json).toContain('"amount": 9');
-    await edit('{"amount":11}');
-    await expect
-      .poll(() => panel.querySelector('[aria-invalid="true"]'))
-      .toBeTruthy();
+    await expect.poll(() => input()?.value).toBe("9");
     expect($props.get().get(row.id)).toEqual(boundRow);
-    expect($props.get().get(source.id)?.value).toBe(
-      '{"amount":1,"vector":[3,4]}'
-    );
+    expect($props.get().get(source.id)).toEqual(source);
+    await act(async () => userEvent.keyboard("{Escape}"));
     for (const result of [source.value, null, "{bad"]) {
       await act(async () => {
         $props.set(
@@ -462,21 +616,33 @@ test("previews a shader only on the selected instance and saves only a selection
           ])
         );
       });
-      expect(panel.querySelector('[aria-label="Add property"]')).toBeNull();
-      expect(input()).toBeNull();
-      expect(panel.querySelector('[aria-label="Remove"]')).toBeNull();
-      expect(
-        panel.querySelector('.cm-content[contenteditable="false"]')
-      ).toBeTruthy();
-      expect(panel.querySelector('button[data-variant="bound"]')).toBeTruthy();
-      await unbind();
+      await unbind(container);
       await expect
         .poll(() => $props.get().get(source.id))
         .toMatchObject({ ...source, value: result ?? "{}" });
       expect($props.get().get(row.id)).toEqual(boundRow);
-      expect($props.get().get(animation.id)).toEqual(animation);
     }
-    await act(async () => userEvent.keyboard("{Escape}"));
+    const resetParameters = () =>
+      act(() => {
+        page
+          .getByRole("button", { name: "Parameters", exact: true })
+          .element()
+          .dispatchEvent(
+            new MouseEvent("click", { bubbles: true, altKey: true })
+          );
+      });
+    resetParameters();
+    expect(stored()).toBeUndefined();
+    expect($props.get().get(row.id)).toEqual(boundRow);
+    await show("Inline");
+    await act(async () => {
+      $props.set(new Map([[source.id, { ...source, value: "{bad" }]]));
+    });
+    resetParameters();
+    expect(stored()).toBeUndefined();
+    await act(async () => {
+      $props.set(savedRows);
+    });
     await show("Custom");
     await expect.element(select).toHaveTextContent("Inline");
     expect(container.textContent).not.toContain("Source");
@@ -540,6 +706,7 @@ test("previews a shader only on the selected instance and saves only a selection
     container.remove();
     selectInstance(undefined);
     $memoryProps.set(previews);
+    $assets.set(shaderAssets);
     setPropOptions(selector.join(","), undefined);
     $propValuesByInstanceSelector.set(values);
     $registeredComponentMetas.set(metas);
@@ -1164,7 +1331,9 @@ const setModelOptions = (selector: string, options: PropOptions) =>
 
 test("adds, connects and removes Rive properties independently", async () => {
   const container = document.createElement("div");
-  container.style.cssText = "width: 240px; height: 75vh; overflow: auto";
+  container.dataset.floatingPanelContainer = "";
+  container.style.cssText =
+    "margin-left: 80px; width: 240px; height: 75vh; overflow: auto";
   document.body.appendChild(container);
   const root = createRoot(container);
   const group = "@webstudio-is/sdk-components-animation:AnimateChildren";
@@ -1258,6 +1427,7 @@ test("adds, connects and removes Rive properties independently", async () => {
       .toBeTruthy();
     const panel = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(panel).toBeTruthy();
+    expectPickerOver(container, panel);
     expect(panel.textContent).toContain("No properties added.");
     const choose = async (label: string, value: string, target = panel) => {
       const field = [
@@ -1350,6 +1520,7 @@ test("adds, connects and removes Rive properties independently", async () => {
       .poll(() => document.querySelectorAll('[role="dialog"]').length)
       .toBe(2);
     const child = document.querySelectorAll<HTMLElement>('[role="dialog"]')[1];
+    expectPickerOver(panel, child);
     expect(child.textContent).toContain("No properties added.");
     await add(child, "stockChange");
     expect(child.textContent).not.toContain("No properties added.");

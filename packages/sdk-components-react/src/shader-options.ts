@@ -103,12 +103,14 @@ const derivedInputs = new Set(["u_colorsCount", "u_isImage"]);
 // forward arbitrary properties from a project to the DOM or Paper.
 export const parseShader = ({
   builtIn = false,
+  maxColorCount = 0,
   code = "",
   parameters = "{}",
   parameterOverrides,
   timelineParameter,
 }: {
   builtIn?: boolean;
+  maxColorCount?: number;
   code?: string;
   parameters?: string | Record<string, unknown>;
   parameterOverrides?: Record<string, unknown>;
@@ -148,6 +150,7 @@ export const parseShader = ({
       }
     }
     const values: ShaderParameters = {};
+    let paletteSize: number | undefined;
     const choices = new Map<
       string,
       { options: string[]; defaultValue: string }
@@ -166,12 +169,23 @@ export const parseShader = ({
         value.length &&
         value.every((color) => shaderColor(color))
       ) {
+        let colors = value;
+        if (
+          builtIn &&
+          name === "u_colors" &&
+          Array.isArray(override) &&
+          override.length &&
+          override.length <= maxColorCount &&
+          override.every(shaderColor)
+        ) {
+          colors = override;
+        }
         if (name === "u_colors" && mount.uniforms !== undefined) {
-          values.u_colorsCount ??= value.length;
+          paletteSize = colors.length;
         }
         // Indexed WebGL locations let each stop use the regular color editor
         // and its own animation subscription.
-        value.forEach((color, index) => {
+        colors.forEach((color, index) => {
           values[`${name}[${index}]`] = color;
         });
         continue;
@@ -215,6 +229,9 @@ export const parseShader = ({
       values[name] = textureUrl(override) ?? url;
     }
     const derived = builtIn ? derivedInputs : undefined;
+    if (paletteSize && (builtIn || values.u_colorsCount === undefined)) {
+      values.u_colorsCount = paletteSize;
+    }
     if (
       timelineParameter !== undefined &&
       timelineParameter !== "u_time" &&
@@ -288,14 +305,56 @@ export const parseShader = ({
   }
 };
 
-export const getShaderOptions = ({
-  derived,
-  values,
-  choices,
-  timelineParameter,
-}: NonNullable<ReturnType<typeof parseShader>>): PropOptions => {
+// The linked program excludes unused declarations and resolves macros. Vectors
+// and arrays have no reliable color or other UI semantics without explicit JSON.
+export const getLinkedInputs = (canvas: HTMLCanvasElement) => {
+  const gl = canvas.getContext("webgl2");
+  const program = gl?.getParameter(gl.CURRENT_PROGRAM);
+  const inputs: ShaderParameters = {};
+  if (!gl || !program) {
+    return inputs;
+  }
+  const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
+  for (let index = 0; index < count; index++) {
+    const info = gl.getActiveUniform(program, index);
+    if (!info || !isUniformName(info.name) || info.size !== 1) {
+      continue;
+    }
+    const { name, type } = info;
+    // Paper supplies these in its vertex shader, even for an unrelated fragment.
+    if (
+      name === "u_imageAspectRatio" ||
+      (name.startsWith("u_") && Object.hasOwn(sizingDefaults, name.slice(2)))
+    ) {
+      continue;
+    }
+    const location = gl.getUniformLocation(program, name);
+    if (!location) {
+      continue;
+    }
+    if (type === gl.SAMPLER_2D) {
+      inputs[name] = "";
+    }
+    if (type === gl.FLOAT || type === gl.BOOL) {
+      inputs[name] = gl.getUniform(program, location);
+    }
+  }
+  return inputs;
+};
+
+export const getShaderOptions = (
+  {
+    derived,
+    values,
+    choices,
+    timelineParameter,
+  }: NonNullable<ReturnType<typeof parseShader>>,
+  linked?: ShaderParameters
+): PropOptions => {
   const properties: Record<string, PropMeta> = {};
-  for (const [name, value] of Object.entries(values)) {
+  for (const [name, value] of Object.entries(
+    linked ? { ...linked, ...values } : values
+  )) {
     if (
       name === timelineParameter ||
       Array.isArray(value) ||
@@ -320,7 +379,15 @@ export const getShaderOptions = ({
             : { type: "number", control: "number", required: false };
     properties[name].defaultValue ??= value;
   }
-  return { parameterOverrides: { options: [], properties } };
+  const result: PropOptions = {
+    parameterOverrides: { options: [], properties },
+  };
+  if (linked) {
+    result.parameters = {
+      options: Object.keys(linked).filter((name) => !(name in values)),
+    };
+  }
+  return result;
 };
 
 // Projects saved before the Inline rename still use Custom.

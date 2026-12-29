@@ -8,6 +8,7 @@ import {
   Select,
   IconButton,
   InputField,
+  NumberField,
   Text,
   PopoverSeparator,
   Separator,
@@ -28,7 +29,6 @@ import {
   isBaseWidthBreakpoint,
 } from "@webstudio-is/project-build/runtime";
 import { ConditionInput } from "./condition-input";
-import { CssValueInput } from "~/builder/features/style-panel/shared/css-value-input";
 import { useDraftValue } from "~/builder/shared/use-draft-value";
 import { buildBreakpointFromEditorState } from "./breakpoint-editor-utils";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
@@ -149,60 +149,22 @@ const BreakpointEditorItem = ({
                 }
               />
               <Box css={{ flexShrink: 1 }}>
-                <CssValueInput
+                <NumberField
                   aria-label="Breakpoint width"
-                  styleSource="local"
-                  property="width"
-                  value={{
-                    type: "unit",
-                    value: width,
-                    unit: "px",
-                  }}
-                  intermediateValue={
-                    !hasCondition && invalid
-                      ? { type: "invalid", value: String(width) }
-                      : {
-                          type: "unit",
-                          value: width,
-                          unit: "px",
-                        }
-                  }
+                  value={width}
+                  min={0}
+                  color={!hasCondition && invalid ? "error" : undefined}
                   disabled={hasCondition}
-                  getOptions={() => []}
-                  onChange={(value) => {
-                    if (value?.type === "unit") {
-                      localValue.set({
-                        ...localValue.value,
-                        [field]: Math.max(0, value.value),
-                      });
-                    } else if (value?.type === "intermediate") {
-                      const parsed = parseFloat(value.value);
-                      if (!isNaN(parsed)) {
-                        localValue.set({
-                          ...localValue.value,
-                          [field]: Math.max(0, parsed),
-                        });
-                      }
-                    }
-                  }}
-                  onChangeComplete={(event) => {
-                    if (event.value.type === "unit") {
-                      localValue.set({
-                        ...localValue.value,
-                        [field]: Math.max(0, event.value.value),
-                      });
-                      localValue.save();
-                    }
-                  }}
-                  onHighlight={() => {}}
-                  onAbort={() => {
+                  suffix={
+                    <Text variant="unit" color="subtle">
+                      PX
+                    </Text>
+                  }
+                  onChangeComplete={(value) => {
                     localValue.set({
                       ...localValue.value,
-                      [field]: initialValue[field],
+                      [field]: Number(value),
                     });
-                  }}
-                  onReset={() => {
-                    localValue.set({ ...localValue.value, [field]: 0 });
                     localValue.save();
                   }}
                 />

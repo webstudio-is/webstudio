@@ -2,7 +2,7 @@ import { ShaderIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
 import { props } from "./__generated__/shader.props";
-import { playerPropertyFields, playerProps, playerSource } from "./player-meta";
+import { playerObject, playerProps, playerSource } from "./player-meta";
 import { paperEffects } from "./__generated__/paper-effects";
 
 const numberProp = {
@@ -73,14 +73,9 @@ export const meta: WsComponentMeta = {
         "Turn on to match a shader input to the animation’s progress. Turn off to play and pause the shader with the group.",
     },
     parameterOverrides: {
-      required: false,
-      type: "object",
-      control: "object",
-      label: "Parameters",
+      ...playerObject("Parameters"),
       description:
         "Change individual inputs without editing the shader. Connect a number or color to an Animation Group to animate it.",
-      properties: {},
-      rowFields: playerPropertyFields,
     },
     code: {
       required: false,

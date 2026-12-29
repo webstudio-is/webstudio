@@ -1,12 +1,14 @@
 import {
   getShaderEffect,
   normalizeShaderName,
+  parseShader,
 } from "@webstudio-is/sdk-components-react/shader-options";
 import { getObjectPropOwner } from "@webstudio-is/sdk/runtime";
+import { getShaderNumberProps } from "./shader-number-props";
 import { renderPlayerProperty } from "./player-property";
 import { renderRiveProperty } from "./rive-properties";
 import { ObjectControl } from "./object-control";
-import { ParameterCode } from "./parameter-code";
+import { ParameterRows, initializeParameter } from "./parameter-rows";
 import { getAncestorReferenceMeta } from "@webstudio-is/sdk-components-registry/metas";
 import { PlayerControl } from "./animation/player-control";
 import { useMemo, useState } from "react";
@@ -300,21 +302,55 @@ const renderProperty = (
       component === "Shader" && propName === "parameterOverrides"
         ? logic.initialProps.find((item) => item.propName === "parameters")
         : undefined;
+    const sourceBinding =
+      !effect && !prop && parameters?.prop?.type === "expression"
+        ? parameters.prop
+        : undefined;
     return (
       <ObjectControl
         key={propName}
-        readOnlyRows={!effect && parameters?.prop?.type === "expression"}
-        renderFooter={
-          parameters && !(effect && prop)
-            ? (context, node) => (
-                <ParameterCode
-                  key={selectedInstanceKey + ":" + String(shader)}
+        resetProp={
+          !effect &&
+          parameters?.prop?.type === "string" &&
+          !parseShader({ parameters: parameters.prop.value })
+            ? parameters.prop.name
+            : undefined
+        }
+        getNumberProps={
+          propName === "parameterOverrides" &&
+          effect &&
+          typeof shader === "string"
+            ? (name) => getShaderNumberProps(shader, name)
+            : undefined
+        }
+        renderProperties={
+          parameters
+            ? (context, node, render) => (
+                <ParameterRows
                   context={context}
                   node={node}
-                  source={parameters.prop}
-                  preset={Boolean(effect)}
+                  render={render}
+                  maxColors={effect?.maxColorCount}
                 />
               )
+            : undefined
+        }
+        initialUpdates={
+          parameters && !effect
+            ? (context, name, meta) =>
+                initializeParameter(context, name, meta, parameters.prop)
+            : undefined
+        }
+        resetBinding={
+          sourceBinding
+            ? (value) =>
+                logic.handleChangeByPropName("parameters", {
+                  type: "string",
+                  value:
+                    typeof value === "string"
+                      ? value
+                      : JSON.stringify(value ?? {}),
+                })
             : undefined
         }
         missingMessage={
@@ -352,7 +388,7 @@ const renderProperty = (
         meta={meta}
         values={targetPropValues}
         fields={item.fields ?? []}
-        prop={prop}
+        prop={prop ?? sourceBinding}
         onChange={logic.handleChangeByPropName}
       />
     );

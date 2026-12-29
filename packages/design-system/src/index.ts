@@ -61,6 +61,7 @@ export * from "./components/chip";
 export * from "./components/pro-chip";
 export * from "./components/component-card";
 export * from "./components/input-field";
+export { NumberField } from "./components/number-field";
 export * from "./components/nested-input-button";
 export * from "./components/panel-tabs";
 export * from "./components/split-view";

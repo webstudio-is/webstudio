@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, useEffect, useId } from "react";
+import { useEffect, useId } from "react";
 import { useStore } from "@nanostores/react";
 import { findApplicableMedia } from "@webstudio-is/css-engine";
 import {
@@ -6,10 +6,7 @@ import {
   Text,
   Flex,
   Label,
-  type NumericScrubValue,
-  InputField,
-  useScrub,
-  handleNumericInputArrowKeys,
+  NumberField,
 } from "@webstudio-is/design-system";
 import { $breakpoints } from "~/shared/sync/data-stores";
 import { $isResizingCanvas } from "~/shared/nano-states";
@@ -18,70 +15,6 @@ import {
   $selectedBreakpoint,
 } from "~/shared/nano-states";
 import { $canvasWidth } from "~/builder/shared/nano-states";
-
-const useEnhancedInput = ({
-  onChange,
-  onChangeComplete,
-  value,
-  min,
-}: {
-  onChange: (value: NumericScrubValue) => void;
-  onChangeComplete: (value: NumericScrubValue) => void;
-  value: number;
-  min: number;
-}) => {
-  const [intermediateValue, setIntermediateValue] = useState<number>();
-
-  const currentValue = intermediateValue ?? value;
-
-  const handleChange = (nextValue: number) => {
-    onChange(Math.max(nextValue, min));
-    setIntermediateValue(undefined);
-  };
-
-  const handleChangeComplete = (nextValue: number) => {
-    onChangeComplete(Math.max(nextValue, min));
-    setIntermediateValue(undefined);
-  };
-
-  const { scrubRef, inputRef } = useScrub({
-    distanceThreshold: 2,
-    value,
-    onChange: handleChange,
-    onChangeComplete: handleChangeComplete,
-  });
-
-  const getValue = () => {
-    const value = inputRef.current?.valueAsNumber;
-    return typeof value === "number" && Number.isNaN(value) === false
-      ? value
-      : min;
-  };
-
-  return {
-    ref: scrubRef,
-    inputRef,
-    onChange() {
-      setIntermediateValue(getValue());
-    },
-    onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-      if (event.key === "Enter") {
-        handleChangeComplete(getValue());
-        return;
-      }
-      const nextValue = handleNumericInputArrowKeys(currentValue, event);
-      if (nextValue !== currentValue) {
-        event.preventDefault();
-        handleChange(nextValue);
-      }
-    },
-    onBlur() {
-      handleChangeComplete(getValue());
-    },
-    type: "number" as const,
-    value: currentValue,
-  };
-};
 
 export const WidthInput = ({ min }: { min: number }) => {
   const id = useId();
@@ -118,13 +51,6 @@ export const WidthInput = ({ min }: { min: number }) => {
     };
   }, []);
 
-  const inputProps = useEnhancedInput({
-    value: canvasWidth ?? 0,
-    onChange,
-    onChangeComplete,
-    min,
-  });
-
   if (canvasWidth === undefined || selectedBreakpoint === undefined) {
     return null;
   }
@@ -132,8 +58,17 @@ export const WidthInput = ({ min }: { min: number }) => {
   return (
     <Flex gap="2" align="center">
       <Label htmlFor={id}>Width</Label>
-      <InputField
-        {...inputProps}
+      <NumberField
+        value={canvasWidth}
+        min={min}
+        onValueChange={(value, source) => {
+          if (source !== "input" && value !== "") {
+            onChange(value);
+          }
+        }}
+        onChangeComplete={(value) =>
+          onChangeComplete(value === "" ? min : value)
+        }
         id={id}
         suffix={
           <Text
