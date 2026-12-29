@@ -30,7 +30,7 @@ test("hover follows the same changing eligibility as pointerdown and preserves s
   const original = getComputedStyle(input).cursor;
   try {
     pointer(input, "pointerover");
-    expect(getComputedStyle(input).cursor).toContain("16 16, ew-resize");
+    expect(getComputedStyle(input).cursor).toContain("10 10, ew-resize");
     expect(input.selectionEnd).toBe(2);
     variable = true;
     pointer(input, "pointermove");
@@ -100,7 +100,7 @@ test.each(["horizontal", "vertical"] as const)(
       pointer(field, "pointerover");
       const cursor = getComputedStyle(field).cursor;
       expect(cursor).toContain(
-        direction === "horizontal" ? "16 16, ew-resize" : "16 16, ns-resize"
+        direction === "horizontal" ? "10 10, ew-resize" : "10 10, ns-resize"
       );
       pointer(field, "pointerdown");
       vi.advanceTimersByTime(200);
@@ -113,13 +113,13 @@ test.each(["horizontal", "vertical"] as const)(
       await image.decode();
       expect(cursor).toContain(image.src);
       expect(image.getBoundingClientRect()).toMatchObject({
-        left: 64,
-        top: 84,
-        width: 32,
-        height: 32,
+        left: 70,
+        top: 90,
+        width: 20,
+        height: 20,
       });
       const ctx = document.createElement("canvas").getContext("2d")!;
-      ctx.drawImage(image, 0, 0);
+      ctx.drawImage(image, 0, 0, 32, 32);
       const red = (x: number, y: number) =>
         ctx.getImageData(x, y, 1, 1).data[0];
       expect(red(16, 16)).toBeGreaterThan(150);
@@ -134,8 +134,8 @@ test.each(["horizontal", "vertical"] as const)(
         })
       );
       expect(image.getBoundingClientRect()).toMatchObject({
-        left: 70,
-        top: 80,
+        left: 76,
+        top: 86,
       });
       lock.mockReturnValue(null);
       pointer(field, "pointercancel");

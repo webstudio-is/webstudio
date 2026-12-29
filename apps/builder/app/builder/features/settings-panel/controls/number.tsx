@@ -10,6 +10,12 @@ import {
 import { PropertyLabel } from "../property-label";
 import { useBindableControl } from "./use-bindable-control";
 
+// Shift the shortest decimal representation so 0.29 displays as 29, not 28.999999999999996.
+const shiftDecimal = (value: number, places: number) => {
+  const [digits, exponent] = value.toExponential().split("e");
+  return Number(`${digits}e${Number(exponent) + places}`);
+};
+
 export const NumberControl = ({
   meta,
   prop,
@@ -46,6 +52,12 @@ export const NumberControl = ({
   );
 
   const label = humanizeAttribute(meta.label || propName);
+  const { percent, min, max, increment, step } = numberProps ?? {};
+  const display = (value?: number) =>
+    percent && value !== undefined ? shiftDecimal(value, 2) : value;
+  const stored = (value: number | "") =>
+    percent && value !== "" ? shiftDecimal(value, -2) : value;
+  const shown = localValue.value === "" ? "" : display(localValue.value)!;
   return (
     <ResponsiveLayout
       label={
@@ -88,8 +100,13 @@ export const NumberControl = ({
                 id={id}
                 disabled={readOnly}
                 inputRef={inputRef}
-                {...(numberProps ?? { scrubStep: 0.05 })}
-                value={localValue.value}
+                min={display(min)}
+                max={display(max)}
+                step={step === "any" ? step : display(step)}
+                increment={display(increment)}
+                scrubStep={numberProps ? undefined : 0.05}
+                value={shown}
+                suffix={percent ? "%" : undefined}
                 color={
                   isInvalid || binding.fieldError !== undefined
                     ? "error"
@@ -105,13 +122,13 @@ export const NumberControl = ({
                     source !== "scrub" &&
                     (source !== "input" || inputRef.current?.validity.valid)
                   ) {
-                    localValue.set(value);
+                    localValue.set(stored(value));
                   }
                   setIsInvalid(false);
                 }}
                 onChangeComplete={(value) => {
-                  if (value !== localValue.value) {
-                    localValue.set(value);
+                  if (value !== shown) {
+                    localValue.set(stored(value));
                   }
                   localValue.flush();
                 }}

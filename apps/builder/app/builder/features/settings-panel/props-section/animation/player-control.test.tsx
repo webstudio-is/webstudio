@@ -1,5 +1,10 @@
 import "@webstudio-is/design-system/global.css";
 import { getModelProperties } from "@webstudio-is/sdk-components-react/rive-options";
+import {
+  getShaderEffect,
+  getShaderOptions,
+  parseShader,
+} from "@webstudio-is/sdk-components-react/shader-options";
 import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 import { getPropRowField } from "@webstudio-is/sdk/runtime";
 import {
@@ -276,12 +281,74 @@ test("previews a shader only on the selected instance and saves only a selection
     );
     const before = $props.get();
     let panel = await openParameters();
+    const options = $instancePropOptions.get().get(selector.join(","));
+    const effect = getShaderEffect("Gem Smoke")!;
+    const { code } = await effect.load();
+    await act(async () => {
+      setPropOptions(
+        selector.join(","),
+        getShaderOptions(
+          parseShader({
+            code,
+            builtIn: true,
+            maxColorCount: effect.maxColorCount,
+          })!
+        )
+      );
+      const rows = new Map(before);
+      for (const [id, field] of Object.entries({
+        path: { type: "string[]", value: ["u_innerGlow"] as string[] },
+        group: { type: "string", value: "nearest" },
+        start: { type: "number", value: 0.29 },
+        end: { type: "number", value: 1.25 },
+      } as const)) {
+        rows.set(id === "path" ? "override" : id, {
+          id,
+          instanceId: shader.id,
+          name: "parameterOverrides-example-" + id,
+          ...field,
+        });
+      }
+      $props.set(rows);
+    });
+    await show("Gem Smoke");
+    expect(panel.textContent).toContain("Start");
+    expect(panel.textContent).toContain("End");
+    const values = [
+      ...panel.querySelectorAll<HTMLInputElement>('input[type="number"]'),
+    ];
+    expect(values.slice(0, 5).map((input) => input.valueAsNumber)).toEqual([
+      80, 60, 55, 29, 125,
+    ]);
+    expect(values[4].max).toBe("");
+    const controls = [
+      ...panel.querySelectorAll<HTMLElement>(
+        '[data-list-item], input[type="number"], [role="combobox"]'
+      ),
+    ];
+    expect(controls.length).toBeGreaterThan(20);
+    for (const [i, control] of controls.entries()) {
+      const bounds = control.getBoundingClientRect();
+      expect(bounds.top).toBeGreaterThanOrEqual(
+        controls[i - 1]?.getBoundingClientRect().bottom ?? 0
+      );
+    }
+    expect(panel.scrollHeight).toBeGreaterThan(panel.clientHeight);
+    await act(async () => {
+      setPropOptions(selector.join(","), options);
+      $props.set(before);
+    });
     const innerGlow = () =>
       panel.querySelectorAll<HTMLInputElement>('input[type="number"]')[1];
+    const raw = innerGlow();
     show("Heatmap");
+    expect(innerGlow()).toBe(raw);
+    expect(innerGlow().value).toBe("30");
     expect(innerGlow().min).toBe("0");
     expect(innerGlow().max).toBe("");
     show("Inline");
+    expect(innerGlow()).toBe(raw);
+    expect(innerGlow().value).toBe("0.3");
     expect(innerGlow().min).toBe("");
     show("Swirl");
     expect(panel.textContent).toContain("Inner glow");

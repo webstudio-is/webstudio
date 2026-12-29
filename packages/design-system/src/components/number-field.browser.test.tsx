@@ -77,7 +77,8 @@ test("supports modifier keys, bounds, and caller prevention", async () => {
 const drag = (
   input: HTMLInputElement,
   end = "pointerup",
-  movements = [3, 15, -1]
+  movements = [3, 15, -1],
+  target: Element = input
 ) => {
   const container = input.parentElement!;
   // Synthetic pointer events don't create a browser pointer to capture.
@@ -91,7 +92,7 @@ const drag = (
       [end, 0],
     ] as const) {
       act(() => {
-        input.dispatchEvent(
+        target.dispatchEvent(
           new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
         );
       });
@@ -109,10 +110,39 @@ test("a narrow range scrubs in steps, immediately reverses at the limit and rest
   expect(document.activeElement).toBe(input);
 });
 
+test("the field border scrubs without making the suffix interactive", () => {
+  const { input, complete } = render({
+    css: { width: 140 },
+    suffix: <button>Unit</button>,
+  });
+  const field = input.parentElement!;
+  const { right, top, height } = field.getBoundingClientRect();
+  const edge = document.elementFromPoint(right - 1, top + height / 2)!;
+  expect(edge).toBe(field);
+  edge.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+  expect(getComputedStyle(edge).cursor).toContain("10 10, ew-resize");
+  drag(input, "pointerup", [3, 1], edge);
+  expect(complete).toHaveBeenCalledWith(0.55);
+  const button = field.querySelector("button")!;
+  button.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+  expect(getComputedStyle(button).cursor).not.toContain("ew-resize");
+});
+
+test("scrubbing survives adding and removing a text unit", () => {
+  const { input, rerender, complete } = render();
+  act(() => input.focus());
+  for (const suffix of ["%", undefined]) {
+    act(() => rerender({ suffix }));
+    expect(document.activeElement).toBe(input);
+    drag(input, "pointerup", [3, 1]);
+  }
+  expect(complete.mock.calls).toEqual([[0.55], [0.6]]);
+});
+
 test.each(["disabled", "readOnly"])("blocks scrubbing when %s", (key) => {
   const { input, complete, rerender } = render();
   input.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
-  expect(getComputedStyle(input).cursor).toContain("16 16, ew-resize");
+  expect(getComputedStyle(input).cursor).toContain("10 10, ew-resize");
   act(() => rerender({ [key]: true }));
   expect(getComputedStyle(input).cursor).not.toContain("ew-resize");
   drag(input);

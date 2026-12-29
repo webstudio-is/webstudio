@@ -128,6 +128,7 @@ export const NumberField = forwardRef<HTMLDivElement, Props>(
       incomplete?: boolean;
     }>();
     const current = draft?.value ?? (Number.isFinite(value) ? value : "");
+    const unit = typeof props.suffix === "string" ? props.suffix : undefined;
     const disabled =
       props.disabled ||
       props.readOnly ||
@@ -196,7 +197,8 @@ export const NumberField = forwardRef<HTMLDivElement, Props>(
         return next;
       },
       value: start,
-      shouldHandleEvent: (node) => node === scrub.inputRef.current,
+      shouldHandleEvent: (node) =>
+        node === scrub.inputRef.current || node === scrub.scrubRef.current,
       onStart: () => {
         origin.current = { value: start, pixels: 0 };
       },
@@ -221,6 +223,29 @@ export const NumberField = forwardRef<HTMLDivElement, Props>(
         max={max}
         step={step}
         value={draft?.incomplete ? "" : current}
+        aria-valuetext={
+          props["aria-valuetext"] ??
+          (unit && current !== "" && !draft?.incomplete
+            ? `${current}${unit}`
+            : undefined)
+        }
+        onPaste={(event) => {
+          props.onPaste?.(event);
+          if (disabled || event.defaultPrevented || !unit) {
+            return;
+          }
+          const text = event.clipboardData.getData("text/plain").trim();
+          if (text.endsWith(unit)) {
+            event.preventDefault();
+            const parser = document.createElement("input");
+            parser.type = "number";
+            parser.value = text.slice(0, -unit.length).trim();
+            if (Number.isFinite(parser.valueAsNumber)) {
+              event.currentTarget.valueAsNumber = parser.valueAsNumber;
+              change(parser.valueAsNumber, "input");
+            }
+          }
+        }}
         onChange={(event) => {
           onChange?.(event);
           if (!disabled && !event.defaultPrevented) {

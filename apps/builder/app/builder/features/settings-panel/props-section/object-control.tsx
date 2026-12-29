@@ -509,6 +509,7 @@ const ObjectPanel = ({
       direction="column"
       gap="2"
       css={{
+        flexShrink: 0,
         paddingInline:
           design || path.length === 0 ? theme.panel.paddingInline : 0,
         paddingBlock:

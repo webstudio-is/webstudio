@@ -87,7 +87,7 @@ export type ControlProps<Control> = {
   numberProps?: Pick<
     ComponentProps<typeof NumberField>,
     "min" | "max" | "step" | "increment"
-  >;
+  > & { percent?: boolean };
   onChange: (value: PropValue) => void;
 };
 

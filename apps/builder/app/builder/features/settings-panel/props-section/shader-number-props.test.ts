@@ -56,6 +56,7 @@ test("Paper ranges apply per effect and leave recommended ranges open", () => {
     step: 1,
   });
   expect(getShaderNumberProps("Grain Gradient", "u_softness")).toEqual({
+    percent: true,
     increment: 0.01,
   });
   expect(getShaderNumberProps("Grain Gradient", "u_noise")).toMatchObject({
@@ -76,7 +77,27 @@ test("Paper ranges apply per effect and leave recommended ranges open", () => {
     max: 1,
   });
   expect(getShaderNumberProps("Swirl", "u_offsetX")).toEqual({
+    percent: true,
     increment: 0.01,
   });
+  for (const name of [
+    "u_innerGlow",
+    "u_outerDistortion",
+    "u_size",
+    "u_scale",
+  ]) {
+    const props = getShaderNumberProps("Gem Smoke", name);
+    expect(props?.percent).toBe(true);
+    expect(props?.max).toBeUndefined();
+  }
+  for (const [effect, name] of [
+    ["Gem Smoke", "u_angle"],
+    ["Dot Grid", "u_dotSize"],
+    ["Metaballs", "u_count"],
+    ["Swirl", "u_noiseFrequency"],
+    ["Water", "u_worldHeight"],
+  ]) {
+    expect(getShaderNumberProps(effect, name)?.percent).toBeUndefined();
+  }
   expect(getShaderNumberProps("File", "u_noise")).toBeUndefined();
 });

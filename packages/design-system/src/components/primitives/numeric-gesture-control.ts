@@ -18,9 +18,9 @@ import { clamp } from "@react-aria/utils";
 import { css } from "../../stitches.config";
 
 const scrubCursor = (caret: string, arrows: string, fallback: string) => {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" fill="#fff" stroke="#111"><path paint-order="stroke" stroke-width="2" d="${caret}"/><path d="${arrows}"/></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 32 32" fill="#fff" stroke="#111"><path paint-order="stroke" stroke-width="2" d="${caret}"/><path d="${arrows}"/></svg>`;
   const src = `data:image/svg+xml,${encodeURIComponent(svg)}`;
-  const cursor = `url("${src}") 16 16, ${fallback}!important`;
+  const cursor = `url("${src}") 10 10, ${fallback}!important`;
   return { src, style: css({ cursor, "*": { cursor } }) };
 };
 

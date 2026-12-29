@@ -1,6 +1,6 @@
 import { render, cleanup, waitFor } from "@testing-library/react";
 import { createRef } from "react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { Shader } from "./shader";
 import {
   ReactSdkContext,
@@ -101,6 +101,54 @@ test("plays a .frag file from a URL with separate parameters", async () => {
   expect(root.childElementCount).toBe(0);
   expect(root.hasAttribute("data-paper-shader")).toBe(false);
   expect(root.style.backgroundColor).toBe("red");
+});
+
+test("Gem Smoke respects image alpha when background and outer glow are transparent", async () => {
+  const image = new URL("./fixtures/mask.svg?no-inline", import.meta.url).href;
+  const draw = WebGL2RenderingContext.prototype.drawArrays;
+  let samples: number[] = [];
+  const spy = vi
+    .spyOn(WebGL2RenderingContext.prototype, "drawArrays")
+    .mockImplementation(function (this: WebGL2RenderingContext, ...args) {
+      draw.apply(this, args);
+      samples = [0.1, 0.4, 0.9].map((x) => {
+        const pixel = new Uint8Array(4);
+        this.readPixels(
+          this.drawingBufferWidth * x,
+          this.drawingBufferHeight / 2,
+          1,
+          1,
+          this.RGBA,
+          this.UNSIGNED_BYTE,
+          pixel
+        );
+        return pixel[3];
+      });
+    });
+  const scene = (mask: boolean) => (
+    <Shader
+      shader="Gem Smoke"
+      style={{ width: 128, height: 128 }}
+      parameterOverrides={{
+        u_image: image,
+        u_scale: 1,
+        u_shape: "metaballs",
+        ...(mask ? { u_colorBack: "transparent", u_outerGlow: 0 } : {}),
+      }}
+    />
+  );
+  try {
+    const view = render(scene(false));
+    await waitFor(() => expect(samples).toEqual([255, 255, 255]), {
+      timeout: 10000,
+    });
+    view.rerender(scene(true));
+    await waitFor(() => expect(samples).toEqual([0, 255, 0]), {
+      timeout: 10000,
+    });
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 test.each(Object.keys(paperEffects))(
