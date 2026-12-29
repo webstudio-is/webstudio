@@ -175,6 +175,27 @@ test("previews a shader only on the selected instance and saves only a selection
         ...container.querySelectorAll<HTMLInputElement>('input[type="number"]'),
       ].map((input) => input.valueAsNumber)
     ).toContain(0.32);
+    const show = (name: string) =>
+      act(() =>
+        $propValuesByInstanceSelector.set(
+          new Map([[key, new Map([["shader", name]])]])
+        )
+      );
+    expect(container.textContent).not.toContain("Fragment shader");
+    expect(container.textContent).not.toContain("Uniforms");
+    await act(async () => select.click());
+    await act(async () => page.getByRole("option", { name: "File" }).click());
+    expect(
+      [...$props.get().values()].find((prop) => prop.name === "shader")?.value
+    ).toBe("File");
+    await show("File");
+    expect(container.textContent).toContain("Source");
+    expect(container.textContent).toContain("Uniforms");
+    expect(container.textContent).not.toContain("Fragment shader");
+    await show("Custom");
+    expect(container.textContent).not.toContain("Source");
+    expect(container.textContent).toContain("Fragment shader");
+    expect(container.textContent).toContain("Uniforms");
   } finally {
     act(() => root.unmount());
     container.remove();

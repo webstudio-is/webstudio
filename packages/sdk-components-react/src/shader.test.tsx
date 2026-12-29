@@ -11,6 +11,9 @@ test("server output keeps the styled fallback and omits the shader source", () =
     renderToStaticMarkup(
       <Shader
         id="hero"
+        shader="File"
+        src="/assets/water.frag"
+        $webstudio$canvasOnly$assetId="asset"
         code="private source"
         uniforms='{"amount":3}'
         uniformOverrides={{ amount: 9 }}

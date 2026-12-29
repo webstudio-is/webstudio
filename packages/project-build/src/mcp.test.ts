@@ -12698,8 +12698,9 @@ test("inserts Shader and preserves source, uniforms and group settings through M
     props: {
       shader: {
         control: "select",
-        options: expect.arrayContaining(["Custom", "Mesh Gradient"]),
+        options: expect.arrayContaining(["Custom", "File", "Mesh Gradient"]),
       },
+      src: { control: "file", accept: ".frag" },
       code: { control: "code" },
       uniforms: { language: "json" },
       group: { control: "select" },
@@ -12715,6 +12716,7 @@ test("inserts Shader and preserves source, uniforms and group settings through M
   ).rootInstanceIds;
   const settings = {
     shader: "Mesh Gradient",
+    src: "https://example.org/water.frag",
     code: "#version 300 es\ninvalid code",
     uniforms: '{"amount":0}',
     group: "nearest",

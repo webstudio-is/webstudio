@@ -2,7 +2,7 @@ import { ShaderIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
 import { props } from "./__generated__/shader.props";
-import { playerPropertyFields, playerProps } from "./player-meta";
+import { playerPropertyFields, playerProps, playerSource } from "./player-meta";
 import { paperEffects } from "./__generated__/paper-effects";
 
 const numberProp = {
@@ -26,6 +26,7 @@ export const meta: WsComponentMeta = {
   },
   initialProps: [
     "shader",
+    "src",
     "group",
     "animation",
     "timeline",
@@ -46,9 +47,10 @@ export const meta: WsComponentMeta = {
       type: "string",
       control: "select",
       label: "Shader",
-      options: ["Custom", ...Object.keys(paperEffects)],
+      options: ["Custom", "File", ...Object.keys(paperEffects)],
       defaultValue: "Custom",
     },
+    src: playerSource(".frag"),
     group: { ...playerProps.group, label: "Group" },
     uniformOverrides: {
       required: false,

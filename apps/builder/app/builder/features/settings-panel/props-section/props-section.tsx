@@ -248,11 +248,14 @@ const renderProperty = (
           getInstanceKey(item.instanceSelector)
         ) ?? propValues);
 
-  const effect =
-    component === "Shader"
-      ? getShaderEffect(targetPropValues.get("shader"))
-      : undefined;
-  if (effect && ["code", "uniforms"].includes(propName)) {
+  const shader =
+    component === "Shader" ? targetPropValues.get("shader") : undefined;
+  const effect = getShaderEffect(shader);
+  if (
+    (component === "Shader" && propName === "src" && shader !== "File") ||
+    (propName === "code" && (effect || shader === "File")) ||
+    (propName === "uniforms" && effect)
+  ) {
     return;
   }
 

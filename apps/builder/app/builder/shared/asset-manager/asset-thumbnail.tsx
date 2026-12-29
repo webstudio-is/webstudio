@@ -15,6 +15,7 @@ import {
   TextCapitalizeIcon,
   LottieIcon,
   RiveIcon,
+  ShaderIcon,
 } from "@webstudio-is/icons";
 import { wsVideoLoader } from "@webstudio-is/image";
 import { UploadingAnimation } from "./uploading-animation";
@@ -59,6 +60,7 @@ const CATEGORY_ICON_MAP: Partial<Record<MimeCategory, IconComponent>> = {
 const FILE_TYPE_ICON_MAP: Partial<Record<string, IconComponent>> = {
   lottie: LottieIcon,
   riv: RiveIcon,
+  frag: ShaderIcon,
 };
 const unavailableOpenOnCanvas = {
   disabledDescription: collectionEntryCanvasUnavailableMessage,

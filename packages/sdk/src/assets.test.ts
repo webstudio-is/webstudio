@@ -41,6 +41,23 @@ test("hashes asset content with SHA-256", async () => {
   );
 });
 
+test("accepts only fragment shaders in the .frag picker", () => {
+  const patterns = acceptToMimePatterns(".frag");
+  expect(validateFileName("water.FRAG")).toEqual({
+    extension: "frag",
+    mimeType: "text/x-glsl",
+  });
+  expect(isAllowedExtension("glsl")).toBe(false);
+  for (const format of ["frag", "txt", "js"]) {
+    expect(
+      doesAssetMatchMimePatterns(
+        { type: "file", format, name: "water." + format },
+        patterns
+      )
+    ).toBe(format === "frag");
+  }
+});
+
 test("recognizes Rive files for upload and asset selection", () => {
   expect(validateFileName("animation.riv")).toEqual({
     extension: "riv",

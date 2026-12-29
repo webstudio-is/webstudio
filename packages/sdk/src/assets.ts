@@ -157,6 +157,7 @@ const assetFileTypes = {
   ),
 
   // Code
+  frag: textFile("text/x-glsl", "plain"),
   txt: textFile("text/plain", "plain"),
   md: textFile("text/markdown", "markdown"),
   mdx: textFile("text/mdx", "markdown"),

@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { createServer, type RequestListener } from "node:http";
+import type { AddressInfo } from "node:net";
 import { useContext, type ComponentProps } from "react";
 import { render, waitFor, cleanup, act } from "@testing-library/react";
 import { afterEach, expect, test, vi, onTestFinished } from "vitest";
@@ -224,6 +226,118 @@ test("applies and updates rendering quality limits", async () => {
   await waitFor(() =>
     expect([canvas.width, canvas.height]).toEqual([100, 100])
   );
+});
+
+const serveShader = async (handler: RequestListener) => {
+  const server = createServer(handler);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  onTestFinished(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+};
+
+test("loads visible files, cancels stale requests and restores pasted code", async () => {
+  const { visible, shaderSource, uniform1f } = setupRenderer();
+  vi.stubGlobal("matchMedia", () => new EventTarget());
+  const requests: string[] = [];
+  const cancelled = vi.fn();
+  const origin = await serveShader((request, response) => {
+    requests.push(`${request.method} ${request.url}`);
+    if (request.url === "/first.frag") {
+      response.on("close", cancelled);
+      return;
+    }
+    response.setHeader("Content-Type", "application/octet-stream");
+    response.end("second");
+  });
+  const preview = (src: string, shader = "File") => (
+    <Preview
+      shader={shader}
+      src={origin + src}
+      code="pasted"
+      uniforms='{"amount":3}'
+      uniformOverrides={{ amount: 7 }}
+    />
+  );
+  const view = render(preview("/first.frag"));
+  expect(requests).toEqual([]);
+  act(visible);
+  await waitFor(() => expect(requests).toEqual(["GET /first.frag"]));
+  view.rerender(preview("/download?v=2"));
+  await waitFor(() => expect(cancelled).toHaveBeenCalledOnce());
+  await waitFor(() =>
+    expect(shaderSource).toHaveBeenCalledWith(expect.anything(), "second")
+  );
+  expect(uniform1f).toHaveBeenCalledWith({ name: "amount" }, 7);
+  view.rerender(preview("/first.frag", "Custom"));
+  await waitFor(() =>
+    expect(shaderSource).toHaveBeenCalledWith(expect.anything(), "pasted")
+  );
+  expect(requests).toEqual(["GET /first.frag", "GET /download?v=2"]);
+});
+
+test("rejects unsafe URLs and bounds failed file reads", async () => {
+  const { visible, shaderSource } = setupRenderer();
+  const cancelled = vi.fn();
+  const origin = await serveShader((request, response) => {
+    if (request.url === "/oversized.frag") {
+      response.on("close", cancelled);
+      response.write(new Uint8Array(1024 * 1024 + 1));
+    } else if (request.url === "/binary.frag") {
+      response.end(new Uint8Array([0xff]));
+    } else {
+      response.writeHead(404).end("missing");
+    }
+  });
+  const preview = (src: string) => (
+    <Preview shader="File" src={src} code="pasted" />
+  );
+  const view = render(preview(""));
+  act(visible);
+  await waitFor(() =>
+    expect(view.container.textContent).toBe("Select a .frag file.")
+  );
+  for (const src of [
+    "data:text/plain,x.frag",
+    "https://user@example.com/x.frag",
+  ]) {
+    view.rerender(preview(src));
+    await waitFor(() =>
+      expect(view.container.textContent).toBe("Select a .frag file.")
+    );
+  }
+  for (const src of ["/missing.frag", "/oversized.frag", "/binary.frag"]) {
+    view.rerender(preview(origin + src));
+    await waitFor(() =>
+      expect(view.container.textContent).toBe(
+        src === "/oversized.frag"
+          ? "Shader file is too large."
+          : "Could not load shader file."
+      )
+    );
+  }
+  await waitFor(() => expect(cancelled).toHaveBeenCalledOnce());
+  expect(shaderSource).not.toHaveBeenCalled();
+});
+
+test("aborts stalled shader loads and keeps published failures silent", async () => {
+  const src = await serveShader(() => {});
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { visible } = setupRenderer();
+  const view = render(<Preview shader="File" src={src} />);
+  act(visible);
+  act(() => vi.advanceTimersByTime(10_000));
+  expect(view.container.textContent).toBe("Could not load shader file.");
+  view.rerender(<Shader shader="File" src={src} />);
+  act(visible);
+  act(() => vi.advanceTimersByTime(10_000));
+  expect(view.container.textContent).toBe("");
+  expect(view.container.querySelector("canvas")).toBeNull();
 });
 
 test("switches Paper effects and restores custom shader code", async () => {
@@ -462,41 +576,50 @@ test("updates a color without reloading the image texture", async () => {
   expect(loseContext).not.toHaveBeenCalled();
 });
 
-test("renders shader code and updates a uniform from animation progress", async () => {
-  const { visible, shaderSource, uniform1f, drawArrays, loseContext } =
-    setupRenderer();
-  const $progress = atom<number | undefined>(0.5);
-  const $visible = atom(true);
-  const code = `#version 300 es
+test.each(["File", "Custom"])(
+  "renders %s and updates a uniform from animation progress",
+  async (shader) => {
+    const { visible, shaderSource, uniform1f, drawArrays, loseContext } =
+      setupRenderer();
+    const $progress = atom<number | undefined>(0.5);
+    const $visible = atom(true);
+    const code = `#version 300 es
 precision mediump float;
 uniform float amount;
 out vec4 color;
 void main() { color = vec4(amount, 0.0, 0.0, 1.0); }`;
-  const view = render(
-    <AnimationGroupContext.Provider
-      value={{ connect: () => ({ $progress, $visible }) }}
-    >
-      <Shader
-        code={code}
-        group="nearest"
-        timeline
-        uniform="amount"
-        startValue={20}
-        endValue={80}
-      />
-    </AnimationGroupContext.Provider>
-  );
-  act(visible);
-  await waitFor(() =>
-    expect(uniform1f).toHaveBeenCalledWith({ name: "amount" }, 50)
-  );
-  expect(shaderSource).toHaveBeenCalledWith(expect.anything(), code);
-  expect(drawArrays).toHaveBeenCalled();
-  act(() => $progress.set(0.25));
-  expect(uniform1f).toHaveBeenCalledWith({ name: "amount" }, 35);
-  view.unmount();
-  expect(loseContext).toHaveBeenCalledOnce();
-});
+    const origin = await serveShader((_request, response) => {
+      response.setHeader("Content-Type", "text/plain");
+      response.end(code);
+    });
+    const view = render(
+      <AnimationGroupContext.Provider
+        value={{ connect: () => ({ $progress, $visible }) }}
+      >
+        <Shader
+          shader={shader}
+          code={shader === "File" ? "unused" : code}
+          src={origin + "/water.frag"}
+          group="nearest"
+          timeline
+          uniform="amount"
+          startValue={20}
+          endValue={80}
+        />
+      </AnimationGroupContext.Provider>
+    );
+    act(visible);
+    await waitFor(() =>
+      expect(uniform1f).toHaveBeenCalledWith({ name: "amount" }, 50)
+    );
+    expect(shaderSource).toHaveBeenCalledWith(expect.anything(), code);
+    expect(drawArrays).toHaveBeenCalled();
+    act(() => $progress.set(0.25));
+    expect(uniform1f).toHaveBeenCalledWith({ name: "amount" }, 35);
+    view.unmount();
+    expect(loseContext).toHaveBeenCalledOnce();
+  }
+);
 
 test("scrubs shader time in seconds and reverses with the animation", async () => {
   const { visible, uniform1f } = setupRenderer();

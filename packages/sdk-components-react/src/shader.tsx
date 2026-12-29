@@ -9,6 +9,12 @@ import {
 } from "react";
 import { mergeRefs } from "@react-aria/utils";
 import {
+  ByteLimitExceededError,
+  decodeUtf8,
+  readBoundedBytes,
+  readableStreamToAsyncIterable,
+} from "@webstudio-is/content-engine/byte-stream";
+import {
   parseShader,
   getShaderOptions,
   getShaderEffect,
@@ -32,6 +38,8 @@ import { colorRange, parsePlayerColor } from "./player-range";
 type Props = Omit<ComponentProps<"div">, "children"> &
   PlayerSettings & {
     code?: string;
+    src?: string;
+    $webstudio$canvasOnly$assetId?: string;
     shader?: string;
     uniforms?: string;
     uniformOverrides?: Record<string, unknown>;
@@ -108,8 +116,41 @@ const Uniform = ({
   return null;
 };
 
+const fileError = "Could not load shader file.";
+const selectFile = "Select a .frag file.";
+
+const loadFragment = async (src: string, signal: AbortSignal) => {
+  const url = new URL(src, document.baseURI);
+  // The picker filters uploaded files. Signed URLs may have no extension.
+  if (
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username ||
+    url.password
+  ) {
+    return;
+  }
+  const response = await fetch(url, {
+    signal,
+    referrerPolicy: "no-referrer",
+  });
+  if (!response.ok || !response.body) {
+    response.body?.cancel().catch(() => {});
+    throw new Error();
+  }
+  const bytes = await readBoundedBytes(
+    readableStreamToAsyncIterable(response.body),
+    1024 * 1024
+  );
+  const code = decodeUtf8(bytes);
+  if (!code.trim()) {
+    throw new Error();
+  }
+  return code;
+};
+
 const Surface = ({
   code,
+  src,
   values,
   mipmaps,
   imageMask,
@@ -133,6 +174,7 @@ const Surface = ({
 > &
   Pick<
     Props,
+    | "src"
     | "uniformOverrides"
     | "animation"
     | "timeline"
@@ -158,15 +200,47 @@ const Surface = ({
   // Paper loads images whenever its uniforms prop changes. Supply them once,
   // then apply the latest non-texture values even if loading was still pending.
   const [initialValues] = useState(values);
-  const [paperValues, setPaperValues] = useState<Mount["uniforms"]>();
+  const [source, setSource] =
+    useState<Pick<Mount, "fragmentShader" | "uniforms">>();
 
   useEffect(() => {
     if (!initialValues) {
       return;
     }
-    let stale = false;
+    const request = new AbortController();
+    const { signal } = request;
     let maskUrl: string | undefined;
     const load = async () => {
+      let fragmentShader: string | undefined = code;
+      if (src) {
+        const timer = setTimeout(() => {
+          if (!signal.aborted) {
+            request.abort();
+            setError(fileError);
+          }
+        }, 10_000);
+        try {
+          fragmentShader = await loadFragment(src, signal);
+        } catch (error) {
+          if (!signal.aborted) {
+            setError(
+              error instanceof ByteLimitExceededError
+                ? "Shader file is too large."
+                : fileError
+            );
+          }
+          return;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      if (signal.aborted) {
+        return;
+      }
+      if (!fragmentShader) {
+        setError(selectFile);
+        return;
+      }
       const { ShaderMount } = await import("./__generated__/paper");
       const data: Mount["uniforms"] = Object.fromEntries(
         Object.entries(initialValues).map(([name, value]) => [
@@ -177,40 +251,40 @@ const Surface = ({
       if (noiseTexture) {
         const { getShaderNoiseTexture } =
           await import("./__generated__/paper-noise");
-        if (stale) {
+        if (signal.aborted) {
           return;
         }
         data.u_noiseTexture = getShaderNoiseTexture();
       }
       if (imageMask && typeof data.u_image === "string" && data.u_image) {
         const { prepareMask } = await import("./__generated__/paper-mask");
-        if (stale) {
+        if (signal.aborted) {
           return;
         }
         const blob = await prepareMask(imageMask, data.u_image);
-        if (stale) {
+        if (signal.aborted) {
           return;
         }
         maskUrl = URL.createObjectURL(blob);
         data.u_image = maskUrl;
       }
-      if (!stale) {
-        setPaperValues(data);
+      if (!signal.aborted) {
+        setSource({ fragmentShader, uniforms: data });
         setPaper(() => ShaderMount);
       }
     };
     load().catch(() => {
-      if (!stale) {
+      if (!signal.aborted) {
         setError("Could not load the shader renderer.");
       }
     });
     return () => {
-      stale = true;
+      request.abort();
       if (maskUrl) {
         URL.revokeObjectURL(maskUrl);
       }
     };
-  }, [initialValues, imageMask, noiseTexture]);
+  }, [initialValues, imageMask, noiseTexture, code, src]);
 
   useEffect(() => {
     if (!player) {
@@ -270,15 +344,14 @@ const Surface = ({
       ? (error ?? "Check the uniform names and JSON values.")
       : null;
   }
-  if (!Paper || !paperValues) {
+  if (!Paper || !source) {
     return null;
   }
   return (
     <>
       <Paper
-        fragmentShader={code}
+        {...source}
         mipmaps={mipmaps}
-        uniforms={paperValues}
         width="100%"
         height="100%"
         frame={controller && timeline ? 0 : frame}
@@ -340,6 +413,8 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
   (
     {
       code: customCode,
+      src,
+      $webstudio$canvasOnly$assetId: _,
       shader: shaderName = "Custom",
       uniforms = "{}",
       uniformOverrides,
@@ -395,6 +470,7 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
       };
     }, [visible, setPropOptions, isSafeMode, shaderName, effect]);
     const custom = shaderName === "Custom";
+    const file = shaderName === "File";
     const code = custom
       ? customCode
       : loaded?.name === shaderName
@@ -422,19 +498,21 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
     }
     const shader = useMemo(() => {
       if (
-        (custom || code) &&
-        (setPropOptions || (visible && code && !isSafeMode))
+        (custom || file || code) &&
+        (setPropOptions || (visible && (code || file) && !isSafeMode))
       ) {
         return parseShader({
-          builtIn: !custom,
+          builtIn: Boolean(effect),
           code,
-          uniforms: custom ? uniforms : undefined,
+          uniforms: effect ? undefined : uniforms,
           uniformOverrides,
           timelineUniform: scrubbing ? uniform : undefined,
         });
       }
     }, [
       custom,
+      file,
+      effect,
       setPropOptions,
       visible,
       code,
@@ -457,12 +535,13 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
 
     return (
       <div {...props} ref={mergedRef}>
-        {code
+        {(file ? src : code)
           ? !isSafeMode &&
             visible && (
               <Surface
                 key={JSON.stringify([
                   custom ? shader?.code : shaderName,
+                  file ? src : undefined,
                   shader?.mipmaps,
                   shader?.imageMask,
                   shader?.noiseTexture,
@@ -477,7 +556,8 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
                           : undefined,
                       ]),
                 ])}
-                code={shader?.code ?? code}
+                code={shader?.code ?? code ?? ""}
+                src={file ? src : undefined}
                 mipmaps={shader?.mipmaps}
                 imageMask={shader?.imageMask}
                 noiseTexture={shader?.noiseTexture}
@@ -503,8 +583,10 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
           : renderer === "canvas" &&
             (custom
               ? "Paste a fragment shader in Settings."
-              : (!effect || loaded?.name === shaderName) &&
-                "Could not load the shader renderer.")}
+              : file
+                ? selectFile
+                : (!effect || loaded?.name === shaderName) &&
+                  "Could not load the shader renderer.")}
       </div>
     );
   }

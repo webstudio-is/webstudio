@@ -15,6 +15,12 @@ export const props: Record<string, PropMeta> = {
   minPixelRatio: { required: false, control: "number", type: "number" },
   shader: { required: false, control: "text", type: "string" },
   speed: { required: false, control: "number", type: "number" },
+  src: {
+    required: false,
+    control: "text",
+    type: "string",
+    description: "Address of the resource",
+  },
   startValue: {
     required: false,
     control: "number",
