@@ -1070,9 +1070,7 @@ const createInsertFragmentMutation = <
       }),
     });
     return createRuntimeMutation({
-      payload: compactBuilderPatchPayload([
-        ...insertPayload,
-      ]),
+      payload: compactBuilderPatchPayload([...insertPayload]),
       result: createResult(parent.id, []),
       invalidatesNamespaces: componentInsertNamespaces,
     });

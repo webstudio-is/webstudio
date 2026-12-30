@@ -146,9 +146,7 @@ test("plays and pauses at normal speed when the paused value changes", () => {
     .mockImplementation(() => {});
   const { rerender } = render(<Video paused />);
   expect(pause).toHaveBeenCalled();
-  expect(document.querySelector("video")?.hasAttribute("paused")).toBe(
-    false
-  );
+  expect(document.querySelector("video")?.hasAttribute("paused")).toBe(false);
   rerender(<Video paused={false} />);
   expect(play).toHaveBeenCalled();
   rerender(<Video paused />);

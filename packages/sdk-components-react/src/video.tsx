@@ -129,7 +129,9 @@ export const Video = forwardRef<
         resetIfHidden();
       });
       const unsubscribe = legacyProgress.subscribe((progress) => {
-        const active = !playing || (progress !== undefined && progress !== 0 && progress !== 1);
+        const active =
+          !playing ||
+          (progress !== undefined && progress !== 0 && progress !== 1);
         if (active === playing) {
           return;
         }
@@ -147,14 +149,7 @@ export const Video = forwardRef<
         unsubscribe();
         unobserve();
       };
-    }, [
-      legacyProgress,
-      $timeline,
-      legacyVisible,
-      src,
-      hasProgress,
-      hasPaused,
-    ]);
+    }, [legacyProgress, $timeline, legacyVisible, src, hasProgress, hasPaused]);
 
     useEffect(() => {
       const video = videoRef.current;

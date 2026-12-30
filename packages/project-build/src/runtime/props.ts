@@ -49,9 +49,7 @@ import { validateHtmlEmbedCode } from "./html-embed";
 import { createRuntimeMutation } from "./mutation";
 import { keyframesRenameInput } from "./style-utils";
 import { findProp } from "./prop-utils";
-import {
-  updateAnimationConsumers,
-} from "./animation-selection";
+import { updateAnimationConsumers } from "./animation-selection";
 import { isDynamicPropType } from "./accessibility-analysis";
 
 export const showAttributeMeta: PropMeta = {
