@@ -1709,7 +1709,7 @@ test("adds, edits and removes Rive properties independently", async () => {
     await expect
       .poll(() => document.querySelector('[role="dialog"]'))
       .toBeTruthy();
-    let panel = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const panel = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expectPickerOver(container, panel);
     expect(panel.querySelector('[aria-label="Add property"]')).toBeNull();
     expect(panel.querySelector('[aria-label="Remove"]')).toBeNull();
@@ -1827,20 +1827,14 @@ test("adds, edits and removes Rive properties independently", async () => {
     change("#23567a");
     // Options are cleared while a new file is loading, then replaced by the selected artboard.
     act(() => setPropOptions(selector.join(","), undefined));
-    expect(container.textContent).not.toContain("Model properties");
+    expect(panel.isConnected).toBe(true);
+    expect(panel.querySelector('[role="alert"]')).toBeNull();
+    expect(panel.querySelector('[aria-label="Remove"]')).toBeTruthy();
     act(() =>
       setModelOptions(selector.join(","), {
         riveBoolean: { options: ["enabled"] },
       })
     );
-    const reopened = [...container.querySelectorAll("button")].find(
-      (button) => button.textContent?.trim() === "3 properties"
-    )!;
-    await act(async () => userEvent.click(reopened));
-    await expect
-      .poll(() => document.querySelector('[role="dialog"]'))
-      .toBeTruthy();
-    panel = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(panel.textContent).toContain("rootColor");
     expect(panel.querySelector('[role="alert"]')?.textContent).toBe(
       "This property is not available in the selected file."
@@ -1956,6 +1950,7 @@ test("warns about a missing Lottie input only after file options load", async ()
   const root = createRoot(container);
   const instances = $instances.get();
   const props = $props.get();
+  const pages = $pages.get();
   const metas = $registeredComponentMetas.get();
   const permit = $authPermit.get();
   const player: Instance = {
@@ -1965,6 +1960,9 @@ test("warns about a missing Lottie input only after file options load", async ()
     children: [],
   };
   try {
+    $pages.set(
+      createDefaultPages({ rootInstanceId: player.id, homePageId: "home" })
+    );
     $instances.set(new Map([[player.id, player]]));
     $props.set(
       new Map([
@@ -2003,10 +2001,6 @@ test("warns about a missing Lottie input only after file options load", async ()
         </TooltipProvider>
       )
     );
-    expect(container.textContent).not.toContain("Inputs");
-    act(() =>
-      setPropOptions(player.id, { inputs: { options: [], properties: {} } })
-    );
     const button = [...container.querySelectorAll("button")].find(
       (item) => item.textContent?.trim() === "1 property"
     )!;
@@ -2015,6 +2009,11 @@ test("warns about a missing Lottie input only after file options load", async ()
       .poll(() => document.querySelector('[role="dialog"]'))
       .toBeTruthy();
     const panel = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(panel.querySelector('[role="alert"]')).toBeNull();
+    expect(panel.querySelector('[aria-label="Remove"]')).toBeTruthy();
+    act(() =>
+      setPropOptions(player.id, { inputs: { options: [], properties: {} } })
+    );
     expect(panel.querySelector('[role="alert"]')?.textContent).toBe(
       "This property is not available in the selected file."
     );
@@ -2038,6 +2037,7 @@ test("warns about a missing Lottie input only after file options load", async ()
     act(() =>
       setPropOptions(player.id, {
         stateMachine: { options: ["None"], value: "None" },
+        inputs: { options: [], hidden: true },
       })
     );
     expect(container.textContent).not.toContain("Inputs");
@@ -2066,6 +2066,21 @@ test("warns about a missing Lottie input only after file options load", async ()
         .querySelector('[role="dialog"] [role="switch"]')
         ?.getAttribute("aria-checked")
     ).toBe("true");
+    // Auto reports its progress while loading, then clears options on error.
+    act(() =>
+      setPropOptions(player.id, {
+        player: { options: [], description: "Checking animation…" },
+      })
+    );
+    expect(
+      document.querySelector('[role="dialog"] [aria-label="Remove"]')
+    ).toBeTruthy();
+    act(() => setPropOptions(player.id, undefined));
+    await act(async () =>
+      page.getByRole("button", { name: "Remove", exact: true }).click()
+    );
+    expect($props.get().has("input-path")).toBe(false);
+    expect($props.get().has("input-value")).toBe(false);
   } finally {
     act(() => root.unmount());
     container.remove();
@@ -2075,6 +2090,7 @@ test("warns about a missing Lottie input only after file options load", async ()
     $authPermit.set(permit);
     $props.set(props);
     $instances.set(instances);
+    $pages.set(pages);
   }
 });
 

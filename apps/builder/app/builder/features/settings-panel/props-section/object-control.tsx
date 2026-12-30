@@ -176,6 +176,9 @@ export const ObjectControl = ({
   const design = useStore($isDesignMode);
   const selector = useStore($selectedInstanceSelector);
   const options = useStore($instancePropOptions).get(selector?.join(",") ?? "");
+  if (design && options?.[namespace]?.hidden) {
+    return null;
+  }
   const properties = options?.[namespace]?.properties ?? meta.properties;
   const saved = new Map<string, Prop>();
   const computed = new Map(values);
@@ -204,9 +207,6 @@ export const ObjectControl = ({
     namespace,
     values: paths,
   });
-  if (design && bindings.missingMessage && !options?.[namespace]?.properties) {
-    return null;
-  }
   if (
     !(design && bindings.renderProperties) &&
     !prop &&

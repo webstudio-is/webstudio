@@ -100,12 +100,14 @@ test("reports the Auto player choice for the selected animation and clears it wh
   const { rerender } = render(renderPlayer(compatible, "Auto"));
   await waitFor(() =>
     expect(setPropOptions).toHaveBeenLastCalledWith("item", {
+      inputs: { options: [], hidden: true },
       player: { options: [], description: "Selected: Lightweight." },
     })
   );
   rerender(renderPlayer(incompatible, "Auto"));
   await waitFor(() =>
     expect(setPropOptions).toHaveBeenLastCalledWith("item", {
+      inputs: { options: [], hidden: true },
       slots: { options: [], properties: {} },
       player: {
         options: [],
@@ -117,6 +119,7 @@ test("reports the Auto player choice for the selected animation and clears it wh
   rerender(renderPlayer(incompatible, "Full"));
   await waitFor(() =>
     expect(setPropOptions).toHaveBeenLastCalledWith("item", {
+      inputs: { options: [], hidden: true },
       slots: { options: [], properties: {} },
     })
   );
@@ -134,6 +137,7 @@ test("keeps animation choices alongside the Auto player hint", async () => {
   );
   await waitFor(() =>
     expect(setPropOptions).toHaveBeenLastCalledWith("item", {
+      inputs: { options: [], hidden: true },
       animationId: { options: ["one", "two"], value: "one" },
       player: { options: [], description: "Selected: Lightweight." },
     })
@@ -180,6 +184,7 @@ test("shows the Auto explanation after returning from preview", async () => {
   rerender(renderPlayer("canvas"));
   await waitFor(() =>
     expect(setPropOptions).toHaveBeenLastCalledWith("item", {
+      inputs: { options: [], hidden: true },
       slots: { options: [], properties: {} },
       player: {
         options: [],
@@ -1000,27 +1005,20 @@ test.each(["Full", "Lightweight"] as const)(
       </ReactSdkContext.Provider>
     );
     const { rerender, unmount } = render(view(src));
+    const options = {
+      inputs: { options: [], hidden: true },
+      ...(player === "Full" ? { slots: { options: [], properties: {} } } : {}),
+    };
     await waitFor(() =>
       expect(setPropOptions).toHaveBeenCalledWith("item,parent", {
+        ...options,
         animationId: { options: ["one", "two"], value: "two" },
-        ...(player === "Full"
-          ? {
-              slots: { options: [], properties: {} },
-            }
-          : {}),
       })
     );
     rerender(view(source(json)));
     await waitFor(() => expect(pixel()).toEqual(red));
     await waitFor(() =>
-      expect(setPropOptions).toHaveBeenLastCalledWith(
-        "item,parent",
-        player === "Full"
-          ? {
-              slots: { options: [], properties: {} },
-            }
-          : undefined
-      )
+      expect(setPropOptions).toHaveBeenLastCalledWith("item,parent", options)
     );
     rerender(view(src));
     await waitFor(() => expect(pixel()).toEqual(blue));
@@ -1243,7 +1241,7 @@ test("discovers machine choices and applies a bound event only on its rising edg
   await waitFor(() => {
     const options = setPropOptions.mock.lastCall?.[1];
     expect(options?.stateMachine?.value).toBe("None");
-    expect(options?.inputs).toBeUndefined();
+    expect(options?.inputs?.hidden).toBe(true);
   });
   rerender(view(false, "canvas"));
   await waitFor(() =>

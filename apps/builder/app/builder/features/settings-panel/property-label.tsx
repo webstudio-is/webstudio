@@ -76,29 +76,6 @@ const deleteProp = (name: string) => {
   });
 };
 
-const useIsResettable = (name: string) => {
-  const store = useMemo(() => {
-    return computed(
-      [
-        $selectedInstancePropsMetas,
-        $selectedInstanceSelector,
-        $instancePropOptions,
-      ],
-      (metas, selector, options) => {
-        const meta = metas.get(name);
-        const discovered = selector && options.get(selector.join(","))?.[name];
-        return (
-          meta?.defaultValue !== undefined ||
-          meta?.control === "object" ||
-          discovered?.value !== undefined ||
-          discovered?.properties !== undefined
-        );
-      }
-    );
-  }, [name]);
-  return useStore(store);
-};
-
 export const PropertyLabelContext = createContext<
   { label: string; description?: string; hasDefault?: boolean } | undefined
 >(undefined);
@@ -120,23 +97,26 @@ export const PropertyLabel = ({
 }) => {
   const propMeta = usePropMeta(metaName);
   const prop = useProp(name);
-  const descriptionStore = useMemo(
+  const optionsStore = useMemo(
     () =>
       computed(
         [$selectedInstanceSelector, $instancePropOptions],
         (selector, options) =>
-          selector
-            ? options.get(selector.join(","))?.[metaName]?.description
-            : undefined
+          selector ? options.get(selector.join(","))?.[metaName] : undefined
       ),
     [metaName]
   );
-  const description = useStore(descriptionStore);
+  const discovered = useStore(optionsStore);
   const context = useContext(PropertyLabelContext);
   const label = context?.label ?? propMeta?.label ?? humanizeAttribute(name);
   // not existing properties cannot be deleted
   const isDeletable = prop !== undefined;
-  const isResettable = useIsResettable(metaName) || context?.hasDefault;
+  const isResettable =
+    propMeta?.defaultValue !== undefined ||
+    propMeta?.control === "object" ||
+    discovered?.value !== undefined ||
+    discovered?.properties !== undefined ||
+    context?.hasDefault;
   const isBindingResetForbidden = useIsBindingResetForbidden();
   const canDelete =
     deletable &&
@@ -161,7 +141,7 @@ export const PropertyLabel = ({
           {(context?.description ?? propMeta?.description) && (
             <Text>{context?.description ?? propMeta?.description}</Text>
           )}
-          {description && <Text>{description}</Text>}
+          {discovered?.description && <Text>{discovered.description}</Text>}
           {readOnly && (
             <Flex gap="1">
               <AlertIcon
