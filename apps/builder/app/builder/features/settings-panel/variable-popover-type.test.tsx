@@ -210,6 +210,7 @@ test("editing a System Resource and changing its Type persists the selected cate
   const description = () =>
     editor.querySelector<HTMLTextAreaElement>('textarea[name="description"]')!;
   expect(description().placeholder).not.toBe("");
+  expect(description().scrollHeight).toBe(description().clientHeight);
   const typeSelect = Array.from(
     editor.querySelectorAll<HTMLButtonElement>('[role="combobox"]')
   ).find((element) => element.textContent?.includes("Sitemap resource"));

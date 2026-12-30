@@ -23,6 +23,7 @@ const gridStyle = css({
   paddingBottom: paddingY,
   boxSizing: "border-box",
   resize: "vertical",
+  gridTemplateRows: "minmax(0, 1fr)",
   overflow: "hidden",
   width: "100%",
   "&:hover": {
@@ -164,7 +165,7 @@ export const TextArea = forwardRef(
             variant,
           })}
         >
-          {textValue}{" "}
+          {textValue || (autoGrow && props.placeholder)}{" "}
         </div>
 
         <textarea
