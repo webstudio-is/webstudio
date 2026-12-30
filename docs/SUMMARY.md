@@ -92,7 +92,7 @@
   * [⌨️ HTML Embed](university/core-components/html-embed.md)
   * [🎬 Animation Group](university/core-components/animation-group.md)
   * [Text Animation](university/core-components/text-animation.md)
-  * [🎥 Video Animation](university/core-components/video-animation.md)
+  * [🎥 Video Animation (deprecated)](university/core-components/video-animation.md)
   * [👨‍👨‍👦‍👦 Stagger Animation](university/core-components/stagger-animation.md)
   * [🗂️ Head Slot](university/core-components/head-slot.md)
   * [🏷️ JSON-LD](university/core-components/json-ld.md)
