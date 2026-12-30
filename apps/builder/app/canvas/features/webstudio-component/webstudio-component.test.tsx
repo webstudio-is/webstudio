@@ -1,4 +1,5 @@
 import { createRef } from "react";
+import { CanvasAnimationBindings } from "../animation-bindings";
 import { Button } from "@webstudio-is/sdk-components-react/components";
 import {
   Dialog,
@@ -444,11 +445,13 @@ test.each([WebstudioComponentPreview, WebstudioComponentCanvas])(
       await act(async () =>
         root.render(
           <AnimationGroupContext.Provider value={group}>
-            <Component
-              instance={target}
-              instanceSelector={["target", "group"]}
-              components={new Map()}
-            />
+            <CanvasAnimationBindings>
+              <Component
+                instance={target}
+                instanceSelector={["target", "group"]}
+                components={new Map()}
+              />
+            </CanvasAnimationBindings>
           </AnimationGroupContext.Provider>
         )
       );
@@ -717,11 +720,13 @@ test.each([WebstudioComponentPreview, WebstudioComponentCanvas])(
       await act(async () =>
         root.render(
           <AnimationGroupContext.Provider value={group}>
-            <Component
-              instance={target}
-              instanceSelector={["target", "group"]}
-              components={new Map()}
-            />
+            <CanvasAnimationBindings>
+              <Component
+                instance={target}
+                instanceSelector={["target", "group"]}
+                components={new Map()}
+              />
+            </CanvasAnimationBindings>
           </AnimationGroupContext.Provider>
         )
       );
@@ -752,6 +757,46 @@ test.each([WebstudioComponentPreview, WebstudioComponentCanvas])(
       $props.set(previous.props);
       $dataSources.set(previous.sources);
       $propValuesByInstanceSelector.set(previous.values);
+    }
+  }
+);
+
+test.each([WebstudioComponentCanvas, WebstudioComponentPreview])(
+  "preserves anchor refs and mode-specific fallbacks for missing components",
+  async (Render) => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const ref = createRef<HTMLElement>();
+    const instance: Instance = {
+      type: "instance",
+      id: "anchor",
+      component: elementComponent,
+      tag: "a",
+      children: [],
+    };
+    const props = { instanceSelector: [instance.id], components: new Map() };
+    try {
+      await act(async () =>
+        root.render(<Render {...props} instance={instance} ref={ref} />)
+      );
+      expect(ref.current).toBe(host.querySelector("a"));
+      const preview = Render === WebstudioComponentPreview;
+      expect(ref.current?.getAttribute("href")).toBe(preview ? "#" : null);
+      await act(async () =>
+        root.render(
+          <Render
+            {...props}
+            instance={{ ...instance, component: "Unavailable" }}
+          />
+        )
+      );
+      if (preview) {
+        expect(host.childElementCount).toBe(0);
+      } else {
+        expect(host.textContent).toContain("Unavailable");
+      }
+    } finally {
+      await act(async () => root.unmount());
     }
   }
 );

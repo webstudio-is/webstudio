@@ -386,6 +386,41 @@ const $propValuesInput = computed(
   })
 );
 
+const computeInstanceProps = async (
+  props: readonly Prop[] | undefined,
+  variables: Map<string, unknown>,
+  createAction?: typeof getAction
+) => {
+  const propValues = new Map<Prop["name"], unknown>();
+  const parameters = new Map<Prop["name"], DataSource["id"]>();
+  for (const prop of props ?? []) {
+    // Assets and pages have already been normalized or should be ignored.
+    if (prop.type === "asset" || prop.type === "page") {
+      continue;
+    }
+    if (prop.type === "parameter") {
+      parameters.set(prop.name, prop.value);
+      continue;
+    }
+    if (prop.type === "expression") {
+      const value = await computeExpression(prop.value, variables);
+      if (value !== undefined) {
+        propValues.set(prop.name, value);
+      }
+      continue;
+    }
+    if (prop.type === "action") {
+      const action = createAction?.(prop, variables);
+      if (typeof action === "function") {
+        propValues.set(prop.name, action);
+      }
+      continue;
+    }
+    propValues.set(prop.name, prop.value);
+  }
+  return { propValues, parameters };
+};
+
 const computePropValues = async ({
   instances,
   propsByInstanceId,
@@ -409,38 +444,11 @@ const computePropValues = async ({
       return;
     }
 
-    const propValues = new Map<Prop["name"], unknown>();
-    const props = propsByInstanceId.get(instanceId);
-    const parameters = new Map<Prop["name"], DataSource["id"]>();
-
-    if (props) {
-      for (const prop of props) {
-        // at this point asset and page either already converted to string
-        // or can be ignored
-        if (prop.type === "asset" || prop.type === "page") {
-          continue;
-        }
-        if (prop.type === "expression") {
-          const value = await computeExpression(prop.value, variableValues);
-          if (value !== undefined) {
-            propValues.set(prop.name, value);
-          }
-          continue;
-        }
-        if (prop.type === "action") {
-          const action = getAction(prop, variableValues);
-          if (typeof action === "function") {
-            propValues.set(prop.name, action);
-          }
-          continue;
-        }
-        if (prop.type === "parameter") {
-          parameters.set(prop.name, prop.value);
-          continue;
-        }
-        propValues.set(prop.name, prop.value);
-      }
-    }
+    const { propValues, parameters } = await computeInstanceProps(
+      propsByInstanceId.get(instanceId),
+      variableValues,
+      getAction
+    );
 
     setContentBlockDocumentValue({
       instance,
@@ -582,9 +590,7 @@ const $variableValuesInput = computed(
     $props,
     $selectedPage,
     $dataSources,
-    $dataSourceVariables,
-    $resourceRequestPlan,
-    $currentSystem,
+    $unscopedVariableValues,
     $externalContentRoots,
   ],
   (
@@ -592,18 +598,14 @@ const $variableValuesInput = computed(
     props,
     page,
     dataSources,
-    dataSourceVariables,
-    resourceRequestPlan,
-    system,
+    unscopedVariableValues,
     externalContentRoots
   ) => ({
     instances,
     props,
     page,
     dataSources,
-    dataSourceVariables,
-    resourceRequestPlan,
-    system,
+    unscopedVariableValues,
     externalContentRoots,
   })
 );
@@ -613,9 +615,7 @@ const computeVariableValues = async ({
   props,
   page,
   dataSources,
-  dataSourceVariables,
-  resourceRequestPlan,
-  system,
+  unscopedVariableValues,
   externalContentRoots,
 }: ReturnType<typeof $variableValuesInput.get>) => {
   const propsByInstanceId = mapGroupBy(
@@ -647,32 +647,14 @@ const computeVariableValues = async ({
       getInstanceKey(instanceSelector),
       variableValues
     );
-    const variables = variablesByInstanceId.get(instanceId);
-    // set global system value
     if (instanceId === ROOT_INSTANCE_ID) {
-      variableValues.set(SYSTEM_VARIABLE_ID, system);
+      variableValues.set(
+        SYSTEM_VARIABLE_ID,
+        unscopedVariableValues.get(SYSTEM_VARIABLE_ID)
+      );
     }
-    if (variables) {
-      for (const variable of variables) {
-        if (variable.type === "variable") {
-          const value = dataSourceVariables.get(variable.id);
-          variableValues.set(variable.id, value ?? variable.value.value);
-        }
-        if (variable.type === "parameter") {
-          const value = dataSourceVariables.get(variable.id);
-          variableValues.set(variable.id, value);
-          // set page system value
-          if (variable.id === page.systemDataSourceId) {
-            variableValues.set(variable.id, system);
-          }
-        }
-        if (variable.type === "resource") {
-          variableValues.set(
-            variable.id,
-            resourceRequestPlan.documents.get(variable.resourceId)
-          );
-        }
-      }
+    for (const { id } of variablesByInstanceId.get(instanceId) ?? []) {
+      variableValues.set(id, unscopedVariableValues.get(id));
     }
     return variableValues;
   };
@@ -687,32 +669,11 @@ const computeVariableValues = async ({
     );
 
     const [instanceId] = instanceSelector;
-    const propValues = new Map<Prop["name"], unknown>();
     const props = propsByInstanceId.get(instanceId);
-    const parameters = new Map<Prop["name"], DataSource["id"]>();
-    if (props) {
-      for (const prop of props) {
-        if (
-          prop.type === "asset" ||
-          prop.type === "page" ||
-          prop.type === "action"
-        ) {
-          continue;
-        }
-        if (prop.type === "expression") {
-          const value = await computeExpression(prop.value, variableValues);
-          if (value !== undefined) {
-            propValues.set(prop.name, value);
-          }
-          continue;
-        }
-        if (prop.type === "parameter") {
-          parameters.set(prop.name, prop.value);
-          continue;
-        }
-        propValues.set(prop.name, prop.value);
-      }
-    }
+    const { propValues, parameters } = await computeInstanceProps(
+      props,
+      variableValues
+    );
 
     const instance = instances.get(instanceId);
     if (instance === undefined) {

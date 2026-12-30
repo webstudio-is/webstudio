@@ -1,4 +1,3 @@
-import { AnimationBindings } from "@webstudio-is/sdk-components-react/player-progress";
 import {
   $normalizedPropsByInstanceId,
   $unscopedVariableValues,
@@ -32,7 +31,6 @@ import type {
   WsComponentMeta,
 } from "@webstudio-is/sdk";
 import {
-  animationVariableId,
   collectionComponent,
   descendantComponent,
   portalComponent,
@@ -54,10 +52,9 @@ import {
   showAttribute,
   selectorIdAttribute,
   type AnyComponent,
+  type Components,
   textContentAttribute,
   standardAttributesToReactProps,
-  getAnimationBindings,
-  type AnimationBinding,
   getCollectionEntries,
 } from "@webstudio-is/react-sdk";
 import { rawTheme, toast } from "@webstudio-is/design-system";
@@ -98,6 +95,8 @@ import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import {
   createInstanceChildrenElements,
   createManagedFormErrorElements,
+  type InstanceBinding,
+  InstanceBindings,
   type WebstudioComponentProps,
 } from "~/canvas/elements";
 import { Block } from "../build-mode/block";
@@ -389,7 +388,7 @@ const CollectionScope = createContext<Map<string, unknown> | undefined>(
   undefined
 );
 
-type AnimatedComponentProps = WebstudioComponentProps & {
+type BoundComponentProps = WebstudioComponentProps & {
   bound?: {
     values: Map<string, unknown>;
     collectionScope?: (
@@ -402,7 +401,7 @@ type AnimatedComponentProps = WebstudioComponentProps & {
 const renderCollectionRows = (
   props: Parameters<typeof createInstanceChildrenElements>[0],
   data: unknown,
-  bound: AnimatedComponentProps["bound"]
+  bound: BoundComponentProps["bound"]
 ) => {
   const entries = getCollectionEntries(data);
   if (!props.children.length || !entries.length) {
@@ -431,34 +430,11 @@ const $findScopedVariables = computed(
     createFindAvailableVariables({ instances, dataSources })
 );
 
-const $animationBindings = computed([$instances, $props], getAnimationBindings);
-const BoundComponent = forwardRef<
+const ScopedComponent = forwardRef<
   HTMLElement,
   WebstudioComponentProps & {
     Component: typeof WebstudioComponentCanvasInner;
-  }
->(({ Component, ...props }, ref) => {
-  const binding = useStore($animationBindings).get(props.instance.id);
-  const row = useContext(CollectionScope);
-  if (!binding && !row) {
-    return <Component {...props} ref={ref} />;
-  }
-  return (
-    <AnimatedComponent
-      {...props}
-      ref={ref}
-      binding={binding}
-      row={row}
-      Component={Component}
-    />
-  );
-});
-
-const AnimatedComponent = forwardRef<
-  HTMLElement,
-  WebstudioComponentProps & {
-    Component: typeof WebstudioComponentCanvasInner;
-    binding?: AnimationBinding;
+    binding?: InstanceBinding;
     row?: Map<string, unknown>;
   }
 >(({ Component, binding, row, ...props }, ref) => {
@@ -482,8 +458,8 @@ const AnimatedComponent = forwardRef<
   const render = (values: unknown[]) => {
     const variables = new Map(base);
     row?.forEach((value, id) => variables.set(id, value));
-    binding?.groups.forEach((id, index) =>
-      variables.set(animationVariableId(id), values[index])
+    binding?.variableIds.forEach((id, index) =>
+      variables.set(id, values[index])
     );
     const bound = new Map<string, unknown>();
     const instanceProps = propsByInstanceId.get(instance.id) ?? [];
@@ -497,7 +473,7 @@ const AnimatedComponent = forwardRef<
       }
       if (row || binding?.names.has(prop.name)) {
         // An event should read this occurrence's latest values without
-        // compiling the action on every animation frame.
+        // compiling the action on every update.
         if (prop.type === "action") {
           bound.set(prop.name, (...args: unknown[]) =>
             getAction(prop, variables)?.(...args)
@@ -551,13 +527,7 @@ const AnimatedComponent = forwardRef<
       element
     );
   };
-  return binding ? (
-    <AnimationBindings target={binding.target} groups={binding.groups}>
-      {render}
-    </AnimationBindings>
-  ) : (
-    render([])
-  );
+  return binding ? binding.render(render) : render([]);
 });
 
 const useInstanceProps = (
@@ -825,26 +795,6 @@ const ExternalContentRootLoader = ({
   return null;
 };
 
-const getExternalContentInstance = ({
-  sourceInstance,
-  sourceInstanceSelector,
-  instances,
-}: {
-  sourceInstance: Instance;
-  sourceInstanceSelector: InstanceSelector;
-  instances: Instances;
-}) => {
-  const occurrence = resolveExternalContentOccurrence({
-    sourceInstance,
-    sourceSelector: sourceInstanceSelector,
-    instances,
-    roots: getExternalContentRoots(),
-  });
-  return occurrence === undefined
-    ? undefined
-    : { instance: occurrence.instance, instanceSelector: occurrence.selector };
-};
-
 const getUpdatedText = (
   rootInstanceId: Instance["id"],
   updates: readonly Instance[]
@@ -893,9 +843,37 @@ const getCanvasPageChildren = (
   return <div style={{ display: "contents" }}>{children}</div>;
 };
 
+const resolveInstanceComponent = (
+  instance: Instance,
+  components: Components
+): string | AnyComponent | undefined => {
+  switch (instance.component) {
+    case blockComponent:
+      return Block;
+    case blockBodyComponent:
+      return BlockBody;
+    case blockTemplateComponent:
+      return BlockTemplate;
+    case elementComponent:
+      // Use the uncontrolled form components in both rendering modes.
+      switch (instance.tag) {
+        case "input":
+          return Input as AnyComponent;
+        case "textarea":
+          return Textarea as AnyComponent;
+        case "select":
+          return Select as AnyComponent;
+        default:
+          return instance.tag ?? "div";
+      }
+    default:
+      return components.get(instance.component);
+  }
+};
+
 const WebstudioComponentCanvasInner = forwardRef<
   HTMLElement,
-  AnimatedComponentProps
+  BoundComponentProps
 >(({ instance, instanceSelector, components, bound, ...restProps }, ref) => {
   const instanceId = instance.id;
   const instances = useStore($instances);
@@ -918,6 +896,13 @@ const WebstudioComponentCanvasInner = forwardRef<
     instanceSelector,
     bound?.values
   );
+  const childProps = {
+    instances,
+    instanceSelector,
+    children: instance.children,
+    Component: WebstudioComponentCanvas,
+    components,
+  };
   const children =
     resolvedInstance !== instance
       ? createManagedFormErrorElements(
@@ -925,13 +910,7 @@ const WebstudioComponentCanvasInner = forwardRef<
           instanceSelector
         )
       : (getTextContent(instanceProps) ??
-        createInstanceChildrenElements({
-          instances,
-          instanceSelector,
-          children: instance.children,
-          Component: WebstudioComponentCanvas,
-          components,
-        }));
+        createInstanceChildrenElements(childProps));
   /**
    * Prevents edited element from having a size of 0 on the first render.
    * Directly using `children` in Text Edit
@@ -958,36 +937,12 @@ const WebstudioComponentCanvasInner = forwardRef<
     return <></>;
   }
 
-  let Component: string | AnyComponent =
-    components.get(instance.component) ??
+  let Component =
+    resolveInstanceComponent(instance, components) ??
     (MissingComponentStub as AnyComponent);
 
-  if (instance.component === elementComponent) {
-    Component = instance.tag ?? "div";
-    // replace to enable uncontrolled state
-    if (Component === "input") {
-      Component = Input as AnyComponent;
-    }
-    if (Component === "textarea") {
-      Component = Textarea as AnyComponent;
-    }
-    if (Component === "select") {
-      Component = Select as AnyComponent;
-    }
-  }
-
   if (instance.component === collectionComponent) {
-    const rows = renderCollectionRows(
-      {
-        instances,
-        instanceSelector,
-        children: instance.children,
-        Component: WebstudioComponentCanvas,
-        components,
-      },
-      instanceProps.data,
-      bound
-    );
+    const rows = renderCollectionRows(childProps, instanceProps.data, bound);
     if (rows) {
       return rows;
     }
@@ -996,18 +951,6 @@ const WebstudioComponentCanvasInner = forwardRef<
 
   if (instance.component === descendantComponent) {
     return <></>;
-  }
-
-  if (instance.component === blockComponent) {
-    Component = Block;
-  }
-
-  if (instance.component === blockBodyComponent) {
-    Component = BlockBody;
-  }
-
-  if (instance.component === blockTemplateComponent) {
-    Component = BlockTemplate;
   }
 
   const mergedProps = mergeProps(restProps, instanceProps, "delete");
@@ -1175,46 +1118,9 @@ const WebstudioComponentCanvasInner = forwardRef<
   );
 });
 
-export const WebstudioComponentCanvas = forwardRef<
-  HTMLElement,
-  WebstudioComponentProps
->(({ instance, instanceSelector, ...props }, ref) => {
-  const instances = useStore($instances);
-  const isDesignMode = useStore($isDesignMode);
-  const externalContent = isDesignMode
-    ? undefined
-    : getExternalContentInstance({
-        sourceInstance: instance,
-        sourceInstanceSelector: instanceSelector,
-        instances,
-      });
-  const renderedInstance = externalContent?.instance ?? instance;
-  const renderedInstanceSelector =
-    externalContent?.instanceSelector ?? instanceSelector;
-  return (
-    <>
-      {instance.component === blockComponent ? (
-        <ExternalContentRootLoader
-          instance={instance}
-          instanceSelector={instanceSelector}
-          includeUnresolvedTemplatePlaceholders={true}
-          showDiagnostics={true}
-        />
-      ) : null}
-      <BoundComponent
-        Component={WebstudioComponentCanvasInner}
-        {...props}
-        ref={ref}
-        instance={renderedInstance}
-        instanceSelector={renderedInstanceSelector}
-      />
-    </>
-  );
-});
-
 const WebstudioComponentPreviewInner = forwardRef<
   HTMLElement,
-  AnimatedComponentProps
+  BoundComponentProps
 >(({ instance, instanceSelector, components, bound, ...restProps }, ref) => {
   const instances = useStore($instances);
   const metas = useStore($registeredComponentMetas);
@@ -1257,18 +1163,15 @@ const WebstudioComponentPreviewInner = forwardRef<
     return <></>;
   }
 
+  const childProps = {
+    instances,
+    instanceSelector,
+    children: instance.children,
+    Component: WebstudioComponentPreview,
+    components,
+  };
   if (instance.component === collectionComponent) {
-    const rows = renderCollectionRows(
-      {
-        instances,
-        instanceSelector,
-        children: instance.children,
-        Component: WebstudioComponentPreview,
-        components,
-      },
-      instanceProps.data,
-      bound
-    );
+    const rows = renderCollectionRows(childProps, instanceProps.data, bound);
     if (rows) {
       return rows;
     }
@@ -1278,41 +1181,12 @@ const WebstudioComponentPreviewInner = forwardRef<
     return <></>;
   }
 
-  let Component: undefined | string | AnyComponent = components.get(
-    instance.component
-  );
-
+  let Component = resolveInstanceComponent(instance, components);
   if (instance.component === "ResourceForm") {
     Component = PreviewResourceForm as AnyComponent;
   }
-
-  if (instance.component === elementComponent) {
-    Component = instance.tag ?? "div";
-    // replace to enable uncontrolled state
-    if (Component === "input") {
-      Component = Input as AnyComponent;
-    }
-    if (Component === "textarea") {
-      Component = Textarea as AnyComponent;
-    }
-    if (Component === "select") {
-      Component = Select as AnyComponent;
-    }
-    if (Component === "a") {
-      Component = Link as AnyComponent;
-    }
-  }
-
-  if (instance.component === blockComponent) {
-    Component = Block;
-  }
-
-  if (instance.component === blockBodyComponent) {
-    Component = BlockBody;
-  }
-
-  if (instance.component === blockTemplateComponent) {
-    Component = BlockTemplate;
+  if (Component === "a") {
+    Component = Link as AnyComponent;
   }
 
   if (Component === undefined) {
@@ -1330,13 +1204,7 @@ const WebstudioComponentPreviewInner = forwardRef<
               instanceSelector
             )
           : getTextContent(instanceProps)) ??
-          createInstanceChildrenElements({
-            instances,
-            instanceSelector,
-            children: resolvedInstance.children,
-            Component: WebstudioComponentPreview,
-            components,
-          })
+          createInstanceChildrenElements(childProps)
       )}
     </Component>
   );
@@ -1354,36 +1222,68 @@ const WebstudioComponentPreviewInner = forwardRef<
   return element;
 });
 
-export const WebstudioComponentPreview = forwardRef<
+const InstanceOccurrence = forwardRef<
   HTMLElement,
-  WebstudioComponentProps
->(({ instance, instanceSelector, ...props }, ref) => {
+  WebstudioComponentProps & { mode: "design" | "canvas" | "preview" }
+>(({ mode, instance, instanceSelector, ...props }, ref) => {
   const instances = useStore($instances);
-  const externalContent = getExternalContentInstance({
-    sourceInstance: instance,
-    sourceInstanceSelector: instanceSelector,
-    instances,
-  });
-  const renderedInstance = externalContent?.instance ?? instance;
-  const renderedInstanceSelector =
-    externalContent?.instanceSelector ?? instanceSelector;
+  const external =
+    mode === "design"
+      ? undefined
+      : resolveExternalContentOccurrence({
+          sourceInstance: instance,
+          sourceSelector: instanceSelector,
+          instances,
+          roots: getExternalContentRoots(),
+        });
+  const rendered = {
+    ...props,
+    instance: external?.instance ?? instance,
+    instanceSelector: external?.selector ?? instanceSelector,
+  };
+  const binding = useContext(InstanceBindings).get(rendered.instance.id);
+  const row = useContext(CollectionScope);
+  const preview = mode === "preview";
+  const Component = preview
+    ? WebstudioComponentPreviewInner
+    : WebstudioComponentCanvasInner;
   return (
     <>
-      {instance.component === blockComponent ? (
+      {instance.component === blockComponent && (
         <ExternalContentRootLoader
           instance={instance}
           instanceSelector={instanceSelector}
-          includeUnresolvedTemplatePlaceholders={false}
-          showDiagnostics={false}
+          includeUnresolvedTemplatePlaceholders={!preview}
+          showDiagnostics={!preview}
         />
-      ) : null}
-      <BoundComponent
-        Component={WebstudioComponentPreviewInner}
-        {...props}
-        ref={ref}
-        instance={renderedInstance}
-        instanceSelector={renderedInstanceSelector}
-      />
+      )}
+      {binding || row ? (
+        <ScopedComponent
+          {...rendered}
+          Component={Component}
+          binding={binding}
+          row={row}
+          ref={ref}
+        />
+      ) : (
+        <Component {...rendered} ref={ref} />
+      )}
     </>
   );
 });
+
+export const WebstudioComponentCanvas = forwardRef<
+  HTMLElement,
+  WebstudioComponentProps
+>((props, ref) => (
+  <InstanceOccurrence
+    {...props}
+    ref={ref}
+    mode={useStore($isDesignMode) ? "design" : "canvas"}
+  />
+));
+
+export const WebstudioComponentPreview = forwardRef<
+  HTMLElement,
+  WebstudioComponentProps
+>((props, ref) => <InstanceOccurrence {...props} ref={ref} mode="preview" />);

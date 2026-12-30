@@ -28,6 +28,7 @@ import {
   manageDesignModeStyles,
   manageContentEditModeStyles,
 } from "./shared/styles";
+import { CanvasAnimationBindings } from "./features/animation-bindings";
 import {
   WebstudioComponentCanvas,
   WebstudioComponentPreview,
@@ -179,15 +180,17 @@ const useElementsTree = (components: Components, instances: Instances) => {
           onError: handleError,
         }}
       >
-        {createInstanceElement({
-          instances,
-          instanceId: rootInstanceId,
-          instanceSelector: [rootInstanceId],
-          Component: isPreviewMode
-            ? WebstudioComponentPreview
-            : WebstudioComponentCanvas,
-          components,
-        })}
+        <CanvasAnimationBindings>
+          {createInstanceElement({
+            instances,
+            instanceId: rootInstanceId,
+            instanceSelector: [rootInstanceId],
+            Component: isPreviewMode
+              ? WebstudioComponentPreview
+              : WebstudioComponentCanvas,
+            components,
+          })}
+        </CanvasAnimationBindings>
       </ReactSdkContext.Provider>
     );
   }, [
