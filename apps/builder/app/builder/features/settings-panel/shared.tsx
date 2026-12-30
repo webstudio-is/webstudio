@@ -18,6 +18,7 @@ import {
 } from "@webstudio-is/react-sdk";
 import {
   type AnimationRename,
+  findAvailableVariables,
   showAttributeMeta,
 } from "@webstudio-is/project-build/runtime";
 import {
@@ -43,7 +44,7 @@ import {
   $registeredComponentMetas,
   $variableValuesByInstanceSelector,
 } from "~/shared/nano-states";
-import { $dataSources } from "~/shared/sync/data-stores";
+import { $dataSources, $instances } from "~/shared/sync/data-stores";
 import { humanizeString } from "~/shared/string-utils";
 import {
   $selectedInstance,
@@ -315,19 +316,28 @@ export const $selectedInstanceScope = computed(
     $selectedInstanceKeyWithRoot,
     $variableValuesByInstanceSelector,
     $dataSources,
+    $instances,
   ],
-  (instanceKey, variableValuesByInstanceSelector, dataSources) => {
+  (instanceKey, variableValuesByInstanceSelector, dataSources, instances) => {
     const scope: Record<string, unknown> = {};
     const aliases = new Map<string, string>();
     if (instanceKey === undefined) {
       return { scope, aliases };
     }
     const values = variableValuesByInstanceSelector.get(instanceKey);
+    let parameters: ReturnType<typeof findAvailableVariables> | undefined;
     if (values) {
       for (const [dataSourceId, value] of values) {
         let dataSource = dataSources.get(dataSourceId);
         if (dataSourceId === SYSTEM_VARIABLE_ID) {
           dataSource = systemParameter;
+        } else if (!dataSource) {
+          parameters ??= findAvailableVariables({
+            startingInstanceId: JSON.parse(instanceKey)[0],
+            instances,
+            dataSources,
+          });
+          dataSource = parameters.find(({ id }) => id === dataSourceId);
         }
         if (dataSource === undefined) {
           continue;

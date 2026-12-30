@@ -1,3 +1,6 @@
+import { camelCase } from "change-case";
+import type { Instance } from "./instances";
+import type { DataSource } from "./data-sources";
 import {
   ANIMATION_DIRECTIONS,
   COMPOSITE_OPERATIONS,
@@ -431,6 +434,29 @@ export type AnimationKeyframesByBreakpoint = ReadonlyArray<
 export type GlobalKeyframesMap = Readonly<
   Record<string, AnimationKeyframesByBreakpoint>
 >;
+
+// Virtual parameters use an ID outside nanoid's alphabet. Only the reference
+// is saved. The values belong to each rendered occurrence of the group.
+export const animationVariableId = (id: string) => "$animation$" + id;
+
+export const isAnimationVariableId = (id?: string) =>
+  id?.startsWith(animationVariableId("")) === true;
+
+export const getAnimationParameter = (instance?: Instance) => {
+  if (
+    instance?.component !==
+    "@webstudio-is/sdk-components-animation:AnimateChildren"
+  ) {
+    return;
+  }
+  const name = camelCase(instance.label ?? "") || "animationGroup";
+  return {
+    id: animationVariableId(instance.id),
+    scopeInstanceId: instance.id,
+    type: "parameter",
+    name,
+  } satisfies DataSource;
+};
 
 export const collectKeyframeNamesInAnimationAction = (
   action: AnimationAction

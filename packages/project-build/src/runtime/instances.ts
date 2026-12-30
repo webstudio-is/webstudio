@@ -49,10 +49,7 @@ import {
 } from "./errors";
 import { replaceTextValue } from "./text-replacement";
 import { bindExpressionInput } from "./expression-scope";
-import {
-  getExpressionErrors,
-  unsupportedReadwriteExpressionError,
-} from "./expression-validation";
+import { unsupportedReadwriteExpressionError } from "./expression-validation";
 import { createRuntimeMutation } from "./mutation";
 import { findSerializedPageByInput, getSerializedPages } from "./pages";
 import { validatePageSelector } from "./page-selector";
@@ -60,6 +57,7 @@ import {
   clearLostAncestorReferences,
   createPropDeletePayload,
   createPropRenamePayload,
+  getPropValueErrors,
 } from "./props";
 import {
   createTreeVariableRebindPayload,
@@ -3679,14 +3677,7 @@ export const getTextContentErrors = ({
   if (type === "text") {
     return [];
   }
-  const bindingError = getExpressionBindingError({
-    value,
-    mode: expressionBindingMode,
-  });
-  return [
-    ...(bindingError === undefined ? [] : [bindingError]),
-    ...getExpressionErrors(value),
-  ];
+  return getPropValueErrors({ type, value, mode: expressionBindingMode });
 };
 
 const assertReadwriteTextBindingSupported = ({

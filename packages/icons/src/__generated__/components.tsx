@@ -4759,7 +4759,7 @@ export const RiveIcon: IconComponent = forwardRef(
     return (
       <svg
         xmlns="http://www.w3.org/2000/svg"
-        viewBox="0 0 53 56"
+        viewBox="-7 -7 67 70"
         width={size}
         height={size}
         fill={fill}

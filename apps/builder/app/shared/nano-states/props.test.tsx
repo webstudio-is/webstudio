@@ -25,6 +25,7 @@ import {
 import {
   $propValuesByInstanceSelector,
   $variableValuesByInstanceSelector,
+  getAction,
   subscribeResourceRequestPlan,
 } from "./props";
 import { $dataSourceVariables } from "./variables";
@@ -1802,4 +1803,84 @@ test("inherit variables from global root inside slots", async () => {
       [boxVariableId, "box"],
     ])
   );
+});
+
+test("animation values are offered to descendants only and stop at Slots", async () => {
+  selectPageRoot("group");
+  const data = renderData(
+    <Box ws:id="group">
+      <Box ws:id="target">
+        <Slot ws:id="slot">
+          <Box ws:id="inside" />
+        </Slot>
+      </Box>
+    </Box>
+  );
+  data.instances.get("group")!.component =
+    "@webstudio-is/sdk-components-animation:AnimateChildren";
+  $instances.set(data.instances);
+  $props.set(
+    new Map([
+      [
+        "action",
+        {
+          type: "animationAction",
+          id: "action",
+          name: "action",
+          instanceId: "group",
+          value: {
+            type: "scroll",
+            animations: [{ name: "Fade", timing: {}, keyframes: [] }],
+          },
+        },
+      ],
+    ])
+  );
+  await waitForStores();
+  const values = (...ids: string[]) =>
+    $variableValuesByInstanceSelector
+      .get()
+      .get(getInstanceKey([...ids, "group", ROOT_INSTANCE_ID]))!;
+  expect(values().has("$animation$group")).toBe(false);
+  expect(values("target").get("$animation$group")).toStrictEqual({
+    Fade: {
+      progress: undefined,
+      overallProgress: undefined,
+      currentIteration: undefined,
+      playState: undefined,
+    },
+  });
+  expect(values("inside", "slot", "target").has("$animation$group")).toBe(
+    false
+  );
+});
+
+test("preview actions ignore invalid animation writes and read missing samples as undefined", () => {
+  const group = encodeDataSourceVariable("$animation$group");
+  const action = (...codes: string[]) =>
+    getAction(
+      {
+        type: "action",
+        name: "onClick",
+        id: "click",
+        instanceId: "target",
+        value: codes.map((code) => ({
+          type: "execute",
+          args: ["event"],
+          code,
+        })),
+      },
+      new Map()
+    );
+  expect(action(group + " = 0")).toBeUndefined();
+  expect(action(group + ".Fade.progress = 0")).toBeUndefined();
+  const event = { value: 1 };
+  action(
+    "event.value = 42",
+    group + ".Fade.progress = 0",
+    "(event.value ? event : {}).done = true"
+  )(event);
+  expect(event).toEqual({ value: 42, done: true });
+  action("event.value = " + group + ".Fade.progress")(event);
+  expect(event.value).toBeUndefined();
 });

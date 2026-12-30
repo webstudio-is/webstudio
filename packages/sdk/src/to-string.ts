@@ -20,14 +20,23 @@ export const createJsonStringifyProxy = <T extends object>(
     excludeKeys?: readonly string[];
     fileMetadata?: boolean;
     stringifyAs?: string;
+    readOnly?: boolean;
   }
 ): T => {
   const proxy = new Proxy(target, {
+    // Ignore writes even in strict mode. The same options apply recursively.
+    set: options?.readOnly ? () => true : undefined,
+    deleteProperty: options?.readOnly ? () => true : undefined,
     get(target, prop, receiver) {
       if (prop === stringifyProxyMarker) {
         return true;
       }
-      if (prop === "toString") {
+      // Own fields named toString are data. Keep implicit JSON conversion
+      // available through the standard primitive conversion hook in that case.
+      if (
+        (prop === "toString" && !Object.hasOwn(target, prop)) ||
+        (prop === Symbol.toPrimitive && Object.hasOwn(target, "toString"))
+      ) {
         return function () {
           if (options?.stringifyAs !== undefined) {
             return options.stringifyAs;

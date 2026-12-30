@@ -6,6 +6,8 @@ import {
 import { getExpressionValueKind } from "@webstudio-is/expression";
 import {
   acceptToMimePatterns,
+  isAnimationVariableId,
+  decodeDataVariableId,
   doesAssetMatchMimePatterns,
   blockComponent,
   contentBlockSourceProp,
@@ -44,7 +46,6 @@ import { replaceTextValue } from "./text-replacement";
 import {
   addExpressionValidationIssues,
   getExpressionErrorMessages,
-  getExpressionErrors,
   unsupportedReadwriteExpressionError,
 } from "./expression-validation";
 import { runtimeGeneratedIdInput } from "./generated-id-input";
@@ -156,6 +157,9 @@ export const listPropExpressions = ({
   }));
 };
 
+export const isReadOnlyBindingVariable = (identifier: string) =>
+  isAnimationVariableId(decodeDataVariableId(identifier));
+
 export const getPropValueErrors = ({
   type,
   value,
@@ -171,6 +175,7 @@ export const getPropValueErrors = ({
         getExpressionErrorMessages({
           expression,
           allowAssignment,
+          isReadOnly: isReadOnlyBindingVariable,
           availableVariables: new Set(variables),
         })
     );
@@ -181,7 +186,10 @@ export const getPropValueErrors = ({
   });
   return [
     ...(bindingError === undefined ? [] : [bindingError]),
-    ...getExpressionErrors(String(value)),
+    ...getExpressionErrorMessages({
+      expression: String(value),
+      isReadOnly: isReadOnlyBindingVariable,
+    }),
   ];
 };
 
@@ -1509,11 +1517,13 @@ export const updateProps = (
     return nextProp.prop;
   });
   assertAncestorReferences(instances, nextProps);
+  const changedInstances: Instances = new Map();
   for (const [index, source] of [...nextProps].entries()) {
     if (source.type === "animationAction") {
       const update = updates[index];
       updateAnimationConsumers({
         action: source,
+        changedInstances,
         instances,
         props,
         nextProps,
@@ -1569,6 +1579,23 @@ export const updateProps = (
     props: props.values(),
     nextProps,
   });
+  if (changedInstances.size) {
+    return createRuntimeMutation({
+      payload: [
+        ...payload,
+        {
+          namespace: "instances",
+          patches: Array.from(changedInstances, ([id, value]) => ({
+            op: "replace" as const,
+            path: [id],
+            value,
+          })),
+        },
+      ],
+      result: { propIds },
+      invalidatesNamespaces: ["props", "instances"],
+    });
+  }
   return createRuntimeMutation({
     payload,
     result: { propIds },

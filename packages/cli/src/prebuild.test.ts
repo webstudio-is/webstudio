@@ -2784,6 +2784,12 @@ sitemap.map((page) => page.path);`
       template: ["defaults"],
     });
 
+    const page = await readFile("app/__generated__/_index.tsx", "utf8");
+    expect(page).not.toContain("AnimationBindings");
+    expect(page).toContain(
+      'from "@webstudio-is/react-sdk/runtime";\n      import { Box as Box }'
+    );
+
     const redirectsModule = await readFile(
       "app/__generated__/$resources.redirects.ts",
       "utf8"
@@ -9505,3 +9511,64 @@ export const createManagedFormResourceFetch = () => {
     expect(routeTemplate).toContain("keyframes");
   });
 });
+
+test("prerenders the fallback for a browser animation binding", async () => {
+  const expression =
+    encodeDataVariableId("$animation$group") + '.Fade.progress ?? "waiting"';
+  await writeSiteData(
+    createSiteData({
+      instances: [
+        [
+          "root",
+          {
+            id: "root",
+            component: elementComponent,
+            tag: "body",
+            children: [{ type: "id", value: "group" }],
+          },
+        ],
+        [
+          "group",
+          {
+            id: "group",
+            component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+            children: [{ type: "id", value: "target" }],
+          },
+        ],
+        [
+          "target",
+          {
+            id: "target",
+            component: elementComponent,
+            tag: "output",
+            children: [{ type: "expression", value: expression }],
+          },
+        ],
+      ],
+      props: [
+        [
+          "action",
+          {
+            id: "action",
+            name: "action",
+            instanceId: "group",
+            type: "animationAction",
+            value: {
+              type: "scroll",
+              animations: [
+                { name: "Fade", keyframes: [], timing: { fill: "both" } },
+              ],
+            },
+          },
+        ],
+      ],
+    })
+  );
+  await prebuild({ assets: false, template: ["ssg"] });
+  await symlink(join(originalCwd, "node_modules"), "node_modules", "dir");
+  await prerenderSsg();
+  const html = parseHtml(await readFile("dist/client/index.html", "utf8"));
+  expect(findElementsByTagName(html, "output").map(getTextContent)).toEqual([
+    "waiting",
+  ]);
+}, 30000);

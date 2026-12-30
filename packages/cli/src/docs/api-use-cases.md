@@ -727,6 +727,12 @@ Commands:
 - MCP tool: insert-component {"component":"Shader","parentInstanceId":"<parentInstanceId>"}
 - MCP tool: update-props {"updates":[{"instanceId":"<shaderInstanceId>","name":"code","type":"string","value":"#version 300 es\nprecision mediump float;\nuniform float amount;\nout vec4 color;\nvoid main() { color = vec4(amount, 0.0, 0.0, 1.0); }"},{"instanceId":"<shaderInstanceId>","name":"parameters","type":"string","value":"{\"amount\":0.5}"}]}
 
+## Bind a property to a named animation
+
+Use `animationGroupOuter.Fade.progress` in a read-only prop or text binding inside a group labeled Animation Group Outer with a named Fade animation. Each animated child has its own values. Slots reset the scope. Other fields are `currentIteration`, `overallProgress` and `playState`. Easing may take progress outside 0–1. Missing values are `undefined`, including `overallProgress` on unsupported browsers or timelines.
+
+- MCP tool: bind-props {"bindings":[{"instanceId":"<childInstanceId>","name":"title","binding":{"type":"expression","mode":"read","value":"animationGroupOuter.Fade.playState"}}]}
+
 ## Create and use keyframe animations
 
 Prefer standard CSS strings in `update-styles` instead of hand-writing JSON `StyleValue` objects (use structured typed `StyleValue` JSON when setting or toggling `hidden: true` on `@keyframes` or individual `animation*` `layers` items).

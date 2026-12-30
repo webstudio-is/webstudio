@@ -35,6 +35,7 @@ import {
   updateProps,
   validatePrimitiveValue,
 } from "./props";
+import { evaluateExpressionSync, findAvailableVariables } from "./data";
 import { findProp } from "./prop-utils";
 import { executeBuilderRuntimeOperation } from "./registry";
 import type { BuilderRuntimeMutation } from "./mutation";
@@ -3088,4 +3089,246 @@ test("renaming a group entry updates only its Rive property, including through a
   expect(state.props.get("modelProperties-b-animation")?.value).toBe("Outro");
   expect(state.props.get("modelProperties-c-animation")?.value).toBe("Finish");
   expect(state.props.get("videoanimation")?.value).toBe("Outro");
+});
+
+test("binds by group label and keeps prop and text paths through renames", () => {
+  const { state } = animationPlayers();
+  state.instances.get("left")!.label = "Animation Group Outer";
+  const run = (updates: Parameters<typeof updateProps>[1]["updates"]) => {
+    const mutation = executeBuilderRuntimeOperation({
+      id: "instances.updateProps",
+      state: { ...state, dataSources: new Map() },
+      input: { updates },
+      context: { createId: () => "binding" },
+    }) as BuilderRuntimeMutation;
+    for (const { namespace, patches } of mutation.payload) {
+      if (namespace === "props") {
+        state.props = applyBuilderNamespacePatches(state.props, patches);
+      }
+      if (namespace === "instances") {
+        state.instances = applyBuilderNamespacePatches(
+          state.instances,
+          patches
+        );
+      }
+    }
+  };
+  run([
+    {
+      instanceId: "video",
+      name: "title",
+      type: "expression",
+      mode: "read",
+      value: "animationGroupOuter.Outro.progress * 100",
+    },
+  ]);
+  const identifier = encodeDataSourceVariable("$animation$left");
+  expect(state.props.get("binding")?.value).toBe(
+    identifier + ".Outro.progress * 100"
+  );
+  state.instances.get("left")!.label = "Hero";
+  state.props = new Map(state.props).set("readAnimation", {
+    id: "readAnimation",
+    type: "action",
+    name: "onClick",
+    instanceId: "video",
+    value: [
+      {
+        type: "execute",
+        args: ["event"],
+        code: "event.value = " + identifier + ".Outro.progress",
+      },
+    ],
+  });
+  state.instances.get("video")!.children = [
+    { type: "expression", value: identifier + '["Outro"].playState' },
+  ];
+  run([
+    {
+      instanceId: "left",
+      name: "action",
+      type: "animationAction",
+      value: {
+        type: "view",
+        animations: [{ name: "Fade out", keyframes: [], timing: {} }],
+      },
+      rename: { oldName: "Outro", newName: "Fade out" },
+    },
+  ]);
+  expect(state.props.get("binding")?.value).toBe(
+    identifier + '["Fade out"].progress * 100'
+  );
+  expect(state.props.get("readAnimation")?.value).toEqual([
+    {
+      type: "execute",
+      args: ["event"],
+      code: "event.value = " + identifier + '["Fade out"].progress',
+    },
+  ]);
+  expect(state.instances.get("video")!.children[0].value).toBe(
+    identifier + '["Fade out"].playState'
+  );
+  run([
+    {
+      instanceId: "video",
+      name: "title",
+      type: "expression",
+      mode: "read",
+      value: 'hero["Fade out"].progress',
+    },
+  ]);
+  expect(state.props.get("binding")?.value).toBe(
+    identifier + '["Fade out"].progress'
+  );
+});
+
+test.each([
+  ["System", "system_1", "system_2"],
+  ["Default", "default_", "default__1"],
+  ["Return", "return_", "return__1"],
+  ["Hero", "hero_1", "hero_2"],
+])(
+  "resolves nested %s labels without shadowing existing names",
+  (label, outer, inner) => {
+    const { state } = animationPlayers();
+    state.instances.get("left")!.label = label;
+    state.instances.get("inner")!.label = label;
+    const dataSources = new Map([
+      [
+        "existing",
+        {
+          id: "existing",
+          type: "parameter" as const,
+          scopeInstanceId: "section",
+          name: "hero",
+        },
+      ],
+    ]);
+    const available = findAvailableVariables({
+      ...state,
+      dataSources,
+      startingInstanceId: "video",
+    });
+    expect(available.map(({ name }) => name)).toEqual([
+      "system",
+      "hero",
+      outer,
+      inner,
+    ]);
+    const mutation = executeBuilderRuntimeOperation({
+      id: "instances.updateProps",
+      state: { ...state, dataSources },
+      input: {
+        updates: [
+          {
+            instanceId: "video",
+            name: "title",
+            type: "expression",
+            mode: "read",
+            value:
+              outer + ".Outro.progress + " + inner + ".Intro.progress + hero",
+          },
+        ],
+      },
+      context: { createId: () => "binding" },
+    }) as BuilderRuntimeMutation;
+    const props = applyBuilderNamespacePatches(
+      state.props,
+      mutation.payload[0].patches
+    );
+    expect(props.get("binding")?.value).toBe(
+      encodeDataSourceVariable("$animation$left") +
+        ".Outro.progress + " +
+        encodeDataSourceVariable("$animation$inner") +
+        ".Intro.progress + " +
+        encodeDataSourceVariable("existing")
+    );
+  }
+);
+
+test("bindProps permits action reads but rejects writes to animation samples", () => {
+  const { state } = animationPlayers();
+  state.instances.get("left")!.label = "Hero";
+  const bind = (code: string) =>
+    executeBuilderRuntimeOperation({
+      id: "instances.bindProps",
+      state: { ...state, dataSources: new Map() },
+      input: {
+        bindings: [
+          {
+            instanceId: "video",
+            name: "onClick",
+            binding: {
+              type: "action",
+              value: [{ type: "execute", args: ["event"], code }],
+            },
+          },
+        ],
+      },
+      context: { createId: () => "binding" },
+    });
+  expect(() => bind("event.value = hero.Outro.progress")).not.toThrow();
+  expect(() => bind("event[hero.Outro.progress] = 1")).not.toThrow();
+  expect(() =>
+    bind("(hero.Outro.progress ? event : {}).value = 1")
+  ).not.toThrow();
+  for (const code of [
+    "hero = 0",
+    "hero.Outro.progress = 0",
+    'hero["Outro"].progress += 1',
+    "delete hero.Outro.progress",
+    "delete hero?.Outro.progress",
+    "delete (hero.Outro ?? {}).progress",
+    "(hero ?? {}).Outro = 0",
+    "(event.value ? event : hero.Outro).progress = 0",
+  ]) {
+    expect(() => bind(code)).toThrow(
+      expect.objectContaining({ code: "BAD_REQUEST" })
+    );
+  }
+  for (const code of ["hero.Outro.progress++", "--hero.Outro.progress"]) {
+    expect(() => bind(code)).toThrow(
+      expect.objectContaining({ code: "INVALID_INPUT" })
+    );
+  }
+});
+
+test.each(["instances.updateText", "instances.setTextContent"] as const)(
+  "%s rejects deleting a sample from a text expression",
+  (id) => {
+    const { state } = animationPlayers();
+    state.instances.get("left")!.label = "Hero";
+    state.instances.get("video")!.children = [
+      { type: "text", value: "before" },
+    ];
+    const run = (text: string) =>
+      executeBuilderRuntimeOperation({
+        id,
+        state: { ...state, dataSources: new Map() },
+        input: {
+          instanceId: "video",
+          text,
+          mode: "expression",
+          ...(id === "instances.updateText"
+            ? { childIndex: 0 }
+            : { operation: "set" }),
+        },
+        context: { createId: () => "unused" },
+      });
+    expect(() => run("hero.Outro.progress")).not.toThrow();
+    expect(() => run("delete hero.Outro.progress")).toThrow(
+      expect.objectContaining({ code: "INVALID_INPUT" })
+    );
+  }
+);
+test("evaluating legacy expressions cannot mutate a shared animation sample", () => {
+  const sample = { Outro: { progress: 0.5 } };
+  const variables = new Map([["$animation$group", sample]]);
+  const group = encodeDataSourceVariable("$animation$group");
+  evaluateExpressionSync(
+    "delete (" + group + ".Outro ?? {}).progress",
+    variables
+  );
+  evaluateExpressionSync("(" + group + " ?? {}).Outro = 0", variables);
+  expect(sample).toEqual({ Outro: { progress: 0.5 } });
 });

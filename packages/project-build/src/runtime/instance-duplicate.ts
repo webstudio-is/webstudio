@@ -89,6 +89,7 @@ const copyInstanceSubtreeMutable = ({
     availableVariables: findAvailableVariables({
       ...data,
       startingInstanceId: targetParentInstanceId,
+      forChildren: true,
     }),
     projectId,
     createId,

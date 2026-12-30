@@ -1,6 +1,7 @@
 import {
   type Asset,
   collectionComponent,
+  createScope,
   dataSourceVariableValue,
   decodeDataVariableId,
   decodeDataSourceVariable,
@@ -10,6 +11,8 @@ import {
   findTreeInstanceIdsExcludingSlotDescendants,
   getAllPages,
   getParentInstanceById,
+  getAnimationParameter,
+  isAnimationVariableId,
   getStyleDeclKey,
   isAssetsResource,
   isFormSubmission,
@@ -514,7 +517,8 @@ export const evaluateExpressionSync = (
       const proxiedValue =
         isPlainObject(value) && !isStringifyProxy(value)
           ? createJsonStringifyProxy(
-              Object.isFrozen(value) ? structuredClone(value) : value
+              Object.isFrozen(value) ? structuredClone(value) : value,
+              isAnimationVariableId(key) ? { readOnly: true } : undefined
             )
           : value;
       proxiedVariables.set(key, proxiedValue);
@@ -626,6 +630,7 @@ const getDataSourcesByScopeInstanceId = (dataSources: DataSources) => {
 };
 
 const findVariablesByInstanceId = ({
+  forChildren,
   startingInstanceId,
   parentInstanceById,
   instances,
@@ -636,6 +641,7 @@ const findVariablesByInstanceId = ({
   parentInstanceById: Map<Instance["id"], Instance["id"]>;
   instances: Instances;
   dataSources: DataSources;
+  forChildren?: boolean;
   dataSourcesByScopeInstanceId?: Map<Instance["id"], Array<DataSource>>;
 }) => {
   let currentId: undefined | string = startingInstanceId;
@@ -650,14 +656,21 @@ const findVariablesByInstanceId = ({
     SYSTEM_VARIABLE_ID,
   ]);
   maskedIdByName.set("system", SYSTEM_VARIABLE_ID);
+  const animationParameters = new Map<string, DataSource>();
   for (const instanceId of instanceIdsPath.reverse()) {
     const instance = instances.get(instanceId);
+    const animation = getAnimationParameter(instance);
+    if (animation && (forChildren || instanceId !== startingInstanceId)) {
+      animationParameters.set(animation.id, animation);
+      availableDataSourceIds.add(animation.id);
+    }
     const scopedDataSources = dataSourcesByScopeInstanceId.get(instanceId);
     if (scopedDataSources === undefined) {
       continue;
     }
     for (const dataSource of scopedDataSources) {
       if (
+        !forChildren &&
         instanceId === startingInstanceId &&
         instance?.component === collectionComponent &&
         dataSource.type === "parameter"
@@ -668,7 +681,16 @@ const findVariablesByInstanceId = ({
       availableDataSourceIds.add(dataSource.id);
     }
   }
-  return { maskedIdByName, availableDataSourceIds };
+  if (animationParameters.size) {
+    // Preserve authored variables and system. Give nested groups distinct,
+    // valid aliases in the same outer-to-inner order used by the picker.
+    const scope = createScope([...maskedIdByName.keys()]);
+    for (const parameter of animationParameters.values()) {
+      parameter.name = scope.getName(parameter.id, parameter.name);
+      maskedIdByName.set(parameter.name, parameter.id);
+    }
+  }
+  return { maskedIdByName, availableDataSourceIds, animationParameters };
 };
 
 export const createFindAvailableVariables = ({
@@ -684,8 +706,9 @@ export const createFindAvailableVariables = ({
   const dataSourcesByScopeInstanceId =
     getDataSourcesByScopeInstanceId(dataSources);
 
-  return (startingInstanceId: Instance["id"]) => {
-    const { maskedIdByName } = findVariablesByInstanceId({
+  return (startingInstanceId: Instance["id"], forChildren = false) => {
+    const { maskedIdByName, animationParameters } = findVariablesByInstanceId({
+      forChildren,
       startingInstanceId,
       parentInstanceById,
       instances,
@@ -694,7 +717,8 @@ export const createFindAvailableVariables = ({
     });
     const availableVariables: DataSource[] = [];
     for (const dataSourceId of maskedIdByName.values()) {
-      const dataSource = dataSources.get(dataSourceId);
+      const dataSource =
+        dataSources.get(dataSourceId) ?? animationParameters.get(dataSourceId);
       if (dataSource) {
         availableVariables.push(dataSource);
       }
@@ -708,15 +732,18 @@ export const createFindAvailableVariables = ({
 
 export const findAvailableVariables = ({
   startingInstanceId,
+  forChildren,
   instances,
   dataSources,
 }: {
   startingInstanceId: Instance["id"];
+  forChildren?: boolean;
   instances: Instances;
   dataSources: DataSources;
 }) => {
   return createFindAvailableVariables({ instances, dataSources })(
-    startingInstanceId
+    startingInstanceId,
+    forChildren
   );
 };
 

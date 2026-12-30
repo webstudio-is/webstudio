@@ -22,7 +22,7 @@ import {
   getSerializedPages,
   listPageMetadataExpressions,
 } from "./pages";
-import { listPropExpressions } from "./props";
+import { isReadOnlyBindingVariable, listPropExpressions } from "./props";
 import {
   paginateOutput,
   paginatedOutputInputSchema,
@@ -312,6 +312,7 @@ export const verifyBindings = (
       expression,
       availableVariables,
       allowAssignment,
+      isReadOnly: isReadOnlyBindingVariable,
     });
     for (const diagnostic of diagnostics) {
       const isUnknownIdentifier = diagnostic.code === "unknown-identifier";
@@ -335,7 +336,9 @@ export const verifyBindings = (
       if (dataSourceId === undefined || dataSourceId === SYSTEM_VARIABLE_ID) {
         continue;
       }
-      const dataSource = dataSources.get(dataSourceId);
+      const dataSource =
+        dataSources.get(dataSourceId) ??
+        availableDataSources.find(({ id }) => id === dataSourceId);
       if (dataSource === undefined) {
         findings.push(
           createFinding(

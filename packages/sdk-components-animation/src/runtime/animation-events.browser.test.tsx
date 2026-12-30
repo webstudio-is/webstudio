@@ -1,17 +1,14 @@
+import { forwardRef } from "react";
+import { VideoAnimation } from "./video-animation";
+import {
+  AnimationBindings,
+  type PlayerProgressProps,
+} from "@webstudio-is/sdk-components-react/player-progress";
 import { createRoot } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { expect, test, vi } from "vitest";
-import {
-  defaultReactSdkContext,
-  ReactSdkContext,
-} from "@webstudio-is/react-sdk/runtime";
-import {
-  HtmlEmbed,
-  Lottie,
-  Video,
-} from "@webstudio-is/sdk-components-react/components";
+import { Lottie, Video } from "@webstudio-is/sdk-components-react/components";
 import { AnimateChildren } from "./animate-children";
-import { StaggerAnimation } from "./stagger-animation";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -31,360 +28,6 @@ const createScrollport = () => {
     },
   };
 };
-
-test("animation events bubble with group and animation names, target, progress, and a current-state request", async () => {
-  const { scrollport, root, dispose } = createScrollport();
-  type Detail = {
-    group?: string;
-    groupElement: Element;
-    animation?: string;
-    progress?: number;
-    active: boolean;
-  };
-  const events: Array<{ target: EventTarget | null; detail: Detail }> = [];
-  const onAnimation = (event: Event) => {
-    events.push({
-      target: event.target,
-      detail: (event as CustomEvent<Detail>).detail,
-    });
-  };
-  document.addEventListener("ws:animation", onAnimation);
-  try {
-    await act(async () => {
-      root.render(
-        <>
-          <div style={{ height: 400 }} />
-          <AnimateChildren
-            data-ws-id="hero-id"
-            data-ws-label="Hero"
-            action={{
-              type: "scroll",
-              source: "nearest",
-              animations: [
-                { name: "Reveal", timing: { fill: "both" }, keyframes: [] },
-                {
-                  name: "Reverse",
-                  timing: { fill: "both", direction: "reverse" },
-                  keyframes: [],
-                },
-              ],
-            }}
-          >
-            <section data-test="subject" style={{ height: 200 }} />
-            <div data-test="contents" style={{ display: "contents" }}>
-              <span>Custom HTML animation</span>
-            </div>
-          </AnimateChildren>
-          <div style={{ height: 400 }} />
-        </>
-      );
-    });
-    const subject = scrollport.querySelector('[data-test="subject"]')!;
-    const contents = scrollport.querySelector('[data-test="contents"]')!;
-    const group = scrollport.querySelector('[data-ws-id="hero-id"]');
-    scrollport.scrollTop = 300;
-    await vi.waitFor(() => {
-      const current = events.filter(({ detail }) => detail.group === "Hero");
-      expect(
-        current.some(
-          ({ target, detail }) =>
-            target === subject &&
-            detail.groupElement === group &&
-            detail.animation === "Reveal" &&
-            detail.progress !== undefined &&
-            Math.abs(detail.progress - 0.375) < 0.03
-        )
-      ).toBe(true);
-      expect(
-        current.some(
-          ({ target, detail }) =>
-            target === subject &&
-            detail.animation === "Reverse" &&
-            detail.progress !== undefined &&
-            Math.abs(detail.progress - 0.625) < 0.03
-        )
-      ).toBe(true);
-      expect(
-        current.some(
-          ({ target, detail }) =>
-            target === contents &&
-            detail.animation === "Reveal" &&
-            detail.progress !== undefined &&
-            Math.abs(detail.progress - 0.375) < 0.03
-        )
-      ).toBe(true);
-    });
-    events.length = 0;
-    document.dispatchEvent(new Event("ws:animation:request"));
-    expect(
-      events.some(
-        ({ target, detail }) =>
-          target === subject &&
-          detail.animation === "Reveal" &&
-          detail.progress !== undefined &&
-          Math.abs(detail.progress - 0.375) < 0.03
-      )
-    ).toBe(true);
-    events.length = 0;
-    document.dispatchEvent(new Event("ws:animation:request"));
-    expect(events.some(({ target }) => target === subject)).toBe(true);
-    events.length = 0;
-    await act(async () => root.render(<div />));
-    expect(
-      events.some(
-        ({ target, detail }) =>
-          target === subject &&
-          detail.animation === "Reveal" &&
-          detail.progress === undefined &&
-          detail.active === false
-      )
-    ).toBe(true);
-    events.length = 0;
-    document.dispatchEvent(new Event("ws:animation:request"));
-    expect(events).toHaveLength(0);
-  } finally {
-    document.removeEventListener("ws:animation", onAnimation);
-    await dispose();
-  }
-});
-
-test("an HTML Embed script controls its content with the bubbling timeline event", async () => {
-  const { scrollport, root, dispose } = createScrollport();
-  const cleanup = window as Window & {
-    animationEventsTestCleanup?: () => void;
-  };
-  try {
-    await act(async () => {
-      root.render(
-        <>
-          <style>{".animation-events-test-embed { display: contents; }"}</style>
-          <div style={{ height: 400 }} />
-          <AnimateChildren
-            data-ws-id="hero-id"
-            data-ws-label="Hero"
-            action={{
-              type: "scroll",
-              source: "nearest",
-              animations: [
-                { name: "Reveal", timing: { fill: "both" }, keyframes: [] },
-              ],
-            }}
-          >
-            <HtmlEmbed
-              className="animation-events-test-embed"
-              code={`<div data-custom-animation>Custom animation</div>
-                <script>
-                  (() => {
-                    const update = (event) => {
-                      const { group, animation, progress } = event.detail;
-                      if (group !== "Hero" || animation !== "Reveal") return;
-                      const target = event.target.querySelector("[data-custom-animation]");
-                      if (target) target.style.opacity = String(progress ?? 0);
-                    };
-                    document.addEventListener("ws:animation", update);
-                    window.animationEventsTestCleanup = () => document.removeEventListener("ws:animation", update);
-                    document.dispatchEvent(new Event("ws:animation:request"));
-                  })();
-                </script>`}
-            />
-          </AnimateChildren>
-          <div style={{ height: 400 }} />
-        </>
-      );
-    });
-    scrollport.scrollTop = 300;
-    await vi.waitFor(() => {
-      const target = scrollport.querySelector<HTMLElement>(
-        "[data-custom-animation]"
-      );
-      expect(target).not.toBeNull();
-      expect(Number(target?.style.opacity)).toBeCloseTo(
-        300 / (scrollport.scrollHeight - scrollport.clientHeight),
-        2
-      );
-    });
-  } finally {
-    cleanup.animationEventsTestCleanup?.();
-    delete cleanup.animationEventsTestCleanup;
-    await dispose();
-  }
-});
-
-test("nested groups with the same name identify their own events", async () => {
-  const { scrollport, root, dispose } = createScrollport();
-  const groups = new Set<Element>();
-  const onAnimation = (event: Event) => {
-    const detail = (
-      event as CustomEvent<{
-        group?: string;
-        animation?: string;
-        groupElement: Element;
-      }>
-    ).detail;
-    if (detail.group === "Hero" && detail.animation === "Reveal") {
-      groups.add(detail.groupElement);
-    }
-  };
-  document.addEventListener("ws:animation", onAnimation);
-  const action = {
-    type: "scroll" as const,
-    source: "nearest" as const,
-    animations: [
-      { name: "Reveal", timing: { fill: "both" as const }, keyframes: [] },
-    ],
-  };
-  try {
-    await act(async () => {
-      root.render(
-        <>
-          <div style={{ height: 400 }} />
-          <AnimateChildren
-            data-ws-id="outer"
-            data-ws-label="Hero"
-            action={action}
-          >
-            <AnimateChildren
-              data-ws-id="inner"
-              data-ws-label="Hero"
-              action={action}
-            >
-              <div style={{ height: 200 }} />
-            </AnimateChildren>
-          </AnimateChildren>
-          <div style={{ height: 400 }} />
-        </>
-      );
-    });
-    await vi.waitFor(() => {
-      expect(
-        groups.has(scrollport.querySelector('[data-ws-id="outer"]')!)
-      ).toBe(true);
-      expect(
-        groups.has(scrollport.querySelector('[data-ws-id="inner"]')!)
-      ).toBe(true);
-    });
-  } finally {
-    document.removeEventListener("ws:animation", onAnimation);
-    await dispose();
-  }
-});
-
-test("Stagger emits events only for the visible animation target", async () => {
-  const { scrollport, root, dispose } = createScrollport();
-  const targets: EventTarget[] = [];
-  const onAnimation = (event: Event) => {
-    if (event.target) {
-      targets.push(event.target);
-    }
-  };
-  document.addEventListener("ws:animation", onAnimation);
-  try {
-    await act(async () => {
-      root.render(
-        <>
-          <AnimateChildren
-            data-ws-label="Hero"
-            action={{
-              type: "scroll",
-              source: "nearest",
-              animations: [
-                {
-                  name: "Reveal",
-                  timing: { fill: "both" },
-                  keyframes: [
-                    {
-                      offset: 0,
-                      styles: {
-                        opacity: { type: "unit", unit: "number", value: 0 },
-                      },
-                    },
-                    {
-                      offset: 1,
-                      styles: {
-                        opacity: { type: "unit", unit: "number", value: 1 },
-                      },
-                    },
-                  ],
-                },
-                { name: "Timing", timing: { fill: "both" }, keyframes: [] },
-              ],
-            }}
-          >
-            <StaggerAnimation>
-              <div style={{ height: 100 }}>First</div>
-              <div style={{ height: 100 }}>Second</div>
-            </StaggerAnimation>
-          </AnimateChildren>
-          <div style={{ height: 800 }} />
-        </>
-      );
-    });
-    await vi.waitFor(() => {
-      targets.length = 0;
-      document.dispatchEvent(new Event("ws:animation:request"));
-      expect(targets).toEqual([
-        scrollport.querySelector("[data-ws-subject-for]"),
-        scrollport.querySelector("[data-ws-subject-for]"),
-      ]);
-    });
-  } finally {
-    document.removeEventListener("ws:animation", onAnimation);
-    await dispose();
-  }
-});
-
-test("disabled animations report their state without continuously observing the target", async () => {
-  const observe = vi.spyOn(IntersectionObserver.prototype, "observe");
-  const container = document.createElement("div");
-  document.body.append(container);
-  const root = createRoot(container);
-  const events: Array<{ progress?: number; active: boolean }> = [];
-  const onAnimation = (event: Event) => {
-    events.push(
-      (event as CustomEvent<{ progress?: number; active: boolean }>).detail
-    );
-  };
-  document.addEventListener("ws:animation", onAnimation);
-  try {
-    await act(async () => {
-      root.render(
-        <ReactSdkContext.Provider
-          value={{ ...defaultReactSdkContext, breakpoints: [{ id: "base" }] }}
-        >
-          <AnimateChildren
-            action={{
-              type: "scroll",
-              source: "nearest",
-              animations: [
-                {
-                  name: "Hidden",
-                  enabled: [["base", false]],
-                  timing: { fill: "both" },
-                  keyframes: [],
-                },
-              ],
-            }}
-          >
-            <section>Disabled</section>
-          </AnimateChildren>
-        </ReactSdkContext.Provider>
-      );
-    });
-    const target = container.querySelector("section")!;
-    events.length = 0;
-    document.dispatchEvent(new Event("ws:animation:request"));
-    expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ progress: undefined, active: false });
-    expect(observe.mock.calls.some(([element]) => element === target)).toBe(
-      false
-    );
-  } finally {
-    document.removeEventListener("ws:animation", onAnimation);
-    await act(async () => root.unmount());
-    container.remove();
-    vi.restoreAllMocks();
-  }
-});
 
 test("multiple players share one target progress read per frame", async () => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
@@ -454,20 +97,6 @@ test("an offscreen player does not start until it approaches the viewport", asyn
           </section>
         </AnimateChildren>
       );
-    });
-    const section = scrollport.querySelector("section")!;
-    const errors: ErrorEvent[] = [];
-    const onError = (event: ErrorEvent) => {
-      errors.push(event);
-      event.preventDefault();
-    };
-    window.addEventListener("error", onError);
-    section.dispatchEvent(new Event("ws:animation", { bubbles: true }));
-    section.dispatchEvent(new CustomEvent("ws:animation", { bubbles: true }));
-    window.removeEventListener("error", onError);
-    expect(errors).toHaveLength(0);
-    section.addEventListener("ws:animation", (event) => {
-      event.stopPropagation();
     });
     await new Promise((resolve) => setTimeout(resolve, 100));
     play.mockClear();
@@ -610,7 +239,7 @@ test("a fixed player follows its group while the animated container is offscreen
   }
 });
 
-test("Lottie scrubs using the same events available to custom scripts", async () => {
+test("Lottie scrubs without dispatching animation DOM events", async () => {
   const layer = (color: string, start: number, end: number) => ({
     ty: 1,
     ind: start + 1,
@@ -643,16 +272,8 @@ test("Lottie scrubs using the same events available to custom scripts", async ()
     ])
   );
   const { scrollport, root, dispose } = createScrollport();
-  let progress: number | undefined;
-  const onAnimation = (event: Event) => {
-    const detail = (
-      event as CustomEvent<{ animation?: string; progress?: number }>
-    ).detail;
-    if (detail.animation === "Reveal") {
-      progress = detail.progress;
-    }
-  };
-  document.addEventListener("ws:animation", onAnimation);
+  const animationEvents = vi.fn();
+  document.addEventListener("ws:animation", animationEvents);
   const pixel = () => {
     const canvas = scrollport.querySelector("canvas");
     if (!canvas || canvas.width === 0 || canvas.height === 0) {
@@ -698,17 +319,237 @@ test("Lottie scrubs using the same events available to custom scripts", async ()
     });
     scrollport.scrollTop = 200;
     await vi.waitFor(() => {
-      expect(progress).toBeCloseTo(0.25, 2);
       expect(pixel()).toEqual([255, 0, 0, 255]);
     });
     scrollport.scrollTop = 600;
     await vi.waitFor(() => {
-      expect(progress).toBeCloseTo(0.75, 2);
       expect(pixel()).toEqual([0, 0, 255, 255]);
     });
+    expect(animationEvents).not.toHaveBeenCalled();
   } finally {
-    document.removeEventListener("ws:animation", onAnimation);
+    document.removeEventListener("ws:animation", animationEvents);
     await dispose();
     URL.revokeObjectURL(source);
+  }
+});
+
+test("named bindings read the browser effect on the containing target", async () => {
+  const { scrollport, root, dispose } = createScrollport();
+  let sample: object | undefined;
+  const read = () => scrollport.querySelector("section")?.getAnimations()[0];
+  try {
+    await act(async () =>
+      root.render(
+        <>
+          <AnimateChildren
+            data-ws-id="outer"
+            action={{
+              type: "scroll",
+              source: "nearest",
+              animations: [
+                {
+                  name: "toString",
+                  timing: {
+                    fill: "both",
+                    iterations: 2,
+                    easing: "cubic-bezier(0, 2, 1, 2)",
+                  },
+                  keyframes: [],
+                },
+              ],
+            }}
+          >
+            <AnimationBindings target groups={[]}>
+              {() => (
+                <section style={{ display: "contents" }}>
+                  <AnimationBindings groups={["outer"]}>
+                    {([outer]) => {
+                      sample = outer;
+                      return (
+                        <output
+                          data-group={outer && outer + ""}
+                          style={{ display: "block", height: 200 }}
+                        >
+                          {JSON.stringify(outer?.toString)}
+                        </output>
+                      );
+                    }}
+                  </AnimationBindings>
+                </section>
+              )}
+            </AnimationBindings>
+          </AnimateChildren>
+          <div style={{ height: 800 }} />
+        </>
+      )
+    );
+    await vi.waitFor(() => expect(read()).toBeDefined());
+    scrollport.scrollTop = 600;
+    await vi.waitFor(() => {
+      const animation = read() as Animation & { overallProgress?: number };
+      const timing = animation.effect!.getComputedTiming();
+      const output = scrollport.querySelector("output")!;
+      expect(JSON.parse(output.dataset.group!).toString).toEqual(
+        JSON.parse(output.textContent!)
+      );
+      expect(timing.currentIteration).toBe(1);
+      expect(timing.progress).toBeGreaterThan(1);
+      expect(
+        JSON.parse(scrollport.querySelector("output")!.textContent!)
+      ).toEqual({
+        progress: timing.progress,
+        currentIteration: timing.currentIteration,
+        overallProgress: animation.overallProgress ?? undefined,
+        playState: animation.playState,
+      });
+    });
+    const before = JSON.stringify(sample);
+    Reflect.deleteProperty(Reflect.get(sample!, "toString"), "progress");
+    Reflect.set(sample!, "toString", 0);
+    expect(JSON.stringify(sample)).toBe(before);
+  } finally {
+    await dispose();
+    vi.restoreAllMocks();
+  }
+});
+
+test("repeated targets sample independently and stop after the last binding leaves", async () => {
+  const { scrollport, root, dispose } = createScrollport();
+  const timing = vi.spyOn(KeyframeEffect.prototype, "getComputedTiming");
+  const pageRender = vi.fn();
+  const Page = ({ active }: { active: boolean }) => {
+    pageRender();
+    return (
+      <>
+        {[0, 1].map((index) => (
+          <AnimateChildren
+            key={index}
+            data-ws-id="same"
+            action={{
+              type: "scroll",
+              source: "nearest",
+              animations: [
+                {
+                  name: "Fade",
+                  timing: {
+                    fill: "both",
+                    direction: index ? "reverse" : "normal",
+                  },
+                  keyframes: [],
+                },
+              ],
+            }}
+          >
+            <AnimationBindings target groups={[]}>
+              {() => (
+                <section style={{ height: 100 }}>
+                  {active && (
+                    <AnimationBindings groups={["same"]}>
+                      {([same]) => <output>{same?.Fade.progress}</output>}
+                    </AnimationBindings>
+                  )}
+                </section>
+              )}
+            </AnimationBindings>
+          </AnimateChildren>
+        ))}
+        <div style={{ height: 800 }} />
+      </>
+    );
+  };
+  try {
+    await act(async () => root.render(<Page active />));
+    scrollport.scrollTop = 200;
+    await vi.waitFor(() => {
+      const values = Array.from(scrollport.querySelectorAll("output"), (node) =>
+        Number(node.textContent)
+      );
+      expect(values[0]).toBeCloseTo(0.25);
+      expect(values[1]).toBeCloseTo(0.75);
+    });
+    expect(pageRender).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(<Page active={false} />));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    timing.mockClear();
+    scrollport.scrollTop = 500;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(timing).not.toHaveBeenCalled();
+  } finally {
+    await dispose();
+    vi.restoreAllMocks();
+  }
+});
+
+test("Show clears the direct target's value when it hides the target", async () => {
+  const { scrollport, root, dispose } = createScrollport();
+  const values = vi.fn();
+  const action = {
+    type: "scroll",
+    source: "nearest",
+    animations: [{ name: "Fade", timing: { fill: "both" }, keyframes: [] }],
+  } satisfies React.ComponentProps<typeof AnimateChildren>["action"];
+  const render = (force: boolean) =>
+    act(async () =>
+      root.render(
+        <>
+          <AnimateChildren data-ws-id="group" action={action}>
+            <AnimationBindings target groups={["group"]}>
+              {([group]) => {
+                const progress = group?.Fade.progress;
+                values(progress);
+                return force || (progress ?? 0) > 0.5 ? (
+                  <section style={{ height: 200 }} />
+                ) : null;
+              }}
+            </AnimationBindings>
+          </AnimateChildren>
+          <div style={{ height: 800 }} />
+        </>
+      )
+    );
+  try {
+    await render(true);
+    await vi.waitFor(() => expect(values).toHaveBeenLastCalledWith(0));
+    await render(false);
+    await vi.waitFor(() => expect(values).toHaveBeenLastCalledWith(undefined));
+    values.mockClear();
+    scrollport.scrollTop = 500;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(scrollport.querySelector("section")).toBeNull();
+    expect(values).not.toHaveBeenCalled();
+  } finally {
+    await dispose();
+  }
+});
+
+test("VideoAnimation injects playback stores through a bound child", async () => {
+  const { root, dispose, scrollport } = createScrollport();
+  const Player = forwardRef<HTMLDivElement, PlayerProgressProps>(
+    ({ $progress, $visible, $timeline }, ref) => (
+      <div
+        ref={ref}
+        data-player={String(Boolean($progress && $visible && $timeline))}
+      />
+    )
+  );
+  try {
+    await act(async () =>
+      root.render(
+        <VideoAnimation timeline>
+          <AnimationBindings groups={["group"]}>
+            {() => (
+              <>
+                <Player />
+              </>
+            )}
+          </AnimationBindings>
+        </VideoAnimation>
+      )
+    );
+    expect(
+      scrollport.querySelector("[data-player]")?.getAttribute("data-player")
+    ).toBe("true");
+  } finally {
+    await dispose();
   }
 });

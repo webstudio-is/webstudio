@@ -2,7 +2,10 @@ import { observe } from "./observe";
 import { rafInterval } from "./raf-interval";
 import { isDurationEventAnimation } from "./is-duration-fix";
 
-export const getAnimationProgress = (anim: Animation | undefined) => {
+export const getAnimationProgress = (
+  anim: Animation | undefined,
+  timing = anim?.effect?.getComputedTiming()
+) => {
   if (anim === undefined) {
     return;
   }
@@ -19,7 +22,7 @@ export const getAnimationProgress = (anim: Animation | undefined) => {
   // This fix aligns with Chrome’s behavior by setting progress to `0` in some cases.
   const fill = anim.effect?.getTiming().fill;
   const playState = anim.playState;
-  const progress = anim.effect?.getComputedTiming().progress;
+  const progress = timing?.progress;
 
   if (
     playState === "running" &&

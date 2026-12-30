@@ -1,5 +1,23 @@
-import { getPropRowField, getObjectPropPath } from "@webstudio-is/sdk/runtime";
-import { createContext } from "react";
+import { chain, mergeProps, mergeRefs } from "@react-aria/utils";
+import {
+  createJsonStringifyProxy,
+  getPropRowField,
+  getObjectPropPath,
+} from "@webstudio-is/sdk/runtime";
+import {
+  cloneElement,
+  Fragment,
+  isValidElement,
+  forwardRef,
+  useMemo,
+  createContext,
+  createElement,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+  type ForwardedRef,
+} from "react";
 import type { ReadableAtom } from "nanostores";
 import { playerPropertyFields } from "./player-meta";
 import { numberRange } from "./player-range";
@@ -9,7 +27,21 @@ type PlaybackSource = {
   $visible: Pick<ReadableAtom<boolean>, "subscribe">;
 };
 
+export type AnimationValues = Record<
+  string,
+  {
+    progress: number | undefined;
+    currentIteration: number | undefined;
+    overallProgress: number | undefined;
+    playState: AnimationPlayState | undefined;
+  }
+>;
+
 type AnimationGroup = {
+  subscribeValues?: (
+    element: Element,
+    listener: (values?: AnimationValues) => void
+  ) => () => void;
   parent?: AnimationGroup;
   instanceId?: string;
   empty?: boolean;
@@ -19,6 +51,111 @@ type AnimationGroup = {
 export const AnimationGroupContext = createContext<AnimationGroup | undefined>(
   undefined
 );
+
+// A binding can hide its own element or render no DOM. Use the actual
+// animated child as the anchor, independently for each repeated occurrence.
+const AnimationTarget = createContext<Element | null>(null);
+
+export const AnimationBindings = forwardRef<
+  Element,
+  {
+    target?: boolean;
+    groups: string[];
+    children: (values: (AnimationValues | undefined)[]) => ReactNode;
+  }
+>(({ target, groups, children, ...injected }, forwardedRef) => {
+  const parent = useContext(AnimationTarget);
+  const group = useContext(AnimationGroupContext);
+  const [element, setElement] = useState<Element | null>(null);
+  // Resolve from the consumer when possible. A structural parent can ignore
+  // its ref, and a portal can place a consumer outside the group altogether.
+  const anchor = element ?? (target ? null : parent);
+  const [values, setValues] = useState<(AnimationValues | undefined)[]>([]);
+  const groupIds = JSON.stringify(groups);
+  useEffect(() => {
+    const ids: string[] = JSON.parse(groupIds);
+    if (!anchor || !group || !ids.length) {
+      return;
+    }
+    const cleanups = ids.map((id, index) => {
+      const source = resolveGroup(group, id);
+      return source?.subscribeValues?.(anchor, (value) => {
+        setValues((previous) => {
+          if (previous[index] === value) {
+            return previous;
+          }
+          const next = previous.slice();
+          next[index] = value;
+          return next;
+        });
+      });
+    });
+    return () => {
+      cleanups.forEach((cleanup) => cleanup?.());
+      setValues([]);
+    };
+  }, [anchor, group, groupIds]);
+  // Generated JSX uses a fragment for conditional rendering. Forward the
+  // props and refs added by asChild triggers and playback wrappers to its child.
+  const rendered = children(
+    useMemo(
+      () =>
+        values.map(
+          (value) =>
+            value && createJsonStringifyProxy(value, { readOnly: true })
+        ),
+      [values]
+    )
+  );
+  const child =
+    isValidElement(rendered) && rendered.type === Fragment
+      ? rendered.props.children
+      : rendered;
+  const childRef = isValidElement(child)
+    ? (child as { ref?: ForwardedRef<Element> }).ref
+    : undefined;
+  const ref = useMemo(
+    () =>
+      mergeRefs(
+        setElement,
+        forwardedRef,
+        typeof childRef === "function" || typeof childRef === "object"
+          ? childRef
+          : undefined
+      ),
+    [forwardedRef, childRef]
+  );
+  let content = child;
+  if (
+    isValidElement<Record<string, unknown>>(child) &&
+    child.type !== Fragment
+  ) {
+    // Match asChild precedence. The authored child owns attributes, styles
+    // compose, and its handler runs before the one injected by the trigger.
+    const parentProps: Record<string, unknown> = injected;
+    const props = mergeProps(parentProps, child.props);
+    for (const [name, value] of Object.entries(parentProps)) {
+      if (
+        name === "style" &&
+        typeof value === "object" &&
+        typeof child.props.style === "object"
+      ) {
+        props.style = { ...value, ...child.props.style };
+      }
+      if (
+        /^on[A-Z]/.test(name) &&
+        typeof value === "function" &&
+        typeof child.props[name] === "function"
+      ) {
+        props[name] = chain(child.props[name], value);
+      }
+    }
+    content = cloneElement(child, { ...props, ref });
+  }
+  return target
+    ? createElement(AnimationTarget.Provider, { value: anchor }, content)
+    : content;
+});
 
 export type PlayerSettings = {
   group?: string;

@@ -1,3 +1,4 @@
+import { createAnimationBindingPolicy } from "./animation-bindings";
 import { API, type Snapshot } from "typescript/unstable/sync";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import stripIndent from "strip-indent";
@@ -2676,3 +2677,164 @@ test("emits independently evaluated nested leaves as one object prop", async () 
     },
   });
 });
+
+test.each(["Return", "Event"])(
+  "animated descendants read the %s group without shadowing action arguments",
+  async (label) => {
+    const data = renderData(
+      <Body ws:id="body">
+        <Box ws:id="group">
+          <Box ws:id="target">
+            <Text ws:id="value" />
+            <Box ws:id="action" />
+            <Box ws:id="slot">
+              <Text ws:id="isolated" />
+              <Box ws:id="stale" />
+            </Box>
+          </Box>
+        </Box>
+      </Body>
+    );
+    data.instances.get("group")!.component =
+      "@webstudio-is/sdk-components-animation:AnimateChildren";
+    data.instances.get("group")!.label = label;
+    const progress =
+      encodeDataVariableId("$animation$group") + ".Fade.progress";
+    data.instances.get("value")!.children = [
+      { type: "expression", value: progress + ' ?? "waiting"' },
+    ];
+    data.instances.get("slot")!.component = "Slot";
+    data.instances.get("isolated")!.children = [
+      { type: "expression", value: progress + ' ?? "isolated"' },
+    ];
+    data.props.set("title", {
+      type: "expression",
+      name: "title",
+      instanceId: "target",
+      id: "title",
+      value: progress + " * 10 || 0",
+    });
+    data.props.set("ref", {
+      id: "ref",
+      instanceId: "target",
+      type: "string",
+      name: "ref",
+      value: "legacy",
+    });
+    data.props.set("click", {
+      id: "click",
+      instanceId: "action",
+      name: "onClick",
+      type: "action",
+      value: [
+        { type: "execute", args: ["event"], code: "event.value = 42" },
+        {
+          type: "execute",
+          args: ["event"],
+          code: encodeDataVariableId("missing") + " = 0",
+        },
+        { type: "execute", args: ["event"], code: progress + " = 0" },
+        {
+          type: "execute",
+          args: ["event"],
+          code: "(event.value ? event : {}).value = " + progress,
+        },
+      ],
+    });
+    data.props.set("stale", {
+      id: "stale",
+      instanceId: "stale",
+      name: "onClick",
+      type: "action",
+      value: [
+        {
+          type: "execute",
+          args: ["event"],
+          code: "event.value = " + progress + " ?? -1",
+        },
+      ],
+    });
+    data.props.set("invalid", {
+      id: "invalid",
+      instanceId: "action",
+      name: "onMouseDown",
+      type: "action",
+      value: [{ type: "execute", args: [], code: progress + " = 0" }],
+    });
+    const helpers = new Set<string>();
+    const scope = createScope();
+    const jsx = generateManagedFormComponent({
+      policy: createAnimationBindingPolicy({ ...data, scope }),
+      classesMap: new Map(),
+      scope,
+      name: "Page",
+      rootInstanceId: "body",
+      parameters: [],
+      metas: new Map(),
+      usedRuntimeHelpers: helpers,
+      ...data,
+    });
+    expect(jsx).not.toContain("onMouseDown");
+    expect(jsx.match(/ref=/g)).toHaveLength(1);
+    const { code } = await transform(jsx, {
+      loader: "tsx",
+      jsxFactory: "createElement",
+      jsxFragment: "Fragment",
+    });
+    const render = (value?: number) => {
+      const clicks: (number | undefined)[] = [];
+      const Page = new Function(
+        "createElement",
+        "Fragment",
+        "Body",
+        "AnimateChildren",
+        "Box",
+        "Text",
+        "Slot",
+        "AnimationBindings",
+        "renderText",
+        code + "return Page;"
+      )(
+        createElement,
+        ReactFragment,
+        "main",
+        "div",
+        ({
+          onClick,
+          ...props
+        }: {
+          onClick?: (event: { value?: number }) => void;
+        }) => {
+          if (onClick) {
+            const event: { value?: number } = {};
+            onClick(event);
+            clicks.push(event.value);
+            return null;
+          }
+          return createElement("section", props);
+        },
+        "span",
+        "aside",
+        ({ groups, children }: { groups: string[]; children: Function }) =>
+          children(
+            groups.map((id) =>
+              id === "group" && value !== undefined
+                ? { Fade: { progress: value } }
+                : undefined
+            )
+          ),
+        renderText
+      );
+      const html = renderToStaticMarkup(createElement(Page));
+      expect(clicks).toEqual([value, -1]);
+      return html;
+    };
+    expect(render()).toBe(
+      '<main><div><section title="0"><span>waiting</span><aside><span>isolated</span></aside></section></div></main>'
+    );
+    expect(render(1.25)).toBe(
+      '<main><div><section title="12.5"><span>1.25</span><aside><span>isolated</span></aside></section></div></main>'
+    );
+    expect(helpers.has("AnimationBindings")).toBe(true);
+  }
+);

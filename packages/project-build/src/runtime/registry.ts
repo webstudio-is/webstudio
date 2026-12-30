@@ -1570,7 +1570,7 @@ export const builderRuntimeOperations = [
     api("update-props", "updateProps", "edit"),
     mutationContract({
       readNamespaces: ["instances", "props", "dataSources", "assets"],
-      writeNamespaces: ["props"],
+      writeNamespaces: ["props", "instances"],
     }),
     props.propUpdatesInput,
     ({ state, input, context }) => {

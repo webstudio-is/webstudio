@@ -176,6 +176,10 @@ validated when a mutation is submitted. A valid expression that references an
 identifier unavailable in that scope is accepted with a structured warning
 containing the field path, source range, affected record, and remediation.
 
+### Animation Groups
+
+Use `animationGroupOuter.Fade.progress` in a read-only prop or text binding inside a group labeled Animation Group Outer with a named Fade animation. Each animated child has its own values. Slots reset the scope. Other fields are `currentIteration`, `overallProgress` and `playState`. Easing may take progress outside 0–1. Missing values are `undefined`, including `overallProgress` on unsupported browsers or timelines.
+
 ## Supported Syntax
 
 Expressions support literals, arrays, objects, property and index access, unary

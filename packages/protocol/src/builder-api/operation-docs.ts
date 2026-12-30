@@ -433,7 +433,7 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "bind-props",
     description:
-      "Bind instance props to dynamic expressions, resources, actions, or existing scoped runtime context such as system. Do not create parameter records, and do not use bindings for fixed string values; use update-props instead",
+      "Bind instance props to dynamic expressions, resources, actions, or existing scoped runtime context such as system. Inside an Animation Group, read a named animation with animationGroup.Fade.progress, currentIteration, overallProgress or playState. Do not create parameter records, and do not use bindings for fixed string values; use update-props instead",
     requiredOptions: ["input", "json"],
     examples: ["webstudio bind-props --input bindings.json --json"],
   },

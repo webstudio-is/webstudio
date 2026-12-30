@@ -1,7 +1,11 @@
+import { transpileExpression } from "@webstudio-is/expression";
 import { getAncestorReferenceMeta } from "@webstudio-is/sdk-components-registry/metas";
 import { findProp } from "./prop-utils";
 import {
   getParentInstanceById,
+  animationVariableId,
+  encodeDataVariableId,
+  type Instance,
   type Instances,
   type Props,
   type Prop,
@@ -18,12 +22,14 @@ export const updateAnimationConsumers = ({
   props,
   nextProps,
   rename,
+  changedInstances,
 }: {
   action: Extract<Prop, { type: "animationAction" }>;
   instances: Instances;
   props: Props;
   nextProps: Prop[];
   rename?: AnimationRename;
+  changedInstances: Instances;
 }) => {
   const entries = action.value.animations;
   const previous = props.get(action.id);
@@ -51,6 +57,68 @@ export const updateAnimationConsumers = ({
     return;
   }
   const groupId = action.instanceId;
+  if (rename) {
+    const variable = encodeDataVariableId(animationVariableId(groupId));
+    const rewrite = (expression: string) => {
+      if (!expression.includes(variable)) {
+        return expression;
+      }
+      try {
+        return transpileExpression({
+          expression,
+          replaceMember: (identifier, key) =>
+            identifier === variable && key === rename.oldName
+              ? rename.newName
+              : undefined,
+        });
+      } catch {
+        // Preserve unrelated malformed legacy bindings.
+        return expression;
+      }
+    };
+    for (const prop of props.values()) {
+      if (prop.type !== "expression" && prop.type !== "action") {
+        continue;
+      }
+      const pending = findProp(nextProps, prop.instanceId, prop.name);
+      const source = pending ?? prop;
+      let updated: Prop | undefined;
+      if (source.type === "expression") {
+        const value = rewrite(source.value);
+        if (source.value !== value) {
+          updated = { ...source, value };
+        }
+      }
+      if (source.type === "action") {
+        const value = source.value.map((step) => {
+          const code = rewrite(step.code);
+          return step.code === code ? step : { ...step, code };
+        });
+        if (value.some((step, index) => step !== source.value[index])) {
+          updated = { ...source, value };
+        }
+      }
+      if (updated && pending) {
+        nextProps[nextProps.indexOf(pending)] = updated;
+      } else if (updated) {
+        nextProps.push(updated);
+      }
+    }
+    for (const [id, original] of instances) {
+      const current = changedInstances.get(id) ?? original;
+      let updated: Instance | undefined;
+      for (const [index, child] of current.children.entries()) {
+        if (child.type === "expression") {
+          const value = rewrite(child.value);
+          if (value !== child.value) {
+            updated ??= { ...current, children: [...current.children] };
+            updated.children[index] = { ...child, value };
+            changedInstances.set(id, updated);
+          }
+        }
+      }
+    }
+  }
   const links = new Map<
     string,
     Map<string, { name: string; value: string; component: string }>

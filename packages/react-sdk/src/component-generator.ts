@@ -13,7 +13,7 @@ import type {
 import {
   parseComponentName,
   generateExpression,
-  decodeDataSourceVariable,
+  generateActionSteps,
   contentBlockDocumentProp,
   blockComponent,
   blockBodyComponent,
@@ -23,7 +23,6 @@ import {
   getIndexesWithinAncestors,
   elementComponent,
 } from "@webstudio-is/sdk";
-import { transpileExpression } from "@webstudio-is/expression";
 import {
   indexProperty,
   tagProperty,
@@ -51,6 +50,15 @@ export type PublishedContentBlock = Readonly<{
 }>;
 
 export type ComponentGenerationPolicy = {
+  instanceSources?: (
+    instance: Instance,
+    dataSources: DataSources
+  ) => DataSources | undefined;
+  wrapElement?: (
+    instance: Instance,
+    element: string,
+    helpers?: Set<string>
+  ) => string;
   skipText?: (
     child: Extract<Instance["children"][number], { type: "text" }>
   ) => boolean;
@@ -92,37 +100,29 @@ const generateAction = ({
   dataSources: DataSources;
   usedDataSources: DataSources;
 }) => {
-  const setters = new Set<DataSource>();
-  // important to fallback to empty argumets to render empty function
-  let args: string[] = [];
-  let assignersCode = "";
-  for (const value of prop.value) {
-    args = value.args;
-    assignersCode += transpileExpression({
-      expression: value.code,
-      executable: true,
-      replaceVariable: (identifier, assignee) => {
-        if (args?.includes(identifier)) {
-          return;
-        }
-        const depId = decodeDataSourceVariable(identifier);
-        const dep = depId ? dataSources.get(depId) : undefined;
-        if (dep) {
-          usedDataSources.set(dep.id, dep);
-          if (assignee) {
-            setters.add(dep);
-          }
-          const valueName = scope.getName(dep.id, dep.name);
-          return valueName;
-        }
-
-        console.error(`Unknown dependency "${identifier}"`);
-      },
-    });
-    assignersCode += `\n`;
+  const argumentName = (arg: string) => scope.getName(":actionArg:" + arg, arg);
+  const action = generateActionSteps({
+    steps: prop.value,
+    canWrite: (id) => dataSources.get(id)?.type === "variable",
+    argumentName,
+    variableName(id) {
+      const source = dataSources.get(id);
+      return source ? scope.getName(id, source.name) : "undefined";
+    },
+  });
+  if (!action) {
+    return;
+  }
+  const { args, assignersCode, getters, setters } = action;
+  for (const id of getters) {
+    const source = dataSources.get(id);
+    if (source) {
+      usedDataSources.set(id, source);
+    }
   }
   let settersCode = "";
-  for (const dataSource of setters) {
+  for (const id of setters) {
+    const dataSource = dataSources.get(id)!;
     const valueName = scope.getName(dataSource.id, dataSource.name);
     const setterName = scope.getName(
       `set$${dataSource.id}`,
@@ -130,7 +130,7 @@ const generateAction = ({
     );
     settersCode += `${setterName}(${valueName})\n`;
   }
-  const argsList = args.map((arg) => `${arg}: any`).join(", ");
+  const argsList = args.map((arg) => `${argumentName(arg)}: any`).join(", ");
   let generated = "";
   generated += `(${argsList}) => {\n`;
   generated += assignersCode;
@@ -510,6 +510,7 @@ export const generateJsxChildren = ({
   props,
   resources,
   dataSources,
+  expressionSources = dataSources,
   usedDataSources,
   indexesWithinAncestors,
   classesMap,
@@ -527,6 +528,7 @@ export const generateJsxChildren = ({
   props: Props;
   resources?: Resources;
   dataSources: DataSources;
+  expressionSources?: DataSources;
   usedDataSources: DataSources;
   indexesWithinAncestors: IndexesWithinAncestors;
   classesMap?: Map<string, Array<string>>;
@@ -555,7 +557,7 @@ export const generateJsxChildren = ({
     if (child.type === "expression") {
       const expression = generateExpression({
         expression: child.value,
-        dataSources,
+        dataSources: expressionSources,
         usedDataSources,
         scope,
       });
@@ -576,6 +578,8 @@ export const generateJsxChildren = ({
           dataSources,
           props
         ) ?? authoredInstance;
+      const localSources =
+        policy?.instanceSources?.(instance, dataSources) ?? dataSources;
       const instanceRuntimeHelpers = usedRuntimeHelpers
         ? new Set<string>()
         : undefined;
@@ -620,6 +624,7 @@ export const generateJsxChildren = ({
           metas,
           tagsOverrides,
           children: instance.children,
+          expressionSources: localSources,
           instances,
           props,
           resources,
@@ -741,14 +746,21 @@ export const generateJsxChildren = ({
         instance,
         props,
         resources,
-        dataSources,
+        dataSources: localSources,
         usedDataSources,
         indexesWithinAncestors,
         classesMap,
         children: generatedInstanceChildren,
         policy,
       });
-      generatedChildren += generatedElement;
+      generatedChildren +=
+        generatedElement && policy?.wrapElement
+          ? policy.wrapElement(
+              instance,
+              generatedElement,
+              instanceRuntimeHelpers
+            )
+          : generatedElement;
       if (generatedElement && instanceRuntimeHelpers) {
         for (const helper of instanceRuntimeHelpers) {
           usedRuntimeHelpers?.add(helper);

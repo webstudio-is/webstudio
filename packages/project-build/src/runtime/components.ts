@@ -853,6 +853,7 @@ const createInsertFragmentMutation = <
       availableVariables: [
         ...findAvailableVariables({
           startingInstanceId: originalParent.id,
+          forChildren: true,
           instances: mutationState.instances,
           dataSources: mutationState.dataSources,
         }),

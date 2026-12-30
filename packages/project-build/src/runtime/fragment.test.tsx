@@ -36,6 +36,7 @@ import {
   Parameter,
   token,
 } from "@webstudio-is/template";
+import { duplicateInstanceAfterItselfMutable } from "./instance-duplicate";
 import { findAvailableVariables } from "./data";
 
 const Body = createTemplateComponentFixture("Body");
@@ -3872,4 +3873,84 @@ test("copying a Group with a player remaps the chosen ancestor and preserves the
       expect.objectContaining({ name: "animation", value: "entry" }),
     ])
   );
+});
+
+test("copying a group rebinds its animated child to the copy and leaves outside references portable", () => {
+  const data = renderData(
+    <Body ws:id="body">
+      <Box ws:id="group">
+        <Text ws:id="child" />
+      </Box>
+    </Body>
+  );
+  const group = data.instances.get("group")!;
+  group.component = "@webstudio-is/sdk-components-animation:AnimateChildren";
+  group.label = "My Hero";
+  data.instances.get("child")!.children = [
+    {
+      type: "expression",
+      value: encodeDataVariableId("$animation$group") + ".Fade.progress",
+    },
+  ];
+  const { newInstanceIds } = insertWebstudioFragmentCopy({
+    data,
+    fragment: extractWebstudioFragment(data, "group"),
+    availableVariables: [],
+    projectId: "project",
+  });
+  const copied = data.instances.get(newInstanceIds.get("child")!);
+  expect(copied?.children[0].value).toBe(
+    encodeDataVariableId("$animation$" + newInstanceIds.get("group")) +
+      ".Fade.progress"
+  );
+  const fragment = extractWebstudioFragment(data, "child");
+  expect(fragment.instances[0].children[0].value).toBe("myHero.Fade.progress");
+  data.dataSources.set("name", {
+    type: "variable",
+    id: "name",
+    name: "myHero",
+    scopeInstanceId: "child",
+    value: { type: "string", value: "test" },
+  });
+  const duplicated = duplicateInstanceAfterItselfMutable({
+    data,
+    sourceInstanceId: "child",
+    parentInstanceId: "group",
+    projectId: "project",
+  });
+  expect(data.instances.get(duplicated!)?.children[0].value).toBe(
+    encodeDataVariableId("$animation$group") + ".Fade.progress"
+  );
+});
+
+test("duplicating a Collection child preserves both item and group references", () => {
+  const data = renderData(
+    <Box ws:id="group">
+      <Box ws:id="collection">
+        <Text ws:id="child" />
+      </Box>
+    </Box>
+  );
+  const group = data.instances.get("group")!;
+  group.component = "@webstudio-is/sdk-components-animation:AnimateChildren";
+  group.label = "Item";
+  data.instances.get("collection")!.component = "ws:collection";
+  data.dataSources.set("item", {
+    id: "item",
+    type: "parameter",
+    name: "item",
+    scopeInstanceId: "collection",
+  });
+  const value =
+    encodeDataVariableId("$animation$group") +
+    ".Fade.progress + " +
+    encodeDataVariableId("item");
+  data.instances.get("child")!.children = [{ type: "expression", value }];
+  const id = duplicateInstanceAfterItselfMutable({
+    data,
+    sourceInstanceId: "child",
+    parentInstanceId: "collection",
+    projectId: "project",
+  });
+  expect(data.instances.get(id!)?.children[0].value).toBe(value);
 });

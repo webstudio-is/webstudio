@@ -154,6 +154,23 @@ In **Animation settings**, set **Scroll smoothing** to `300ms` to let the animat
 
 You can stack multiple animations on the same element by adding additional animations to your Animation Group. This enables complex, multi-step effects.
 
+## Bind a property to an animation
+
+Name a group **Animation Group Outer** in the Navigator and name an animation **Fade**. Inside the group, bind a property or text to `animationGroupOuter.Fade.progress`. Use brackets for names with spaces, such as `animationGroupOuter["Fade in"].progress`.
+
+Each animated child and its descendants read that child's animation. Give nested groups distinct names so you can select either one. A Slot starts a separate scope.
+
+| Value | What you get |
+| --- | --- |
+| `progress` | [Eased progress](https://developer.mozilla.org/en-US/docs/Web/API/AnimationEffect/getComputedTiming) through the current iteration. Easing can take it below 0 or above 1. |
+| `currentIteration` | The current iteration, starting at 0. |
+| `overallProgress` | The browser's [overall progress](https://developer.mozilla.org/en-US/docs/Web/API/Animation/overallProgress) across iterations, when supported. Some browsers and scroll timelines don't provide it. |
+| `playState` | `idle`, `running`, `paused` or `finished`. |
+
+Unavailable values are `undefined`, including before the animation starts on the page. To show a percentage with a fallback, use `(animationGroupOuter.Fade.progress ?? 0) * 100`. Webstudio leaves the range unchanged.
+
+To show or hide content based on progress, animate a Box and bind the visibility of an element inside it. Hiding the animated Box itself removes its animation and can make the visibility condition switch back and forth.
+
 ## Reduced motion
 
 Animation Group entries are off by default when `prefers-reduced-motion: reduce` is active across duration, scroll, and view timelines. Webstudio does not automatically convert motion into a fade or strip movement properties.
@@ -245,44 +262,6 @@ In this pattern, the Animation Group animates custom properties ([CSS variables]
 Beyond accessing Style Panel capabilities, this pattern offers another major advantage: only a single Animation Group is needed for the entire composition. The Animation Group controls the _values_ of the CSS variables, not _where_ they’re applied. In contrast, the direct style pattern manages both values and their application (the group’s direct children).
 
 ## Examples
-
-### Control a custom animation
-
-Name the Animation Group in the Navigator and name an animation in its settings. Place an HTML Embed inside the group. Listen for `ws:animation` on `document` and use `event.detail.group`, `animation`, `progress`, and `active` to control your animation. The event starts at the animated element and bubbles to its parents. After adding your listener, dispatch `ws:animation:request` on `document` to receive the current state. Group names can repeat; use `event.detail.groupElement` to distinguish them. Progress is undefined when the animation is unavailable. Scripts run on canvas only when Run scripts on canvas is enabled.
-
-```html
-<div class="custom-square" style="width: 80px; height: 80px; background: coral"></div>
-
-<script>
-  (() => {
-    const groupName = "Hero";
-    const animationName = "Reveal";
-    const key = JSON.stringify([groupName, animationName, "custom-square"]);
-    const controllers = (window.customAnimationControllers ??= new Map());
-    controllers.get(key)?.abort();
-    const controller = new AbortController();
-    controllers.set(key, controller);
-
-    document.addEventListener(
-      "ws:animation",
-      (event) => {
-        const { group, animation, progress } = event.detail;
-        if (group !== groupName || animation !== animationName) {
-          return;
-        }
-
-        const square = event.target.querySelector(".custom-square");
-        if (square) {
-          square.style.transform = `translateX(${(progress ?? 0) * 300}px)`;
-        }
-      },
-      { signal: controller.signal }
-    );
-
-    document.dispatchEvent(new Event("ws:animation:request"));
-  })();
-</script>
-```
 
 ### Move a row sideways as you scroll down
 

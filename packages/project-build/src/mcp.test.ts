@@ -12,6 +12,7 @@ import { z } from "zod";
 import { parseDirectPathExpression } from "@webstudio-is/expression";
 import {
   coreMetas,
+  encodeDataVariableId,
   ROOT_INSTANCE_ID,
   rootComponent,
   type WsComponentMeta,
@@ -12351,6 +12352,7 @@ const createAnimationMcp = (assets: BuilderState["assets"] = new Map()) => {
   const contractsByCommand = new Map(
     [
       "bind-props",
+      "verify-bindings",
       "create-variable",
       "list-breakpoints",
       "create-breakpoint",
@@ -13361,3 +13363,64 @@ test.each(["scroll", "view"] as const)(
     ).resolves.toBeDefined();
   }
 );
+
+test("MCP binds and verifies a named animation on a child without creating a variable", async () => {
+  const mcp = createAnimationMcp();
+  const inserted = await mcp.callTool({
+    name: "insert-component",
+    input: { component: "Video", parentInstanceId: "anim-group" },
+  });
+  const [instanceId] = (
+    inserted.structuredContent.data as { rootInstanceIds: string[] }
+  ).rootInstanceIds;
+  await mcp.callTool({
+    name: "update-props",
+    input: {
+      updates: [
+        {
+          instanceId: "anim-group",
+          name: "action",
+          type: "animationAction",
+          value: { type: "scroll", animations: [{ name: "Fade" }] },
+        },
+      ],
+    },
+  });
+  await mcp.callTool({
+    name: "bind-props",
+    input: {
+      bindings: [
+        {
+          instanceId,
+          name: "title",
+          binding: {
+            type: "expression",
+            value: "animationGroup.Fade.playState",
+            mode: "read",
+          },
+        },
+      ],
+    },
+  });
+  const inspected = await mcp.callTool({
+    name: "inspect-instance",
+    input: { instanceId, include: ["props"] },
+  });
+  expect(inspected.structuredContent.data).toMatchObject({
+    props: expect.arrayContaining([
+      expect.objectContaining({
+        name: "title",
+        type: "expression",
+        value:
+          encodeDataVariableId("$animation$anim-group") + ".Fade.playState",
+      }),
+    ]),
+  });
+  const report = await mcp.callTool({
+    name: "verify-bindings",
+    input: { instanceId },
+  });
+  expect(report.structuredContent.data).toMatchObject({
+    summary: { bindingsChecked: 1, findings: 0 },
+  });
+});

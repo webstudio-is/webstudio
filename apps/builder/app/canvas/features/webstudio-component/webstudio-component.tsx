@@ -1,7 +1,15 @@
+import { AnimationBindings } from "@webstudio-is/sdk-components-react/player-progress";
+import {
+  $normalizedPropsByInstanceId,
+  $unscopedVariableValues,
+  getAction,
+} from "~/shared/nano-states/props";
+import { getInstanceVariableValues } from "~/shared/instance-utils/variable-values";
 import { mergeRefs } from "@react-aria/utils";
 import { resolveManagedFormErrorSlot } from "@webstudio-is/sdk";
 import { parseError } from "~/shared/error/error-parse";
 import {
+  createContext,
   useEffect,
   forwardRef,
   type ForwardedRef,
@@ -10,7 +18,6 @@ import {
   useMemo,
   useState,
   useContext,
-  Fragment,
   type ReactNode,
   type JSX,
 } from "react";
@@ -25,8 +32,10 @@ import type {
   WsComponentMeta,
 } from "@webstudio-is/sdk";
 import {
+  animationVariableId,
   collectionComponent,
   descendantComponent,
+  portalComponent,
   blockComponent,
   blockBodyComponent,
   blockTemplateComponent,
@@ -47,6 +56,8 @@ import {
   type AnyComponent,
   textContentAttribute,
   standardAttributesToReactProps,
+  getAnimationBindings,
+  type AnimationBinding,
   getCollectionEntries,
 } from "@webstudio-is/react-sdk";
 import { rawTheme, toast } from "@webstudio-is/design-system";
@@ -71,6 +82,8 @@ import { $project, $props, $dataSources } from "~/shared/sync/data-stores";
 import { $textEditingInstanceSelector } from "~/shared/nano-states";
 import { $instances } from "~/shared/sync/data-stores";
 import {
+  createFindAvailableVariables,
+  evaluateExpressionSync,
   type InstanceSelector,
   areInstanceSelectorsEqual,
 } from "@webstudio-is/project-build/runtime";
@@ -372,7 +385,185 @@ const getInstanceSelector = (
   return;
 };
 
-const useInstanceProps = (instanceSelector: InstanceSelector) => {
+const CollectionScope = createContext<Map<string, unknown> | undefined>(
+  undefined
+);
+
+type AnimatedComponentProps = WebstudioComponentProps & {
+  bound?: {
+    values: Map<string, unknown>;
+    collectionScope?: (
+      key: string | number,
+      item: unknown
+    ) => Map<string, unknown>;
+  };
+};
+
+const renderCollectionRows = (
+  props: Parameters<typeof createInstanceChildrenElements>[0],
+  data: unknown,
+  bound: AnimatedComponentProps["bound"]
+) => {
+  const entries = getCollectionEntries(data);
+  if (!props.children.length || !entries.length) {
+    return;
+  }
+  const { instanceSelector } = props;
+  return entries.map(([key, item]) => (
+    <CollectionScope.Provider
+      key={key}
+      value={bound?.collectionScope?.(key, item)}
+    >
+      {createInstanceChildrenElements({
+        ...props,
+        instanceSelector: [
+          getIndexedInstanceId(instanceSelector[0], key),
+          ...instanceSelector,
+        ],
+      })}
+    </CollectionScope.Provider>
+  ));
+};
+
+const $findScopedVariables = computed(
+  [$instances, $dataSources],
+  (instances, dataSources) =>
+    createFindAvailableVariables({ instances, dataSources })
+);
+
+const $animationBindings = computed([$instances, $props], getAnimationBindings);
+const BoundComponent = forwardRef<
+  HTMLElement,
+  WebstudioComponentProps & {
+    Component: typeof WebstudioComponentCanvasInner;
+  }
+>(({ Component, ...props }, ref) => {
+  const binding = useStore($animationBindings).get(props.instance.id);
+  const row = useContext(CollectionScope);
+  if (!binding && !row) {
+    return <Component {...props} ref={ref} />;
+  }
+  return (
+    <AnimatedComponent
+      {...props}
+      ref={ref}
+      binding={binding}
+      row={row}
+      Component={Component}
+    />
+  );
+});
+
+const AnimatedComponent = forwardRef<
+  HTMLElement,
+  WebstudioComponentProps & {
+    Component: typeof WebstudioComponentCanvasInner;
+    binding?: AnimationBinding;
+    row?: Map<string, unknown>;
+  }
+>(({ Component, binding, row, ...props }, ref) => {
+  const variableValues = useStore($variableValuesByInstanceSelector);
+  const propsByInstanceId = useStore($normalizedPropsByInstanceId);
+  const { instance, instanceSelector } = props;
+  const findVariables = useStore($findScopedVariables);
+  const defaults = useStore($unscopedVariableValues);
+  const scoped = getInstanceVariableValues(variableValues, instanceSelector);
+  // A row added by a live binding may have no entry in the page snapshot.
+  // Read only variables in this scope, then apply occurrence-specific values.
+  const missingRow = !scoped && row !== undefined;
+  const base = useMemo(() => {
+    if (!missingRow) {
+      return scoped;
+    }
+    return new Map(
+      findVariables(instance.id).map(({ id }) => [id, defaults.get(id)])
+    );
+  }, [scoped, missingRow, findVariables, instance.id, defaults]);
+  const render = (values: unknown[]) => {
+    const variables = new Map(base);
+    row?.forEach((value, id) => variables.set(id, value));
+    binding?.groups.forEach((id, index) =>
+      variables.set(animationVariableId(id), values[index])
+    );
+    const bound = new Map<string, unknown>();
+    const instanceProps = propsByInstanceId.get(instance.id) ?? [];
+    for (const prop of instanceProps) {
+      if (
+        prop.type === "parameter" ||
+        prop.type === "asset" ||
+        prop.type === "page"
+      ) {
+        continue;
+      }
+      if (row || binding?.names.has(prop.name)) {
+        // An event should read this occurrence's latest values without
+        // compiling the action on every animation frame.
+        if (prop.type === "action") {
+          bound.set(prop.name, (...args: unknown[]) =>
+            getAction(prop, variables)?.(...args)
+          );
+          continue;
+        }
+        bound.set(
+          prop.name,
+          prop.type === "expression"
+            ? evaluateExpressionSync(prop.value, variables)
+            : prop.value
+        );
+      }
+    }
+    const [child] = instance.children;
+    if (
+      instance.children.length === 1 &&
+      child.type === "expression" &&
+      (row || binding?.names.has(textContentAttribute))
+    ) {
+      bound.set(
+        textContentAttribute,
+        evaluateExpressionSync(child.value, variables)
+      );
+    }
+    const collectionScope =
+      instance.component === collectionComponent &&
+      (row || binding?.names.has("data"))
+        ? (key: string | number, item: unknown) => {
+            const scope = new Map(variables);
+            for (const prop of instanceProps) {
+              if (prop.type === "parameter") {
+                scope.set(prop.value, prop.name === "itemKey" ? key : item);
+              }
+            }
+            return scope;
+          }
+        : undefined;
+    const element = (
+      <Component
+        {...props}
+        ref={ref}
+        bound={{ values: bound, collectionScope }}
+      />
+    );
+    return row && instance.component === portalComponent ? (
+      <CollectionScope.Provider value={undefined}>
+        {element}
+      </CollectionScope.Provider>
+    ) : (
+      element
+    );
+  };
+  return binding ? (
+    <AnimationBindings target={binding.target} groups={binding.groups}>
+      {render}
+    </AnimationBindings>
+  ) : (
+    render([])
+  );
+});
+
+const useInstanceProps = (
+  instanceSelector: InstanceSelector,
+  bound?: Map<string, unknown>
+) => {
   const instanceKey = getInstanceKey(instanceSelector);
   const [instanceId] = instanceSelector;
   const $instancePropsObject = useMemo(() => {
@@ -389,40 +580,45 @@ const useInstanceProps = (instanceSelector: InstanceSelector) => {
         indexesWithinAncestors,
         metas
       ) => {
-        const instancePropsObject: Record<Prop["name"], unknown> = {};
-        const instance = instances.get(instanceId);
-        const tag = instance?.tag;
-        if (tag !== undefined) {
-          instancePropsObject[tagProperty] = tag;
-        }
-        const meta = metas.get(instance?.component ?? "");
-        const hasTags = Object.keys(meta?.presetStyle ?? {}).length > 0;
-        const index = indexesWithinAncestors.get(instanceId);
-        if (index !== undefined) {
-          instancePropsObject[indexProperty] = index.toString();
-        }
-        const instanceProps = propValuesByInstanceSelector.get(instanceKey);
-        if (instanceProps) {
-          for (const [name, value] of projectObjectProps({
-            metas: meta?.props,
-            values: instanceProps,
-            render: Object.fromEntries,
-          })) {
-            let propName = name;
-            // convert html attribute only when component has tags
-            // and does not specify own property with this name
-            if (hasTags && !meta?.props?.[propName]) {
-              propName = standardAttributesToReactProps[propName] ?? propName;
-            }
-            instancePropsObject[propName] = value;
+        return (bound?: Map<string, unknown>) => {
+          const instancePropsObject: Record<Prop["name"], unknown> = {};
+          const instance = instances.get(instanceId);
+          const tag = instance?.tag;
+          if (tag !== undefined) {
+            instancePropsObject[tagProperty] = tag;
           }
-        }
-        return instancePropsObject;
+          const meta = metas.get(instance?.component ?? "");
+          const hasTags = Object.keys(meta?.presetStyle ?? {}).length > 0;
+          const index = indexesWithinAncestors.get(instanceId);
+          if (index !== undefined) {
+            instancePropsObject[indexProperty] = index.toString();
+          }
+          const stored = propValuesByInstanceSelector.get(instanceKey);
+          const instanceProps = bound
+            ? new Map([...(stored ?? []), ...bound])
+            : stored;
+          if (instanceProps) {
+            for (const [name, value] of projectObjectProps({
+              metas: meta?.props,
+              values: instanceProps,
+              render: Object.fromEntries,
+            })) {
+              let propName = name;
+              // convert html attribute only when component has tags
+              // and does not specify own property with this name
+              if (hasTags && !meta?.props?.[propName]) {
+                propName = standardAttributesToReactProps[propName] ?? propName;
+              }
+              instancePropsObject[propName] = value;
+            }
+          }
+          return instancePropsObject;
+        };
       }
     );
   }, [instanceKey, instanceId]);
-  const instancePropsObject = useStore($instancePropsObject);
-  return instancePropsObject;
+  const project = useStore($instancePropsObject);
+  return useMemo(() => project(bound), [project, bound]);
 };
 
 const existingElements = new Set<string>();
@@ -699,8 +895,8 @@ const getCanvasPageChildren = (
 
 const WebstudioComponentCanvasInner = forwardRef<
   HTMLElement,
-  WebstudioComponentProps
->(({ instance, instanceSelector, components, ...restProps }, ref) => {
+  AnimatedComponentProps
+>(({ instance, instanceSelector, components, bound, ...restProps }, ref) => {
   const instanceId = instance.id;
   const instances = useStore($instances);
   const dataSources = useStore($dataSources);
@@ -718,8 +914,10 @@ const WebstudioComponentCanvasInner = forwardRef<
 
   const textEditingInstanceSelector = useStore($textEditingInstanceSelector);
 
-  const { [showAttribute]: show = true, ...instanceProps } =
-    useInstanceProps(instanceSelector);
+  const { [showAttribute]: show = true, ...instanceProps } = useInstanceProps(
+    instanceSelector,
+    bound?.values
+  );
   const children =
     resolvedInstance !== instance
       ? createManagedFormErrorElements(
@@ -779,25 +977,19 @@ const WebstudioComponentCanvasInner = forwardRef<
   }
 
   if (instance.component === collectionComponent) {
-    const originalData = instanceProps.data;
-    if (originalData && instance.children.length > 0) {
-      const entries = getCollectionEntries(originalData);
-      if (entries.length > 0) {
-        return entries.map(([key]) => (
-          <Fragment key={key}>
-            {createInstanceChildrenElements({
-              instances,
-              instanceSelector: [
-                getIndexedInstanceId(instance.id, key),
-                ...instanceSelector,
-              ],
-              children: instance.children,
-              Component: WebstudioComponentCanvas,
-              components,
-            })}
-          </Fragment>
-        ));
-      }
+    const rows = renderCollectionRows(
+      {
+        instances,
+        instanceSelector,
+        children: instance.children,
+        Component: WebstudioComponentCanvas,
+        components,
+      },
+      instanceProps.data,
+      bound
+    );
+    if (rows) {
+      return rows;
     }
     Component = DroppableComponentStub as AnyComponent;
   }
@@ -1009,7 +1201,8 @@ export const WebstudioComponentCanvas = forwardRef<
           showDiagnostics={true}
         />
       ) : null}
-      <WebstudioComponentCanvasInner
+      <BoundComponent
+        Component={WebstudioComponentCanvasInner}
         {...props}
         ref={ref}
         instance={renderedInstance}
@@ -1021,8 +1214,8 @@ export const WebstudioComponentCanvas = forwardRef<
 
 const WebstudioComponentPreviewInner = forwardRef<
   HTMLElement,
-  WebstudioComponentProps
->(({ instance, instanceSelector, components, ...restProps }, ref) => {
+  AnimatedComponentProps
+>(({ instance, instanceSelector, components, bound, ...restProps }, ref) => {
   const instances = useStore($instances);
   const metas = useStore($registeredComponentMetas);
   const dataSources = useStore($dataSources);
@@ -1035,8 +1228,10 @@ const WebstudioComponentPreviewInner = forwardRef<
   );
   const resourcesState = useStore($resourcesState);
   const { isSafeMode } = useContext(ReactSdkContext);
-  const { [showAttribute]: show = true, ...instanceProps } =
-    useInstanceProps(instanceSelector);
+  const { [showAttribute]: show = true, ...instanceProps } = useInstanceProps(
+    instanceSelector,
+    bound?.values
+  );
   const props: {
     [componentAttribute]: string;
     [idAttribute]: string;
@@ -1063,25 +1258,19 @@ const WebstudioComponentPreviewInner = forwardRef<
   }
 
   if (instance.component === collectionComponent) {
-    const originalData = instanceProps.data;
-    if (originalData && instance.children.length > 0) {
-      const entries = getCollectionEntries(originalData);
-      if (entries.length > 0) {
-        return entries.map(([key]) => (
-          <Fragment key={key}>
-            {createInstanceChildrenElements({
-              instances,
-              instanceSelector: [
-                getIndexedInstanceId(instance.id, key),
-                ...instanceSelector,
-              ],
-              children: instance.children,
-              Component: WebstudioComponentPreview,
-              components,
-            })}
-          </Fragment>
-        ));
-      }
+    const rows = renderCollectionRows(
+      {
+        instances,
+        instanceSelector,
+        children: instance.children,
+        Component: WebstudioComponentPreview,
+        components,
+      },
+      instanceProps.data,
+      bound
+    );
+    if (rows) {
+      return rows;
     }
   }
 
@@ -1188,7 +1377,8 @@ export const WebstudioComponentPreview = forwardRef<
           showDiagnostics={false}
         />
       ) : null}
-      <WebstudioComponentPreviewInner
+      <BoundComponent
+        Component={WebstudioComponentPreviewInner}
         {...props}
         ref={ref}
         instance={renderedInstance}
