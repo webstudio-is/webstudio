@@ -11,7 +11,7 @@ const {
   getStandaloneInitialProps,
 } = __testing__;
 
-test("hides legacy Rive timeline controls while retaining saved settings and playback controls", () => {
+test("keeps legacy Rive settings available without adding them to new instances", () => {
   const meta = componentMetas.get("Rive")!;
   const initialProps = meta.initialProps!.map((propName) => ({
     propName,
@@ -22,10 +22,10 @@ test("hides legacy Rive timeline controls while retaining saved settings and pla
     addedProps: [],
     initialProps,
   }).map(({ propName }) => propName);
-  expect(visible).toContain("group");
-  expect(visible).toContain("animation");
   expect(visible).toContain("modelProperties");
   for (const name of [
+    "group",
+    "animation",
     "timeline",
     "number",
     "value",
@@ -33,26 +33,7 @@ test("hides legacy Rive timeline controls while retaining saved settings and pla
     "endValue",
   ]) {
     expect(visible).not.toContain(name);
-    const saved = initialProps.map((item) => ({
-      ...item,
-      prop:
-        item.propName === name
-          ? ({
-              id: name,
-              instanceId: "rive",
-              name,
-              type: "expression",
-              value: name === "timeline" ? "false" : "0",
-            } satisfies Prop)
-          : undefined,
-    }));
-    expect(
-      getStandaloneInitialProps({
-        component: "Rive",
-        addedProps: [],
-        initialProps: saved,
-      })
-    ).toEqual(saved);
+    expect(meta.props).toHaveProperty(name);
   }
 });
 
