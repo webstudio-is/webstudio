@@ -57,6 +57,7 @@ export const FlexChildSection = () => {
         parentInstance && (
           <Tooltip content="Select flex container">
             <SectionTitleButton
+              aria-label="Select flex container"
               prefix={<ExternalLinkIcon />}
               onClick={() => selectInstance(parentInstance.instanceSelector)}
             />

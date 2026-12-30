@@ -13,6 +13,8 @@ import {
 } from "@webstudio-is/design-system";
 import {
   createContext,
+  cloneElement,
+  isValidElement,
   useCallback,
   useContext,
   useEffect,
@@ -72,6 +74,7 @@ const CollapsibleSectionContext = createContext<
       handleOpenState: HandleOpenState;
       sectionBackground: boolean;
       stickyHeaders: boolean;
+      collapsible: boolean;
     }
 >(undefined);
 
@@ -81,12 +84,14 @@ export const CollapsibleProvider = ({
   initialOpen,
   sectionBackground = false,
   stickyHeaders = false,
+  collapsible = true,
 }: {
   children: ReactNode;
   accordion?: boolean;
   initialOpen?: Label;
   sectionBackground?: boolean;
   stickyHeaders?: boolean;
+  collapsible?: boolean;
 }) => {
   const state = useStore($state);
   useEffect(() => {
@@ -136,7 +141,7 @@ export const CollapsibleProvider = ({
 
   return (
     <CollapsibleSectionContext.Provider
-      value={{ handleOpenState, sectionBackground, stickyHeaders }}
+      value={{ handleOpenState, sectionBackground, stickyHeaders, collapsible }}
     >
       {children}
     </CollapsibleSectionContext.Provider>
@@ -161,7 +166,10 @@ type CollapsibleSectionBaseProps = {
   isOpen?: boolean;
   onOpenChange?: (value: boolean) => void;
   sticky?: boolean;
+  collapsible?: boolean;
 };
+
+const NestedSectionContext = createContext(false);
 
 export const CollapsibleSectionRoot = ({
   label,
@@ -172,13 +180,31 @@ export const CollapsibleSectionRoot = ({
   isOpen,
   onOpenChange,
   sticky,
+  collapsible,
 }: CollapsibleSectionBaseProps) => {
-  const { sectionBackground = false, stickyHeaders = false } =
-    useContext(CollapsibleSectionContext) ?? {};
+  const {
+    sectionBackground = false,
+    stickyHeaders = false,
+    collapsible: sectionsCollapsible = true,
+  } = useContext(CollapsibleSectionContext) ?? {};
+  const nested = useContext(NestedSectionContext);
+  const canCollapse = collapsible ?? (nested || sectionsCollapsible);
+  let title = trigger ?? (
+    <SectionTitle>
+      <SectionTitleLabel>{label ?? ""}</SectionTitleLabel>
+    </SectionTitle>
+  );
+  if (
+    !canCollapse &&
+    isValidElement<ComponentProps<typeof SectionTitle>>(title) &&
+    title.type === SectionTitle
+  ) {
+    title = cloneElement(title, { collapsible: false, "data-state": "open" });
+  }
   return (
     <Collapsible.Root
       defaultOpen
-      open={isOpen}
+      open={canCollapse ? isOpen : true}
       onOpenChange={onOpenChange}
       className={sectionStyle({
         background: sectionBackground,
@@ -186,13 +212,11 @@ export const CollapsibleSectionRoot = ({
         stickyHeader: stickyHeaders,
       })}
     >
-      <Collapsible.Trigger asChild>
-        {trigger ?? (
-          <SectionTitle>
-            <SectionTitleLabel>{label ?? ""}</SectionTitleLabel>
-          </SectionTitle>
-        )}
-      </Collapsible.Trigger>
+      {canCollapse ? (
+        <Collapsible.Trigger asChild>{title}</Collapsible.Trigger>
+      ) : (
+        title
+      )}
 
       <Collapsible.Content asChild>
         <Flex
@@ -205,7 +229,9 @@ export const CollapsibleSectionRoot = ({
             "&:empty": { display: "none" },
           }}
         >
-          {children}
+          <NestedSectionContext.Provider value={true}>
+            {children}
+          </NestedSectionContext.Provider>
         </Flex>
       </Collapsible.Content>
       {showSeparator && <Separator />}
@@ -220,20 +246,13 @@ type CollapsibleSectionProps = Simplify<
 >;
 
 export const CollapsibleSection = (props: CollapsibleSectionProps) => {
-  const { label, trigger, children, fullWidth, showSeparator, sticky } = props;
-  const [isOpen, setIsOpen] = useOpenState(label, props.isOpen);
+  const [isOpen, setIsOpen] = useOpenState(props.label, props.isOpen);
   return (
     <CollapsibleSectionRoot
-      label={label}
-      trigger={trigger}
-      fullWidth={fullWidth}
-      showSeparator={showSeparator}
-      sticky={sticky}
+      {...props}
       isOpen={isOpen}
       onOpenChange={setIsOpen}
-    >
-      {children}
-    </CollapsibleSectionRoot>
+    />
   );
 };
 
@@ -250,8 +269,7 @@ export const CollapsibleSectionWithAddButton = ({
    */
   hasItems?: boolean | ComponentProps<typeof SectionTitle>["dots"];
 }) => {
-  const { label, children } = props;
-  const [isOpen, setIsOpen] = useOpenState(label, props.isOpen);
+  const [isOpen, setIsOpen] = useOpenState(props.label, props.isOpen);
 
   const isEmpty =
     hasItems === false || (Array.isArray(hasItems) && hasItems.length === 0);
@@ -261,10 +279,7 @@ export const CollapsibleSectionWithAddButton = ({
 
   return (
     <CollapsibleSectionRoot
-      label={label}
-      fullWidth={props.fullWidth}
-      showSeparator={props.showSeparator}
-      sticky={props.sticky}
+      {...props}
       isOpen={isOpenFinal}
       onOpenChange={(nextIsOpen) => {
         setIsOpen(nextIsOpen);
@@ -292,8 +307,6 @@ export const CollapsibleSectionWithAddButton = ({
           <SectionTitleLabel>{props.label}</SectionTitleLabel>
         </SectionTitle>
       }
-    >
-      {children}
-    </CollapsibleSectionRoot>
+    />
   );
 };

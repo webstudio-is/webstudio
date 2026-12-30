@@ -116,6 +116,7 @@ export const StylePanel = () => {
         <CollapsibleProvider
           accordion={stylePanelMode === "focus"}
           initialOpen={stylePanelMode === "focus" ? "Layout" : "*"}
+          collapsible={stylePanelMode !== "default"}
           sectionBackground
           stickyHeaders
         >

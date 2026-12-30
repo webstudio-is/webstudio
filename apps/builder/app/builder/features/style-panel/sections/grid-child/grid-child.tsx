@@ -231,6 +231,7 @@ export const GridChildSection = () => {
         parentInstance && (
           <Tooltip content="Select grid container">
             <SectionTitleButton
+              aria-label="Select grid container"
               prefix={<ExternalLinkIcon />}
               onClick={() => selectInstance(parentInstance.instanceSelector)}
             />

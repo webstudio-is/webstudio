@@ -21,18 +21,24 @@ const scrubCursor = (caret: string, arrows: string, fallback: string) => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 32 32" fill="#fff" stroke="#111"><path paint-order="stroke" stroke-width="2" d="${caret}"/><path d="${arrows}"/></svg>`;
   const src = `data:image/svg+xml,${encodeURIComponent(svg)}`;
   const cursor = `url("${src}") 10 10, ${fallback}!important`;
-  return { src, style: css({ cursor, "*": { cursor } }) };
+  const native = `${fallback}!important`;
+  return {
+    src,
+    // The active root cursor must win over the handle’s native hover cursor.
+    style: css({ cursor, "& *, &:root *": { cursor } }),
+    nativeStyle: css({ cursor: native, "*": { cursor: native } }),
+  };
 };
 
 const cursors = {
   horizontal: scrubCursor(
     "M12 3.25h8v1.5h-3.25v22.5H20v1.5h-8v-1.5h3.25V4.75H12z",
-    "M3 16l5-4v8zm26 0-5-4v8z",
+    "M2 16l7-6v12zm28 0-7-6v12z",
     "ew-resize"
   ),
   vertical: scrubCursor(
     "M12 8.25h8v1.5h-3.25v12.5H20v1.5h-8v-1.5h3.25V9.75H12z",
-    "M16 2l-4 5h8zm0 28-4-5h8z",
+    "M16 1l-6 6h12zm0 30-6-6h12z",
     "ns-resize"
   ),
 };
@@ -71,6 +77,7 @@ export type NumericScrubOptions = {
     options: NumericScrubOptions
   ) => number;
   direction?: NumericScrubDirection;
+  nativeHoverCursor?: boolean;
   onValueInput?: NumericScrubCallback;
   onValueChange?: NumericScrubCallback;
   onAbort?: () => void;
@@ -199,6 +206,9 @@ export const numericScrubControl = (
 
   const cursor = cursors[direction];
   const cursorClass = cursor.style().toString();
+  const hoverCursorClass = options.nativeHoverCursor
+    ? cursor.nativeStyle().toString()
+    : cursorClass;
   const canScrub = (node: EventTarget | null): node is Element =>
     node instanceof Element &&
     !node.matches(":disabled") &&
@@ -416,9 +426,9 @@ export const numericScrubControl = (
   let hovered: Element | undefined;
   const setHover = (node?: Element) => {
     if (node !== hovered) {
-      hovered?.classList.remove(cursorClass);
+      hovered?.classList.remove(hoverCursorClass);
       hovered = node;
-      hovered?.classList.add(cursorClass);
+      hovered?.classList.add(hoverCursorClass);
     }
   };
   // Spacing handles attach the control after the pointer has already entered.

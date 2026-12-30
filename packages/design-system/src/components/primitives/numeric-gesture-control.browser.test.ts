@@ -76,6 +76,37 @@ test("handles mounted during hover update immediately as direction changes", asy
   }
 });
 
+test.each([
+  ["horizontal", "ew-resize"],
+  ["vertical", "ns-resize"],
+] as const)(
+  "uses the native %s resize cursor on hover when requested",
+  (direction, expected) => {
+    const button = document.createElement("button");
+    document.body.append(button);
+    vi.spyOn(button, "setPointerCapture").mockImplementation(() => {});
+    const dispose = numericScrubControl(button, {
+      direction,
+      nativeHoverCursor: true,
+      getInitialValue: () => 1,
+    });
+    try {
+      pointer(button, "pointerover");
+      expect(getComputedStyle(button).cursor).toBe(expected);
+      pointer(button, "pointerdown");
+      expect(getComputedStyle(button).cursor).toContain(`10 10, ${expected}`);
+      pointer(button, "pointerup");
+      expect(getComputedStyle(button).cursor).toBe(expected);
+      pointer(button, "pointerout");
+      expect(getComputedStyle(button).cursor).not.toBe(expected);
+    } finally {
+      dispose();
+      button.remove();
+      vi.restoreAllMocks();
+    }
+  }
+);
+
 test.each(["horizontal", "vertical"] as const)(
   "shares the %s hover cursor with the fallback and pointer lock overlay",
   async (direction) => {
@@ -126,6 +157,9 @@ test.each(["horizontal", "vertical"] as const)(
       expect(
         direction === "horizontal" ? red(6, 16) : red(16, 5)
       ).toBeGreaterThan(200);
+      expect(
+        direction === "horizontal" ? red(8, 12) : red(13, 5)
+      ).toBeGreaterThan(100);
       // Movement along the scrub axis is clamped, but both axes still move the cursor.
       field.dispatchEvent(
         new PointerEvent("pointermove", {
