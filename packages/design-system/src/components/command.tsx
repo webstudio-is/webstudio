@@ -239,10 +239,12 @@ export const CommandInput = (
         onChange={(event) => {
           // reset scroll whenever search is changed
           requestAnimationFrame(() => {
-            inputRef.current
+            const list = inputRef.current
               ?.closest("[cmdk-root]")
-              ?.querySelector("[data-radix-scroll-area-viewport]")
-              ?.scrollTo(0, 0);
+              ?.querySelector<HTMLElement>("[cmdk-list]");
+            if (list) {
+              list.scrollTop = 0;
+            }
           });
           onValueChange?.(event.target.value);
         }}
@@ -360,6 +362,8 @@ export const CommandFooter = ({ children }: { children?: ReactNode }) => {
 };
 
 export const CommandList = styled(CommandPrimitive.List, {
+  maxHeight: 300,
+  overflow: "hidden auto",
   "& [cmdk-group-heading]": {
     position: "sticky",
     top: 0,

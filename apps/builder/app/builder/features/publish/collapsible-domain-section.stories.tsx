@@ -11,7 +11,7 @@ import {
   IconButton,
   Tooltip,
   InfoTooltip,
-  ScrollArea,
+  Box,
   PanelBanner,
   Link,
   LinkButton,
@@ -431,7 +431,7 @@ export const PublishDialogLayout = () => (
       >
         Publish
       </PopoverTitle>
-      <ScrollArea css={{ maxHeight: 400 }}>
+      <Box css={{ overflow: "hidden auto", maxHeight: 400 }}>
         <CollapsibleDomainSection
           title="my-project.wstd.work"
           prefix={<MockCheckbox checked />}
@@ -468,7 +468,7 @@ export const PublishDialogLayout = () => (
         >
           <Text color="destructive">DNS not configured</Text>
         </CollapsibleDomainSection>
-      </ScrollArea>
+      </Box>
 
       <Flex direction="column" justify="end" css={{ height: 0 }}>
         <Separator />

@@ -3,7 +3,7 @@ import {
   Flex,
   Grid,
   PanelContent,
-  ScrollAreaNative,
+  Box,
   theme,
 } from "@webstudio-is/design-system";
 import {
@@ -104,7 +104,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
   };
 
   return (
-    <ScrollAreaNative css={{ minHeight: 0 }}>
+    <Box css={{ overflow: "auto", minHeight: 0 }}>
       <Flex direction="column">
         <PanelContent
           as={Grid}
@@ -186,6 +186,6 @@ export const AnimationContent = ({ index }: { index: number }) => {
           />
         </PanelContent>
       </Flex>
-    </ScrollAreaNative>
+    </Box>
   );
 };

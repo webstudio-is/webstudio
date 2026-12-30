@@ -15,7 +15,6 @@ import {
   InputField,
   PanelContent,
   ResettableLabel,
-  ScrollArea,
   SectionTitleLabel,
   Select,
   theme,
@@ -552,11 +551,11 @@ const defaultScrollRangeEnd: NonNullable<
 
 const PanelContainer = ({ children }: { children: ReactNode }) => {
   return (
-    <ScrollArea>
+    <Box css={{ overflow: "hidden auto" }}>
       <Grid gap={2} css={{ paddingBlock: theme.panel.paddingBlock }}>
         {children}
       </Grid>
-    </ScrollArea>
+    </Box>
   );
 };
 

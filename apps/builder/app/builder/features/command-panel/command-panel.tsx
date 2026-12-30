@@ -5,8 +5,6 @@ import {
   CommandDialog,
   CommandInput,
   CommandList,
-  ScrollArea,
-  Flex,
   CommandFooter,
 } from "@webstudio-is/design-system";
 import { mapGroupBy } from "~/shared/shim";
@@ -52,15 +50,11 @@ const CommandDialogContent = () => {
         value={search}
         onValueChange={(value) => $commandSearch.set(value)}
       />
-      <Flex direction="column" css={{ maxHeight: 300 }}>
-        <ScrollArea>
-          <CommandList ref={listRef}>
-            {Array.from(matchGroups).map(([type, matches]) =>
-              renderGroup(type, matches)
-            )}
-          </CommandList>
-        </ScrollArea>
-      </Flex>
+      <CommandList ref={listRef}>
+        {Array.from(matchGroups).map(([type, matches]) =>
+          renderGroup(type, matches)
+        )}
+      </CommandList>
       <CommandFooter />
     </>
   );

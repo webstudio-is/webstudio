@@ -1,7 +1,6 @@
 import {
   Box,
   Flex,
-  ScrollAreaNative,
   StorySection,
   Text,
   cssVar,
@@ -72,7 +71,7 @@ export const CollapsibleSections = () => (
 );
 
 export const StickySectionHeaders = () => (
-  <ScrollAreaNative css={{ height: 240, width: theme.sizes.sidebarWidth }}>
+  <Box css={{ overflow: "auto", height: 240, width: theme.sizes.sidebarWidth }}>
     <CollapsibleProvider sectionBackground stickyHeaders>
       <CollapsibleSection label="Layout">
         <Box
@@ -85,5 +84,5 @@ export const StickySectionHeaders = () => (
         />
       </CollapsibleSection>
     </CollapsibleProvider>
-  </ScrollAreaNative>
+  </Box>
 );

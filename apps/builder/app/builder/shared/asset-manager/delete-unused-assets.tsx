@@ -9,7 +9,6 @@ import {
   DialogDescription,
   DialogTitle,
   DialogClose,
-  ScrollArea,
   Button,
   Text,
   Flex,
@@ -100,41 +99,36 @@ const DeleteUnusedAssetsDialogContent = ({
               </Text>
             </DialogDescription>
 
-            <ScrollArea>
-              <Box css={{ maxHeight: 200 }}>
-                <Flex direction="column" gap="1">
-                  {unusedAssets.map((asset) => (
-                    <CheckboxAndLabel
-                      key={asset.id}
-                      css={{ overflow: "hidden" }}
+            <Box css={{ overflow: "hidden auto", maxHeight: 200 }}>
+              <Flex direction="column" gap="1">
+                {unusedAssets.map((asset) => (
+                  <CheckboxAndLabel key={asset.id} css={{ overflow: "hidden" }}>
+                    <Checkbox
+                      id={`unused-asset-${asset.id}`}
+                      checked={selectedAssetIds.has(asset.id)}
+                      onCheckedChange={(checked) => {
+                        setSelectedAssetIds((currentAssetIds) => {
+                          const nextAssetIds = new Set(currentAssetIds);
+                          if (checked === true) {
+                            nextAssetIds.add(asset.id);
+                          } else {
+                            nextAssetIds.delete(asset.id);
+                          }
+                          return nextAssetIds;
+                        });
+                      }}
+                    />
+                    <Label
+                      htmlFor={`unused-asset-${asset.id}`}
+                      text="mono"
+                      truncate
                     >
-                      <Checkbox
-                        id={`unused-asset-${asset.id}`}
-                        checked={selectedAssetIds.has(asset.id)}
-                        onCheckedChange={(checked) => {
-                          setSelectedAssetIds((currentAssetIds) => {
-                            const nextAssetIds = new Set(currentAssetIds);
-                            if (checked === true) {
-                              nextAssetIds.add(asset.id);
-                            } else {
-                              nextAssetIds.delete(asset.id);
-                            }
-                            return nextAssetIds;
-                          });
-                        }}
-                      />
-                      <Label
-                        htmlFor={`unused-asset-${asset.id}`}
-                        text="mono"
-                        truncate
-                      >
-                        {formatAssetName(asset)}
-                      </Label>
-                    </CheckboxAndLabel>
-                  ))}
-                </Flex>
-              </Box>
-            </ScrollArea>
+                      {formatAssetName(asset)}
+                    </Label>
+                  </CheckboxAndLabel>
+                ))}
+              </Flex>
+            </Box>
           </>
         )}
       </PanelContent>

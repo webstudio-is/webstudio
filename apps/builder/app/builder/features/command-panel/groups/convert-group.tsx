@@ -7,7 +7,6 @@ import {
   CommandBackButton,
   CommandFooter,
   Flex,
-  ScrollArea,
   Text,
 } from "@webstudio-is/design-system";
 import { matchSorter } from "match-sorter";
@@ -142,45 +141,41 @@ const ConvertComponentsList = () => {
         prefix={<CommandBackButton onClick={goBack} />}
         onBack={goBack}
       />
-      <Flex direction="column" css={{ maxHeight: 300 }}>
-        <ScrollArea>
-          <CommandList>
-            {matches.length === 0 ? (
-              <Flex justify="center" align="center" css={{ minHeight: 100 }}>
-                <Text color="subtle" align="center">
-                  No components found that this instance can be converted into
-                </Text>
-              </Flex>
-            ) : (
-              <CommandGroup
-                name="convert-components"
-                actions={[{ name: "convert", label: "Convert" }]}
-              >
-                {matches.map(({ component, tag, label }) => {
-                  const key = tag ? `${component}:${tag}` : component;
-                  return (
-                    <CommandItem
-                      key={key}
-                      value={key}
-                      onSelect={() => {
-                        convertInstance(component, tag);
-                        closeCommandPanel();
-                      }}
-                    >
-                      <Flex gap={2}>
-                        <CommandIcon>
-                          <InstanceIcon instance={{ component, tag }} />
-                        </CommandIcon>
-                        <Text>{label}</Text>
-                      </Flex>
-                    </CommandItem>
-                  );
-                })}
-              </CommandGroup>
-            )}
-          </CommandList>
-        </ScrollArea>
-      </Flex>
+      <CommandList>
+        {matches.length === 0 ? (
+          <Flex justify="center" align="center" css={{ minHeight: 100 }}>
+            <Text color="subtle" align="center">
+              No components found that this instance can be converted into
+            </Text>
+          </Flex>
+        ) : (
+          <CommandGroup
+            name="convert-components"
+            actions={[{ name: "convert", label: "Convert" }]}
+          >
+            {matches.map(({ component, tag, label }) => {
+              const key = tag ? `${component}:${tag}` : component;
+              return (
+                <CommandItem
+                  key={key}
+                  value={key}
+                  onSelect={() => {
+                    convertInstance(component, tag);
+                    closeCommandPanel();
+                  }}
+                >
+                  <Flex gap={2}>
+                    <CommandIcon>
+                      <InstanceIcon instance={{ component, tag }} />
+                    </CommandIcon>
+                    <Text>{label}</Text>
+                  </Flex>
+                </CommandItem>
+              );
+            })}
+          </CommandGroup>
+        )}
+      </CommandList>
       <CommandFooter />
     </>
   );

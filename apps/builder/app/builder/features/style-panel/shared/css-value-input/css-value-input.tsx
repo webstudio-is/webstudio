@@ -8,7 +8,7 @@ import {
   ComboboxListbox,
   ComboboxListboxItem,
   ComboboxItemDescription,
-  ComboboxScrollArea,
+  ComboboxOptions,
   numericScrubControl,
   NestedInputButton,
   NestedIconLabel,
@@ -1122,7 +1122,7 @@ export const CssValueInput = ({
         {!disabled && isOpen && (
           <ComboboxContent align="start" sideOffset={2} collisionPadding={10}>
             <ComboboxListbox {...menuProps}>
-              <ComboboxScrollArea>
+              <ComboboxOptions>
                 {items.map((item, index) => (
                   <ComboboxListboxItem
                     {...getItemProps({ item, index })}
@@ -1168,7 +1168,7 @@ export const CssValueInput = ({
                     })()}
                   </ComboboxListboxItem>
                 ))}
-              </ComboboxScrollArea>
+              </ComboboxOptions>
               {descriptions.length > 0 && (
                 <ComboboxItemDescription descriptions={descriptions}>
                   <Description>{description}</Description>

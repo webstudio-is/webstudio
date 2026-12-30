@@ -536,7 +536,7 @@ const ObjectPanel = ({
         )
       }
       content={
-        <>
+        <Box css={{ overflow: "auto", flex: "1 1 auto", minHeight: 0 }}>
           {!prop && content}
           {prop && (
             <Text
@@ -550,7 +550,7 @@ const ObjectPanel = ({
               {formatJsonValue(boundValue)}
             </Text>
           )}
-        </>
+        </Box>
       }
     >
       <Button

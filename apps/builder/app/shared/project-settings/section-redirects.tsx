@@ -16,7 +16,6 @@ import {
   Link,
   List,
   ListItem,
-  ScrollArea,
   SearchField,
   Select,
   SmallIconButton,
@@ -361,7 +360,7 @@ export const SectionRedirects = () => {
         )}
       </Grid>
       {redirects.length > 0 ? (
-        <ScrollArea>
+        <Box css={{ overflow: "hidden auto" }}>
           <Grid css={sectionSpacing}>
             <List asChild>
               <Flex direction="column" gap="1" align="stretch">
@@ -424,7 +423,7 @@ export const SectionRedirects = () => {
               </Flex>
             </List>
           </Grid>
-        </ScrollArea>
+        </Box>
       ) : null}
     </>
   );

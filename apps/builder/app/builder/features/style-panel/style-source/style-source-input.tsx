@@ -28,7 +28,7 @@ import {
   InputField,
   theme,
   styled,
-  ComboboxScrollArea,
+  ComboboxOptions,
 } from "@webstudio-is/design-system";
 import type { StyleSource } from "@webstudio-is/sdk";
 import { parseWebstudioPragma } from "@webstudio-is/project-build/transfer";
@@ -580,7 +580,7 @@ export const StyleSourceInput = (
           }}
         >
           <ComboboxListbox {...getMenuProps()}>
-            <ComboboxScrollArea>
+            <ComboboxOptions>
               {isOpen &&
                 items.map((item, index) => {
                   if (item.source === "local") {
@@ -642,7 +642,7 @@ export const StyleSourceInput = (
                     </Fragment>
                   );
                 })}
-            </ComboboxScrollArea>
+            </ComboboxOptions>
           </ComboboxListbox>
         </ComboboxContent>
       </Box>

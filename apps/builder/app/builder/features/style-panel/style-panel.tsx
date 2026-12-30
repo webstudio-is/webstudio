@@ -6,7 +6,6 @@ import {
   Card,
   Text,
   Separator,
-  ScrollAreaNative,
   DropdownMenu,
   DropdownMenuTrigger,
   IconButton,
@@ -112,7 +111,7 @@ export const StylePanel = () => {
         <StyleSourcesSection />
       </PanelContent>
       <Separator />
-      <ScrollAreaNative css={{ flex: 1, minHeight: 0 }}>
+      <Box css={{ overflow: "auto", flex: 1, minHeight: 0 }}>
         <CollapsibleProvider
           accordion={stylePanelMode === "focus"}
           initialOpen={stylePanelMode === "focus" ? "Layout" : "*"}
@@ -122,7 +121,7 @@ export const StylePanel = () => {
         >
           {all}
         </CollapsibleProvider>
-      </ScrollAreaNative>
+      </Box>
     </ReadonlyProvider>
   );
 };

@@ -28,6 +28,12 @@ body {
   font-family: var(--fonts-sans);
 }
 
+* {
+  scrollbar-width: thin;
+  scrollbar-color: oklch(from var(--foreground-secondary) l c h / 27%)
+    transparent;
+}
+
 /* Native text selection across inputs, textareas, and editable content. */
 ::selection {
   background-color: var(--background-text-selection);

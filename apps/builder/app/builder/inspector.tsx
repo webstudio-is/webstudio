@@ -16,7 +16,7 @@ import {
   Text,
   EnhancedTooltipProvider,
   Flex,
-  ScrollArea,
+  Box,
   Separator,
   Tooltip,
   Kbd,
@@ -206,7 +206,7 @@ export const Inspector = ({ navigatorLayout }: InspectorProps) => {
             <StylePanel />
           </PanelTabsContent>
           <PanelTabsContent value="settings" css={contentStyle} tabIndex={-1}>
-            <ScrollArea>
+            <Box css={{ overflow: "hidden auto" }}>
               <Flex
                 justify="between"
                 align="center"
@@ -224,7 +224,7 @@ export const Inspector = ({ navigatorLayout }: InspectorProps) => {
                 selectedInstance={selectedInstance}
                 selectedInstanceKey={selectedInstanceKey}
               />
-            </ScrollArea>
+            </Box>
           </PanelTabsContent>
         </Flex>
       </PanelTabs>

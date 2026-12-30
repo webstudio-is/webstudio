@@ -16,7 +16,6 @@ import {
   Popover,
   PopoverTrigger,
   PopoverContent,
-  ScrollAreaNative,
   toast,
 } from "@webstudio-is/design-system";
 import { PlusIcon, TrashIcon } from "@webstudio-is/icons";
@@ -293,7 +292,7 @@ const EditorContent = ({
         {"Breakpoints"}
       </PanelTitle>
       <Separator />
-      <ScrollAreaNative css={{ maxHeight: "80vh" }}>
+      <Box css={{ overflow: "auto", maxHeight: "80vh" }}>
         <Fragment>
           {allBreakpoints.map(({ key, breakpoint }, index, all) => {
             return (
@@ -314,7 +313,7 @@ const EditorContent = ({
         {allBreakpoints.length === 0 && (
           <Text css={{ margin: theme.spacing[10] }}>No breakpoints found</Text>
         )}
-      </ScrollAreaNative>
+      </Box>
     </Flex>
   );
 };

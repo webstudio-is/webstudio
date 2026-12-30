@@ -9,7 +9,7 @@ import {
   ComboboxListbox,
   ComboboxListboxItem,
   ComboboxRoot,
-  ComboboxScrollArea,
+  ComboboxOptions,
   comboboxStateChangeTypes,
   InputErrorsTooltip,
   InputField,
@@ -422,7 +422,7 @@ export const AnimationNameControl = ({
               }
             >
               {items.length > 0 && (
-                <ComboboxScrollArea>
+                <ComboboxOptions>
                   {items.map((item, index) => (
                     <ComboboxListboxItem
                       {...getItemProps({ item, index })}
@@ -432,7 +432,7 @@ export const AnimationNameControl = ({
                       {item}
                     </ComboboxListboxItem>
                   ))}
-                </ComboboxScrollArea>
+                </ComboboxOptions>
               )}
               <ComboboxItemDescription descriptions={[]}>
                 <Box css={{ width: theme.spacing[27] }}>

@@ -14,7 +14,7 @@ import {
   Flex,
   Kbd,
   ResettableLabel,
-  ScrollAreaNative,
+  Box,
   SectionTitleLabel,
   Text,
   theme,
@@ -280,7 +280,7 @@ export const PropertyInfo = ({
           />
         )}
       </Flex>
-      <ScrollAreaNative css={{ maxHeight: theme.spacing[25] }}>
+      <Box css={{ overflow: "auto", maxHeight: theme.spacing[25] }}>
         <Text
           variant="monoBold"
           color="moreSubtle"
@@ -289,7 +289,7 @@ export const PropertyInfo = ({
         >
           {code ?? renderCss(styles, isAltPressed)}
         </Text>
-      </ScrollAreaNative>
+      </Box>
       <Text>{description}</Text>
       {sourceColor && (
         <Text>

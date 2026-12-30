@@ -8,6 +8,8 @@ import {
 import { useStore } from "@nanostores/react";
 import {
   Button,
+  cssVar,
+  declareCssVar,
   Link,
   Popover,
   PopoverContent,
@@ -63,6 +65,10 @@ import {
 import { runPublishAfterBestEffortChecks } from "./publish-preflight";
 import { getPublishStatusDisplay } from "./publish-status";
 import { Content, ExportContent } from "./publish-ui";
+
+const availableHeight = declareCssVar(
+  "--radix-popover-content-available-height"
+);
 
 type PublishProps = {
   projectId: Project["id"];
@@ -1231,6 +1237,8 @@ export const PublishButton = ({ projectId }: PublishProps) => {
           css={{
             width: theme.spacing[33],
             maxWidth: theme.spacing[33],
+            maxHeight:
+              publishDialog === "publish" ? cssVar(availableHeight) : undefined,
             marginRight: theme.spacing[3],
           }}
         >

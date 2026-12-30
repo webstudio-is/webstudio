@@ -103,7 +103,6 @@ export * from "./components/primitives/dnd";
 export * from "./components/primitives/numeric-gesture-control";
 export * from "./components/primitives/is-truncated";
 export * from "./components/primitives/arrow-focus";
-export * from "./components/scroll-area";
 export * from "./components/primitives/use-scrub";
 export * from "./components/primitives/numeric-input-arrow-keys";
 export * from "./components/primitives/list";

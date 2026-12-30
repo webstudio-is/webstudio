@@ -318,6 +318,23 @@ test("previews a shader only on the selected instance and saves only a selection
     });
     await show("Gem Smoke");
     expect(panel.textContent).not.toContain("Group");
+    const header = [...panel.querySelectorAll<HTMLElement>("*")].find(
+      (element) =>
+        element.childElementCount === 0 && element.textContent === "Parameters"
+    )!;
+    const lastInput = [...panel.querySelectorAll<HTMLInputElement>("input")].at(
+      -1
+    )!;
+    let scrollArea: HTMLElement | null = lastInput;
+    while (scrollArea && scrollArea.scrollHeight <= scrollArea.clientHeight) {
+      scrollArea = scrollArea.parentElement;
+    }
+    expect(scrollArea).toBeTruthy();
+    const headerTop = header.getBoundingClientRect().top;
+    scrollArea!.scrollTop = 100;
+    expect(scrollArea!.scrollTop).toBeGreaterThan(0);
+    expect(header.getBoundingClientRect().top).toBe(headerTop);
+    scrollArea!.scrollTop = 0;
     const values = [
       ...panel.querySelectorAll<HTMLInputElement>('input[type="number"]'),
     ];
@@ -342,7 +359,7 @@ test("previews a shader only on the selected instance and saves only a selection
         (prop) => prop.name === "parameterOverrides-example-value"
       )
     ).toBeUndefined();
-    panel.scrollTop = 0;
+    scrollArea!.scrollTop = 0;
     const controls = [
       ...panel.querySelectorAll<HTMLElement>(
         '[data-list-item], input[type="number"], [role="combobox"]'
@@ -355,7 +372,7 @@ test("previews a shader only on the selected instance and saves only a selection
         controls[i - 1]?.getBoundingClientRect().bottom ?? 0
       );
     }
-    expect(panel.scrollHeight).toBeGreaterThan(panel.clientHeight);
+    expect(scrollArea!.scrollHeight).toBeGreaterThan(scrollArea!.clientHeight);
     await act(async () => {
       setPropOptions(selector.join(","), options);
       $props.set(before);

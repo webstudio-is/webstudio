@@ -8,7 +8,6 @@ import { type CSS, css, theme } from "../stitches.config";
 import { textVariants } from "./text";
 import { Grid } from "./grid";
 import { useControllableState } from "@radix-ui/react-use-controllable-state";
-import { ScrollArea } from "./scroll-area";
 import { cssVar } from "../css-var";
 
 const lineHeight = 16;
@@ -24,7 +23,7 @@ const gridStyle = css({
   paddingBottom: paddingY,
   boxSizing: "border-box",
   resize: "vertical",
-  overflow: "auto",
+  overflow: "hidden",
   width: "100%",
   "&:hover": {
     borderColor: cssVar("--border-default"),
@@ -70,7 +69,6 @@ const commonStyle = css({
   textWrap: "wrap",
   overflowWrap: "break-word",
   whiteSpace: "pre-wrap",
-  overflow: "hidden",
   resize: "none",
   outline: "none",
   "&::placeholder": {
@@ -90,7 +88,7 @@ const commonStyle = css({
   },
 });
 
-const textAreaStyle = css(commonStyle, {});
+const textAreaStyle = css(commonStyle, { overflow: "auto" });
 
 type Props = Omit<
   ComponentProps<"textarea">,
@@ -159,41 +157,30 @@ export const TextArea = forwardRef(
           }
         }}
       >
-        <ScrollArea
-          css={{
-            height: "100%",
-            maxHeight: maxRows ? maxRows * lineHeight : undefined,
-            // Overwrite hack from scroll-area.tsx
-            "& [data-radix-scroll-area-viewport] > div": {
-              display: "grid!important",
-            },
-          }}
+        <div
+          className={commonStyle({
+            css: { visibility: "hidden", overflow: "hidden", ...css },
+            className,
+            variant,
+          })}
         >
-          <div
-            className={commonStyle({
-              css: { visibility: "hidden", ...css },
-              className,
-              variant,
-            })}
-          >
-            {textValue}{" "}
-          </div>
+          {textValue}{" "}
+        </div>
 
-          <textarea
-            spellCheck={false}
-            className={textAreaStyle({
-              css,
-              className,
-              variant,
-            })}
-            data-color={color}
-            onChange={(event) => setTextValue(event.target.value)}
-            value={textValue}
-            rows={rows}
-            ref={ref}
-            {...props}
-          />
-        </ScrollArea>
+        <textarea
+          spellCheck={false}
+          className={textAreaStyle({
+            css,
+            className,
+            variant,
+          })}
+          data-color={color}
+          onChange={(event) => setTextValue(event.target.value)}
+          value={textValue}
+          rows={rows}
+          ref={ref}
+          {...props}
+        />
       </Grid>
     );
   }

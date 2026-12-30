@@ -15,7 +15,7 @@ import {
   Flex,
   List,
   ListItem,
-  ScrollArea,
+  Box,
   Separator,
   Link,
   Tooltip,
@@ -241,7 +241,7 @@ export const Templates = ({
         </Tooltip>
       </PanelContent>
       <Separator />
-      <ScrollArea>
+      <Box css={{ overflow: "hidden auto" }}>
         {Array.from(templatesDataByCategory.keys())
           .sort()
           .map((category) => {
@@ -291,7 +291,7 @@ export const Templates = ({
               </CollapsibleSection>
             );
           })}
-      </ScrollArea>
+      </Box>
     </Flex>
   );
 };

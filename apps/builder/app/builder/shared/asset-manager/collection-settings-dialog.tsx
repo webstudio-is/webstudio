@@ -36,7 +36,7 @@ import {
   panelBannerIconColor,
   rawTheme,
   ResettableLabel,
-  ScrollAreaNative,
+  Box,
   Select,
   Separator,
   Text,
@@ -875,7 +875,7 @@ export const CollectionSettingsDialog = ({
               ))}
             </InsetList>
           </List>
-          <ScrollAreaNative css={{ width: "100%", minWidth: 0 }}>
+          <Box css={{ overflow: "auto", width: "100%" }}>
             <Grid
               css={{
                 minHeight: "100%",
@@ -1589,7 +1589,7 @@ export const CollectionSettingsDialog = ({
                 </Grid>
               </PanelContent>
             </Grid>
-          </ScrollAreaNative>
+          </Box>
         </Flex>
         {saving && (
           <PanelContent as={Flex}>

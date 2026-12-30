@@ -24,7 +24,6 @@ import {
   PanelBanner,
   cssVar,
   keyframes,
-  ScrollAreaNative,
   SmallIconButton,
   styled,
   Text,
@@ -1280,8 +1279,9 @@ export const NavigatorTree = () => {
 
   // oxlint-disable react-hooks/rules-of-hooks -- our useEffectEvent supplies stable callbacks with current state
   return (
-    <ScrollAreaNative
+    <Box
       css={{
+        overflow: "auto",
         width: "100%",
         flexBasis: 0,
         flexGrow: 1,
@@ -1411,7 +1411,7 @@ export const NavigatorTree = () => {
       </TreeRoot>
       {/* space in the end of scroll area */}
       <Box css={{ height: theme.spacing[9] }}></Box>
-    </ScrollAreaNative>
+    </Box>
   );
   // oxlint-enable react-hooks/rules-of-hooks
 };

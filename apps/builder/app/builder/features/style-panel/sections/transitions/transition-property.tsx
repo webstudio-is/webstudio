@@ -14,7 +14,7 @@ import {
   ComboboxListboxItem,
   ComboboxSeparator,
   NestedInputButton,
-  ComboboxScrollArea,
+  ComboboxOptions,
 } from "@webstudio-is/design-system";
 import {
   toValue,
@@ -213,7 +213,7 @@ export const TransitionProperty = ({
         </ComboboxAnchor>
         <ComboboxContent align="end" sideOffset={5}>
           <ComboboxListbox {...getMenuProps()}>
-            <ComboboxScrollArea>
+            <ComboboxOptions>
               {isOpen && (
                 <>
                   {propertiesDefinedOnInstance.length > 0 && (
@@ -245,7 +245,7 @@ export const TransitionProperty = ({
                   )}
                 </>
               )}
-            </ComboboxScrollArea>
+            </ComboboxOptions>
           </ComboboxListbox>
         </ComboboxContent>
       </div>

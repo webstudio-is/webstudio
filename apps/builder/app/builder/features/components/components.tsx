@@ -14,7 +14,6 @@ import {
   theme,
   Flex,
   ComponentCard,
-  ScrollArea,
   List,
   ListItem,
   SearchField,
@@ -197,7 +196,7 @@ export const ComponentsPanel = ({
       </PanelContent>
       <Separator />
 
-      <ScrollArea ref={draggableContainerRef}>
+      <Box ref={draggableContainerRef} css={{ overflow: "hidden auto" }}>
         {groups.map((group) => (
           <CollapsibleSection
             label={titleCase(group.category)}
@@ -254,7 +253,7 @@ export const ComponentsPanel = ({
             </List>
           </CollapsibleSection>
         ))}
-      </ScrollArea>
+      </Box>
     </>
   );
 };
