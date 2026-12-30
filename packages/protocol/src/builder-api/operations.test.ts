@@ -54,6 +54,7 @@ describe("public api operation catalog", () => {
       "resource",
       "scopeInstanceId",
       "dataSourceName",
+      "dataSourceDescription",
       "exposeAsDataSource",
     ]);
     expect(getPublicApiOperation("create-domain").inputFields).toEqual([
