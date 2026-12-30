@@ -8,7 +8,6 @@ import {
   Select,
   IconButton,
   InputField,
-  NumberField,
   Text,
   PopoverSeparator,
   Separator,
@@ -28,9 +27,69 @@ import {
   isBaseWidthBreakpoint,
 } from "@webstudio-is/project-build/runtime";
 import { ConditionInput } from "./condition-input";
+import {
+  CssValueInput,
+  type CssValueInputValue,
+} from "~/builder/features/style-panel/shared/css-value-input/css-value-input";
 import { useDraftValue } from "~/builder/shared/use-draft-value";
 import { buildBreakpointFromEditorState } from "./breakpoint-editor-utils";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
+
+const BreakpointWidthInput = ({
+  width,
+  disabled,
+  invalid,
+  onSave,
+}: {
+  width: number;
+  disabled: boolean;
+  invalid: boolean;
+  onSave: (width: number) => void;
+}) => {
+  const [draft, setDraft] = useState<{
+    width: number;
+    value: CssValueInputValue;
+  }>();
+  if (draft && (disabled || draft.width !== width)) {
+    setDraft(undefined);
+  }
+
+  const save = (value: number) => {
+    setDraft(undefined);
+    onSave(Math.max(0, value));
+  };
+
+  return (
+    <CssValueInput
+      aria-label="Breakpoint width"
+      styleSource="local"
+      property="width"
+      value={
+        invalid
+          ? { type: "invalid", value: String(width) }
+          : { type: "unit", value: width, unit: "px" }
+      }
+      disabled={disabled}
+      intermediateValue={draft?.value}
+      onChange={(value) => {
+        if (value?.type === "invalid" && Number(value.value) < 0) {
+          save(0);
+          return;
+        }
+        setDraft(value && { width, value });
+      }}
+      onChangeComplete={({ value }) => {
+        if (value.type === "unit") {
+          save(value.value);
+        }
+      }}
+      validateValue={(value) => value.type === "unit"}
+      onHighlight={() => {}}
+      onAbort={() => setDraft(undefined)}
+      onReset={() => save(0)}
+    />
+  );
+};
 
 type BreakpointEditorItemProps = {
   breakpoint: Breakpoint;
@@ -148,22 +207,12 @@ const BreakpointEditorItem = ({
                 }
               />
               <Box css={{ flexShrink: 1 }}>
-                <NumberField
-                  aria-label="Breakpoint width"
-                  value={width}
-                  min={0}
-                  color={!hasCondition && invalid ? "error" : undefined}
+                <BreakpointWidthInput
+                  width={width}
                   disabled={hasCondition}
-                  suffix={
-                    <Text variant="unit" color="subtle">
-                      PX
-                    </Text>
-                  }
-                  onChangeComplete={(value) => {
-                    localValue.set({
-                      ...localValue.value,
-                      [field]: Number(value),
-                    });
+                  invalid={!hasCondition && invalid}
+                  onSave={(value) => {
+                    localValue.set({ ...localValue.value, [field]: value });
                     localValue.save();
                   }}
                 />

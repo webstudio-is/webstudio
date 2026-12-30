@@ -265,7 +265,30 @@ const ObjectPanel = ({
     remove,
   } = context;
   const marker = saved.keys().next().value;
-  const target = path.length && node.prefix ? node.prefix + "value" : namespace;
+  const pendingPrefix = useRef<string>();
+  if (design && path.length && !node.prefix && !pendingPrefix.current) {
+    pendingPrefix.current = context.createRowPrefix(namespace);
+  }
+  const prefix = node.prefix ?? pendingPrefix.current;
+  const target = path.length ? (prefix ? prefix + "value" : "") : namespace;
+  const changeTarget = (value: PropValue) => {
+    if (path.length && !prefix) {
+      return;
+    }
+    if (!path.length || node.prefix) {
+      onChange(target, value);
+      return;
+    }
+    executeRuntimeMutation({
+      id: "instances.updateProps",
+      input: {
+        updates: [
+          { instanceId, name: prefix + "path", type: "string[]", value: path },
+          { instanceId, name: target, ...value },
+        ],
+      },
+    });
+  };
   const prop = saved.get(target);
   const binding = useBindableControl({
     boundExpression: prop?.type === "expression" ? prop : undefined,
@@ -304,8 +327,13 @@ const ObjectPanel = ({
       },
     });
   };
-  const all = design && !path.length && context.renderProperties;
-  const names = all ? Object.keys(properties) : [...node.children.keys()];
+  const all =
+    design &&
+    (Boolean(context.renderProperties && !path.length) ||
+      context.options?.[namespace]?.properties !== undefined);
+  const names = all
+    ? [...new Set([...Object.keys(properties), ...node.children.keys()])]
+    : [...node.children.keys()];
   const renderRow = (name: string, display?: string) => {
     const child = node.children.get(name) ?? {
       children: new Map(),
@@ -571,8 +599,8 @@ const ObjectPanel = ({
       {design && names.length === 0 && (
         <Text color="moreSubtle">No properties added.</Text>
       )}
-      {all
-        ? all(context, node, renderRow)
+      {all && !path.length && context.renderProperties
+        ? context.renderProperties(context, node, renderRow)
         : names.map((name) => renderRow(name))}
     </Flex>
   );
@@ -642,12 +670,14 @@ const ObjectPanel = ({
     <BindableExpressionControl
       {...binding}
       showBinding={
-        (node.children.size === 0 || Boolean(prop)) && binding.showBinding
+        (!path.length || Boolean(prefix)) &&
+        (node.children.size === 0 || Boolean(prop)) &&
+        binding.showBinding
       }
       value={boundValue}
-      onChangeValue={(value) => onChange(target, { type: "json", value })}
+      onChangeValue={(value) => changeTarget({ type: "json", value })}
       onChangeExpression={(value) =>
-        onChange(prop?.name ?? target, { type: "expression", value })
+        changeTarget({ type: "expression", value })
       }
       onRemove={context.resetBinding ?? (() => remove([target]))}
       renderControl={() => panel}

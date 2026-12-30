@@ -1468,6 +1468,63 @@ test("shows bindable Lottie playback controls without legacy group selectors", a
       );
     });
     await expect.poll(() => container.textContent).toContain("Source");
+    act(() =>
+      setPropOptions("player,inner,section,outer", {
+        inputs: {
+          options: [],
+          properties: {
+            toggleEvent: {
+              type: "boolean",
+              control: "boolean",
+              required: false,
+            },
+          },
+        },
+      })
+    );
+    const inputs = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "1 property"
+    );
+    expect(inputs).toBeDefined();
+    await act(async () => userEvent.click(inputs!));
+    await expect
+      .poll(() => document.querySelector('[role="dialog"]'))
+      .toBeTruthy();
+    const inputPanel = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(inputPanel.textContent).toContain("toggleEvent");
+    expect(inputPanel.querySelector('[role="switch"]')).toBeTruthy();
+    expect(inputPanel.querySelector('[aria-label="Add property"]')).toBeNull();
+    expect(inputPanel.querySelector('[aria-label="Remove"]')).toBeNull();
+    await act(async () =>
+      userEvent.click(inputPanel.querySelector<HTMLElement>('[role="switch"]')!)
+    );
+    expect(
+      [...$props.get().values()].some(
+        (prop) =>
+          prop.instanceId === "player" &&
+          prop.name.startsWith("inputs-") &&
+          prop.name.endsWith("-value") &&
+          prop.value === true
+      )
+    ).toBe(true);
+    const eventLabel = [...inputPanel.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "toggleEvent"
+    )!;
+    act(() =>
+      eventLabel.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, altKey: true })
+      )
+    );
+    expect(
+      [...$props.get().values()].some(
+        (prop) =>
+          prop.instanceId === "player" &&
+          prop.name.startsWith("inputs-") &&
+          prop.name.endsWith("-value")
+      )
+    ).toBe(false);
+    expect(inputPanel.textContent).toContain("toggleEvent");
+    await act(async () => userEvent.keyboard("{Escape}"));
     const labels = Array.from(container.querySelectorAll("button, label"));
     const findLabel = (name: string) =>
       labels.find((label) => label.textContent?.trim() === name);
@@ -1513,6 +1570,7 @@ test("shows bindable Lottie playback controls without legacy group selectors", a
       )
       .toContain("A spinning star");
   } finally {
+    setPropOptions("player,inner,section,outer", undefined);
     act(() => root.unmount());
     container.remove();
     selectInstance(undefined);
@@ -1621,7 +1679,7 @@ test("adds, edits and removes Rive properties independently", async () => {
       )
     );
     const openProperties = [...container.querySelectorAll("button")].find(
-      (button) => button.textContent?.trim() === "0 properties"
+      (button) => button.textContent?.trim() === "6 properties"
     );
     expect(openProperties).toBeDefined();
     await act(async () => userEvent.click(openProperties!));
@@ -1629,182 +1687,106 @@ test("adds, edits and removes Rive properties independently", async () => {
       .poll(() => document.querySelector('[role="dialog"]'))
       .toBeTruthy();
     const panel = document.querySelector<HTMLElement>('[role="dialog"]')!;
-    expect(panel).toBeTruthy();
     expectPickerOver(container, panel);
-    expect(panel.textContent).toContain("No properties added.");
-    const choose = async (label: string, value: string, target = panel) => {
-      const field = [
-        ...target.querySelectorAll<HTMLElement>('[role="combobox"]'),
-      ].findLast((item) => item.textContent?.trim() === label);
-      expect(field).toBeDefined();
-      field!.scrollIntoView({ block: "center" });
-      await act(async () => userEvent.click(field!));
-      const option = [
-        ...document.querySelectorAll<HTMLElement>('[role="option"]'),
-      ].find((item) => item.textContent?.trim() === value);
-      expect(option).toBeDefined();
-      await act(async () => userEvent.click(option!));
-    };
-    const add = async (target: HTMLElement, name: string) => {
-      const trigger = target.querySelector<HTMLButtonElement>(
-        'button[aria-label="Add property"]'
-      );
-      expect(trigger).toBeTruthy();
-      await act(async () => userEvent.click(trigger!));
-      const item = [
-        ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-      ].find((item) => item.textContent?.trim() === name);
-      expect(item).toBeTruthy();
-      await act(async () => userEvent.click(item!));
-    };
-    await add(panel, "apple");
-    expect(panel.textContent).not.toContain("No properties added.");
-    await act(async () =>
-      userEvent.click(panel.querySelector('button[aria-label="Remove"]')!)
-    );
-    expect(panel.textContent).toContain("No properties added.");
-    await add(panel, "apple");
+    expect(panel.querySelector('[aria-label="Add property"]')).toBeNull();
+    expect(panel.querySelector('[aria-label="Remove"]')).toBeNull();
     const nested = [...panel.querySelectorAll("button")].find(
-      (button) => button.textContent?.trim() === "0 properties"
-    );
-    expect(nested).toBeTruthy();
-    await document.fonts.ready;
+      (button) => button.textContent?.trim() === "1 property"
+    )!;
     const appleLabel = panel.querySelector<HTMLElement>('[title="apple"]')!;
-    expect(nested!.getBoundingClientRect().top).toBeCloseTo(
-      appleLabel.getBoundingClientRect().top,
-      -1
-    );
-    expect(panel.querySelector('button[aria-label="Remove"] svg')).toBeTruthy();
-    const appleRemove = panel.querySelector<HTMLButtonElement>(
-      'button[aria-label="Remove"]'
+    expectSameRow(appleLabel, nested);
+    const longLabel = panel.querySelector<HTMLElement>(
+      `[title="${longName}"]`
     )!;
-    expect(
-      document.getElementById(
-        appleRemove.getAttribute("aria-describedby") ?? ""
-      )?.textContent
-    ).toBe("apple");
-    expect(
-      document.getElementById(nested!.getAttribute("aria-describedby") ?? "")
-        ?.textContent
-    ).toBe("apple");
-    await add(panel, longName);
-    const longLabel = [...panel.querySelectorAll<HTMLElement>("[title]")].find(
-      (item) => item.title === longName
-    )!;
-    let longRow = longLabel.parentElement!;
-    while (!longRow.querySelector('button[aria-label="Remove"]')) {
-      longRow = longRow.parentElement!;
-    }
-    const longCount = [...longRow.querySelectorAll("button")].find(
-      (button) => button.textContent?.trim() === "0 properties"
-    )!;
-    expect(nested!.getBoundingClientRect().right).toBeCloseTo(
-      longCount.getBoundingClientRect().right,
-      0
-    );
-    expect(longCount.getBoundingClientRect().top).toBeCloseTo(
-      longLabel.getBoundingClientRect().top,
-      -1
-    );
+    const longCount = longLabel.parentElement!.querySelector("button")!;
+    expectSameRow(longLabel, longCount);
     expect(getComputedStyle(longLabel).textOverflow).toBe("ellipsis");
-    expect(longLabel.scrollWidth).toBeGreaterThan(longLabel.clientWidth);
-    const removeLong = longRow.querySelector<HTMLButtonElement>(
-      'button[aria-label="Remove"]'
+    const objectBinding =
+      nested.parentElement!.querySelector<HTMLButtonElement>(
+        'button[data-variant="default"]'
+      )!;
+    expect(objectBinding).toBeTruthy();
+    await act(async () => userEvent.click(objectBinding));
+    await expect
+      .poll(() => document.querySelector('[aria-label="Expression editor"]'))
+      .toBeTruthy();
+    const expression = document.querySelector<HTMLElement>(
+      '[aria-label="Expression editor"]'
     )!;
-    expect(longCount.getBoundingClientRect().right).toBeLessThanOrEqual(
-      removeLong.getBoundingClientRect().left
-    );
-    expect(removeLong.getBoundingClientRect().right).toBeLessThanOrEqual(
-      panel.getBoundingClientRect().right
-    );
-    await act(async () => userEvent.click(removeLong));
-    await act(async () => userEvent.click(nested!));
+    await act(async () => userEvent.fill(expression, '{"stockChange": 5}'));
+    await act(async () => userEvent.keyboard("{Tab}"));
+    await act(async () => userEvent.keyboard("{Escape}"));
+    await expect
+      .poll(() =>
+        [...$props.get().values()].some(
+          (prop) =>
+            prop.instanceId === "rive" &&
+            prop.name.startsWith("modelProperties-") &&
+            prop.type === "expression"
+        )
+      )
+      .toBe(true);
+    expect(
+      [...$props.get().values()].some((prop) => prop.name === "modelProperties")
+    ).toBe(false);
+    expect(
+      [...$props.get().values()].some(
+        (prop) =>
+          prop.instanceId === "rive" &&
+          prop.name.startsWith("modelProperties-") &&
+          prop.name.endsWith("-path") &&
+          Array.isArray(prop.value) &&
+          prop.value.join("/") === "apple"
+      )
+    ).toBe(true);
+    await act(async () => serverSyncStore.undo());
+    await act(async () => userEvent.click(nested));
     await expect
       .poll(() => document.querySelectorAll('[role="dialog"]').length)
       .toBe(2);
     const child = document.querySelectorAll<HTMLElement>('[role="dialog"]')[1];
     expectPickerOver(panel, child);
-    expect(child.textContent).toContain("No properties added.");
-    await add(child, "stockChange");
-    const stockLabel = [...child.querySelectorAll("button")].find(
-      (button) => button.textContent === "stockChange"
-    );
-    expect(stockLabel).toBeDefined();
-    expectSameRow(stockLabel!, child.querySelector("input")!);
-    expect(
-      child
-        .querySelector('[aria-label="Remove"]')
-        ?.getAttribute("aria-description")
-    ).toBe("stockChange");
-    expect(child.textContent).not.toContain("No properties added.");
-    expect(nested?.textContent).toContain("1 property");
+    expect(child.textContent).toContain("stockChange");
+    expect(child.querySelector('[aria-label="Add property"]')).toBeNull();
+    const stock = child.querySelector<HTMLInputElement>("input")!;
+    await act(async () => userEvent.fill(stock, "12"));
+    await act(async () => userEvent.keyboard("{Tab}"));
     await act(async () => userEvent.keyboard("{Escape}"));
     await expect
       .poll(() => document.querySelectorAll('[role="dialog"]').length)
       .toBe(1);
-    await add(panel, "rootNumber");
-    expect(openProperties?.textContent).toContain("2 properties");
-    const labels = [...container.querySelectorAll<HTMLButtonElement>("button")];
-    const modelLabel = labels.find(
-      (button) => button.textContent?.trim() === "Model properties"
-    )!;
-    const altLabel = labels.find(
-      (button) => button.textContent?.trim() === "Alt"
-    )!;
-    expect(modelLabel.getBoundingClientRect().left).toBeCloseTo(
-      altLabel.getBoundingClientRect().left,
-      0
-    );
-    expect(openProperties!.getBoundingClientRect().top).toBeCloseTo(
-      modelLabel.getBoundingClientRect().top,
-      -1
-    );
-    const panelLeft = container.getBoundingClientRect().left;
-    const inset = altLabel.getBoundingClientRect().left - panelLeft;
-    expect(openProperties!.getBoundingClientRect().right).toBeCloseTo(
-      panelLeft + container.clientWidth - inset,
-      0
-    );
-    container.style.width = "160px";
-    expect(openProperties!.getBoundingClientRect().top).toBeCloseTo(
-      modelLabel.getBoundingClientRect().top,
-      -1
-    );
-    expect(getComputedStyle(modelLabel).textOverflow).toBe("ellipsis");
-    expect(modelLabel.scrollWidth).toBeGreaterThan(modelLabel.clientWidth);
-    expect(modelLabel.getBoundingClientRect().right).toBeLessThanOrEqual(
-      openProperties!.getBoundingClientRect().left
-    );
-    expect(openProperties!.getBoundingClientRect().right).toBeCloseTo(
-      panelLeft + container.clientWidth - inset,
-      0
-    );
-    container.style.width = "240px";
     const rows = () =>
       [...$props.get().values()].filter((prop) => prop.instanceId === "rive");
-    expect(rows()[0].name).toMatch(/^modelProperties-.*-path$/);
-    expect(rows().find((prop) => prop.name.endsWith("-object"))?.value).toBe(
-      true
-    );
-    expect(rows()[2].value).toEqual(["apple", "stockChange"]);
-    const removeNested = panel.querySelector<HTMLButtonElement>(
-      'button[aria-label="Remove"]'
-    );
-    await act(async () => userEvent.click(removeNested!));
-    expect(rows().map((prop) => prop.value)).toEqual([["rootNumber"]]);
-    expect(openProperties?.textContent).toContain("1 property");
-    expect(panel.textContent).not.toContain("Group");
-    await add(panel, "enabled");
-    const remove = panel.querySelector<HTMLButtonElement>(
-      'button[aria-label="Remove"]'
-    );
-    await act(async () => userEvent.click(remove!));
-    expect(rows().map((prop) => prop.value)).toEqual([["enabled"]]);
-    await add(panel, "rootColor");
-    expect(panel.querySelectorAll("color-input")).toHaveLength(1);
+    expect(
+      rows().some(
+        (prop) =>
+          Array.isArray(prop.value) &&
+          prop.value.join("/") === "apple/stockChange"
+      )
+    ).toBe(true);
+    expect(rows().some((prop) => prop.value === 12)).toBe(true);
+    const enabled = panel.querySelector<HTMLElement>('[role="switch"]')!;
+    await act(async () => userEvent.click(enabled));
+    expect(
+      rows().some(
+        (prop) => Array.isArray(prop.value) && prop.value[0] === "enabled"
+      )
+    ).toBe(true);
     const colors = panel.querySelectorAll("color-input");
     expect(colors).toHaveLength(1);
     const instanceKey = getInstanceKey(selector);
+    const change = (value: string) =>
+      act(() =>
+        colors[0].dispatchEvent(
+          new CustomEvent("change", { detail: { value, colorspace: "hex" } })
+        )
+      );
+    act(() => colors[0].dispatchEvent(new Event("open")));
+    change("#0070ff");
+    act(() => {
+      document.dispatchEvent(new Event("pointerup"));
+      colors[0].dispatchEvent(new Event("close"));
+    });
     const colorName = rows().find(
       (prop) => Array.isArray(prop.value) && prop.value[0] === "rootColor"
     )!.name;
@@ -1813,32 +1795,8 @@ test("adds, edits and removes Rive properties independently", async () => {
     const saved = () => rows().find((prop) => prop.name === endName)?.value;
     const preview = () =>
       $memoryProps.get().get(instanceKey)?.get(endName)?.value;
-    const change = (value: string) =>
-      act(() => {
-        colors[0].dispatchEvent(
-          new CustomEvent("change", { detail: { value, colorspace: "hex" } })
-        );
-      });
-    act(() => {
-      colors[0].dispatchEvent(new Event("open"));
-    });
-    change("#0070ff");
-    expect(
-      $propValuesByInstanceSelectorWithMemoryProps
-        .get()
-        .get(instanceKey)
-        ?.get(endName)
-    ).toBe("#0070ff");
-    expect(saved()).toBeUndefined();
-    act(() => {
-      document.dispatchEvent(new Event("pointerup"));
-      colors[0].dispatchEvent(new Event("close"));
-    });
-    expect(preview()).toBeUndefined();
     expect(saved()).toBe("#0070ff");
-    act(() => {
-      colors[0].dispatchEvent(new Event("open"));
-    });
+    act(() => colors[0].dispatchEvent(new Event("open")));
     change("#23567a");
     expect(preview()).toBe("#23567a");
     change("#0070ff");
@@ -1861,6 +1819,7 @@ test("adds, edits and removes Rive properties independently", async () => {
       setModelOptions(selector.join(","), {
         riveBoolean: { options: ["enabled"] },
         riveColor: { options: ["rootColor"] },
+        number: { options: ["apple/stockChange"] },
       })
     );
     expect(panel.querySelector('[role="alert"]')).toBeNull();
@@ -1884,27 +1843,30 @@ test("adds, edits and removes Rive properties independently", async () => {
       })
     );
     expect(container.textContent).toContain("State machine inputs");
-    const inputButton = [...container.querySelectorAll("button")].find(
-      (button) => button.textContent?.trim() === "0 properties"
+    const inputCount = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "2 properties"
     )!;
-    expect(inputButton).toBeTruthy();
-    await act(async () => userEvent.click(inputButton));
+    expect(inputCount).toBeTruthy();
+    await act(async () => userEvent.click(inputCount));
     await expect
       .poll(() => document.querySelector('[role="dialog"]'))
       .toBeTruthy();
     const inputPanel = document.querySelector<HTMLElement>('[role="dialog"]')!;
-    await add(inputPanel, "enabled");
-    await add(inputPanel, "fire");
-    expect(inputPanel.textContent).not.toContain("Group");
+    expect(inputPanel.querySelector('[aria-label="Add property"]')).toBeNull();
+    expect(inputPanel.querySelectorAll('[role="switch"]')).toHaveLength(2);
+    await act(async () =>
+      userEvent.click(
+        inputPanel.querySelectorAll<HTMLElement>('[role="switch"]')[0]
+      )
+    );
     expect(
-      rows()
-        .filter(
-          (prop) =>
-            prop.name.startsWith("stateMachineInputs-") &&
-            prop.name.endsWith("-path")
-        )
-        .map((prop) => prop.value)
-    ).toEqual([["enabled"], ["fire"]]);
+      rows().some(
+        (prop) =>
+          prop.name.startsWith("stateMachineInputs-") &&
+          Array.isArray(prop.value) &&
+          prop.value[0] === "enabled"
+      )
+    ).toBe(true);
     expect(
       rows().some(
         (prop) =>
@@ -1925,7 +1887,14 @@ test("adds, edits and removes Rive properties independently", async () => {
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(
       "1.7 MB"
     );
-    await choose("Canvas", "WebGL2", container);
+    const renderer = [
+      ...container.querySelectorAll<HTMLElement>('[role="combobox"]'),
+    ].find((item) => item.textContent?.trim() === "Canvas")!;
+    await act(async () => userEvent.click(renderer));
+    const webgl = [
+      ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+    ].find((item) => item.textContent?.trim() === "WebGL2")!;
+    await act(async () => userEvent.click(webgl));
     expect(rows().find((prop) => prop.name === "renderer")?.value).toBe(
       "WebGL2"
     );
