@@ -731,6 +731,8 @@ Commands:
 
 Use `animationGroupOuter.Fade.progress` in a read-only prop or text binding inside a group labeled Animation Group Outer with a named Fade animation. Each animated child has its own values. Slots reset the scope. Other fields are `currentIteration`, `overallProgress` and `playState`. Easing may take progress outside 0–1. Missing values are `undefined`, including `overallProgress` on unsupported browsers or timelines.
 
+Commands:
+
 - MCP tool: bind-props {"bindings":[{"instanceId":"<childInstanceId>","name":"title","binding":{"type":"expression","mode":"read","value":"animationGroupOuter.Fade.playState"}}]}
 
 ## Create and use keyframe animations

@@ -165,15 +165,16 @@ test("prints compact mcp tool summaries as json by default", () => {
   // rootStyleConflictResolution add compact schema fields. Keyframe list,
   // rename, and deletion add their inputs. Issue fix contributions add an
   // optional reviewed patch and reproduction details. Shader discovery adds
-  // a parameters source on components.get.
-  expect(JSON.stringify(handshakePayload).length).toBeLessThan(239_026);
+  // a parameters source on components.get. Named animation guidance adds
+  // 133 characters to the bind-props description in both payloads.
+  expect(JSON.stringify(handshakePayload).length).toBeLessThan(239_159);
   expect(
     JSON.stringify(
       handshakePayload.filter(
         ({ name }) => name !== "validate-publish" && name !== "get-publish-log"
       )
     ).length
-  ).toBeLessThan(237_726);
+  ).toBeLessThan(237_859);
   const componentTool = expectedTools.find(
     ({ name }) => name === "components.get"
   );
