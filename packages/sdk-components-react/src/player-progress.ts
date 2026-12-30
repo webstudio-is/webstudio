@@ -18,7 +18,7 @@ import {
   type ReactNode,
   type ForwardedRef,
 } from "react";
-import type { ReadableAtom } from "nanostores";
+import { atom, onStart, onStop, type ReadableAtom } from "nanostores";
 import { playerPropertyFields } from "./player-meta";
 import { numberRange } from "./player-range";
 
@@ -37,10 +37,40 @@ export type AnimationValues = Record<
   }
 >;
 
+// Keep the store lifecycle in the binding consumer. Pages that only play
+// animations don't need to load it or create a store per target.
+const createAnimationStore = (
+  element: Element,
+  observe: (visibleTarget: Element, reset: () => void) => () => void
+) => {
+  const $values = atom<AnimationValues | undefined>();
+  const reset = () => $values.set(undefined);
+  let unobserve: (() => void) | undefined;
+  onStart($values, () => {
+    // A display: contents wrapper has no box for IntersectionObserver.
+    let visibleTarget = element;
+    while (
+      visibleTarget.parentElement &&
+      getComputedStyle(visibleTarget).display === "contents"
+    ) {
+      visibleTarget = visibleTarget.parentElement;
+    }
+    unobserve = observe(visibleTarget, reset);
+  });
+  onStop($values, () => {
+    unobserve?.();
+    reset();
+  });
+  return $values;
+};
+
+export type AnimationStoreFactory = typeof createAnimationStore;
+
 type AnimationGroup = {
   subscribeValues?: (
     element: Element,
-    listener: (values?: AnimationValues) => void
+    listener: (values?: AnimationValues) => void,
+    createStore: AnimationStoreFactory
   ) => () => void;
   parent?: AnimationGroup;
   instanceId?: string;
@@ -54,9 +84,9 @@ export const AnimationGroupContext = createContext<AnimationGroup | undefined>(
 
 // A binding can hide its own element or render no DOM. Use the actual
 // animated child as the anchor, independently for each repeated occurrence.
-const AnimationTarget = createContext<Element | null>(null);
+const AnimationTarget = /* @__PURE__ */ createContext<Element | null>(null);
 
-export const AnimationBindings = forwardRef<
+export const AnimationBindings = /* @__PURE__ */ forwardRef<
   Element,
   {
     target?: boolean;
@@ -79,16 +109,20 @@ export const AnimationBindings = forwardRef<
     }
     const cleanups = ids.map((id, index) => {
       const source = resolveGroup(group, id);
-      return source?.subscribeValues?.(anchor, (value) => {
-        setValues((previous) => {
-          if (previous[index] === value) {
-            return previous;
-          }
-          const next = previous.slice();
-          next[index] = value;
-          return next;
-        });
-      });
+      return source?.subscribeValues?.(
+        anchor,
+        (value) => {
+          setValues((previous) => {
+            if (previous[index] === value) {
+              return previous;
+            }
+            const next = previous.slice();
+            next[index] = value;
+            return next;
+          });
+        },
+        createAnimationStore
+      );
     });
     return () => {
       cleanups.forEach((cleanup) => cleanup?.());

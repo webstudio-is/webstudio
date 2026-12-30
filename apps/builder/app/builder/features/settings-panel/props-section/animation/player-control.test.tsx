@@ -134,7 +134,7 @@ test("previews a shader only on the selected instance and saves only a selection
     selectInstance(selector);
     await act(async () =>
       root.render(
-        <TooltipProvider>
+        <TooltipProvider delayDuration={0}>
           <PropsSectionContainer
             selectedInstance={shader}
             selectedInstanceKey={key}
@@ -178,7 +178,7 @@ test("previews a shader only on the selected instance and saves only a selection
     await act(async () => {
       selectInstance(otherSelector);
       root.render(
-        <TooltipProvider>
+        <TooltipProvider delayDuration={0}>
           <PropsSectionContainer
             selectedInstance={other}
             selectedInstanceKey={getInstanceKey(otherSelector)}
@@ -193,7 +193,7 @@ test("previews a shader only on the selected instance and saves only a selection
     await act(async () => {
       selectInstance(selector);
       root.render(
-        <TooltipProvider>
+        <TooltipProvider delayDuration={0}>
           <PropsSectionContainer
             selectedInstance={shader}
             selectedInstanceKey={key}
@@ -224,11 +224,18 @@ test("previews a shader only on the selected instance and saves only a selection
         )
       );
     expect(container.textContent).not.toContain("Fragment");
+    // Dialog defers onOpenChange to the next frame. Flush that state change
+    // inside act before reading or interacting with the portal.
+    const openDialog = (click: () => void | Promise<void>) =>
+      act(async () => {
+        await click();
+        await new Promise(requestAnimationFrame);
+      });
     const openParameters = async () => {
       expect(
         page.getByText("Parameters", { exact: true }).elements()
       ).toHaveLength(1);
-      await act(async () =>
+      await openDialog(() =>
         page.getByRole("button", { name: "5 properties" }).click()
       );
       await expect
@@ -356,7 +363,7 @@ test("previews a shader only on the selected instance and saves only a selection
     expect(panel.textContent).toContain("Choose source");
     expect(panel.querySelector('[aria-label="Add property"]')).toBeNull();
     expect($props.get()).toBe(before);
-    await act(async () => {
+    await openDialog(async () => {
       $assets.set(
         new Map([
           [
@@ -401,7 +408,7 @@ test("previews a shader only on the selected instance and saves only a selection
     });
     expect($props.get().size).toBe(before.size);
     const colorChange = async (value: string) => {
-      await act(async () =>
+      await openDialog(() =>
         panel.querySelector<HTMLElement>('[data-id="u_colors[0]"]')!.click()
       );
       await expect
@@ -530,7 +537,7 @@ test("previews a shader only on the selected instance and saves only a selection
     await expect.poll(() => panel.textContent).toContain('"amount": 5');
     expect(panel.querySelector('[aria-label="Add property"]')).toBeNull();
     const unbind = async (target = panel) => {
-      await act(async () =>
+      await openDialog(() =>
         target
           .querySelector<HTMLButtonElement>('button[data-variant="bound"]')!
           .click()
@@ -745,7 +752,7 @@ test("previews a shader only on the selected instance and saves only a selection
       'button[data-variant="bound"]'
     )!;
     await expect.element(select).toHaveTextContent("Inline");
-    await act(async () => bound.click());
+    await openDialog(() => bound.click());
     await expect
       .poll(() => document.querySelector('[role="dialog"]'))
       .not.toBeNull();

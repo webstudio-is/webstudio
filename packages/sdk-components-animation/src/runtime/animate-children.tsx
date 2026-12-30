@@ -1,9 +1,9 @@
-import { atom, onStart, onStop } from "nanostores";
 import { shallowEqual } from "shallow-equal";
 import { idAttribute } from "@webstudio-is/react-sdk";
 import {
   AnimationGroupContext,
   type AnimationValues,
+  type AnimationStoreFactory,
 } from "@webstudio-is/sdk-components-react/player-progress";
 import {
   getAnimationProgress,
@@ -516,40 +516,10 @@ const resolveEasing = (
 
 type ProgressListener = (index: number, progress: number | undefined) => void;
 
-const createTarget = (element: Element) => {
-  const $values = atom<AnimationValues | undefined>();
-  const target = {
-    $values,
-    players: new Set<ProgressListener>(),
-    sample: undefined as ((force?: boolean) => void) | undefined,
-  };
-  let unobserve: (() => void) | undefined;
-  onStart($values, () => {
-    // A display: contents wrapper has no box for IntersectionObserver.
-    let visibleTarget = element;
-    while (
-      visibleTarget.parentElement &&
-      getComputedStyle(visibleTarget).display === "contents"
-    ) {
-      visibleTarget = visibleTarget.parentElement;
-    }
-    unobserve = observeProgress(
-      visibleTarget,
-      () => target.sample?.(),
-      (visible) => {
-        if (visible) {
-          target.sample?.(true);
-        } else {
-          $values.set(undefined);
-        }
-      }
-    );
-  });
-  onStop($values, () => {
-    unobserve?.();
-    $values.set(undefined);
-  });
-  return target;
+type AnimationTarget = {
+  $values?: ReturnType<AnimationStoreFactory>;
+  players: Set<ProgressListener>;
+  sample?: (force?: boolean) => void;
 };
 
 type AnimationProps = {
@@ -568,7 +538,7 @@ const Animate = ({
   onError,
   getTarget,
 }: AnimationProps & {
-  getTarget: (target: Element) => ReturnType<typeof createTarget>;
+  getTarget: (target: Element) => AnimationTarget;
   isCanvas: boolean;
   onError: (err: unknown) => void;
 }) => {
@@ -1098,10 +1068,11 @@ const Animate = ({
     );
     for (const [target, animations] of animationTargets) {
       const state = getTarget(target);
-      const { players, $values } = state;
+      const { players } = state;
       let lastFrame: number | null = null;
       state.sample = (force = false) => {
-        if (!players.size && !$values.lc) {
+        const { $values } = state;
+        if (!players.size && !$values?.lc) {
           return;
         }
         const frame = document.timeline?.currentTime;
@@ -1109,7 +1080,7 @@ const Animate = ({
           return;
         }
         lastFrame = typeof frame === "number" ? frame : null;
-        const previous = $values.value;
+        const previous = $values?.value;
         let next: AnimationValues | undefined;
         for (const [index, name] of names.entries()) {
           const animation = animations[index] as
@@ -1122,7 +1093,7 @@ const Animate = ({
               listener(index, progress);
             }
           }
-          if (!$values.lc || !name) {
+          if (!$values?.lc || !name) {
             continue;
           }
           // The zero-length scroll trigger isn't the authored duration effect.
@@ -1148,12 +1119,12 @@ const Animate = ({
           }
         }
         if (next) {
-          $values.set(next);
+          $values?.set(next);
         }
       };
       disposables.push(() => {
         state.sample = undefined;
-        $values.set(undefined);
+        state.$values?.set(undefined);
         for (const [index] of action.animations.entries()) {
           for (const listener of players) {
             listener(index, undefined);
@@ -1846,11 +1817,11 @@ export const AnimateChildren = forwardRef<
     const id = escapeCssSpecifier(nakedId);
     const parent = useContext(AnimationGroupContext);
     const [getTarget] = useState(() => {
-      const targets = new WeakMap<Element, ReturnType<typeof createTarget>>();
+      const targets = new WeakMap<Element, AnimationTarget>();
       return (element: Element) => {
         let target = targets.get(element);
         if (!target) {
-          target = createTarget(element);
+          target = { players: new Set() };
           targets.set(element, target);
         }
         return target;
@@ -1863,12 +1834,22 @@ export const AnimateChildren = forwardRef<
         empty: !action?.animations.length,
         subscribeValues(
           element: Element,
-          listener: (values?: AnimationValues) => void
+          listener: (values?: AnimationValues) => void,
+          createStore: AnimationStoreFactory
         ) {
           const target = element.closest(createChildrenSelector(id));
-          return target
-            ? getTarget(target).$values.subscribe(listener)
-            : () => {};
+          if (!target) {
+            return () => {};
+          }
+          const state = getTarget(target);
+          state.$values ??= createStore(target, (visibleTarget, reset) =>
+            observeProgress(
+              visibleTarget,
+              () => state.sample?.(),
+              (visible) => (visible ? state.sample?.(true) : reset())
+            )
+          );
+          return state.$values.subscribe(listener);
         },
         connect(element: Element, entryName?: string) {
           const entryIndex = getAnimationEntryIndex(
