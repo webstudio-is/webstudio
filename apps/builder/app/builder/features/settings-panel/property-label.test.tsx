@@ -8,6 +8,7 @@ import {
   coreMetas,
   type Instance,
   type Prop,
+  type PropMeta,
 } from "@webstudio-is/sdk";
 import {
   $authPermit,
@@ -265,6 +266,132 @@ test("resets a property with a runtime-provided value", () => {
   act(() => container.querySelector("button")!.click());
   expect(document.body.textContent).toContain("Reset value");
 });
+
+test.each([
+  { defaultValue: 0, action: "Reset value" },
+  { defaultValue: undefined, action: "Reset value" },
+])(
+  "uses discovered object defaults to choose $action",
+  ({ defaultValue, action }) => {
+    const marker: Prop = {
+      id: "marker",
+      instanceId: block.id,
+      name: "settings-a-path",
+      type: "string[]",
+      value: ["amount"],
+    };
+    const onDelete = vi.fn();
+    act(() => {
+      $registeredComponentMetas.set(
+        new Map([
+          [
+            blockComponent,
+            {
+              ...coreMetas[blockComponent],
+              props: {
+                ...coreMetas[blockComponent].props,
+                settings: {
+                  type: "object",
+                  control: "object",
+                  required: false,
+                  properties: {},
+                },
+              },
+            },
+          ],
+        ])
+      );
+      $props.set(new Map([[marker.id, marker]]));
+      setPropOptions(block.id, {
+        settings: {
+          options: [],
+          properties: {
+            amount: {
+              type: "number",
+              control: "number",
+              required: false,
+              defaultValue,
+            },
+          },
+        },
+      });
+      root.render(
+        <TooltipProvider>
+          <PropertyLabel
+            name={marker.name}
+            metaName="settings"
+            onDelete={onDelete}
+          />
+        </TooltipProvider>
+      );
+    });
+    act(() => container.querySelector("button")!.click());
+    const actionButton = [...document.body.querySelectorAll("button")].find(
+      (button) => button.textContent?.includes(action)
+    );
+    expect(actionButton).toBeDefined();
+    act(() => actionButton!.click());
+    expect(onDelete).toHaveBeenCalledOnce();
+  }
+);
+
+test.each(["static", "discovered"] as const)(
+  "recognizes nested %s object defaults",
+  (source) => {
+    const nested: PropMeta = {
+      type: "object",
+      control: "object",
+      required: false,
+      properties: {
+        nested: {
+          type: "object",
+          control: "object",
+          required: false,
+          properties: {
+            enabled: {
+              type: "boolean",
+              control: "boolean",
+              required: false,
+              defaultValue: false,
+            },
+          },
+        },
+      },
+    };
+    act(() => {
+      $registeredComponentMetas.set(
+        new Map([
+          [
+            blockComponent,
+            {
+              ...coreMetas[blockComponent],
+              props: {
+                ...coreMetas[blockComponent].props,
+                settings: {
+                  ...nested,
+                  properties: source === "static" ? nested.properties : {},
+                },
+              },
+            },
+          ],
+        ])
+      );
+      setPropOptions(block.id, {
+        settings: {
+          options: [],
+          properties: source === "discovered" ? nested.properties : {},
+        },
+      });
+      root.render(
+        <TooltipProvider>
+          <PropertyLabel name={contentBlockSourceProp} metaName="settings" />
+        </TooltipProvider>
+      );
+    });
+    act(() => container.querySelector("button")!.click());
+    expect(document.body.textContent).toContain("Reset value");
+  }
+);
 
 test.each([
   { hasDefault: true, action: "Reset value" },

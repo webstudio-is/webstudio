@@ -204,6 +204,9 @@ export const ObjectControl = ({
     namespace,
     values: paths,
   });
+  if (design && bindings.missingMessage && !options?.[namespace]?.properties) {
+    return null;
+  }
   if (
     !(design && bindings.renderProperties) &&
     !prop &&

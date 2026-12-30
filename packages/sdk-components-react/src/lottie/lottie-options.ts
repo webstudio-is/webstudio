@@ -81,8 +81,8 @@ export const getLottieOptions = (
     return options;
   }
   const machine = resolveLottieMachine(manifest, selection);
-  const inputs: Record<string, PropMeta> = Object.create(null);
   if (machine) {
+    const inputs: Record<string, PropMeta> = Object.create(null);
     for (const [name, type] of getLottieInputs(player, machine)) {
       if (type === "Numeric") {
         inputs[name] = { type: "number", control: "number", required: false };
@@ -92,8 +92,8 @@ export const getLottieOptions = (
         inputs[name] = { type: "boolean", control: "boolean", required: false };
       }
     }
+    options.inputs = { options: [], properties: inputs };
   }
-  options.inputs = { options: [], properties: inputs };
   const slots: Record<string, PropMeta> = Object.create(null);
   for (const name of player.getSlotIds()) {
     const type = player.getSlotType(name);

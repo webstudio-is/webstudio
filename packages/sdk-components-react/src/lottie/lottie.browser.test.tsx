@@ -106,7 +106,6 @@ test("reports the Auto player choice for the selected animation and clears it wh
   rerender(renderPlayer(incompatible, "Auto"));
   await waitFor(() =>
     expect(setPropOptions).toHaveBeenLastCalledWith("item", {
-      inputs: { options: [], properties: {} },
       slots: { options: [], properties: {} },
       player: {
         options: [],
@@ -118,7 +117,6 @@ test("reports the Auto player choice for the selected animation and clears it wh
   rerender(renderPlayer(incompatible, "Full"));
   await waitFor(() =>
     expect(setPropOptions).toHaveBeenLastCalledWith("item", {
-      inputs: { options: [], properties: {} },
       slots: { options: [], properties: {} },
     })
   );
@@ -182,7 +180,6 @@ test("shows the Auto explanation after returning from preview", async () => {
   rerender(renderPlayer("canvas"));
   await waitFor(() =>
     expect(setPropOptions).toHaveBeenLastCalledWith("item", {
-      inputs: { options: [], properties: {} },
       slots: { options: [], properties: {} },
       player: {
         options: [],
@@ -1008,7 +1005,6 @@ test.each(["Full", "Lightweight"] as const)(
         animationId: { options: ["one", "two"], value: "two" },
         ...(player === "Full"
           ? {
-              inputs: { options: [], properties: {} },
               slots: { options: [], properties: {} },
             }
           : {}),
@@ -1021,7 +1017,6 @@ test.each(["Full", "Lightweight"] as const)(
         "item,parent",
         player === "Full"
           ? {
-              inputs: { options: [], properties: {} },
               slots: { options: [], properties: {} },
             }
           : undefined
@@ -1210,15 +1205,20 @@ test("keeps a selected machine inactive on the design canvas and yields to bound
 test("discovers machine choices and applies a bound event only on its rising edge", async () => {
   const src = interactiveArchive();
   const setPropOptions = vi.fn();
-  const view = (toggle: boolean, renderer: "canvas" | "preview") => (
+  const view = (
+    toggle: boolean,
+    renderer: "canvas" | "preview",
+    stateMachine = "Auto",
+    player: "Auto" | "Full" = "Auto"
+  ) => (
     <ReactSdkContext.Provider
       value={{ ...defaultReactSdkContext, renderer, setPropOptions }}
     >
       <Lottie
         data-ws-selector="item"
         src={src}
-        player="Auto"
-        stateMachine="Auto"
+        player={player}
+        stateMachine={stateMachine}
         inputs={{ toggle }}
         alt="Switch"
       />
@@ -1238,6 +1238,22 @@ test("discovers machine choices and applies a bound event only on its rising edg
         },
       })
     )
+  );
+  rerender(view(false, "canvas", "None", "Full"));
+  await waitFor(() => {
+    const options = setPropOptions.mock.lastCall?.[1];
+    expect(options?.stateMachine?.value).toBe("None");
+    expect(options?.inputs).toBeUndefined();
+  });
+  rerender(view(false, "canvas"));
+  await waitFor(() =>
+    expect(
+      setPropOptions.mock.lastCall?.[1]?.inputs?.properties?.toggle
+    ).toEqual({
+      type: "boolean",
+      control: "boolean",
+      required: false,
+    })
   );
   rerender(view(false, "preview"));
   await findByRole("button");

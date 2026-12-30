@@ -291,6 +291,29 @@ test("previews a shader only on the selected instance and saves only a selection
         },
       })
     );
+    const originalProps = $props.get();
+    act(() =>
+      $props.set(
+        new Map(originalProps).set("override-value", {
+          id: "override-value",
+          instanceId: shader.id,
+          name: "parameterOverrides-example-value",
+          type: "number",
+          value: 9,
+        })
+      )
+    );
+    const parametersLabel = page.getByRole("button", {
+      name: "Parameters",
+      exact: true,
+    });
+    await act(async () => parametersLabel.click());
+    await act(async () =>
+      page.getByRole("button", { name: "Reset value" }).first().click()
+    );
+    expect($props.get().has("override")).toBe(false);
+    expect($props.get().has("override-value")).toBe(false);
+    act(() => $props.set(originalProps));
     const before = $props.get();
     let panel = await openParameters();
     // A previously nested field may now be a scalar. Its saved branch must remain removable.
@@ -1686,7 +1709,7 @@ test("adds, edits and removes Rive properties independently", async () => {
     await expect
       .poll(() => document.querySelector('[role="dialog"]'))
       .toBeTruthy();
-    const panel = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    let panel = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expectPickerOver(container, panel);
     expect(panel.querySelector('[aria-label="Add property"]')).toBeNull();
     expect(panel.querySelector('[aria-label="Remove"]')).toBeNull();
@@ -1804,12 +1827,20 @@ test("adds, edits and removes Rive properties independently", async () => {
     change("#23567a");
     // Options are cleared while a new file is loading, then replaced by the selected artboard.
     act(() => setPropOptions(selector.join(","), undefined));
-    expect(panel.querySelector('[role="alert"]')).toBeNull();
+    expect(container.textContent).not.toContain("Model properties");
     act(() =>
       setModelOptions(selector.join(","), {
         riveBoolean: { options: ["enabled"] },
       })
     );
+    const reopened = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "3 properties"
+    )!;
+    await act(async () => userEvent.click(reopened));
+    await expect
+      .poll(() => document.querySelector('[role="dialog"]'))
+      .toBeTruthy();
+    panel = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(panel.textContent).toContain("rootColor");
     expect(panel.querySelector('[role="alert"]')?.textContent).toBe(
       "This property is not available in the selected file."
@@ -1828,7 +1859,14 @@ test("adds, edits and removes Rive properties independently", async () => {
     expect(saved()).toBe("#0070ff");
 
     // Legacy state-machine inputs can share names with model properties.
-    await act(async () => userEvent.keyboard("{Escape}"));
+    await act(async () =>
+      userEvent.click(
+        panel.querySelector<HTMLButtonElement>('[aria-label="Close"]')!
+      )
+    );
+    await expect
+      .poll(() => document.querySelector('[role="dialog"]'))
+      .toBeNull();
     act(() =>
       setModelOptions(selector.join(","), {
         riveBoolean: { options: ["enabled"] },
@@ -1940,6 +1978,16 @@ test("warns about a missing Lottie input only after file options load", async ()
             value: ["enabled"],
           },
         ],
+        [
+          "input-value",
+          {
+            id: "input-value",
+            instanceId: player.id,
+            name: "inputs-example-value",
+            type: "boolean",
+            value: true,
+          },
+        ],
       ])
     );
     $registeredComponentMetas.set(componentMetas);
@@ -1955,6 +2003,10 @@ test("warns about a missing Lottie input only after file options load", async ()
         </TooltipProvider>
       )
     );
+    expect(container.textContent).not.toContain("Inputs");
+    act(() =>
+      setPropOptions(player.id, { inputs: { options: [], properties: {} } })
+    );
     const button = [...container.querySelectorAll("button")].find(
       (item) => item.textContent?.trim() === "1 property"
     )!;
@@ -1963,10 +2015,6 @@ test("warns about a missing Lottie input only after file options load", async ()
       .poll(() => document.querySelector('[role="dialog"]'))
       .toBeTruthy();
     const panel = document.querySelector<HTMLElement>('[role="dialog"]')!;
-    expect(panel.querySelector('[role="alert"]')).toBeNull();
-    act(() =>
-      setPropOptions(player.id, { inputs: { options: [], properties: {} } })
-    );
     expect(panel.querySelector('[role="alert"]')?.textContent).toBe(
       "This property is not available in the selected file."
     );
@@ -1986,6 +2034,38 @@ test("warns about a missing Lottie input only after file options load", async ()
     );
     expect(enabled).toBeDefined();
     expectSameRow(enabled!, panel.querySelector('[role="switch"]')!);
+    await act(async () => userEvent.keyboard("{Escape}"));
+    act(() =>
+      setPropOptions(player.id, {
+        stateMachine: { options: ["None"], value: "None" },
+      })
+    );
+    expect(container.textContent).not.toContain("Inputs");
+    expect($props.get().get("input-path")?.value).toEqual(["enabled"]);
+    expect($props.get().get("input-value")?.value).toBe(true);
+    act(() =>
+      setPropOptions(player.id, {
+        inputs: {
+          options: [],
+          properties: {
+            enabled: { type: "boolean", control: "boolean", required: false },
+          },
+        },
+      })
+    );
+    expect(container.textContent).toContain("Inputs");
+    const restored = [...container.querySelectorAll("button")].find(
+      (item) => item.textContent?.trim() === "1 property"
+    )!;
+    await act(async () => userEvent.click(restored));
+    await expect
+      .poll(() => document.querySelector('[role="dialog"] [role="switch"]'))
+      .toBeTruthy();
+    expect(
+      document
+        .querySelector('[role="dialog"] [role="switch"]')
+        ?.getAttribute("aria-checked")
+    ).toBe("true");
   } finally {
     act(() => root.unmount());
     container.remove();

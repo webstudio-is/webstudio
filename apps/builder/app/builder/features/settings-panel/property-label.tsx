@@ -9,8 +9,7 @@ import {
   Text,
 } from "@webstudio-is/design-system";
 import { AlertIcon } from "@webstudio-is/icons";
-import type { Prop } from "@webstudio-is/sdk";
-import { showAttribute } from "@webstudio-is/react-sdk";
+import type { Prop, PropMeta } from "@webstudio-is/sdk";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import {
   $authPermit,
@@ -77,6 +76,11 @@ const deleteProp = (name: string) => {
   });
 };
 
+const hasDefault = (meta: PropMeta): boolean =>
+  meta.defaultValue !== undefined ||
+  (meta.control === "object" &&
+    Object.values(meta.properties).some(hasDefault));
+
 const useIsResettable = (name: string) => {
   const store = useMemo(() => {
     return computed(
@@ -85,12 +89,15 @@ const useIsResettable = (name: string) => {
         $selectedInstanceSelector,
         $instancePropOptions,
       ],
-      (metas, selector, options) =>
-        name === showAttribute ||
-        metas.get(name)?.defaultValue !== undefined ||
-        (selector !== undefined &&
-          metas.get(name)?.control === "select" &&
-          options.get(selector.join(","))?.[name]?.value !== undefined)
+      (metas, selector, options) => {
+        const meta = metas.get(name);
+        const discovered = selector && options.get(selector.join(","))?.[name];
+        return (
+          (meta !== undefined && hasDefault(meta)) ||
+          discovered?.value !== undefined ||
+          discovered?.properties !== undefined
+        );
+      }
     );
   }, [name]);
   return useStore(store);
