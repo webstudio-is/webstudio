@@ -160,7 +160,11 @@ test("seeks a bound progress value after metadata loads and on later updates", (
   seeking = false;
   video.dispatchEvent(new Event("seeked"));
   expect(video.currentTime).toBe(9);
+  seeking = true;
+  rerender(<Video progress={0.4} autoPlay />);
   rerender(<Video progress={undefined} autoPlay />);
+  seeking = false;
+  video.dispatchEvent(new Event("seeked"));
   expect(video.autoplay).toBe(false);
   expect(video.currentTime).toBe(9);
 });

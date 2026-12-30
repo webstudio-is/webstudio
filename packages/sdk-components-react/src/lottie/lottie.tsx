@@ -3,6 +3,7 @@ import {
   forwardRef,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -292,6 +293,31 @@ const Player = ({
     }
   }, [player, loop, speed, fit, machine]);
 
+  const segment = useMemo(() => {
+    const last =
+      player && player !== "error" ? Math.max(player.totalFrames - 1, 0) : 0;
+    const start = Math.min(Math.max(startFrame ?? 0, 0), last);
+    const end = Math.min(Math.max(endFrame ?? last, start), last);
+    return {
+      start,
+      end,
+      first: direction === "reverse" ? end : start,
+      final: direction === "reverse" ? start : end,
+      direction,
+      reset: startFrame === undefined && endFrame === undefined,
+    };
+  }, [player, startFrame, endFrame, direction]);
+  // Changes to unused playback settings must not reset a bound frame.
+  const playback = useMemo(
+    () =>
+      hasProgress
+        ? "progress"
+        : hasPlayState
+          ? "playState"
+          : { controller, animation, timeline, autoplay },
+    [hasProgress, hasPlayState, controller, animation, timeline, autoplay]
+  );
+
   useEffect(() => {
     if (!player || player === "error") {
       return;
@@ -305,27 +331,21 @@ const Player = ({
         player.stateMachineStop();
       };
     }
-    const last = Math.max(player.totalFrames - 1, 0);
-    const start = Math.min(Math.max(startFrame ?? 0, 0), last);
-    const end = Math.min(Math.max(endFrame ?? last, start), last);
+    const { first, final, start, end } = segment;
     player.pause();
-    player.setMode(direction);
-    if (startFrame === undefined && endFrame === undefined) {
+    player.setMode(segment.direction);
+    if (segment.reset) {
       player.resetSegment();
     } else {
       player.setSegment(start, end);
     }
-    const first = direction === "reverse" ? end : start;
-    const final = direction === "reverse" ? start : end;
     player.setFrame(first);
+    if (typeof playback === "string") {
+      return;
+    }
+    const { controller, animation, timeline, autoplay } = playback;
     const element = canvasRef.current?.parentElement;
     const source = element && controller?.connect(element, animation);
-    if (hasProgress) {
-      return;
-    }
-    if (hasPlayState) {
-      return;
-    }
     if (source && timeline) {
       return subscribeToTimeline({
         $progress: source.$progress,
@@ -334,7 +354,7 @@ const Player = ({
         update: (value) => player.setFrame(value),
       });
     }
-    if (start === end) {
+    if (first === final) {
       return;
     }
     if (source) {
@@ -352,43 +372,26 @@ const Player = ({
     if (autoplay) {
       player.play();
     }
-  }, [
-    player,
-    machine,
-    setClickPlayer,
-    direction,
-    startFrame,
-    endFrame,
-    autoplay,
-    controller,
-    animation,
-    timeline,
-    hasProgress,
-    hasPlayState,
-  ]);
+  }, [player, machine, setClickPlayer, segment, playback]);
 
   useEffect(() => {
     if (
       !player ||
       player === "error" ||
-      !hasProgress ||
+      playback !== "progress" ||
       typeof progress !== "number" ||
       !Number.isFinite(progress)
     ) {
       return;
     }
-    const last = Math.max(player.totalFrames - 1, 0);
-    const start = Math.min(Math.max(startFrame ?? 0, 0), last);
-    const end = Math.min(Math.max(endFrame ?? last, start), last);
-    const first = direction === "reverse" ? end : start;
-    const final = direction === "reverse" ? start : end;
+    const { first, final } = segment;
     player.setFrame(
       first + (final - first) * Math.min(1, Math.max(0, progress))
     );
-  }, [player, hasProgress, progress, direction, startFrame, endFrame]);
+  }, [player, playback, progress, segment]);
 
   useEffect(() => {
-    if (!player || player === "error" || !hasPlayState || hasProgress) {
+    if (!player || player === "error" || playback !== "playState") {
       return;
     }
     if (machine && "stateMachineStart" in player) {
@@ -404,7 +407,7 @@ const Player = ({
     } else {
       player.pause();
     }
-  }, [player, hasPlayState, hasProgress, playState, machine]);
+  }, [player, playback, playState, machine, segment]);
 
   useEffect(() => {
     const element = canvasRef.current?.parentElement;

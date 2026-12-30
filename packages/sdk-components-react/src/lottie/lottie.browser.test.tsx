@@ -223,8 +223,10 @@ test.each(["Full", "Lightweight"] as const)(
       <Lottie player={player} src={src} progress={1} autoplay={false} />
     );
     await waitFor(() => expect(pixel()).toEqual(blue));
+    rerender(<Lottie player={player} src={src} progress={1} autoplay />);
+    expect(pixel()).toEqual(blue);
     rerender(
-      <Lottie player={player} src={src} progress={undefined} autoplay={false} />
+      <Lottie player={player} src={src} progress={undefined} autoplay />
     );
     expect(pixel()).toEqual(blue);
     expect(fetchSpy.mock.calls.filter(([input]) => input === src)).toHaveLength(
@@ -257,6 +259,23 @@ test.each(["Full", "Lightweight"] as const)(
     );
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(pixel()).toEqual(blue);
+  }
+);
+
+test.each(["Full", "Lightweight"] as const)(
+  "%s keeps playing when direction changes with a running play state",
+  async (player) => {
+    const props = {
+      player,
+      src: source(json),
+      playState: "running",
+      loop: false,
+      speed: 2,
+    } as const;
+    const { rerender } = render(<Lottie {...props} />);
+    await waitFor(() => expect(pixel()).toEqual(blue));
+    rerender(<Lottie {...props} direction="reverse" />);
+    await waitFor(() => expect(pixel()).toEqual(red));
   }
 );
 

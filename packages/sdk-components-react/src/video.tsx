@@ -19,12 +19,50 @@ import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 
 export const defaultTag = "video";
 
-const READY_STATE = {
-  HAVE_NOTHING: 0,
-  HAVE_METADATA: 1,
-  HAVE_CURRENT_DATA: 2,
-  HAVE_FUTURE_DATA: 3,
-  HAVE_ENOUGH_DATA: 4,
+const seekVideo = (
+  video: HTMLVideoElement,
+  source: number | NonNullable<PlayerProgressProps["$progress"]>,
+  catchUp = true
+) => {
+  let progress = 0;
+  const seek = () => {
+    if (video.readyState < HTMLMediaElement.HAVE_METADATA) {
+      return;
+    }
+    if (!video.paused) {
+      video.pause();
+    }
+    if (video.seeking) {
+      if (catchUp) {
+        video.addEventListener("seeked", seek, { once: true });
+      }
+      return;
+    }
+    if (!Number.isNaN(video.duration)) {
+      // Use 60 seconds for streams without a finite duration.
+      const duration = Number.isFinite(video.duration) ? video.duration : 60;
+      video.currentTime = progress * duration;
+    }
+  };
+  if (catchUp) {
+    video.addEventListener("loadedmetadata", seek);
+  }
+  let unsubscribe: (() => void) | undefined;
+  if (typeof source === "number") {
+    progress = Math.min(1, Math.max(0, source));
+    seek();
+  } else {
+    // Saved timelines pass easing overshoot through to native seeking.
+    unsubscribe = source.subscribe((value) => {
+      progress = value ?? 0;
+      seek();
+    });
+  }
+  return () => {
+    unsubscribe?.();
+    video.removeEventListener("loadedmetadata", seek);
+    video.removeEventListener("seeked", seek);
+  };
 };
 
 const primeVideo = (video: HTMLVideoElement) => {
@@ -97,48 +135,7 @@ export const Video = forwardRef<
       primeVideo(video);
 
       if (legacyProgress ? $timeline : timeline) {
-        let progress = 0;
-        const seek = () => {
-          if (video.readyState < READY_STATE.HAVE_METADATA) {
-            return;
-          }
-
-          if (!video.paused) {
-            video.pause();
-          }
-
-          if (video.seeking) {
-            if (controller) {
-              video.addEventListener("seeked", seek, { once: true });
-            }
-            return;
-          }
-
-          let duration = video.duration;
-
-          if (Number.isNaN(duration)) {
-            return;
-          }
-
-          if (!Number.isFinite(duration)) {
-            // Set to 60s on streaming videos
-            duration = 60;
-          }
-
-          video.currentTime = progress * duration;
-        };
-        if (controller) {
-          video.addEventListener("loadedmetadata", seek);
-        }
-        const unsubscribe = $progress.subscribe((value) => {
-          progress = value ?? 0;
-          seek();
-        });
-        return () => {
-          unsubscribe();
-          video.removeEventListener("loadedmetadata", seek);
-          video.removeEventListener("seeked", seek);
-        };
+        return seekVideo(video, $progress, Boolean(controller));
       }
 
       const unsubscribe = subscribeToPlayback({
@@ -204,29 +201,7 @@ export const Video = forwardRef<
       if (typeof progress !== "number" || !Number.isFinite(progress)) {
         return;
       }
-      const seek = () => {
-        if (video.readyState < READY_STATE.HAVE_METADATA) {
-          return;
-        }
-        if (video.seeking) {
-          video.addEventListener("seeked", seek, { once: true });
-          return;
-        }
-        if (!video.paused) {
-          video.pause();
-        }
-        if (Number.isNaN(video.duration)) {
-          return;
-        }
-        const duration = Number.isFinite(video.duration) ? video.duration : 60;
-        video.currentTime = Math.min(1, Math.max(0, progress)) * duration;
-      };
-      video.addEventListener("loadedmetadata", seek);
-      seek();
-      return () => {
-        video.removeEventListener("loadedmetadata", seek);
-        video.removeEventListener("seeked", seek);
-      };
+      return seekVideo(video, progress);
     }, [hasProgress, progress, src]);
 
     return (

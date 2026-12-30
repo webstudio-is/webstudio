@@ -15,7 +15,7 @@ import {
 import { z } from "zod";
 import type { BuilderState } from "../state/builder-state";
 import { throwBuilderRuntimeError } from "./errors";
-import { findAvailableVariables, listResourceExpressions } from "./data";
+import { createFindAvailableVariables, listResourceExpressions } from "./data";
 import {
   findSerializedPageByInput,
   getSerializedPagePath,
@@ -270,6 +270,10 @@ export const verifyBindings = (
         };
   };
 
+  const findAvailableVariables = createFindAvailableVariables({
+    instances,
+    dataSources,
+  });
   const findings: BindingVerificationFinding[] = [];
   let bindingsChecked = 0;
   const verifyExpression = ({
@@ -288,23 +292,59 @@ export const verifyBindings = (
     variables?: readonly string[];
   }) => {
     bindingsChecked += 1;
-    const availableDataSources = findAvailableVariables({
-      startingInstanceId: instanceId,
-      instances,
-      dataSources,
-    });
-    const availableIds = new Set(availableDataSources.map(({ id }) => id));
+    const availableIds = new Set<string>();
     const availableVariables = new Set(variables);
-    for (const dataSource of availableDataSources) {
-      availableVariables.add(dataSource.name);
-      availableVariables.add(encodeDataVariableId(dataSource.id));
+    for (const { id, name } of findAvailableVariables(instanceId)) {
+      availableIds.add(id);
+      availableVariables.add(name);
+      availableVariables.add(encodeDataVariableId(id));
     }
     availableVariables.add("system");
     availableVariables.add(encodeDataVariableId(SYSTEM_VARIABLE_ID));
-    // Encoded identifiers get dedicated reference/scope findings below.
+    // Encoded identifiers get dedicated reference/scope findings instead of lint errors.
     for (const identifier of getExpressionIdentifiers(expression)) {
-      if (decodeDataVariableId(identifier) !== undefined) {
-        availableVariables.add(identifier);
+      const dataSourceId = decodeDataVariableId(identifier);
+      if (dataSourceId === undefined) {
+        continue;
+      }
+      availableVariables.add(identifier);
+      if (
+        dataSourceId === SYSTEM_VARIABLE_ID ||
+        availableIds.has(dataSourceId)
+      ) {
+        continue;
+      }
+      const dataSource = dataSources.get(dataSourceId);
+      if (dataSource === undefined) {
+        findings.push(
+          createFinding(
+            "stale-data-source-id",
+            bindingKind,
+            { ...location, dataSourceId },
+            {
+              category: "reference",
+              severity: "error",
+              message: `Expression references missing data source ${JSON.stringify(dataSourceId)}.`,
+              remediation:
+                "Rebind this expression to a current in-scope variable; do not reuse the stale internal id.",
+            }
+          )
+        );
+      } else {
+        findings.push(
+          createFinding(
+            "out-of-scope-data-source",
+            bindingKind,
+            { ...location, dataSourceId },
+            {
+              category: "scope",
+              severity: "error",
+              message: `Expression references ${JSON.stringify(dataSource.name)} outside its instance scope.`,
+              remediation:
+                "Move the binding into the variable's scope or rebind it to a variable available at this instance.",
+            }
+          )
+        );
       }
     }
 
@@ -330,46 +370,6 @@ export const verifyBindings = (
           range: { from: diagnostic.from, to: diagnostic.to },
         })
       );
-    }
-    for (const identifier of getExpressionIdentifiers(expression)) {
-      const dataSourceId = decodeDataVariableId(identifier);
-      if (dataSourceId === undefined || dataSourceId === SYSTEM_VARIABLE_ID) {
-        continue;
-      }
-      const dataSource =
-        dataSources.get(dataSourceId) ??
-        availableDataSources.find(({ id }) => id === dataSourceId);
-      if (dataSource === undefined) {
-        findings.push(
-          createFinding(
-            "stale-data-source-id",
-            bindingKind,
-            { ...location, dataSourceId },
-            {
-              category: "reference",
-              severity: "error",
-              message: `Expression references missing data source ${JSON.stringify(dataSourceId)}.`,
-              remediation:
-                "Rebind this expression to a current in-scope variable; do not reuse the stale internal id.",
-            }
-          )
-        );
-      } else if (availableIds.has(dataSourceId) === false) {
-        findings.push(
-          createFinding(
-            "out-of-scope-data-source",
-            bindingKind,
-            { ...location, dataSourceId },
-            {
-              category: "scope",
-              severity: "error",
-              message: `Expression references ${JSON.stringify(dataSource.name)} outside its instance scope.`,
-              remediation:
-                "Move the binding into the variable's scope or rebind it to a variable available at this instance.",
-            }
-          )
-        );
-      }
     }
   };
 
@@ -442,13 +442,6 @@ export const verifyBindings = (
     if (prop.type === "parameter") {
       bindingsChecked += 1;
       const parameter = dataSources.get(prop.value);
-      const availableIds = new Set(
-        findAvailableVariables({
-          startingInstanceId: prop.instanceId,
-          instances,
-          dataSources,
-        }).map(({ id }) => id)
-      );
       if (parameter === undefined) {
         findings.push(
           createFinding(
@@ -466,7 +459,9 @@ export const verifyBindings = (
         );
       } else if (
         parameter.scopeInstanceId !== prop.instanceId &&
-        availableIds.has(parameter.id) === false
+        !findAvailableVariables(prop.instanceId).some(
+          ({ id }) => id === parameter.id
+        )
       ) {
         findings.push(
           createFinding(
@@ -588,11 +583,7 @@ export const verifyBindings = (
       : [];
   for (const page of metadataPages) {
     const availableVariables = new Set<string>(["system"]);
-    for (const dataSource of findAvailableVariables({
-      startingInstanceId: page.rootInstanceId,
-      instances,
-      dataSources,
-    })) {
+    for (const dataSource of findAvailableVariables(page.rootInstanceId)) {
       availableVariables.add(dataSource.name);
       availableVariables.add(encodeDataVariableId(dataSource.id));
     }

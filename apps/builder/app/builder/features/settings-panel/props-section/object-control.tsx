@@ -124,15 +124,6 @@ const ObjectColor = ({
 
 type ObjectMeta = Extract<PropMeta, { control: "object" }>;
 
-export type ObjectLeafProps = {
-  context: ObjectContext;
-  prefix: string;
-  path: string[];
-  meta: PropMeta;
-  field: (key: string, label: string) => ReactNode;
-  initialize?: (key: string, value: PropValue) => void;
-};
-
 type ObjectControlBindings = {
   getNumberProps?: (name: string) => ControlProps<"number">["numberProps"];
   renderProperties?: (
@@ -147,7 +138,6 @@ type ObjectControlBindings = {
   ) => PropValueInput[];
   resetProp?: string;
   resetBinding?: (value: unknown) => void;
-  renderLeaf?: (props: ObjectLeafProps) => ReactNode;
   missingMessage?: (path: string[], options: PropOptions) => ReactNode;
   instanceKey: string;
   instanceId: string;
@@ -258,7 +248,6 @@ const ObjectPanel = ({
   const pending = useRef(new Map<string, string>());
   const {
     namespace,
-    renderLeaf,
     design,
     instanceKey,
     instanceId,
@@ -331,49 +320,46 @@ const ObjectPanel = ({
         pending.current.set(name, prefix);
       }
     }
-    const initial =
-      all && meta ? context.initialUpdates?.(context, name, meta) : undefined;
-    const initialize =
-      all && meta && prefix && (!child.prefix || initial?.length)
-        ? (key: string, value: PropValue) => {
-            const row = child.prefix ?? context.createRowPrefix(namespace);
-            if (!row) {
-              return;
-            }
-            executeRuntimeMutation({
-              id: "instances.updateProps",
-              input: {
-                updates: [
-                  ...(initial ?? []),
-                  ...(!child.prefix
-                    ? [
-                        {
-                          instanceId,
-                          name: row + "path",
-                          type: "string[]" as const,
-                          value: [...path, name],
-                        },
-                      ]
-                    : []),
-                  { instanceId, name: row + key, ...value },
-                ],
-              },
-            });
-          }
-        : undefined;
-    const field = (key: string, label: string) => {
+    const renderValue = () => {
       if (!meta || !prefix) {
         return null;
       }
-      const propName = prefix + key;
+      const label = "Value";
+      const propName = prefix + "value";
       const prop = saved.get(propName);
       if (!design && !prop) {
         return;
       }
-      const computedValue =
-        !prop && key === "value"
-          ? (computed.get(propName) ?? meta.defaultValue)
-          : computed.get(propName);
+      const computedValue = prop
+        ? computed.get(propName)
+        : (computed.get(propName) ?? meta.defaultValue);
+      const onChangeValue = (value: PropValue) => {
+        const initial = all
+          ? context.initialUpdates?.(context, name, meta)
+          : undefined;
+        if (!all || (child.prefix && !initial?.length)) {
+          onChange(propName, value);
+          return;
+        }
+        const row = child.prefix ?? context.createRowPrefix(namespace);
+        if (!row) {
+          return;
+        }
+        const updates = [...(initial ?? [])];
+        if (!child.prefix) {
+          updates.push({
+            instanceId,
+            name: row + "path",
+            type: "string[]",
+            value: [...path, name],
+          });
+        }
+        updates.push({ instanceId, name: row + "value", ...value });
+        executeRuntimeMutation({
+          id: "instances.updateProps",
+          input: { updates },
+        });
+      };
       const control = {
         numberProps:
           meta.control === "number"
@@ -383,12 +369,11 @@ const ObjectPanel = ({
         propName,
         prop,
         computedValue,
-        onChange: (value: PropValue) =>
-          initialize ? initialize(key, value) : onChange(propName, value),
+        onChange: onChangeValue,
       };
       if (meta.control === "color") {
         return (
-          <PropertyLabelContext.Provider value={label} key={key}>
+          <PropertyLabelContext.Provider value={label}>
             <TextControl
               {...control}
               meta={{
@@ -405,7 +390,7 @@ const ObjectPanel = ({
                   previewPath={
                     child.prefix
                       ? undefined
-                      : { name: prefix! + "path", value: name }
+                      : { name: prefix + "path", value: name }
                   }
                   text={typeof computedValue === "string" ? computedValue : ""}
                   disabled={readOnly}
@@ -418,7 +403,7 @@ const ObjectPanel = ({
         );
       }
       return (
-        <PropertyLabelContext.Provider value={label} key={key}>
+        <PropertyLabelContext.Provider value={label}>
           {renderControl({ ...control, meta: { ...meta, label } })}
         </PropertyLabelContext.Provider>
       );
@@ -487,20 +472,7 @@ const ObjectPanel = ({
             {missingMessage}
           </Text>
         )}
-        {editable &&
-          !nested &&
-          meta &&
-          prefix &&
-          (renderLeaf
-            ? renderLeaf({
-                context,
-                prefix,
-                path: [...path, name],
-                meta,
-                field,
-                initialize,
-              })
-            : field("value", "Value"))}
+        {editable && !nested && renderValue()}
       </Flex>
     );
   };
