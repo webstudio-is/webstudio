@@ -210,6 +210,56 @@ test("uses the latest frame range while loading and previews reverse playback fr
   await waitFor(() => expect(pixel()).toEqual(blue));
 });
 
+test.each(["Full", "Lightweight"] as const)(
+  "%s renders a bound progress value and updates without reloading",
+  async (player) => {
+    const src = source(json);
+    const fetchSpy = vi.spyOn(window, "fetch");
+    const { rerender } = render(
+      <Lottie player={player} src={src} progress={0} autoplay={false} />
+    );
+    await waitFor(() => expect(pixel()).toEqual(red));
+    rerender(
+      <Lottie player={player} src={src} progress={1} autoplay={false} />
+    );
+    await waitFor(() => expect(pixel()).toEqual(blue));
+    rerender(
+      <Lottie player={player} src={src} progress={undefined} autoplay={false} />
+    );
+    expect(pixel()).toEqual(blue);
+    expect(fetchSpy.mock.calls.filter(([input]) => input === src)).toHaveLength(
+      1
+    );
+  }
+);
+
+test.each(["Full", "Lightweight"] as const)(
+  "%s plays and pauses when play state changes",
+  async (player) => {
+    const src = source(json);
+    const { rerender } = render(
+      <Lottie player={player} src={src} playState="paused" autoplay={false} />
+    );
+    await waitFor(() => expect(pixel()).toEqual(red));
+    rerender(
+      <Lottie
+        player={player}
+        src={src}
+        playState="running"
+        autoplay={false}
+        loop={false}
+        speed={2}
+      />
+    );
+    await waitFor(() => expect(pixel()).toEqual(blue));
+    rerender(
+      <Lottie player={player} src={src} playState="paused" autoplay={false} />
+    );
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(pixel()).toEqual(blue);
+  }
+);
+
 test("plays by default and lets a faster looping player pass a stopped one", async () => {
   const src = source(json);
   render(
@@ -1273,6 +1323,27 @@ test("discovers machine choices and applies a bound event only on its rising edg
   rerender(view(false, "preview"));
   rerender(view(true, "preview"));
   await waitFor(() => expect(pixel()).toEqual(red));
+});
+
+test("pauses and resumes a selected state machine with play state", async () => {
+  const src = interactiveArchive();
+  const view = (playState: "running" | "paused", toggle: boolean) => (
+    <Lottie
+      player="Full"
+      src={src}
+      stateMachine="switch"
+      autoplay={false}
+      playState={playState}
+      inputs={{ toggle }}
+    />
+  );
+  const { rerender } = render(view("paused", false));
+  await waitFor(() => expect(pixel()).toEqual(red));
+  rerender(view("paused", true));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(pixel()).toEqual(red);
+  rerender(view("running", true));
+  await waitFor(() => expect(pixel()).toEqual(blue));
 });
 
 const slotArchive = () => {

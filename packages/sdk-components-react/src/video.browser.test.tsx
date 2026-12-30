@@ -135,6 +135,58 @@ test("direct Timeline catches up after metadata loads and after a slow seek", ()
   expect($progress.lc).toBe(0);
 });
 
+test("seeks a bound progress value after metadata loads and on later updates", () => {
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const { container, rerender } = render(<Video progress={0.25} autoPlay />);
+  const video = container.querySelector("video")!;
+  expect(video.autoplay).toBe(false);
+  expect(video.hasAttribute("progress")).toBe(false);
+  expect(play).toHaveBeenCalledTimes(1);
+  let seeking = false;
+  Object.defineProperties(video, {
+    readyState: { value: 1 },
+    duration: { value: 10 },
+    seeking: { get: () => seeking },
+  });
+  video.dispatchEvent(new Event("loadedmetadata"));
+  expect(video.currentTime).toBe(2.5);
+  rerender(<Video progress={0.75} autoPlay />);
+  expect(video.currentTime).toBe(7.5);
+  expect(play).toHaveBeenCalledTimes(1);
+  seeking = true;
+  rerender(<Video progress={0.8} autoPlay />);
+  rerender(<Video progress={0.9} autoPlay />);
+  seeking = false;
+  video.dispatchEvent(new Event("seeked"));
+  expect(video.currentTime).toBe(9);
+  rerender(<Video progress={undefined} autoPlay />);
+  expect(video.autoplay).toBe(false);
+  expect(video.currentTime).toBe(9);
+});
+
+test("plays and pauses at normal speed when play state changes", () => {
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  const pause = vi
+    .spyOn(HTMLMediaElement.prototype, "pause")
+    .mockImplementation(() => {});
+  const { rerender } = render(<Video playState="paused" />);
+  expect(pause).toHaveBeenCalled();
+  expect(document.querySelector("video")?.hasAttribute("playstate")).toBe(
+    false
+  );
+  rerender(<Video playState="running" />);
+  expect(play).toHaveBeenCalled();
+  rerender(<Video playState="paused" />);
+  expect(pause).toHaveBeenCalledTimes(2);
+  rerender(<Video playState={undefined} autoPlay />);
+  expect(pause).toHaveBeenCalledTimes(3);
+  expect(document.querySelector("video")?.autoplay).toBe(false);
+  play.mockClear();
+  rerender(<Video playState="running" progress={0.5} />);
+  expect(play).toHaveBeenCalledTimes(1);
+});
+
 test("restarts active Group playback after replacing the source", () => {
   const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});

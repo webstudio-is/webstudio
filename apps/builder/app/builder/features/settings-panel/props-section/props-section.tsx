@@ -3,14 +3,11 @@ import {
   normalizeShaderName,
   parseShader,
 } from "@webstudio-is/sdk-components-react/shader-options";
-import { getObjectPropOwner } from "@webstudio-is/sdk/runtime";
+import { getObjectPropOwner, getPropRowField } from "@webstudio-is/sdk/runtime";
+import { getAncestorReferenceMeta } from "@webstudio-is/sdk-components-registry/metas";
 import { getShaderNumberProps } from "./shader-number-props";
-import { renderPlayerProperty } from "./player-property";
-import { renderRiveProperty } from "./rive-properties";
 import { ObjectControl } from "./object-control";
 import { ParameterRows, initializeParameter } from "./parameter-rows";
-import { getAncestorReferenceMeta } from "@webstudio-is/sdk-components-registry/metas";
-import { PlayerControl } from "./animation/player-control";
 import { useMemo, useState } from "react";
 import { parseError } from "~/shared/error/error-parse";
 import { atom, computed } from "nanostores";
@@ -224,6 +221,21 @@ const getStandaloneInitialProps = ({
   );
 };
 
+const isLegacyPlayerProp = (component: string, name: string) => {
+  if (
+    ["Video", "Lottie", "Rive", "Shader"].includes(component) &&
+    ["group", "animation", "timeline"].includes(name)
+  ) {
+    return true;
+  }
+  return (
+    (component === "Rive" &&
+      ["number", "value", "startValue", "endValue"].includes(name)) ||
+    (component === "Shader" &&
+      ["parameter", "startValue", "endValue"].includes(name))
+  );
+};
+
 const renderProperty = (
   {
     propsLogic: logic,
@@ -236,6 +248,9 @@ const renderProperty = (
   item: PropAndMeta
 ) => {
   const { prop, propName, meta } = item;
+  if (isLegacyPlayerProp(component, propName)) {
+    return;
+  }
   if (component === blockComponent && propName === contentBlockSourceProp) {
     return (
       <Box key={propName} css={{ paddingInline: theme.panel.paddingInline }}>
@@ -371,15 +386,6 @@ const renderProperty = (
               }
             : undefined
         }
-        renderLeaf={
-          component === "Rive" &&
-          ["modelProperties", "stateMachineInputs"].includes(propName)
-            ? renderRiveProperty
-            : (component === "Lottie" || component === "Shader") &&
-                meta.rowFields
-              ? (leaf) => renderPlayerProperty(component, leaf)
-              : undefined
-        }
         instanceKey={selectedInstanceKey}
         instanceId={targetInstanceId}
         namespace={propName}
@@ -400,6 +406,21 @@ const renderProperty = (
     separatorAfter: shaderSelect ? "File" : undefined,
     normalizeOption: shaderSelect ? normalizeShaderName : undefined,
     instanceId: targetInstanceId,
+    numberProps:
+      propName === "progress" &&
+      (component === "Video" || component === "Lottie")
+        ? { min: 0, max: 1, step: "any", increment: 0.01 }
+        : undefined,
+    getOptionLabel:
+      propName === "playState" &&
+      (component === "Video" || component === "Lottie")
+        ? (value) =>
+            value === "running"
+              ? "Running"
+              : value === "paused"
+                ? "Paused"
+                : value
+        : undefined,
     meta,
     prop,
     computedProps: targetPropValues,
@@ -430,46 +451,11 @@ const renderProperty = (
       logic.handleChange({ prop, propName }, propValue);
     },
   });
-  if (
-    ["group", "animation", "timeline"].includes(propName) &&
-    getAncestorReferenceMeta(component, "group")?.selectionProp === "animation"
-  ) {
-    return (
-      <Box key={propName} css={{ paddingInline: theme.panel.paddingInline }}>
-        <PlayerControl
-          component={component}
-          name={propName}
-          instanceId={targetInstanceId}
-          values={targetPropValues}
-        >
-          {control}
-        </PlayerControl>
-      </Box>
-    );
-  }
-  const property =
-    control === undefined ? undefined : (
-      <Box key={propName} css={{ paddingInline: theme.panel.paddingInline }}>
-        {control}
-      </Box>
-    );
-  if (
-    component === "Shader" &&
-    ["speed", "frame", "parameter", "startValue", "endValue"].includes(propName)
-  ) {
-    return (
-      <PlayerControl
-        key={propName}
-        component={component}
-        name={propName}
-        instanceId={targetInstanceId}
-        values={targetPropValues}
-      >
-        {property}
-      </PlayerControl>
-    );
-  }
-  return property;
+  return control === undefined ? undefined : (
+    <Box key={propName} css={{ paddingInline: theme.panel.paddingInline }}>
+      {control}
+    </Box>
+  );
 };
 
 const forbiddenProperties = new Set(["style"]);
@@ -484,7 +470,10 @@ const $availableProps = computed(
   (instance, props, propsMetas, initialPropNames) => {
     const availableProps = new Map<Item["name"], Item>();
     for (const [name, { label, description }] of propsMetas) {
-      if (name === showAttribute) {
+      if (
+        name === showAttribute ||
+        (instance && isLegacyPlayerProp(instance.component, name))
+      ) {
         continue;
       }
       availableProps.set(name, { name, label, description });
@@ -905,10 +894,49 @@ export const PropsSectionContainer = ({
         });
         return;
       }
+      const owner = getObjectPropOwner(
+        update.name,
+        $selectedInstancePropsMetas.get()
+      );
+      const row = owner ? getPropRowField(update.name, owner) : undefined;
+      const replacesGroup =
+        row?.field === "value"
+          ? row.prefix + "group"
+          : (["Video", "Lottie"].includes(instance.component) &&
+                ["progress", "playState"].includes(update.name)) ||
+              (instance.component === "Rive" && update.name === "autoplay") ||
+              (instance.component === "Shader" &&
+                ["speed", "frame"].includes(update.name))
+            ? "group"
+            : undefined;
+      const group =
+        replacesGroup &&
+        findProp(
+          propsByInstanceId.get(instance.id) ?? [],
+          instance.id,
+          replacesGroup
+        );
+      const disconnect =
+        group &&
+        replacesGroup &&
+        (group.type !== "string" || group.value !== "none") &&
+        getAncestorReferenceMeta(instance.component, replacesGroup);
       executeRuntimeMutation({
         id: "instances.updateProps",
         input: {
-          updates: [persistedUpdate],
+          updates: [
+            ...(disconnect
+              ? [
+                  {
+                    instanceId: instance.id,
+                    name: replacesGroup,
+                    type: "string" as const,
+                    value: "none",
+                  },
+                ]
+              : []),
+            persistedUpdate,
+          ],
         },
       });
     },

@@ -27,11 +27,19 @@ const READY_STATE = {
   HAVE_ENOUGH_DATA: 4,
 };
 
+const primeVideo = (video: HTMLVideoElement) => {
+  // Safari on iOS may not seek until playback has been started once.
+  video.play().catch(() => {});
+  video.pause();
+};
+
 export const Video = forwardRef<
   ElementRef<typeof defaultTag>,
   ComponentProps<typeof defaultTag> &
     PlayerProgressProps &
     PlayerSettings & {
+      progress?: number;
+      playState?: "running" | "paused";
       // @todo: This builder-only prop should not be part of the runtime component.
       $webstudio$canvasOnly$assetId?: string | undefined;
     }
@@ -47,16 +55,19 @@ export const Video = forwardRef<
       $webstudio$canvasOnly$assetId: _,
       children,
       src: srcProp,
-      ...props
+      ...remainingProps
     },
     ref
   ) => {
+    const { progress, playState, ...props } = remainingProps;
     const videoRef = useRef<HTMLVideoElement>(null);
     const mergedRef = useMemo(() => mergeRefs(ref, videoRef), [ref]);
     const ancestor = useContext(AnimationGroupContext);
     const controller = legacyProgress
       ? undefined
       : resolveGroup(ancestor, group);
+    const hasProgress = Object.hasOwn(remainingProps, "progress");
+    const hasPlayState = Object.hasOwn(remainingProps, "playState");
     const { videoLoader } = useContext(ReactSdkContext);
 
     // fallback to provided src
@@ -64,6 +75,9 @@ export const Video = forwardRef<
       srcProp && videoLoader ? videoLoader({ src: srcProp }) : srcProp;
 
     useEffect(() => {
+      if (hasProgress || hasPlayState) {
+        return;
+      }
       if (!controller && !(legacyProgress && legacyVisible)) {
         return;
       }
@@ -80,12 +94,7 @@ export const Video = forwardRef<
         return;
       }
 
-      // Safari IOS does not seek video without play called at least once
-      // this is in case autoPlay is not set
-      video.play().catch(() => {
-        /**/
-      });
-      video.pause();
+      primeVideo(video);
 
       if (legacyProgress ? $timeline : timeline) {
         let progress = 0;
@@ -162,13 +171,71 @@ export const Video = forwardRef<
       src,
       animation,
       timeline,
+      hasProgress,
+      hasPlayState,
     ]);
+
+    useEffect(() => {
+      const video = videoRef.current;
+      if (!video || !hasPlayState || hasProgress) {
+        return;
+      }
+      if (playState === "running") {
+        video.play().catch(() => {});
+      } else {
+        video.pause();
+      }
+    }, [hasPlayState, hasProgress, playState, src]);
+
+    useEffect(() => {
+      if (hasProgress && videoRef.current) {
+        primeVideo(videoRef.current);
+      }
+    }, [hasProgress, src]);
+
+    useEffect(() => {
+      const video = videoRef.current;
+      if (!video || !hasProgress) {
+        return;
+      }
+      if (!video.paused) {
+        video.pause();
+      }
+      if (typeof progress !== "number" || !Number.isFinite(progress)) {
+        return;
+      }
+      const seek = () => {
+        if (video.readyState < READY_STATE.HAVE_METADATA) {
+          return;
+        }
+        if (video.seeking) {
+          video.addEventListener("seeked", seek, { once: true });
+          return;
+        }
+        if (!video.paused) {
+          video.pause();
+        }
+        if (Number.isNaN(video.duration)) {
+          return;
+        }
+        const duration = Number.isFinite(video.duration) ? video.duration : 60;
+        video.currentTime = Math.min(1, Math.max(0, progress)) * duration;
+      };
+      video.addEventListener("loadedmetadata", seek);
+      seek();
+      return () => {
+        video.removeEventListener("loadedmetadata", seek);
+        video.removeEventListener("seeked", seek);
+      };
+    }, [hasProgress, progress, src]);
 
     return (
       <video
         src={src}
         {...props}
-        autoPlay={controller ? false : props.autoPlay}
+        autoPlay={
+          controller || hasProgress || hasPlayState ? false : props.autoPlay
+        }
         ref={mergedRef}
       >
         {children}

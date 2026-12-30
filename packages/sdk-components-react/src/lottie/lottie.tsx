@@ -51,6 +51,8 @@ type Playback = PlayerSettings & {
   slots?: Record<string, unknown>;
   startFrame?: number;
   endFrame?: number;
+  progress?: number;
+  playState?: "running" | "paused";
 };
 
 type Props = Omit<ComponentProps<"div">, "children"> &
@@ -80,9 +82,15 @@ const Player = ({
   group,
   animation,
   timeline,
+  progress,
+  hasProgress,
+  playState,
+  hasPlayState,
   selector,
 }: Playback & {
   selector?: string;
+  hasProgress: boolean;
+  hasPlayState: boolean;
   setClickPlayer: (player?: DotLottie) => void;
   properties: { namespace: "inputs" | "slots"; rows: PlayerProperty[] }[];
 }) => {
@@ -261,7 +269,8 @@ const Player = ({
     stateMachine &&
     renderer !== "canvas" &&
     !controller &&
-    autoplay &&
+    !hasProgress &&
+    (autoplay || hasPlayState) &&
     startFrame === undefined &&
     endFrame === undefined &&
     direction === "forward"
@@ -311,6 +320,12 @@ const Player = ({
     player.setFrame(first);
     const element = canvasRef.current?.parentElement;
     const source = element && controller?.connect(element, animation);
+    if (hasProgress) {
+      return;
+    }
+    if (hasPlayState) {
+      return;
+    }
     if (source && timeline) {
       return subscribeToTimeline({
         $progress: source.$progress,
@@ -348,7 +363,48 @@ const Player = ({
     controller,
     animation,
     timeline,
+    hasProgress,
+    hasPlayState,
   ]);
+
+  useEffect(() => {
+    if (
+      !player ||
+      player === "error" ||
+      !hasProgress ||
+      typeof progress !== "number" ||
+      !Number.isFinite(progress)
+    ) {
+      return;
+    }
+    const last = Math.max(player.totalFrames - 1, 0);
+    const start = Math.min(Math.max(startFrame ?? 0, 0), last);
+    const end = Math.min(Math.max(endFrame ?? last, start), last);
+    const first = direction === "reverse" ? end : start;
+    const final = direction === "reverse" ? start : end;
+    player.setFrame(
+      first + (final - first) * Math.min(1, Math.max(0, progress))
+    );
+  }, [player, hasProgress, progress, direction, startFrame, endFrame]);
+
+  useEffect(() => {
+    if (!player || player === "error" || !hasPlayState || hasProgress) {
+      return;
+    }
+    if (machine && "stateMachineStart" in player) {
+      if (playState === "running") {
+        player.stateMachineStart();
+      } else {
+        player.stateMachineStop();
+      }
+      return;
+    }
+    if (playState === "running") {
+      player.play();
+    } else {
+      player.pause();
+    }
+  }, [player, hasPlayState, hasProgress, playState, machine]);
 
   useEffect(() => {
     const element = canvasRef.current?.parentElement;
@@ -387,7 +443,7 @@ const Player = ({
     player.updateInputs(inputs ?? {}, animated.inputs);
     player.updateSlots(slots ?? {}, animated.slots);
     return () => disconnect.forEach((unsubscribe) => unsubscribe());
-  }, [player, inputs, slots, properties, ancestor, machine]);
+  }, [player, inputs, slots, properties, ancestor, machine, playState]);
 
   if (player === "error") {
     return renderer === "canvas"
@@ -427,10 +483,11 @@ export const Lottie = forwardRef<HTMLDivElement, Props>(
       group,
       animation,
       timeline,
-      ...props
+      ...remainingProps
     },
     ref
   ) => {
+    const { progress, playState, ...props } = remainingProps;
     const { renderer } = useContext(ReactSdkContext);
     const [clickPlayer, setClickPlayer] = useState<DotLottie>();
     const properties = lottiePropertyNamespaces.map((namespace) => ({
@@ -500,6 +557,10 @@ export const Lottie = forwardRef<HTMLDivElement, Props>(
             group={group}
             animation={animation}
             timeline={timeline}
+            progress={progress}
+            hasProgress={Object.hasOwn(remainingProps, "progress")}
+            playState={playState}
+            hasPlayState={Object.hasOwn(remainingProps, "playState")}
             selector={props[selectorIdAttribute]}
           />
         ) : (

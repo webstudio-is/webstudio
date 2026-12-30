@@ -44,11 +44,9 @@ import {
   $props,
   $pages,
 } from "~/shared/sync/data-stores";
-import { BooleanControl } from "../../controls/boolean";
 import { renderControl } from "../../controls/combined";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import { PropsSectionContainer } from "../props-section";
-import { PlayerControl } from "./player-control";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -319,15 +317,32 @@ test("previews a shader only on the selected instance and saves only a selection
       $props.set(rows);
     });
     await show("Gem Smoke");
-    expect(panel.textContent).toContain("Start");
-    expect(panel.textContent).toContain("End");
+    expect(panel.textContent).not.toContain("Group");
     const values = [
       ...panel.querySelectorAll<HTMLInputElement>('input[type="number"]'),
     ];
-    expect(values.slice(0, 5).map((input) => input.valueAsNumber)).toEqual([
-      80, 60, 55, 29, 125,
+    expect(values.slice(0, 3).map((input) => input.valueAsNumber)).toEqual([
+      80, 60, 55,
     ]);
-    expect(values[4].max).toBe("");
+    values[3].scrollIntoView();
+    await act(async () => {
+      await userEvent.fill(values[3], "50");
+      values[3].blur();
+    });
+    expect($props.get().get("group")?.value).toBe("none");
+    expect(
+      [...$props.get().values()].find(
+        (prop) => prop.name === "parameterOverrides-example-value"
+      )?.value
+    ).toBe(0.5);
+    await act(async () => serverSyncStore.undo());
+    expect($props.get().get("group")?.value).toBe("nearest");
+    expect(
+      [...$props.get().values()].find(
+        (prop) => prop.name === "parameterOverrides-example-value"
+      )
+    ).toBeUndefined();
+    panel.scrollTop = 0;
     const controls = [
       ...panel.querySelectorAll<HTMLElement>(
         '[data-list-item], input[type="number"], [role="combobox"]'
@@ -600,10 +615,7 @@ test("previews a shader only on the selected instance and saves only a selection
       );
     });
     await expect.element(select).toHaveTextContent("File");
-    const group = page.getByText("Nearest", { exact: true }).element();
-    expect(group.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-      select.element().getBoundingClientRect().top
-    );
+    expect(container.textContent).not.toContain("Group");
     expect(container.textContent).toContain("Source");
     expect(container.textContent).toContain("Parameters");
     expect(container.textContent).not.toContain("Fragment");
@@ -899,12 +911,7 @@ test("keeps compact property controls on one row and truncates long labels", asy
     await act(async () =>
       root.render(
         <TooltipProvider>
-          <PlayerControl
-            component="Rive"
-            name="group"
-            instanceId="player"
-            values={new Map()}
-          />
+          {field("playState", lottie.playState, "running")}
           {field(
             "fit",
             {
@@ -1043,7 +1050,7 @@ test("keeps compact property controls on one row and truncates long labels", asy
   }
 });
 
-test("connects a nested Lottie to a named ancestor, chooses an entry by name and disconnects", async () => {
+test("shows bindable Lottie playback controls without legacy group selectors", async () => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -1148,49 +1155,6 @@ test("connects a nested Lottie to a named ancestor, chooses an entry by name and
     $registeredComponentMetas.set(componentMetas);
     $authPermit.set("build");
     selectInstance(["player", "inner", "section", "outer"]);
-    const settings = (id = "player") =>
-      new Map(
-        [...$props.get().values()]
-          .filter((prop) => prop.instanceId === id)
-          .map((prop) => [prop.name, prop.value])
-      );
-    const choose = async (name: string, label: string) => {
-      await act(async () =>
-        root.render(
-          <TooltipProvider>
-            <PlayerControl
-              component="Lottie"
-              instanceId="player"
-              name={name}
-              values={settings()}
-            >
-              {null}
-            </PlayerControl>
-          </TooltipProvider>
-        )
-      );
-      const field = name === "group" ? "Group" : "Animation";
-      expect(
-        [...container.querySelectorAll("button")].some(
-          (button) => button.textContent === field
-        )
-      ).toBe(true);
-      const button = container.querySelector<HTMLElement>('[role="combobox"]')!;
-      await act(async () => userEvent.click(button));
-      const option = [
-        ...document.querySelectorAll<HTMLElement>('[role="option"]'),
-      ].find((item) => item.textContent?.trim() === label);
-      if (label === "Logo") {
-        expect(
-          document.querySelector('[role="listbox"]')?.textContent
-        ).not.toContain("Cards");
-      }
-      expect(option).toBeDefined();
-      await act(async () => userEvent.click(option!));
-    };
-    await choose("group", "Cards");
-    expect(settings().get("group")).toBe("outer");
-    expect(settings().get("animation")).toBe("Fade");
     act(() => {
       executeRuntimeMutation({
         id: "instances.updateProps",
@@ -1201,6 +1165,12 @@ test("connects a nested Lottie to a named ancestor, chooses an entry by name and
               name: "src",
               type: "asset",
               value: "asset",
+            },
+            {
+              instanceId: "player",
+              name: "group",
+              type: "string",
+              value: "outer",
             },
           ],
         },
@@ -1232,13 +1202,44 @@ test("connects a nested Lottie to a named ancestor, chooses an entry by name and
     expect(
       source!.compareDocumentPosition(alt!) & Node.DOCUMENT_POSITION_FOLLOWING
     ).not.toBe(0);
-    for (const name of ["Group", "Animation", "Timeline"]) {
+    for (const name of ["Progress", "Play state"]) {
       const label = findLabel(name);
       expect(label).toBeDefined();
       expect(
         alt!.compareDocumentPosition(label!) & Node.DOCUMENT_POSITION_FOLLOWING
       ).not.toBe(0);
     }
+    for (const name of ["Group", "Animation", "Timeline"]) {
+      expect(findLabel(name)).toBeUndefined();
+    }
+    await act(async () =>
+      page.getByRole("combobox", { name: "Play state" }).click()
+    );
+    expect(
+      page.getByRole("option", { name: "Running" }).element()
+    ).toBeVisible();
+    expect(
+      page.getByRole("option", { name: "Paused" }).element()
+    ).toBeVisible();
+    await act(async () =>
+      page.getByRole("option", { name: "Running" }).click()
+    );
+    expect(
+      [...$props.get().values()].find(
+        (prop) => prop.instanceId === "player" && prop.name === "group"
+      )?.value
+    ).toBe("none");
+    expect(
+      [...$props.get().values()].find(
+        (prop) => prop.instanceId === "player" && prop.name === "playState"
+      )?.value
+    ).toBe("running");
+    await act(async () => serverSyncStore.undo());
+    expect(
+      [...$props.get().values()].find(
+        (prop) => prop.instanceId === "player" && prop.name === "group"
+      )?.value
+    ).toBe("outer");
     await expect
       .poll(() =>
         Array.from(
@@ -1247,142 +1248,6 @@ test("connects a nested Lottie to a named ancestor, chooses an entry by name and
         )
       )
       .toContain("A spinning star");
-    const timeline = async (id: string) => {
-      const component = $instances.get().get(id)!.component;
-      const meta = componentMetas.get(component)?.props?.timeline;
-      if (meta?.control !== "boolean") {
-        throw new Error();
-      }
-      const values = settings(id);
-      await act(async () => {
-        selectInstance([id, "inner", "section", "outer"]);
-        root.render(
-          <TooltipProvider>
-            <PlayerControl
-              component={component}
-              name="timeline"
-              instanceId={id}
-              values={values}
-            >
-              <BooleanControl
-                meta={meta}
-                propName="timeline"
-                prop={undefined}
-                instanceId={id}
-                computedValue={values.get("timeline")}
-                onChange={(value) => {
-                  if (value.type === "boolean") {
-                    executeRuntimeMutation({
-                      id: "instances.updateProps",
-                      input: {
-                        updates: [
-                          { ...value, instanceId: id, name: "timeline" },
-                        ],
-                      },
-                    });
-                  }
-                }}
-              />
-            </PlayerControl>
-          </TooltipProvider>
-        );
-      });
-      return container.querySelector<HTMLElement>('[role="switch"]')!;
-    };
-    act(() => {
-      executeRuntimeMutation({
-        id: "instances.updateProps",
-        input: {
-          updates: [
-            {
-              type: "string",
-              name: "group",
-              instanceId: "video",
-              value: "outer",
-            },
-          ],
-        },
-      });
-    });
-    const videoSwitch = await timeline("video");
-    await act(async () => userEvent.click(videoSwitch));
-    expect((await timeline("video")).getAttribute("aria-checked")).toBe("true");
-    expect((await timeline("player")).getAttribute("aria-checked")).toBe(
-      "false"
-    );
-    expect(settings("video").get("animation")).toBe("Fade");
-    await choose("animation", "Rotate");
-    expect(settings().get("animation")).toBe("Rotate");
-    await choose("animation", "3");
-    expect(settings().get("animation")).toBe("3");
-    await choose("animation", "Legacy (5)");
-    expect(settings().get("animation")).toBe("Legacy 2");
-    const action = $props.get().get("action");
-    expect(
-      action?.type === "animationAction" &&
-        action.value.animations.map((entry) => entry.name)
-    ).toEqual(["Fade", "Rotate", "3", "Legacy", "Legacy 2"]);
-    await choose("group", "None");
-    expect(settings().has("group")).toBe(false);
-    expect(settings().has("animation")).toBe(false);
-    const tree = new Map($instances.get());
-    tree.set("section", {
-      type: "instance",
-      component: "Slot",
-      id: "section",
-      children: [{ type: "id", value: "fragment" }],
-    });
-    tree.set("fragment", {
-      type: "instance",
-      component: "Fragment",
-      id: "fragment",
-      children: [{ type: "id", value: "inner" }],
-    });
-    act(() => {
-      $instances.set(tree);
-      selectInstance(["player", "inner", "fragment", "section", "outer"]);
-    });
-    await choose("group", "Logo");
-    expect(settings().get("group")).toBe("inner");
-    expect(settings().get("animation")).toBe("");
-    const wrapped = new Map(tree);
-    wrapped.set("inner", {
-      ...tree.get("inner")!,
-      children: [{ type: "id", value: "wrapper" }],
-    });
-    wrapped.set("wrapper", {
-      id: "wrapper",
-      type: "instance",
-      component: "@webstudio-is/sdk-components-animation:VideoAnimation",
-      children: [{ type: "id", value: "player" }],
-    });
-    act(() => {
-      $instances.set(wrapped);
-      selectInstance([
-        "player",
-        "wrapper",
-        "inner",
-        "fragment",
-        "section",
-        "outer",
-      ]);
-    });
-    await choose("group", "None");
-    expect(settings().has("group")).toBe(false);
-    expect(settings().has("animation")).toBe(false);
-    act(() =>
-      root.render(
-        <PlayerControl
-          component="Video"
-          instanceId="player"
-          name="group"
-          values={settings()}
-        >
-          {null}
-        </PlayerControl>
-      )
-    );
-    expect(container.querySelector('[role="combobox"]')).toBeNull();
   } finally {
     act(() => root.unmount());
     container.remove();
@@ -1403,7 +1268,7 @@ const setModelOptions = (selector: string, options: PropOptions) =>
     modelProperties: { options: [], properties: getModelProperties(options) },
   });
 
-test("adds, connects and removes Rive properties independently", async () => {
+test("adds, edits and removes Rive properties independently", async () => {
   const container = document.createElement("div");
   container.dataset.floatingPanelContainer = "";
   container.style.cssText =
@@ -1609,11 +1474,11 @@ test("adds, connects and removes Rive properties independently", async () => {
     const modelLabel = labels.find(
       (button) => button.textContent?.trim() === "Model properties"
     )!;
-    const groupLabel = labels.find(
-      (button) => button.textContent?.trim() === "Group"
+    const altLabel = labels.find(
+      (button) => button.textContent?.trim() === "Alt"
     )!;
     expect(modelLabel.getBoundingClientRect().left).toBeCloseTo(
-      groupLabel.getBoundingClientRect().left,
+      altLabel.getBoundingClientRect().left,
       0
     );
     expect(openProperties!.getBoundingClientRect().top).toBeCloseTo(
@@ -1621,7 +1486,7 @@ test("adds, connects and removes Rive properties independently", async () => {
       -1
     );
     const panelLeft = container.getBoundingClientRect().left;
-    const inset = groupLabel.getBoundingClientRect().left - panelLeft;
+    const inset = altLabel.getBoundingClientRect().left - panelLeft;
     expect(openProperties!.getBoundingClientRect().right).toBeCloseTo(
       panelLeft + container.clientWidth - inset,
       0
@@ -1654,56 +1519,34 @@ test("adds, connects and removes Rive properties independently", async () => {
     await act(async () => userEvent.click(removeNested!));
     expect(rows().map((prop) => prop.value)).toEqual([["rootNumber"]]);
     expect(openProperties?.textContent).toContain("1 property");
-    await choose("None", "Cards");
-    await choose("Fade", "Rotate");
-    expect(rows().find((prop) => prop.name.endsWith("-animation"))?.value).toBe(
-      "Rotate"
-    );
-    expect(panel.textContent).toContain("Start");
-    expect(panel.textContent).toContain("End");
+    expect(panel.textContent).not.toContain("Group");
     await add(panel, "enabled");
-    await choose("None", "Cards");
-    const start = panel.querySelector<HTMLInputElement>(
-      'input[aria-label="Start"]'
-    );
-    expect(start).toBeTruthy();
-    await act(async () => userEvent.fill(start!, "50%"));
-    await act(async () => userEvent.keyboard("{Enter}"));
-    await expect
-      .poll(() => rows().find((prop) => prop.name.endsWith("-start"))?.value)
-      .toBe(0.5);
     const remove = panel.querySelector<HTMLButtonElement>(
       'button[aria-label="Remove"]'
     );
     await act(async () => userEvent.click(remove!));
-    expect(rows().map((prop) => prop.value)).toEqual([
-      ["enabled"],
-      "outer",
-      "Fade",
-      0.5,
-    ]);
+    expect(rows().map((prop) => prop.value)).toEqual([["enabled"]]);
     await add(panel, "rootColor");
     expect(panel.querySelectorAll("color-input")).toHaveLength(1);
-    await choose("None", "Cards");
     const colors = panel.querySelectorAll("color-input");
-    expect(colors).toHaveLength(2);
+    expect(colors).toHaveLength(1);
     const instanceKey = getInstanceKey(selector);
     const colorName = rows().find(
       (prop) => Array.isArray(prop.value) && prop.value[0] === "rootColor"
     )!.name;
     const endName =
-      getPropRowField(colorName, "modelProperties")!.prefix + "end";
+      getPropRowField(colorName, "modelProperties")!.prefix + "value";
     const saved = () => rows().find((prop) => prop.name === endName)?.value;
     const preview = () =>
       $memoryProps.get().get(instanceKey)?.get(endName)?.value;
     const change = (value: string) =>
       act(() => {
-        colors[1].dispatchEvent(
+        colors[0].dispatchEvent(
           new CustomEvent("change", { detail: { value, colorspace: "hex" } })
         );
       });
     act(() => {
-      colors[1].dispatchEvent(new Event("open"));
+      colors[0].dispatchEvent(new Event("open"));
     });
     change("#0070ff");
     expect(
@@ -1715,12 +1558,12 @@ test("adds, connects and removes Rive properties independently", async () => {
     expect(saved()).toBeUndefined();
     act(() => {
       document.dispatchEvent(new Event("pointerup"));
-      colors[1].dispatchEvent(new Event("close"));
+      colors[0].dispatchEvent(new Event("close"));
     });
     expect(preview()).toBeUndefined();
     expect(saved()).toBe("#0070ff");
     act(() => {
-      colors[1].dispatchEvent(new Event("open"));
+      colors[0].dispatchEvent(new Event("open"));
     });
     change("#23567a");
     expect(preview()).toBe("#23567a");
@@ -1747,7 +1590,7 @@ test("adds, connects and removes Rive properties independently", async () => {
       })
     );
     expect(panel.querySelector('[role="alert"]')).toBeNull();
-    expect(panel.querySelectorAll("color-input")).toHaveLength(2);
+    expect(panel.querySelectorAll("color-input")).toHaveLength(1);
     expect(preview()).toBeUndefined();
     expect(saved()).toBe("#0070ff");
 
@@ -1778,9 +1621,7 @@ test("adds, connects and removes Rive properties independently", async () => {
     const inputPanel = document.querySelector<HTMLElement>('[role="dialog"]')!;
     await add(inputPanel, "enabled");
     await add(inputPanel, "fire");
-    expect(inputPanel.querySelectorAll('[role="combobox"]').length).toBe(2);
-    await choose("None", "Cards", inputPanel);
-    expect(inputPanel.textContent).toContain("Start");
+    expect(inputPanel.textContent).not.toContain("Group");
     expect(
       rows()
         .filter(

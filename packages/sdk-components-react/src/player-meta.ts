@@ -2,6 +2,21 @@ import type { PropMeta } from "@webstudio-is/sdk";
 
 export const playerPropertyFields = ["group", "animation", "start", "end"];
 
+export const playerProgress = {
+  label: "Progress",
+  type: "number",
+  control: "number",
+  required: false,
+} satisfies PropMeta;
+
+export const playerPlayState = {
+  label: "Play state",
+  type: "string",
+  control: "select",
+  required: false,
+  options: ["running", "paused"],
+} satisfies PropMeta;
+
 export const playerSource = (accept: string) =>
   ({
     label: "Source",

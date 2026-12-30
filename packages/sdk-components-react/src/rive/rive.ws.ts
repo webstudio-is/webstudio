@@ -17,9 +17,6 @@ export const meta: WsComponentMeta = {
   contentModel: { category: "instance", children: [] },
   presetStyle: { div },
   initialProps: [
-    "group",
-    "animation",
-    "timeline",
     "src",
     "alt",
     "modelProperties",

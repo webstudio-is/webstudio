@@ -1,6 +1,8 @@
 import {
   playerObject,
   playerProps,
+  playerProgress,
+  playerPlayState,
   playerSelect,
   playerSource,
 } from "../player-meta";
@@ -19,9 +21,8 @@ export const meta: WsComponentMeta = {
   initialProps: [
     "src",
     "alt",
-    "group",
-    "animation",
-    "timeline",
+    "progress",
+    "playState",
     "animationId",
     "stateMachine",
     "inputs",
@@ -38,6 +39,8 @@ export const meta: WsComponentMeta = {
   props: {
     ...props,
     ...playerProps,
+    progress: playerProgress,
+    playState: playerPlayState,
     group: { ...playerProps.group, label: "Group" },
     player: {
       ...props.player,

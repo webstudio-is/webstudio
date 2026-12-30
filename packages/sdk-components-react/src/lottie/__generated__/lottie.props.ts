@@ -48,6 +48,13 @@ export const props: Record<string, PropMeta> = {
     defaultValue: "Full",
     options: ["Auto", "Lightweight", "Full"],
   },
+  playState: {
+    required: false,
+    control: "radio",
+    type: "string",
+    options: ["running", "paused"],
+  },
+  progress: { required: false, control: "number", type: "number" },
   speed: {
     required: false,
     control: "number",

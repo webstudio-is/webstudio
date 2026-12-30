@@ -44,6 +44,7 @@ const OptionsSelect = ({
   onPreview,
   separatorAfter,
   normalizeOption,
+  getOptionLabel,
 }: ControlProps<"select">) => {
   const id = useId();
   const preview = useRef(onPreview);
@@ -79,6 +80,7 @@ const OptionsSelect = ({
             disabled={readOnly}
             value={value}
             options={options}
+            getLabel={getOptionLabel}
             separatorAfter={separatorAfter}
             onItemHighlight={onPreview}
             onOpenChange={(open) => {

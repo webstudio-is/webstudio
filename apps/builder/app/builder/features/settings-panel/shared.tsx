@@ -85,6 +85,7 @@ export type ControlProps<Control> = {
   onPreview?: (value: string | undefined) => void;
   separatorAfter?: string;
   normalizeOption?: (value: string) => string;
+  getOptionLabel?: (value: string) => string;
   numberProps?: Pick<
     ComponentProps<typeof NumberField>,
     "min" | "max" | "step" | "increment"
