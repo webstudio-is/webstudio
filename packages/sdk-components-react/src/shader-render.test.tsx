@@ -278,6 +278,40 @@ test("loads visible files, cancels stale requests and restores pasted code", asy
   expect(requests).toEqual(["GET /first.frag", "GET /download?v=2"]);
 });
 
+test("keeps the same file while parameters change during and after loading", async () => {
+  const { visible, uniform1f } = setupRenderer();
+  vi.stubGlobal("matchMedia", () => new EventTarget());
+  let requests = 0;
+  let finish: (() => void) | undefined;
+  const src = await serveShader((_request, response) => {
+    requests++;
+    if (requests === 1) {
+      finish = () => response.end("shader");
+    } else {
+      response.end("shader");
+    }
+  });
+  const shader = (parameters: string) => (
+    <Preview shader="File" src={src} parameters={parameters} />
+  );
+  const view = render(shader("{}"));
+  act(visible);
+  await waitFor(() => expect(finish).toBeDefined());
+  view.rerender(shader('{"amount":3}'));
+  finish!();
+  await waitFor(() =>
+    expect(uniform1f).toHaveBeenCalledWith({ name: "amount" }, 3)
+  );
+  view.rerender(shader("{"));
+  expect(view.container.querySelector("canvas")).toBeNull();
+  expect(view.container.textContent).not.toBe("");
+  view.rerender(shader('{"amount":3,"scale":2}'));
+  await waitFor(() =>
+    expect(uniform1f).toHaveBeenCalledWith({ name: "scale" }, 2)
+  );
+  expect(requests).toBe(1);
+});
+
 test("loads relative files without inheriting credentials from the page", async () => {
   const { visible, shaderSource } = setupRenderer();
   vi.stubGlobal("matchMedia", () => new EventTarget());
@@ -397,33 +431,41 @@ test("switches Paper effects and restores custom shader code", async () => {
   );
 });
 
-test("applies input overrides to a selected Paper effect", async () => {
+test("updates a bound preset number without resetting the parameter controls", async () => {
   const { visible, uniform1f } = setupRenderer([
     { name: "u_swirl", size: 1, type: 0x1406 } as WebGLActiveInfo,
   ]);
   vi.stubGlobal("matchMedia", () => new EventTarget());
-  const view = render(
-    <Preview shader="Mesh Gradient" parameterOverrides={{ u_swirl: 0.7 }} />
+  const setPropOptions = vi.fn();
+  const shader = (value: number, speed?: number) => (
+    <ReactSdkContext.Consumer>
+      {(context) => (
+        <ReactSdkContext.Provider
+          value={{ ...context, renderer: "canvas", setPropOptions }}
+        >
+          <Shader
+            shader="Mesh Gradient"
+            data-ws-selector="hero"
+            parameterOverrides={{ u_swirl: value }}
+            speed={speed}
+          />
+        </ReactSdkContext.Provider>
+      )}
+    </ReactSdkContext.Consumer>
   );
+  const view = render(shader(0.7));
   act(visible);
   await waitFor(() =>
     expect(uniform1f).toHaveBeenCalledWith({ name: "u_swirl" }, 0.7)
   );
-  view.rerender(
-    <Preview shader="Mesh Gradient" parameterOverrides={{ u_swirl: 0.3 }} />
-  );
+  expect(setPropOptions).toHaveBeenCalled();
+  setPropOptions.mockClear();
+  view.rerender(shader(0.3));
   await waitFor(() =>
     expect(uniform1f).toHaveBeenCalledWith({ name: "u_swirl" }, 0.3)
   );
-  await act(async () =>
-    view.rerender(
-      <Preview
-        shader="Mesh Gradient"
-        speed={0}
-        parameterOverrides={{ u_swirl: 0.3 }}
-      />
-    )
-  );
+  expect(setPropOptions).not.toHaveBeenCalled();
+  await act(async () => view.rerender(shader(0.3, 0)));
   expect(
     uniform1f.mock.calls
       .filter(([location]) => location.name === "u_swirl")
@@ -556,7 +598,7 @@ test("keeps textures and timeline position across edits during and after loading
         code="shader"
         group="nearest"
         timeline
-        parameters={JSON.stringify({ image, amount })}
+        parameters={{ image, amount }}
       />
     </AnimationGroupContext.Provider>
   );
@@ -656,12 +698,13 @@ test("scrubs shader time in seconds and reverses with the animation", async () =
   const group = {
     connect: () => ({ $progress: progress, $visible: atom(true) }),
   };
-  const shader = (frame: number) => (
+  const shader = (frame: number, timeline = true) => (
     <AnimationGroupContext.Provider value={group}>
       <Preview
         code="shader"
         group="nearest"
-        timeline
+        timeline={timeline}
+        speed={0}
         parameter="u_time"
         startValue={2}
         endValue={6}
@@ -680,6 +723,8 @@ test("scrubs shader time in seconds and reverses with the animation", async () =
   );
   view.rerender(shader(10000));
   expect(uniform1f).toHaveBeenLastCalledWith({ name: "u_time" }, 3);
+  view.rerender(shader(0, false));
+  expect(uniform1f).toHaveBeenLastCalledWith({ name: "u_time" }, 0);
   view.unmount();
   expect(progress.lc).toBe(0);
 });

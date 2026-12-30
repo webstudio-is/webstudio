@@ -55,9 +55,10 @@ export const createComponentOptionsResolver =
         "shader" in source ? getShaderEffect(source.shader) : undefined;
       const shader = effect
         ? parseShader({
+            ...source,
             builtIn: true,
+            maxColorCount: effect.maxColorCount,
             code: (await effect.load()).code,
-            timelineParameter: source.timelineParameter,
           })
         : "parameters" in source
           ? parseShader(source)

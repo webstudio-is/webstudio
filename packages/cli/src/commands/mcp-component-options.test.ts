@@ -564,3 +564,25 @@ test("discovers the built-in shader's real inputs without a renderer", async () 
     inspect({ shader: "unknown" }, {}, "Shader")
   ).rejects.toMatchObject({ code: "COMPONENT_SOURCE_UNAVAILABLE" });
 });
+
+test("discovers built-in Shader palette stops up to the effect's limit", async () => {
+  const shader = "God Rays";
+  const colors = ["red", "green", "blue", "white", "black"];
+  const inspectPalette = (u_colors: string[]) =>
+    inspect({ shader, parameterOverrides: { u_colors } }, {}, "Shader");
+  const result = await inspectPalette(colors);
+  expect(result.structuredContent.data).toMatchObject({
+    props: {
+      parameterOverrides: {
+        properties: {
+          "u_colors[4]": { control: "color", defaultValue: "black" },
+        },
+      },
+    },
+  });
+  const oversized = await inspectPalette([...colors, "purple"]);
+  const preset = await inspect({ shader }, {}, "Shader");
+  expect(oversized.structuredContent.data).toEqual(
+    preset.structuredContent.data
+  );
+});

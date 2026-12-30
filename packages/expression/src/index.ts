@@ -708,7 +708,9 @@ export const transpileExpression = ({
 }) => {
   let root;
   try {
-    root = parseCompleteExpression(expression);
+    root = parseCompleteExpression(expression, {
+      preserveParens: replaceMember !== undefined,
+    });
   } catch (error) {
     const message = (error as Error).message;
     // throw new error to trace error in our code instead of acorn
@@ -761,9 +763,14 @@ export const transpileExpression = ({
       });
     },
     MemberExpression(node) {
-      if (replaceMember && node.object.type === "Identifier") {
+      if (
+        replaceMember &&
+        (node.object.type === "Identifier" ||
+          node.object.type === "ParenthesizedExpression")
+      ) {
         const path = getStaticMemberPath(node);
-        const key = path && replaceMember(path[0], path[1]);
+        const key =
+          path?.length === 2 ? replaceMember(path[0], path[1]) : undefined;
         if (key !== undefined) {
           const access = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(key)
             ? "." + key

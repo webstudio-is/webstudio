@@ -2838,3 +2838,77 @@ test.each(["Return", "Event"])(
     expect(helpers.has("AnimationBindings")).toBe(true);
   }
 );
+
+test("outer animation samples preserve nested animation actions", async () => {
+  const Group = createTemplateComponentFixture(
+    "@webstudio-is/sdk-components-animation:AnimateChildren"
+  );
+  const data = renderData(
+    <Body ws:id="body">
+      <Group ws:id="outer">
+        <Box ws:id="target">
+          <Group ws:id="inner" />
+        </Box>
+      </Group>
+    </Body>
+  );
+  data.props.set("title", {
+    id: "title",
+    instanceId: "target",
+    name: "title",
+    type: "expression",
+    value: encodeDataVariableId("$animation$outer") + ".Fade.progress",
+  });
+  const action = {
+    id: "action",
+    instanceId: "inner",
+    name: "action",
+    type: "animationAction" as const,
+    value: {
+      type: "view" as const,
+      animations: [{ name: "Slide", keyframes: [], timing: {} }],
+    },
+  };
+  data.props.set(action.id, action);
+  const scope = createScope();
+  const policy = createAnimationBindingPolicy({ ...data, scope });
+  const generate = async () => {
+    const jsx = generateManagedFormComponent({
+      ...data,
+      policy,
+      classesMap: new Map(),
+      scope,
+      name: "Page",
+      rootInstanceId: "body",
+      parameters: [],
+      metas: new Map(),
+    });
+    const { code } = await transform(jsx, {
+      loader: "tsx",
+      jsxFactory: "createElement",
+      jsxFragment: "Fragment",
+    });
+    const renderTarget = new Function(
+      "createElement",
+      "Fragment",
+      "Body",
+      "AnimateChildren",
+      "Box",
+      "AnimationBindings",
+      code + "return Page().props.children.props.children.props.children;"
+    )(createElement, ReactFragment, "main", "div", "section", "binding");
+    return (progress: number) =>
+      renderTarget([{ Fade: { progress } }]).props.children.props;
+  };
+  const sample = await generate();
+  const first = sample(0.25);
+  const next = sample(0.75);
+  expect(first.title).toBe(0.25);
+  expect(next.title).toBe(0.75);
+  expect(first.children.props.action).toEqual(action.value);
+  expect(next.children.props.action).toBe(first.children.props.action);
+
+  action.value.animations[0].name = "Reveal";
+  const updated = await generate();
+  expect(updated(0.75).children.props.action).toEqual(action.value);
+});

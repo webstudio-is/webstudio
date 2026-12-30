@@ -108,7 +108,24 @@ export const createAnimationBindingPolicy = ({
   if (!bindings.size) {
     return;
   }
+  const declarations = new Map<string, string>();
   return {
+    declarations,
+    // A new action object restarts a nested group's effects on every sample.
+    hoistProp(prop, value) {
+      if (prop.type !== "animationAction") {
+        return;
+      }
+      const name = scope.getName(
+        `animationAction:${prop.id}`,
+        "animationAction"
+      );
+      declarations.set(
+        name,
+        `const ${name}: import("@webstudio-is/sdk").AnimationAction = ${value}\n`
+      );
+      return name;
+    },
     // Limit virtual sources to this instance's own expressions. A stale
     // reference inside a Slot must not capture a surrounding render argument.
     instanceSources(instance, dataSources) {

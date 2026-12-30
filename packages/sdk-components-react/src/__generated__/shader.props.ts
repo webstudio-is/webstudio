@@ -19,12 +19,6 @@ export const props: Record<string, PropMeta> = {
     type: "string",
     defaultValue: "u_progress",
   },
-  parameters: {
-    required: false,
-    control: "text",
-    type: "string",
-    defaultValue: "{}",
-  },
   shader: { required: false, control: "text", type: "string" },
   speed: { required: false, control: "number", type: "number" },
   src: {

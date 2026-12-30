@@ -647,6 +647,7 @@ const sourceSelection = {
 const componentSource = z.union([
   z.strictObject({
     shader: z.string(),
+    parameterOverrides: z.record(z.string(), z.unknown()).optional(),
     timelineParameter: z.string().optional(),
   }),
   z.strictObject({

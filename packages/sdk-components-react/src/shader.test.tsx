@@ -1,5 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
+import { generateWebstudioComponent } from "@webstudio-is/react-sdk";
+import { createScope } from "@webstudio-is/sdk";
+import {
+  createTemplateComponentFixture,
+  expression,
+  renderData,
+  Variable,
+} from "@webstudio-is/template";
 import { Shader } from "./shader";
 import { meta } from "./shader.ws";
 import { getShaderOptions, parseShader } from "./shader-options";
@@ -7,6 +15,29 @@ import { paperEffects } from "./__generated__/paper-effects";
 
 const parseParameters = (parameters: string) =>
   parseShader({ parameters })?.values;
+
+test("publishes bound Shader parameters as JSON and fragment code as text", () => {
+  const TemplateShader = createTemplateComponentFixture("Shader");
+  const parameters = new Variable("inputs", { amount: 0.4 });
+  const code = new Variable("fragment", "shader");
+  const generated = generateWebstudioComponent({
+    classesMap: new Map(),
+    scope: createScope(),
+    name: "Page",
+    rootInstanceId: "shader",
+    parameters: [],
+    metas: new Map([["Shader", meta]]),
+    ...renderData(
+      <TemplateShader
+        ws:id="shader"
+        parameters={expression`${parameters}`}
+        code={expression`${code}`}
+      />
+    ),
+  });
+  expect(generated).toContain("parameters={inputs}");
+  expect(generated).toContain("String(fragment)");
+});
 
 test("reads a bound JSON object like a saved parameter string", () => {
   const parameters = { amount: 0.4, offset: [1, 2] };

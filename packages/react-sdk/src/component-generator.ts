@@ -50,6 +50,8 @@ export type PublishedContentBlock = Readonly<{
 }>;
 
 export type ComponentGenerationPolicy = {
+  declarations?: Map<string, string>;
+  hoistProp?: (prop: Prop, value: string) => string | undefined;
   instanceSources?: (
     instance: Instance,
     dataSources: DataSources
@@ -310,17 +312,21 @@ export const generateJsxElement = ({
       dataSources,
       usedDataSources,
     });
+    if (propValue !== undefined) {
+      propValue = policy?.hoistProp?.(prop, propValue) ?? propValue;
+    }
+    const propMeta = meta?.props?.[prop.name];
     if (
       instance.component !== collectionComponent &&
-      meta?.props?.[prop.name]?.type === "string" &&
-      meta?.props?.[prop.name]?.control !== "json-code" &&
+      propMeta?.type === "string" &&
+      propMeta.control !== "json-code" &&
+      !(propMeta.control === "code" && propMeta.language === "json") &&
       (prop.type === "expression" || prop.type === "parameter")
     ) {
       propValue = `${propValue} == null ? ${propValue} : String(${propValue})`;
     }
 
     if (prop.type === "resource") {
-      const propMeta = meta?.props?.[prop.name];
       const resource = resources?.get(prop.value);
       if (propMeta?.type === "resource" && resource !== undefined) {
         for (const propName of propMeta.generatedProps ?? []) {
@@ -905,7 +911,9 @@ export const generateWebstudioComponent = ({
     }
   }
 
-  let generatedComponent = "";
+  let generatedComponent = Array.from(
+    policy?.declarations?.values() ?? []
+  ).join("");
   generatedComponent += `const ${name} = (${generatedProps}) => {\n`;
   generatedComponent += `${generatedParameters}`;
   generatedComponent += `${generatedDataSources}`;

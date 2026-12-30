@@ -43,7 +43,7 @@ type Props = Omit<ComponentProps<"div">, "children"> &
     src?: string;
     $webstudio$canvasOnly$assetId?: string;
     shader?: string;
-    parameters?: string;
+    parameters?: string | Record<string, unknown>;
     parameterOverrides?: Record<string, unknown>;
     [selectorIdAttribute]?: string;
     parameter?: string;
@@ -153,11 +153,62 @@ const loadFragment = async (src: string, signal: AbortSignal) => {
   return code;
 };
 
+// A texture or input change rebuilds the WebGL surface, but the file request
+// belongs to the visible source and can still be in flight during that edit.
+const ShaderSource = ({
+  src,
+  surfaceKey,
+  ...props
+}: ComponentProps<typeof Surface> & { src?: string; surfaceKey: string }) => {
+  const { renderer } = useContext(ReactSdkContext);
+  const [fragment, setFragment] = useState<string>();
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    if (!src) {
+      return;
+    }
+    const request = new AbortController();
+    const { signal } = request;
+    const timer = setTimeout(() => {
+      request.abort();
+      setError(fileError);
+    }, 10_000);
+    loadFragment(src, signal)
+      .then((code) => {
+        if (signal.aborted) {
+          return;
+        }
+        if (!code) {
+          setError(selectFile);
+          return;
+        }
+        setFragment(code);
+      })
+      .catch((error) => {
+        if (!signal.aborted) {
+          setError(
+            error instanceof ByteLimitExceededError
+              ? "Shader file is too large."
+              : fileError
+          );
+        }
+      })
+      .finally(() => clearTimeout(timer));
+    return () => {
+      clearTimeout(timer);
+      request.abort();
+    };
+  }, [src]);
+  if (src && props.values && !fragment) {
+    return renderer === "canvas" ? error : null;
+  }
+  return <Surface key={surfaceKey} {...props} code={fragment ?? props.code} />;
+};
+
 const Surface = ({
   hostRef,
   onLink,
   code,
-  src,
   values,
   mipmaps,
   imageMask,
@@ -181,7 +232,6 @@ const Surface = ({
 > &
   Pick<
     Props,
-    | "src"
     | "parameterOverrides"
     | "animation"
     | "timeline"
@@ -216,41 +266,17 @@ const Surface = ({
     if (!initialValues) {
       return;
     }
-    const request = new AbortController();
-    const { signal } = request;
+    let stale = false;
     let maskUrl: string | undefined;
     const load = async () => {
-      let fragmentShader: string | undefined = code;
-      if (src) {
-        const timer = setTimeout(() => {
-          if (!signal.aborted) {
-            request.abort();
-            setError(fileError);
-          }
-        }, 10_000);
-        try {
-          fragmentShader = await loadFragment(src, signal);
-        } catch (error) {
-          if (!signal.aborted) {
-            setError(
-              error instanceof ByteLimitExceededError
-                ? "Shader file is too large."
-                : fileError
-            );
-          }
-          return;
-        } finally {
-          clearTimeout(timer);
-        }
-      }
-      if (signal.aborted) {
-        return;
-      }
-      if (!fragmentShader) {
+      if (!code) {
         setError(selectFile);
         return;
       }
       const { ShaderMount } = await import("./__generated__/paper");
+      if (stale) {
+        return;
+      }
       const data: Mount["uniforms"] = Object.fromEntries(
         Object.entries(initialValues).map(([name, value]) => [
           name,
@@ -260,40 +286,38 @@ const Surface = ({
       if (noiseTexture) {
         const { getShaderNoiseTexture } =
           await import("./__generated__/paper-noise");
-        if (signal.aborted) {
+        if (stale) {
           return;
         }
         data.u_noiseTexture = getShaderNoiseTexture();
       }
       if (imageMask && typeof data.u_image === "string" && data.u_image) {
         const { prepareMask } = await import("./__generated__/paper-mask");
-        if (signal.aborted) {
+        if (stale) {
           return;
         }
         const blob = await prepareMask(imageMask, data.u_image);
-        if (signal.aborted) {
+        if (stale) {
           return;
         }
         maskUrl = URL.createObjectURL(blob);
         data.u_image = maskUrl;
       }
-      if (!signal.aborted) {
-        setSource({ fragmentShader, uniforms: data });
-        setPaper(() => ShaderMount);
-      }
+      setSource({ fragmentShader: code, uniforms: data });
+      setPaper(() => ShaderMount);
     };
     load().catch(() => {
-      if (!signal.aborted) {
+      if (!stale) {
         setError("Could not load the shader renderer.");
       }
     });
     return () => {
-      request.abort();
+      stale = true;
       if (maskUrl) {
         URL.revokeObjectURL(maskUrl);
       }
     };
-  }, [initialValues, imageMask, noiseTexture, code, src]);
+  }, [initialValues, imageMask, noiseTexture, code]);
 
   useEffect(() => {
     if (player && onLink) {
@@ -315,15 +339,21 @@ const Surface = ({
     return () => canvas.removeEventListener("webglcontextlost", lost);
   }, [player]);
 
+  // Scrubbing changes Paper's frame even when its frame prop stays at zero.
+  const playbackFrame = controller && timeline ? undefined : frame;
+  useEffect(() => {
+    const target = playbackFrame ?? 0;
+    if (player && !error && !scrubTime && player.getCurrentFrame() !== target) {
+      player.setFrame(target);
+    }
+  }, [player, scrubTime, playbackFrame, error]);
+
   useEffect(() => {
     if (!player || error) {
       return;
     }
     player.setSpeed(0);
     if (controller && timeline) {
-      if (!scrubTime) {
-        player.setFrame(0);
-      }
       return;
     }
     const source = controller?.connect(player.parentElement, animation);
@@ -339,7 +369,7 @@ const Surface = ({
     update();
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
-  }, [player, controller, animation, timeline, scrubTime, speed, error]);
+  }, [player, controller, animation, timeline, speed, error]);
 
   useEffect(() => {
     if (!player || !controller || !scrubTime || error) {
@@ -367,7 +397,7 @@ const Surface = ({
         {...source}
         hostRef={hostRef}
         mipmaps={mipmaps}
-        frame={controller && timeline ? 0 : frame}
+        frame={playbackFrame}
         minPixelRatio={minPixelRatio}
         maxPixelCount={maxPixelCount}
         onShaderReady={setPlayer}
@@ -510,6 +540,17 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
         end: endValue,
       });
     }
+    // Numeric and boolean samples go straight to Uniform. Only choices,
+    // textures and preset palettes affect parsing.
+    const configuration = JSON.stringify(
+      Object.entries(parameterOverrides ?? {}).filter(
+        ([name, value]) =>
+          typeof value === "string" ||
+          (name === "u_colors" &&
+            Array.isArray(value) &&
+            value.every((color) => typeof color === "string"))
+      )
+    );
     const shader = useMemo(() => {
       if (
         (custom || file || code) &&
@@ -520,7 +561,7 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
           maxColorCount: effect?.maxColorCount,
           code,
           parameters: effect ? undefined : parameters,
-          parameterOverrides,
+          parameterOverrides: Object.fromEntries(JSON.parse(configuration)),
           timelineParameter: scrubbing ? parameter : undefined,
         });
       }
@@ -534,10 +575,30 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
       isSafeMode,
       parameters,
       parameter,
-      parameterOverrides,
+      configuration,
       scrubbing,
     ]);
     const values = shader?.values;
+    const fileSrc = file ? src : undefined;
+    const surfaceKey = useMemo(
+      () =>
+        JSON.stringify([
+          custom ? shader?.code : shaderName,
+          shader?.mipmaps,
+          shader?.imageMask,
+          shader?.noiseTexture,
+          values &&
+            Object.keys(values)
+              .sort()
+              .map((name) => [
+                name,
+                typeof values[name] === "string" && !shaderColor(values[name])
+                  ? values[name]
+                  : undefined,
+              ]),
+        ]),
+      [custom, shader, shaderName, values]
+    );
     const ratio = minPixelRatio ?? shader?.minPixelRatio ?? 1;
     const pixels = maxPixelCount ?? shader?.maxPixelCount ?? 2073600;
     useEffect(() => {
@@ -556,30 +617,15 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
         {(file ? src : code)
           ? !isSafeMode &&
             visible && (
-              <Surface
+              <ShaderSource
+                key={fileSrc}
                 hostRef={root}
                 onLink={
                   !effect && selector && setPropOptions ? setLinked : undefined
                 }
-                key={JSON.stringify([
-                  custom ? shader?.code : shaderName,
-                  file ? src : undefined,
-                  shader?.mipmaps,
-                  shader?.imageMask,
-                  shader?.noiseTexture,
-                  values &&
-                    Object.keys(values)
-                      .sort()
-                      .map((name) => [
-                        name,
-                        typeof values[name] === "string" &&
-                        !shaderColor(values[name])
-                          ? values[name]
-                          : undefined,
-                      ]),
-                ])}
+                surfaceKey={surfaceKey}
                 code={shader?.code ?? code ?? ""}
-                src={file ? src : undefined}
+                src={fileSrc}
                 mipmaps={shader?.mipmaps}
                 imageMask={shader?.imageMask}
                 noiseTexture={shader?.noiseTexture}
