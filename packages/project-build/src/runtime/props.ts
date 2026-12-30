@@ -15,7 +15,6 @@ import {
   findWritableContentBlockDocumentBindings,
   getExpressionBindingError,
   expressionBindingMode,
-  findTreeInstanceIdsExcludingSlotDescendants,
   type Instances,
   type Props,
   type AnimationAction,
@@ -25,10 +24,7 @@ import {
   type Prop,
   type PropMeta,
 } from "@webstudio-is/sdk";
-import {
-  componentMetas,
-  getAncestorReferenceMeta,
-} from "@webstudio-is/sdk-components-registry/metas";
+import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 import {
   findDuplicateAnimationName,
   getObjectPropRow,
@@ -52,13 +48,8 @@ import { runtimeGeneratedIdInput } from "./generated-id-input";
 import { validateHtmlEmbedCode } from "./html-embed";
 import { createRuntimeMutation } from "./mutation";
 import { keyframesRenameInput } from "./style-utils";
-import {
-  getAncestorReference,
-  assertAncestorReferences,
-} from "./ancestor-reference";
 import { findProp } from "./prop-utils";
 import {
-  applyAnimationDefaults,
   updateAnimationConsumers,
 } from "./animation-selection";
 import { isDynamicPropType } from "./accessibility-analysis";
@@ -807,13 +798,6 @@ export const getPropIdsToDelete = ({
   if (prop) {
     propIds.add(prop.id);
   }
-  const reference = getAncestorReferenceMeta(instanceComponent, propName);
-  if (reference) {
-    const selection = instanceProps.get(reference.selectionProp);
-    if (selection) {
-      propIds.add(selection.id);
-    }
-  }
   if (instanceComponent && propName === "src" && prop) {
     for (const name of getMediaAssetPropNames(instanceComponent)) {
       const metadata = instanceProps.get(name);
@@ -866,51 +850,6 @@ export const getPropDeletePlan = ({
     }
   }
   return { propIds, resourceIds };
-};
-
-export const clearLostAncestorReferences = (
-  { instances, props }: { instances: Instances; props: Props },
-  rootId: string,
-  externalAncestors: readonly string[] = []
-) => {
-  // Slot contents have their own ancestor scope.
-  const moved = findTreeInstanceIdsExcludingSlotDescendants(instances, rootId);
-  const removed = new Set<string>();
-  const descendants = new Map<string, Set<string>>();
-  for (const prop of props.values()) {
-    if (
-      moved.has(prop.instanceId) &&
-      prop.type === "string" &&
-      getAncestorReference(prop, instances) &&
-      !externalAncestors.includes(prop.value)
-    ) {
-      let group = descendants.get(prop.value);
-      if (!group) {
-        group = findTreeInstanceIdsExcludingSlotDescendants(
-          instances,
-          prop.value
-        );
-        descendants.set(prop.value, group);
-      }
-      if (group.has(prop.instanceId)) {
-        continue;
-      }
-      const instance = instances.get(prop.instanceId);
-      if (instance) {
-        const { propIds } = getPropDeletePlan({
-          instance,
-          props: props.values(),
-          propName: prop.name,
-        });
-        for (const id of propIds) {
-          removed.add(id);
-        }
-      }
-    }
-  }
-  for (const id of removed) {
-    props.delete(id);
-  }
 };
 
 export const createPropDeletePayload = ({
@@ -1516,7 +1455,6 @@ export const updateProps = (
     }
     return nextProp.prop;
   });
-  assertAncestorReferences(instances, nextProps);
   const changedInstances: Instances = new Map();
   for (const [index, source] of [...nextProps].entries()) {
     if (source.type === "animationAction") {
@@ -1567,12 +1505,6 @@ export const updateProps = (
       );
     }
   }
-  applyAnimationDefaults({
-    instances,
-    props,
-    nextProps,
-    createId: context.createId,
-  });
   assertReadwritePropBindingsSupported({ instances, props, nextProps });
   const { payload, propIds } = createPropUpsertPayload({
     instances,
@@ -1605,8 +1537,7 @@ export const updateProps = (
 
 export const replacePropText = (
   state: Pick<BuilderState, "instances" | "props">,
-  input: z.infer<typeof replacePropTextInput>,
-  context: { createId: () => string }
+  input: z.infer<typeof replacePropTextInput>
 ) => {
   const { instances, props } = getRequiredPropState(state);
   const instanceIds =
@@ -1680,13 +1611,6 @@ export const replacePropText = (
     value: after,
   })) as Prop[];
   assertObjectProps({ instances, props, nextProps });
-  assertAncestorReferences(instances, nextProps);
-  applyAnimationDefaults({
-    instances,
-    props,
-    nextProps,
-    createId: context.createId,
-  });
   const derived = createPropUpsertPayload({
     instances,
     props: props.values(),

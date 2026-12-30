@@ -1,3 +1,7 @@
+import {
+  ReactSdkContext,
+  defaultReactSdkContext,
+} from "@webstudio-is/react-sdk/runtime";
 import { forwardRef } from "react";
 import { VideoAnimation } from "./video-animation";
 import {
@@ -5,14 +9,10 @@ import {
   type PlayerProgressProps,
 } from "@webstudio-is/sdk-components-react/player-progress";
 import { createRoot } from "react-dom/client";
-import { act } from "react-dom/test-utils";
+import { flushSync } from "react-dom";
 import { expect, test, vi } from "vitest";
 import { Lottie, Video } from "@webstudio-is/sdk-components-react/components";
 import { AnimateChildren } from "./animate-children";
-
-(
-  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-).IS_REACT_ACT_ENVIRONMENT = true;
 
 const createScrollport = () => {
   const scrollport = document.createElement("div");
@@ -22,8 +22,8 @@ const createScrollport = () => {
   return {
     scrollport,
     root,
-    dispose: async () => {
-      await act(async () => root.unmount());
+    dispose: () => {
+      root.unmount();
       scrollport.remove();
     },
   };
@@ -44,10 +44,11 @@ test("multiple players share one target progress read per frame", async () => {
   );
   const { root, dispose } = createScrollport();
   try {
-    await act(async () => {
+    flushSync(() => {
       root.render(
         <>
           <AnimateChildren
+            data-ws-id="group"
             action={{
               type: "scroll",
               source: "nearest",
@@ -56,10 +57,18 @@ test("multiple players share one target progress read per frame", async () => {
               ],
             }}
           >
-            <section style={{ height: 100 }}>
-              <Video group="nearest" timeline />
-              <Video group="nearest" timeline />
-            </section>
+            <AnimationBindings target groups={[]}>
+              {() => (
+                <section style={{ height: 100 }}>
+                  <AnimationBindings groups={["group"]}>
+                    {([group]) => <Video progress={group?.Reveal.progress} />}
+                  </AnimationBindings>
+                  <AnimationBindings groups={["group"]}>
+                    {([group]) => <Video progress={group?.Reveal.progress} />}
+                  </AnimationBindings>
+                </section>
+              )}
+            </AnimationBindings>
           </AnimateChildren>
           <div style={{ height: 800 }} />
         </>
@@ -71,45 +80,122 @@ test("multiple players share one target progress read per frame", async () => {
     expect(reads.size).toBeGreaterThan(1);
     expect([...reads.values()].every((count) => count === 1)).toBe(true);
   } finally {
-    await dispose();
+    dispose();
     vi.restoreAllMocks();
   }
 });
 
-test("an offscreen player does not start until it approaches the viewport", async () => {
-  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
-  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
-  const { scrollport, root, dispose } = createScrollport();
-  try {
-    await act(async () => {
-      root.render(
-        <AnimateChildren
-          action={{
-            type: "scroll",
-            source: "nearest",
-            animations: [
-              { name: "Reveal", timing: { fill: "both" }, keyframes: [] },
-            ],
-          }}
-        >
-          <section style={{ height: 3000 }}>
-            <Video group="nearest" style={{ marginTop: 2500 }} />
-          </section>
-        </AnimateChildren>
-      );
-    });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    play.mockClear();
-    scrollport.scrollTop = 300;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(play).not.toHaveBeenCalled();
-    scrollport.scrollTop = 2200;
-    await vi.waitFor(() => expect(play).toHaveBeenCalled());
-  } finally {
-    await dispose();
-    vi.restoreAllMocks();
+test.each(["normal", "reverse", "fractional"] as const)(
+  "an offscreen %s player waits for visibility before starting",
+  async (mode) => {
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockResolvedValue();
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const { scrollport, root, dispose } = createScrollport();
+    try {
+      flushSync(() => {
+        root.render(
+          <AnimateChildren
+            data-ws-id="group"
+            action={{
+              type: "scroll",
+              source: "nearest",
+              animations: [
+                {
+                  name: "Reveal",
+                  timing: {
+                    fill: "both",
+                    direction: mode === "reverse" ? "reverse" : "normal",
+                    iterationStart: mode === "fractional" ? 0.1 : 0,
+                  },
+                  keyframes: [],
+                },
+              ],
+            }}
+          >
+            <section style={{ height: 3000 }}>
+              <AnimationBindings groups={["group"]}>
+                {([group]) => (
+                  <Video
+                    paused={!group?.Reveal.progress}
+                    style={{ marginTop: 2500 }}
+                  />
+                )}
+              </AnimationBindings>
+            </section>
+          </AnimateChildren>
+        );
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(play).not.toHaveBeenCalled();
+      scrollport.scrollTop = 300;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(play).not.toHaveBeenCalled();
+      scrollport.scrollTop = 2200;
+      await vi.waitFor(() => expect(play).toHaveBeenCalled());
+    } finally {
+      dispose();
+      vi.restoreAllMocks();
+    }
   }
-});
+);
+
+test.each(["disabled", "reduced motion"])(
+  "a %s reverse animation does not start playback",
+  async (mode) => {
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockResolvedValue();
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const { root, dispose } = createScrollport();
+    if (mode === "reduced motion") {
+      const match = window.matchMedia.bind(window);
+      vi.spyOn(window, "matchMedia").mockImplementation((query) =>
+        match(
+          query === "(prefers-reduced-motion: no-preference)"
+            ? "not all"
+            : query
+        )
+      );
+    }
+    try {
+      flushSync(() =>
+        root.render(
+          <ReactSdkContext.Provider
+            value={{ ...defaultReactSdkContext, breakpoints: [{ id: "base" }] }}
+          >
+            <AnimateChildren
+              data-ws-id="group"
+              action={{
+                type: "scroll",
+                source: "nearest",
+                animations: [
+                  {
+                    name: "Reveal",
+                    enabled: [["base", mode !== "disabled"]],
+                    timing: { fill: "both", direction: "reverse" },
+                    keyframes: [],
+                  },
+                ],
+              }}
+            >
+              <AnimationBindings target groups={["group"]}>
+                {([group]) => <Video paused={!group?.Reveal.progress} />}
+              </AnimationBindings>
+            </AnimateChildren>
+            <div style={{ height: 800 }} />
+          </ReactSdkContext.Provider>
+        )
+      );
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      expect(play).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+      vi.restoreAllMocks();
+    }
+  }
+);
 
 test("a playing video pauses offscreen and resumes when it returns", async () => {
   const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
@@ -118,9 +204,10 @@ test("a playing video pauses offscreen and resumes when it returns", async () =>
     .mockImplementation(() => {});
   const { scrollport, root, dispose } = createScrollport();
   try {
-    await act(async () => {
+    flushSync(() => {
       root.render(
         <AnimateChildren
+          data-ws-id="group"
           action={{
             type: "scroll",
             source: "nearest",
@@ -130,7 +217,14 @@ test("a playing video pauses offscreen and resumes when it returns", async () =>
           }}
         >
           <section style={{ height: 3000 }}>
-            <Video group="nearest" style={{ marginTop: 300 }} />
+            <AnimationBindings groups={["group"]}>
+              {([group]) => (
+                <Video
+                  paused={!group?.Reveal.progress}
+                  style={{ marginTop: 300 }}
+                />
+              )}
+            </AnimationBindings>
           </section>
         </AnimateChildren>
       );
@@ -147,7 +241,7 @@ test("a playing video pauses offscreen and resumes when it returns", async () =>
     scrollport.scrollTop = 200;
     await vi.waitFor(() => expect(play).toHaveBeenCalled());
   } finally {
-    await dispose();
+    dispose();
     vi.restoreAllMocks();
   }
 });
@@ -164,25 +258,33 @@ test("a video added offscreen waits until it approaches the viewport", async () 
     ],
   };
   const render = (show: boolean) => (
-    <AnimateChildren action={action}>
+    <AnimateChildren data-ws-id="group" action={action}>
       <section style={{ height: 3000 }}>
-        {show && <Video group="nearest" style={{ marginTop: 2500 }} />}
+        {show && (
+          <AnimationBindings groups={["group"]}>
+            {([group]) => (
+              <Video
+                paused={!group?.Reveal.progress}
+                style={{ marginTop: 2500 }}
+              />
+            )}
+          </AnimationBindings>
+        )}
       </section>
     </AnimateChildren>
   );
   try {
-    await act(async () => root.render(render(false)));
+    flushSync(() => root.render(render(false)));
     scrollport.scrollTop = 1000;
     await new Promise((resolve) => setTimeout(resolve, 150));
-    await act(async () => root.render(render(true)));
+    flushSync(() => root.render(render(true)));
     await new Promise((resolve) => setTimeout(resolve, 150));
-    // Video primes playback once for Safari, then immediately pauses.
-    expect(play).toHaveBeenCalledTimes(1);
+    expect(play).not.toHaveBeenCalled();
     play.mockClear();
     scrollport.scrollTop = 2200;
     await vi.waitFor(() => expect(play).toHaveBeenCalled());
   } finally {
-    await dispose();
+    dispose();
     vi.restoreAllMocks();
   }
 });
@@ -193,11 +295,12 @@ test("a fixed player follows its group while the animated container is offscreen
   vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(1);
   const { scrollport, root, dispose } = createScrollport();
   try {
-    await act(async () => {
+    flushSync(() => {
       root.render(
         <>
           <div style={{ height: 2000 }} />
           <AnimateChildren
+            data-ws-id="group"
             action={{
               type: "scroll",
               source: "nearest",
@@ -207,18 +310,20 @@ test("a fixed player follows its group while the animated container is offscreen
             }}
           >
             <section style={{ height: 200 }}>
-              <Video
-                group="nearest"
-                animation="Reveal"
-                timeline
-                style={{
-                  position: "fixed",
-                  top: 0,
-                  left: 0,
-                  width: 40,
-                  height: 40,
-                }}
-              />
+              <AnimationBindings groups={["group"]}>
+                {([group]) => (
+                  <Video
+                    progress={group?.Reveal.progress}
+                    style={{
+                      position: "fixed",
+                      top: 0,
+                      left: 0,
+                      width: 40,
+                      height: 40,
+                    }}
+                  />
+                )}
+              </AnimationBindings>
             </section>
           </AnimateChildren>
           <div style={{ height: 2000 }} />
@@ -234,7 +339,7 @@ test("a fixed player follows its group while the animated container is offscreen
       );
     });
   } finally {
-    await dispose();
+    dispose();
     vi.restoreAllMocks();
   }
 });
@@ -286,12 +391,12 @@ test("Lottie scrubs without dispatching animation DOM events", async () => {
     );
   };
   try {
-    await act(async () => {
+    flushSync(() => {
       root.render(
         <>
           <div style={{ height: 400 }} />
           <AnimateChildren
-            data-ws-label="Hero"
+            data-ws-id="group"
             action={{
               type: "scroll",
               source: "nearest",
@@ -301,22 +406,22 @@ test("Lottie scrubs without dispatching animation DOM events", async () => {
             }}
           >
             <section style={{ height: 200 }}>
-              <Lottie
-                src={source}
-                group="nearest"
-                animation="Reveal"
-                timeline
-                style={{ width: 32, height: 32 }}
-              />
+              <AnimationBindings groups={["group"]}>
+                {([group]) => (
+                  <Lottie
+                    src={source}
+                    progress={group?.Reveal.progress}
+                    style={{ width: 32, height: 32 }}
+                  />
+                )}
+              </AnimationBindings>
             </section>
           </AnimateChildren>
           <div style={{ height: 400 }} />
         </>
       );
     });
-    await act(async () => {
-      await vi.waitFor(() => expect(pixel()).toEqual([255, 0, 0, 255]));
-    });
+    await vi.waitFor(() => expect(pixel()).toEqual([255, 0, 0, 255]));
     scrollport.scrollTop = 200;
     await vi.waitFor(() => {
       expect(pixel()).toEqual([255, 0, 0, 255]);
@@ -328,7 +433,7 @@ test("Lottie scrubs without dispatching animation DOM events", async () => {
     expect(animationEvents).not.toHaveBeenCalled();
   } finally {
     document.removeEventListener("ws:animation", animationEvents);
-    await dispose();
+    dispose();
     URL.revokeObjectURL(source);
   }
 });
@@ -338,7 +443,7 @@ test("named bindings read the browser effect on the containing target", async ()
   let sample: object | undefined;
   const read = () => scrollport.querySelector("section")?.getAnimations()[0];
   try {
-    await act(async () =>
+    flushSync(() =>
       root.render(
         <>
           <AnimateChildren
@@ -408,7 +513,7 @@ test("named bindings read the browser effect on the containing target", async ()
     Reflect.set(sample!, "toString", 0);
     expect(JSON.stringify(sample)).toBe(before);
   } finally {
-    await dispose();
+    dispose();
     vi.restoreAllMocks();
   }
 });
@@ -458,7 +563,7 @@ test("repeated targets sample independently and stop after the last binding leav
     );
   };
   try {
-    await act(async () => root.render(<Page active />));
+    flushSync(() => root.render(<Page active />));
     scrollport.scrollTop = 200;
     await vi.waitFor(() => {
       const values = Array.from(scrollport.querySelectorAll("output"), (node) =>
@@ -468,15 +573,132 @@ test("repeated targets sample independently and stop after the last binding leav
       expect(values[1]).toBeCloseTo(0.75);
     });
     expect(pageRender).toHaveBeenCalledTimes(1);
-    await act(async () => root.render(<Page active={false} />));
+    flushSync(() => root.render(<Page active={false} />));
     await new Promise((resolve) => setTimeout(resolve, 150));
     timing.mockClear();
     scrollport.scrollTop = 500;
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(timing).not.toHaveBeenCalled();
   } finally {
-    await dispose();
+    dispose();
     vi.restoreAllMocks();
+  }
+});
+
+test("a stopped canvas uses the authored phase until browser timing is available", async () => {
+  const { scrollport, root, dispose } = createScrollport();
+  const values = vi.fn();
+  const render = (canvas: boolean) =>
+    flushSync(() =>
+      root.render(
+        <ReactSdkContext.Provider
+          value={
+            canvas
+              ? { ...defaultReactSdkContext, renderer: "canvas" }
+              : defaultReactSdkContext
+          }
+        >
+          <style data-webstudio="user-styles" />
+          <AnimateChildren
+            data-ws-id="group"
+            action={{
+              type: "scroll",
+              source: "nearest",
+              animations: [
+                {
+                  name: "Fade",
+                  timing: {
+                    fill: "both",
+                    direction: "alternate",
+                    iterationStart: 1.25,
+                  },
+                  keyframes: [],
+                },
+              ],
+            }}
+          >
+            <AnimationBindings target groups={["group"]}>
+              {([group]) => {
+                values(group?.Fade);
+                return <section style={{ height: 200 }} />;
+              }}
+            </AnimationBindings>
+          </AnimateChildren>
+          <div style={{ height: 800 }} />
+        </ReactSdkContext.Provider>
+      )
+    );
+  try {
+    render(true);
+    expect(values.mock.calls[0][0]).toEqual({
+      progress: 0.75,
+      currentIteration: 1,
+      playState: "idle",
+      overallProgress: undefined,
+    });
+    render(false);
+    scrollport.scrollTop = 200;
+    await vi.waitFor(() => {
+      const effect = scrollport.querySelector("section")!.getAnimations()[0];
+      expect(values.mock.lastCall?.[0].progress).toBeCloseTo(0.5);
+      expect(values.mock.lastCall?.[0].playState).toBe(effect.playState);
+    });
+  } finally {
+    dispose();
+  }
+});
+
+test("nested Show keeps the same child until progress falls below the threshold", async () => {
+  const { scrollport, root, dispose } = createScrollport();
+  try {
+    flushSync(() =>
+      root.render(
+        <>
+          <AnimateChildren
+            data-ws-id="group"
+            action={{
+              type: "scroll",
+              source: "nearest",
+              animations: [
+                { name: "Fade", timing: { fill: "both" }, keyframes: [] },
+              ],
+            }}
+          >
+            <AnimationBindings target groups={[]}>
+              {() => (
+                <section style={{ height: 200 }}>
+                  <AnimationBindings conditional groups={["group"]}>
+                    {([group]) =>
+                      (group?.Fade.progress ?? 0) > 0.5 ? (
+                        <output>Shown</output>
+                      ) : null
+                    }
+                  </AnimationBindings>
+                </section>
+              )}
+            </AnimationBindings>
+          </AnimateChildren>
+          <div style={{ height: 800 }} />
+        </>
+      )
+    );
+    expect(scrollport.querySelector("output")).toBeNull();
+    scrollport.scrollTop = 500;
+    const child = await vi.waitFor(() => {
+      const output = scrollport.querySelector("output");
+      expect(output).not.toBeNull();
+      return output;
+    });
+    for (let frame = 0; frame < 5; frame++) {
+      await new Promise(requestAnimationFrame);
+      expect(scrollport.querySelector("output")).toBe(child);
+    }
+    scrollport.scrollTop = 100;
+    await vi.waitFor(() =>
+      expect(scrollport.querySelector("output")).toBeNull()
+    );
+  } finally {
+    dispose();
   }
 });
 
@@ -489,7 +711,7 @@ test("Show clears the direct target's value when it hides the target", async () 
     animations: [{ name: "Fade", timing: { fill: "both" }, keyframes: [] }],
   } satisfies React.ComponentProps<typeof AnimateChildren>["action"];
   const render = (force: boolean) =>
-    act(async () =>
+    flushSync(() =>
       root.render(
         <>
           <AnimateChildren data-ws-id="group" action={action}>
@@ -508,9 +730,9 @@ test("Show clears the direct target's value when it hides the target", async () 
       )
     );
   try {
-    await render(true);
+    render(true);
     await vi.waitFor(() => expect(values).toHaveBeenLastCalledWith(0));
-    await render(false);
+    render(false);
     await vi.waitFor(() => expect(values).toHaveBeenLastCalledWith(undefined));
     values.mockClear();
     scrollport.scrollTop = 500;
@@ -518,7 +740,7 @@ test("Show clears the direct target's value when it hides the target", async () 
     expect(scrollport.querySelector("section")).toBeNull();
     expect(values).not.toHaveBeenCalled();
   } finally {
-    await dispose();
+    dispose();
   }
 });
 
@@ -533,7 +755,7 @@ test("VideoAnimation injects playback stores through a bound child", async () =>
     )
   );
   try {
-    await act(async () =>
+    flushSync(() =>
       root.render(
         <VideoAnimation timeline>
           <AnimationBindings groups={["group"]}>
@@ -550,6 +772,6 @@ test("VideoAnimation injects playback stores through a bound child", async () =>
       scrollport.querySelector("[data-player]")?.getAttribute("data-player")
     ).toBe("true");
   } finally {
-    await dispose();
+    dispose();
   }
 });

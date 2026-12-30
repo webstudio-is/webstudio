@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { NumberField, Tooltip } from "@webstudio-is/design-system";
 import { useDraftValue } from "~/builder/shared/use-draft-value";
 import { BindableExpressionControl } from "~/builder/shared/bindable-expression";
@@ -17,18 +17,19 @@ const shiftDecimal = (value: number, places: number) => {
 };
 
 export const NumberControl = ({
+  instanceId,
   meta,
   prop,
   propName,
   computedValue,
   onChange,
-  renderInput,
+  onNumberPreview,
+  previewScope,
   numberProps,
-}: ControlProps<"number"> & {
-  renderInput?: (id: string, readOnly: boolean) => React.ReactElement;
-}) => {
+}: ControlProps<"number">) => {
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
+  const activePreview = useRef<typeof onNumberPreview>();
 
   const [isInvalid, setIsInvalid] = useState(false);
   const number = Number(computedValue);
@@ -36,6 +37,19 @@ export const NumberControl = ({
     boundExpression: prop?.type === "expression" ? prop : undefined,
     fallbackExpression: JSON.stringify(computedValue),
   });
+  useEffect(
+    () => () => {
+      activePreview.current?.(undefined);
+      activePreview.current = undefined;
+    },
+    [
+      instanceId,
+      propName,
+      previewScope,
+      number,
+      binding.bindingState.overwritable,
+    ]
+  );
   const localValue = useDraftValue<number | "">(
     Number.isFinite(number) ? number : "",
     (value) => {
@@ -88,54 +102,61 @@ export const NumberControl = ({
             value: Number.isNaN(number) ? 0 : number,
           });
         }}
-        renderControl={({ readOnly }) =>
-          renderInput ? (
-            renderInput(id, Boolean(readOnly))
-          ) : (
-            <Tooltip
-              content={binding.fieldError ?? ""}
-              open={binding.fieldError === undefined ? false : undefined}
-            >
-              <NumberField
-                id={id}
-                disabled={readOnly}
-                inputRef={inputRef}
-                min={display(min)}
-                max={display(max)}
-                step={step === "any" ? step : display(step)}
-                increment={display(increment)}
-                scrubStep={numberProps ? undefined : 0.05}
-                value={shown}
-                suffix={percent ? "%" : undefined}
-                color={
-                  isInvalid || binding.fieldError !== undefined
-                    ? "error"
-                    : undefined
+        renderControl={({ readOnly }) => (
+          <Tooltip
+            content={binding.fieldError ?? ""}
+            open={binding.fieldError === undefined ? false : undefined}
+          >
+            <NumberField
+              key={`${previewScope ?? instanceId}:${propName}`}
+              id={id}
+              disabled={readOnly}
+              inputRef={inputRef}
+              min={display(min)}
+              max={display(max)}
+              step={step === "any" ? step : display(step)}
+              increment={display(increment)}
+              scrubStep={numberProps ? undefined : 0.05}
+              value={shown}
+              suffix={percent ? "%" : undefined}
+              color={
+                isInvalid || binding.fieldError !== undefined
+                  ? "error"
+                  : undefined
+              }
+              aria-invalid={
+                isInvalid || binding.fieldError !== undefined || undefined
+              }
+              onValueChange={(value, source) => {
+                if (source === "scrub" && typeof value === "number") {
+                  activePreview.current ??= onNumberPreview;
+                  activePreview.current?.(
+                    percent ? shiftDecimal(value, -2) : value
+                  );
                 }
-                aria-invalid={
-                  isInvalid || binding.fieldError !== undefined || undefined
+                // A typed value may still be outside its bounds until Enter or blur.
+                if (
+                  source !== "scrub" &&
+                  (source !== "input" || inputRef.current?.validity.valid)
+                ) {
+                  localValue.set(stored(value));
                 }
-                onValueChange={(value, source) => {
-                  // A scrub stays in the field's draft until release, even during a pause.
-                  // A typed value may still be outside its bounds until Enter or blur.
-                  if (
-                    source !== "scrub" &&
-                    (source !== "input" || inputRef.current?.validity.valid)
-                  ) {
-                    localValue.set(stored(value));
-                  }
-                  setIsInvalid(false);
-                }}
-                onChangeComplete={(value) => {
+                setIsInvalid(false);
+              }}
+              onChangeComplete={(value) => {
+                try {
                   if (value !== shown) {
                     localValue.set(stored(value));
                   }
                   localValue.flush();
-                }}
-              />
-            </Tooltip>
-          )
-        }
+                } finally {
+                  activePreview.current?.(undefined);
+                  activePreview.current = undefined;
+                }
+              }}
+            />
+          </Tooltip>
+        )}
       />
     </ResponsiveLayout>
   );

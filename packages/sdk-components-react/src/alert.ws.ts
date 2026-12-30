@@ -92,6 +92,7 @@ export const meta: WsComponentMeta = {
     variant: {
       ...props.variant,
       label: "Variant",
+      description: "Choose the type of alert to display.",
       contentMode: true,
     },
   },

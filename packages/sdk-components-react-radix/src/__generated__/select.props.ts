@@ -7,7 +7,12 @@ export const propsSelect: Record<string, PropMeta> = {
     type: "string",
     description: "Hint for form autofill feature",
   },
-  defaultValue: { required: false, control: "text", type: "string" },
+  defaultValue: {
+    required: false,
+    control: "text",
+    type: "string",
+    description: "Set the value of the option selected initially.",
+  },
   dir: {
     required: false,
     control: "radio",
@@ -38,7 +43,7 @@ export const propsSelect: Record<string, PropMeta> = {
     required: false,
     control: "boolean",
     type: "boolean",
-    description: "Whether the dialog box is showing",
+    description: "Open or close the list of options.",
   },
   required: {
     required: false,
@@ -68,23 +73,56 @@ export const propsSelectContent: Record<string, PropMeta> = {
     control: "radio",
     type: "string",
     options: ["center", "start", "end"],
+    description:
+      "Align the content with the start, center or end of the trigger.",
   },
-  alignOffset: { required: false, control: "number", type: "number" },
-  arrowPadding: { required: false, control: "number", type: "number" },
-  avoidCollisions: { required: false, control: "boolean", type: "boolean" },
-  hideWhenDetached: { required: false, control: "boolean", type: "boolean" },
-  sideOffset: { required: false, control: "number", type: "number" },
+  alignOffset: {
+    required: false,
+    control: "number",
+    type: "number",
+    description:
+      "The offset in pixels from the “start“ or “end“ alignment options.",
+  },
+  arrowPadding: {
+    required: false,
+    control: "number",
+    type: "number",
+    description:
+      "This setting has no effect because the component has no arrow.",
+  },
+  avoidCollisions: {
+    required: false,
+    control: "boolean",
+    type: "boolean",
+    description: "Adjust the position to keep the content in view.",
+  },
+  hideWhenDetached: {
+    required: false,
+    control: "boolean",
+    type: "boolean",
+    description: "Hide the content when the trigger is out of view.",
+  },
+  sideOffset: {
+    required: false,
+    control: "number",
+    type: "number",
+    description: "The distance in pixels between the Content and the Trigger.",
+  },
   sticky: {
     required: false,
     control: "radio",
     type: "string",
     options: ["partial", "always"],
+    description:
+      "Choose whether the content can move away from the trigger to stay in view.",
   },
   updatePositionStrategy: {
     required: false,
     control: "radio",
     type: "string",
     options: ["always", "optimized"],
+    description:
+      "Choose whether to update the position as needed or on every animation frame.",
   },
 };
 export const propsSelectViewport: Record<string, PropMeta> = {
@@ -103,7 +141,12 @@ export const propsSelectItem: Record<string, PropMeta> = {
     type: "boolean",
     description: "Whether the form control is disabled",
   },
-  textValue: { required: false, control: "text", type: "string" },
+  textValue: {
+    required: false,
+    control: "text",
+    type: "string",
+    description: "Set the text visitors can type to find this option.",
+  },
   value: {
     required: true,
     control: "text",

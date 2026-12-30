@@ -396,6 +396,28 @@ test("preloads resources consumed by copied expressions", async () => {
   });
 });
 
+test("skip cyclic children and keep evaluating siblings before migration", async () => {
+  const { instances } = renderData(
+    <Body ws:id="body">
+      <Box ws:id="box" />
+      <Box ws:id="sibling" />
+    </Body>
+  );
+  instances.get("box")!.children.push({ type: "id", value: "body" });
+  $instances.set(instances);
+  selectPageRoot("body");
+  await waitForStores();
+
+  const paths = [["body"], ["box", "body"], ["sibling", "body"]];
+  expect([...$propValuesByInstanceSelector.get().keys()]).toEqual(
+    paths.map((path) => getInstanceKey(path))
+  );
+  expect([...$variableValuesByInstanceSelector.get().keys()]).toEqual([
+    getInstanceKey([ROOT_INSTANCE_ID]),
+    ...paths.map((path) => getInstanceKey([...path, ROOT_INSTANCE_ID])),
+  ]);
+});
+
 test("collect prop values", async () => {
   setBoxInstance("box");
   selectPageRoot("box");
@@ -1830,7 +1852,23 @@ test("animation values are offered to descendants only and stop at Slots", async
           instanceId: "group",
           value: {
             type: "scroll",
-            animations: [{ name: "Fade", timing: {}, keyframes: [] }],
+            animations: [
+              { name: "Fade", timing: {}, keyframes: [] },
+              {
+                name: "Reverse",
+                timing: { fill: "both", direction: "reverse" },
+                keyframes: [],
+              },
+              {
+                name: "Alternate",
+                timing: {
+                  fill: "backwards",
+                  direction: "alternate",
+                  iterationStart: 1.25,
+                },
+                keyframes: [],
+              },
+            ],
           },
         },
       ],
@@ -1847,7 +1885,19 @@ test("animation values are offered to descendants only and stop at Slots", async
       progress: undefined,
       overallProgress: undefined,
       currentIteration: undefined,
-      playState: undefined,
+      playState: "idle",
+    },
+    Reverse: {
+      progress: 1,
+      overallProgress: undefined,
+      currentIteration: 0,
+      playState: "idle",
+    },
+    Alternate: {
+      progress: 0.75,
+      overallProgress: undefined,
+      currentIteration: 1,
+      playState: "idle",
     },
   });
   expect(values("inside", "slot", "target").has("$animation$group")).toBe(

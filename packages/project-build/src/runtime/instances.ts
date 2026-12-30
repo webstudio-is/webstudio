@@ -54,13 +54,13 @@ import { createRuntimeMutation } from "./mutation";
 import { findSerializedPageByInput, getSerializedPages } from "./pages";
 import { validatePageSelector } from "./page-selector";
 import {
-  clearLostAncestorReferences,
   createPropDeletePayload,
   createPropRenamePayload,
   getPropValueErrors,
 } from "./props";
 import {
   createTreeVariableRebindPayload,
+  createFindAvailableVariables,
   produceWebstudioDataMutation,
   rebindTreeVariablesMutable,
 } from "./data";
@@ -1759,13 +1759,16 @@ export const moveInstances = (
                 `Unexpected move patch namespace "${namespace}"`
               );
             }, movePayload);
-            for (const move of input.moves) {
-              clearLostAncestorReferences(draft, move.instanceId);
-              rebindTreeVariablesMutable({
-                startingInstanceId: move.instanceId,
-                ...draft,
-              });
-            }
+            rebindTreeVariablesMutable({
+              startingInstanceId: input.moves.map(
+                ({ instanceId }) => instanceId
+              ),
+              previousVariables: createFindAvailableVariables({
+                instances,
+                dataSources: draft.dataSources,
+              }),
+              ...draft,
+            });
           }
         ).payload;
   const payload = rebindPayload.length === 0 ? movePayload : rebindPayload;
@@ -1857,6 +1860,7 @@ const moveInstanceToParentMutable = (
       dropTarget,
       createId
     ) ?? dropTarget;
+  const previousVariables = createFindAvailableVariables(data);
   removeMovedInstanceFromParentMutable(data, sourceInstancePath);
   const [newParentId] = dropTarget.parentSelector;
   const newParent = data.instances.get(newParentId);
@@ -1878,6 +1882,7 @@ const moveInstanceToParentMutable = (
     (namespace) => getWebstudioDataNamespace(data as WebstudioData, namespace),
     createTreeVariableRebindPayload({
       startingInstanceId: rootInstanceId,
+      previousVariables,
       pages: undefined,
       instances: data.instances,
       props: data.props,
@@ -1885,7 +1890,6 @@ const moveInstanceToParentMutable = (
       resources: data.resources,
     })
   );
-  clearLostAncestorReferences(data, rootInstanceId);
   return [rootInstanceId, ...dropTarget.parentSelector];
 };
 

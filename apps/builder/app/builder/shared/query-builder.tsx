@@ -19,11 +19,7 @@ const BoundExpression = ({
   aliases,
   onChange,
   input,
-  min,
-  max,
-  exclusiveMin,
-  exclusiveMax,
-  integer,
+  ...constraints
 }: QueryValueEditorProps & {
   scope: Record<string, unknown>;
   aliases: Map<string, string>;
@@ -36,6 +32,7 @@ const BoundExpression = ({
   );
 
   if (input === "number") {
+    const { min, max, exclusiveMin, exclusiveMax, integer } = constraints;
     const number = Number(evaluatedValue);
     const displayedValue = Number.isNaN(number) ? "" : String(number);
     return (
@@ -74,13 +71,7 @@ const BoundExpression = ({
         renderControl={({ value, readOnly, onChangeValue }) => (
           <NumberField
             aria-label={label}
-            {...getQueryNumberProps({
-              min,
-              max,
-              exclusiveMin,
-              exclusiveMax,
-              integer,
-            })}
+            {...getQueryNumberProps(constraints)}
             disabled={readOnly}
             value={value === "" ? "" : Number(value)}
             onValueChange={(value) => onChangeValue(String(value))}

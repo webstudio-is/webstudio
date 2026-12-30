@@ -30,7 +30,11 @@ import {
   Text,
   theme,
 } from "@webstudio-is/design-system";
-import type { Prop, PropMeta } from "@webstudio-is/sdk";
+import {
+  prop as propSchema,
+  type Prop,
+  type PropMeta,
+} from "@webstudio-is/sdk";
 import {
   $instancePropOptions,
   $isDesignMode,
@@ -134,7 +138,8 @@ type ObjectControlBindings = {
   initialUpdates?: (
     context: ObjectContext,
     name: string,
-    meta: PropMeta
+    meta: PropMeta,
+    wasReflected?: boolean
   ) => PropValueInput[];
   resetProp?: string;
   resetBinding?: (value: unknown) => void;
@@ -188,7 +193,7 @@ export const ObjectControl = ({
       paths.set(item.name, item.value);
     } else {
       // Content mode only exposes writable leaves, not their path props.
-      const field = getPropRowField(item.name, namespace, meta);
+      const field = getPropRowField(item.name, namespace);
       if (field) {
         const key = field.prefix + "path";
         paths.set(key, values.get(key));
@@ -246,6 +251,9 @@ const ObjectPanel = ({
 }) => {
   const id = useId();
   const pending = useRef(new Map<string, string>());
+  const previewState = useRef(
+    new Map<string, { initial: PropValueInput[]; auxiliary: Prop[] }>()
+  );
   const {
     namespace,
     design,
@@ -324,7 +332,7 @@ const ObjectPanel = ({
       if (!meta || !prefix) {
         return null;
       }
-      const label = "Value";
+      const label = all ? title : "Value";
       const propName = prefix + "value";
       const prop = saved.get(propName);
       if (!design && !prop) {
@@ -335,7 +343,12 @@ const ObjectPanel = ({
         : (computed.get(propName) ?? meta.defaultValue);
       const onChangeValue = (value: PropValue) => {
         const initial = all
-          ? context.initialUpdates?.(context, name, meta)
+          ? context.initialUpdates?.(
+              context,
+              name,
+              meta,
+              Boolean(previewState.current.get(propName)?.initial.length)
+            )
           : undefined;
         if (!all || (child.prefix && !initial?.length)) {
           onChange(propName, value);
@@ -366,6 +379,58 @@ const ObjectPanel = ({
             ? context.getNumberProps?.(name)
             : undefined,
         instanceId,
+        previewScope: instanceKey,
+        onNumberPreview: (value: number | undefined) => {
+          let preview = previewState.current.get(propName);
+          if (!preview) {
+            if (value === undefined) {
+              return;
+            }
+            const auxiliary: Prop[] = [];
+            const initial = all
+              ? (context.initialUpdates?.(context, name, meta) ?? [])
+              : [];
+            for (const update of initial) {
+              const parsed = propSchema.safeParse({
+                ...update,
+                id: update.name,
+              });
+              if (parsed.success) {
+                auxiliary.push(parsed.data);
+              }
+            }
+            if (!child.prefix) {
+              const pathName = prefix + "path";
+              auxiliary.push({
+                id: pathName,
+                instanceId,
+                name: pathName,
+                type: "string[]",
+                value: [...path, name],
+              });
+            }
+            preview = { initial, auxiliary };
+            previewState.current.set(propName, preview);
+          }
+          const previews: Prop[] = [...preview.auxiliary];
+          previews.push({
+            id: propName,
+            instanceId,
+            name: propName,
+            type: "number",
+            value: value ?? 0,
+          });
+          setPropPreview(
+            instanceKey,
+            previews.map((preview) => [
+              preview.name,
+              value === undefined ? undefined : preview,
+            ])
+          );
+          if (value === undefined) {
+            previewState.current.delete(propName);
+          }
+        },
         propName,
         prop,
         computedValue,
@@ -441,6 +506,14 @@ const ObjectPanel = ({
     );
     if (!design && nestedPanel) {
       return nestedPanel;
+    }
+    if (all && meta && !nested && editable) {
+      return (
+        <Flex key={name} direction="column" gap="1">
+          {name !== names[0] && <Separator />}
+          {renderValue()}
+        </Flex>
+      );
     }
     return (
       <Flex key={name} direction="column" gap="1">

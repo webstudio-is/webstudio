@@ -1,14 +1,17 @@
 ---
-description: The foundation of all animations in Webstudio.
+description: Animate elements as they enter the viewport or as visitors scroll.
 ---
 
 # 🎬 Animation Group
 
-Animation Groups serve as containers that define how their contents animate. You can nest Animation Groups to create complex animations.
+Use an **Animation Group** to animate its direct children as they enter or leave the visible area, or as a page or container scrolls.
 
-{% hint style="info" %}
-Animation Group is one component of the animation engine. See [Animations](../foundations/animations.md) for an overview.
-{% endhint %}
+## Fade in an element
+
+1. Add **Animation Group** from **Components**. Place the element you want to reveal directly inside the group.
+2. Select the group and open **Settings**. Click **+** next to **Animations** and choose **Fade in**.
+3. Scroll the element into view. Leave **Duration** on `auto` to reverse the fade when you scroll back. Set it to `400ms` to finish the fade even if you stop scrolling.
+4. To change what drives the animation, open the three-dot menu beside **Animations**. To change the effect or timing, click the animation’s name.
 
 ## Settings
 
@@ -23,7 +26,7 @@ Choose between two animation trigger types:
 - **View-based** – Triggers when an element enters or exits the viewport. Ideal for entrance and exit animations that respond to element visibility.
 - **Scroll-based** – Progresses based on scroll position, perfect for scroll indicators.
 
-Switching Type keeps your animations and resets their Range start and Range end to the new type’s defaults.
+Changing **Type** keeps your animations but resets **Range start** and **Range end**. Switching to `scroll` clears the subject and insets. Switching to `view` clears the scroll source. Switching back does not restore those settings.
 
 ### Axis
 
@@ -42,20 +45,15 @@ Select which scrollable container drives the animation:
 
 ### Subject (for view-based animations)
 
-Defines which element's visibility determines the animation progress, allowing animations to be triggered by different elements entering or exiting the viewport.
+Choose **Self** to follow each animated child. Choose an ancestor to give the children a shared reference, such as the section containing them.
 
 ### Inset
 
-Fine-tune animation start and end points relative to the viewport:
+For a vertical animation, **Top inset** and **Bottom inset** move the edges of the visible area used to calculate progress. For a horizontal animation, use **Left inset** and **Right inset**.
 
-- **Top Inset** – Adjusts when the animation begins.
-- **Bottom Inset** – Adjusts when the animation ends.
+Positive values shrink this area. For example, set **Bottom inset** to `100px` to start an entry effect 100 pixels above the bottom edge as you scroll down. Negative values extend the area beyond the visible edge.
 
-Positive values delay the animation, while negative values trigger it earlier.
-
-{% hint style="info" %}
-For an alternative workflow, the Style Panel accepts `view-timeline-inset` in Advanced on the child instances of the Animation Group. The usage of this property is automatically polyfilled for cross-browser support. If you opt to use the Style Panel, be sure to explicitly set the Top and Bottom Inset values to `auto` in the Animation Group.
-{% endhint %}
+Leave both values on `auto` to use the child’s `view-timeline-inset` or the scroll container’s `scroll-padding`.
 
 ### Animations (breakpoint control)
 
@@ -77,47 +75,30 @@ When disabled at a breakpoint, the animation won't run, but the element still di
 
 ### Debug mode
 
-{% hint style="warning" %}
-Debug mode is experimental. While it can be very helpful in fine-tuning animations, there are some known issues with it—especially in complex animations.
-{% endhint %}
-
-Enables visualization tools to fine-tune animation timing and progression. When enabled, a small overlay appears displaying animation state details:
-
-- Current status (idle, running).
-- Progress percentage.
-- Timeline position.
-
-This debugging information is visible only in design mode and does not affect the live site.
+Turn on **Debug** to see progress on the design canvas. The overlay stays hidden on the published site. Debug mode is experimental. Check complex animations in Preview too.
 
 ## Define your animation
 
-Once your Animation Group settings are configured, define the animation behavior. Webstudio offers preset animations for quick setup while allowing custom animations.
-
 ### Animation presets
 
-The available presets depend on the animation type:
+Choose **New animation** to start with an empty keyframe or use a preset as a starting point.
 
-#### **View-based animation presets**
+### View-based animation presets
 
-- **Fade In** – Smoothly transitions an element from invisible to visible.
-- **Fade Out** – Gradually fades an element as it exits the viewport.
-- **Fly In** – Moves an element into position upon entry.
-- **Fly Out** – Animates an element away upon exit.
-- **Wipe In** – Creates a revealing effect.
-- **Wipe Out** – Gradually hides content.
-- **Parallax In** – Creates depth by moving elements at different speeds during entry.
-- **Parallax Out** – Applies a parallax effect as elements exit.
+- **Fade in** and **Fade out** change opacity as the element enters or leaves the visible area.
+- **Fly in** and **Fly out** move the element into or out of position.
+- **Wipe in** and **Wipe out** reveal or hide the element by changing its visible area.
+- **Parallax in** and **Parallax out** move the element at a different speed from the surrounding content.
 
-#### **Scroll-based animation presets**
+### Scroll-based animation presets
 
-- **Fade In** – Gradually reveals content based on scroll position.
-- **Fade Out** – Progressively hides content as the user scrolls.
+Choose **Fade in** or **Fade out** to change opacity over a scroll range.
 
-### Animation properties
+## Animation properties
 
-Each animation can be customized using the following properties:
+Open an animation to give it a unique **Name**. This makes it easier to select the right animation when you connect a player or bind a property.
 
-#### **Timing**
+### Timing
 
 - **Range start** and **Range end** – Define when the animation starts and stops, typically based on element position or scroll progress. See [Scroll-driven Animations](https://scroll-driven-animations.style/tools/view-timeline/ranges) for an interactive tool that explains the various options.
   - `entry` – Animates during the subject element entry (starts entering → fully visible)
@@ -126,29 +107,30 @@ Each animation can be customized using the following properties:
   - `cover` – Animates entire time the subject element is visible (starts entering → ends after exiting)
   - `entry-crossing` – Animates as the subject element enters (leading edge → trailing edge enters view)
   - `exit-crossing` – Animates as the subject element exits (leading edge → trailing edge leaves view)
-- **Duration** – Setting a duration will play the animation when it enters the scrollport (taking into account Range start and Inset), then animate for the duration and end. The animation starts once on the published site. In the Builder, you can trigger it again to preview your changes. Because the duration dictates when the animation will end, the Range end field will be disabled.
+- **Duration** – Set a fixed time to play once when the animation reaches its starting point. You can replay it on the design canvas. Clear **Duration** to edit **Range end** again.
+- **Delay** – Set a fixed delay before playback. Clear **Delay** to edit **Range start** again.
 - **Iterations** – Set how many times the animation plays. For view and scroll animations, leave **Duration** empty to spread the repeats across the range. For example, set **Iterations** to `2` to play twice. Set **Duration** to use `infinite` for a continuous loop.
 - **Fill mode** – Controls how an element appears before and after the animation:
   - `none` – Only displays its animation styles _during_ the animation.
-  - `forwards` – The animation transitions from the **canvas styles → animation styles**. Preferred for "_out_" animations.
-  - `backwards` – The animation transitions from the **animation styles → canvas styles**. Preferred for "_in_" animations. For example, the opacity is "1" by default on the canvas so to fade it in, you'd set "0" in the animation. It then transitions from the animation style (0) to the canvas style (1).
-  - `both` – Combines `forwards` and `backwards`, transitioning smoothly before and after animation.
+  - `forwards` – Keeps the final animation styles after playback.
+  - `backwards` – Applies the starting styles before playback.
+  - `both` – Applies the starting styles before playback and keeps the final styles afterward.
 - **Easing** – Defines the speed curve of the animation:
   - `linear` – Moves at a constant speed.
   - `ease-in` – Starts slow, then accelerates.
   - `ease-out` – Starts fast, then decelerates.
 
-#### **Keyframes**
+### Keyframes
 
 - Define specific points in the animation timeline.
 - Each keyframe can modify multiple CSS properties.
-- Offset values determine when changes occur in the keyframe timeline. Use `0` for the start of the timeline and `1` for the end.
+- Offset values determine when changes occur in the keyframe timeline. Use `0%` for the start of the timeline and `100%` for the end.
 
 Animation Group timing supports direction, end delay, iteration start, and composite. Each keyframe also can set composite and easing. Choose a Global Root keyframe in the Keyframes row to use it instead of the inline keyframes. While the editor stays open, switching the name to `none` or adding a keyframe restores your inline keyframes. Closing the animation editor while a Global Root keyframe is selected discards the inline keyframes.
 
 <figure><picture><source srcset="../../.gitbook/assets/animation-group-shared-keyframes-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/animation-group-shared-keyframes-light.png" alt="The Parallax In animation has shared-fade selected under Keyframes, with Duration set to auto." width="240"></picture></figure>
 
-In **Animation settings**, set **Scroll smoothing** to `300ms` to let the animation catch up over 300 milliseconds after scrolling stops. Use `0ms` for direct tracking or a CSS variable to share a value across animations. Smoothing is inactive with a fixed **Duration** or reduced motion.
+In **Animation settings**, set **Scroll smoothing** to `500ms` to let the animation catch up over 500 milliseconds after scrolling stops. Use `0ms` for direct tracking or a CSS variable to share a value across animations. Smoothing is inactive with a fixed **Duration** or reduced motion.
 
 <figure><picture><source srcset="../../.gitbook/assets/animation-group-scroll-smoothing-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/animation-group-scroll-smoothing-light.png" alt="Animation settings for Parallax In show Scroll smoothing set to 500 ms." width="240"></picture></figure>
 
@@ -160,14 +142,18 @@ Name a group **Animation Group Outer** in the Navigator and name an animation **
 
 Each animated child and its descendants read that child's animation. Give nested groups distinct names so you can select either one. A Slot starts a separate scope.
 
-| Value | What you get |
+| Read-only value | What you get |
 | --- | --- |
 | `progress` | [Eased progress](https://developer.mozilla.org/en-US/docs/Web/API/AnimationEffect/getComputedTiming) through the current iteration. Easing can take it below 0 or above 1. |
 | `currentIteration` | The current iteration, starting at 0. |
 | `overallProgress` | The browser's [overall progress](https://developer.mozilla.org/en-US/docs/Web/API/Animation/overallProgress) across iterations, when supported. Some browsers and scroll timelines don't provide it. |
 | `playState` | `idle`, `running`, `paused` or `finished`. |
 
-Unavailable values are `undefined`, including before the animation starts on the page. To show a percentage with a fallback, use `(animationGroupOuter.Fade.progress ?? 0) * 100`. Webstudio leaves the range unchanged.
+In the Builder and on a stopped canvas, `playState` starts as `idle`. With `backwards` or `both` fill, Webstudio uses the starting iteration and direction. Fractional starts with non-linear easing need browser timing. On a running page, values stay `undefined` until the element is near the viewport and the browser has set up the animation. A duration animation waiting for its trigger uses its starting values. Once it exists, `playState` can be available even when `progress` and `currentIteration` are `undefined`.
+
+Outside the active range, **Fill mode** matters. With `backwards` or `both`, `progress` and `currentIteration` can both be `0` before the range starts. With `forwards` or `both`, the final values can remain available after it ends. When the animated element moves far enough offscreen, Webstudio can clear all four values until it comes near the viewport again, even with fill enabled.
+
+To show a percentage with a fallback, use `(animationGroupOuter.Fade.progress ?? 0) * 100`. This uses zero only when progress is unavailable. It preserves values below 0% or above 100% caused by easing.
 
 To show or hide content based on progress, animate a Box and bind the visibility of an element inside it. Hiding the animated Box itself removes its animation and can make the visibility condition switch back and forth.
 
@@ -182,23 +168,19 @@ To provide a reduced-motion alternative, add a `(prefers-reduced-motion: reduce)
 
 Explicitly disabling an Animation Group entry on the reduced-motion breakpoint always wins, even when a reduced-motion Global Root `@keyframes` variant exists.
 
-## Helper animation components
-
-Animation Group is the controller for all animation helper components. Put regular instances directly inside an Animation Group when you want the group to animate those instances. Put these helper components directly inside an Animation Group when you need specialized behavior:
-
-- **Text Animation** – Splits descendant text into characters, words, or custom separators and applies the parent Animation Group progress to each part.
-- **Stagger Animation** – Applies the parent Animation Group progress across its direct child elements in sequence.
-- **Video Animation** – Passes the parent Animation Group progress and visibility state to a Video child.
-
-Text Animation, Stagger Animation, and Video Animation should be direct children of Animation Group because they consume the group’s progress. The actual animated CSS properties still belong in the Animation Group keyframes.
-
-Place a [Shader](shader.md) inside the group to animate one numeric input. Choose the animation, turn on **Timeline**, and enter the parameter name and its start and end values.
-
 ## Structure
 
-Animation Group should wrap the content it controls. The final readable or visible state belongs in the normal Style Panel styles on the animated instances. The Animation Group keyframes define the starting state for "in" animations or the ending state for "out" animations.
+A group animates its direct children. Put several elements in one Box inside the group to animate them as a unit. Place them side by side inside the group to give each its own progress with **Subject** set to **Self**.
 
-Use this same structure for helper components too: Animation Group stays the direct parent, and the helper component receives the group progress.
+## Helper animation components
+
+Place [Text Animation](text-animation.md) or [Stagger Animation](stagger-animation.md) directly inside the group. Put the text or repeated items inside the helper. Edit the effect on the group and the sequence on the helper.
+
+## Connect a player
+
+Place [Video](video.md#control-playback-on-scroll), [Lottie](lottie.md), [Rive](rive.md) or [Shader](shader.md) anywhere inside the group. Bind the setting you want to change to a named animation. A player inside a Slot can only use groups inside that Slot.
+
+Choose **New animation** if you only need timing; you can leave the keyframes empty. For existing video wrappers, see [Video Animation](video-animation.md).
 
 ## CSS input fields
 
@@ -219,47 +201,31 @@ You can use these variables anywhere in descendant elements or pass them as para
 
 ## Mental model and design patterns
 
-Thus far, we’ve covered the building blocks of animations. However, there are various strategies to consider when composing animations.
-
 ### Mental model
 
-Understanding how to approach animation composition can simplify the process, making it easier to comprehend and reducing mental fatigue during development.
+Design the readable state in the Style Panel. If a card should finish slightly rotated, for example, set `rotate: 3deg` on the card.
 
-When animating instances _in_ (e.g., fading in or performing complex transitions like translating and rotating scattered items into a neat grid), **the mental model is to set the styles in the Style Panel to their&#x20;**_**final "in" state**_**&#x20;and define the styles in the Animation Group as their&#x20;**_**beginning state**_. For animations transitioning from one value to another (e.g., opacity from 0 to 1), the Animation Group requires only a single keyframe.
+- To fade in, set `opacity: 0` at 0% and use **Fill mode** `backwards`. The card starts hidden and fades to its normal opacity.
+- To fade out, set `opacity: 0` at 100% and use **Fill mode** `forwards`. The card fades from its normal opacity and stays hidden afterward.
 
-Here are examples of animations with their corresponding styles in the Style Panel and Animation Group:
+A single keyframe works in both cases because the browser uses the element’s normal style for the missing endpoint.
 
-{% hint style="success" %}
-Animations transitioning from a custom style to their default state don’t require the default state to be explicitly defined in the Style Panel. For instance, to fade something in (i.e., opacity `0` → `1`), you only need to specify the non-default value (`opacity: 0`) in the Animation Group. CSS will interpolate to the default state (e.g., `opacity: 1`) automatically. However, you must define a style in the Style Panel if the final "in" state is not a default value (defaults being `0`, `none`, `auto`, etc.). For example, if an image’s final state is slightly rotated, such as `rotate: 3deg`, this must be explicitly set in the Style Panel, as the default rotation is effectively `0`.
-{% endhint %}
+| Effect | Style Panel | Keyframe at 0% |
+| --- | --- | --- |
+| Fade in | Default opacity | `opacity: 0` |
+| Turn into place | `rotate: 3deg` | `rotate: 50deg` |
+| Rise into place | Default position | `translate: 0 200px` |
+| Grow a shadow | `box-shadow: 0 0 50px 100px black` | `box-shadow: 0 0 25px 50px black` |
 
-| Animation       | Style Panel                                           | Animation Group                                       |
-| --------------- | ----------------------------------------------------- | ----------------------------------------------------- |
-| Fade in         | Nothing                                               | `opacity: 0`                                          |
-| Rotate          | Nothing                                               | `rotate: 50deg`                                       |
-| Translate Y     | Nothing                                               | `translate: 0 200px`                                  |
-| Grow box shadow | Bigger box shadow: `box-shadow: 0 0 50px 100px black` | Smaller box shadow: `box-shadow: 0 0 25px 50px black` |
+## Design patterns
 
-This mental model has two key implications:
+### Direct style animation pattern
 
-1. **The canvas reflects the final "in" state.** This approach simplifies designing on the canvas, allowing you to see the site’s final appearance without relying on animations. Sometimes animations can interfere with design work, so being able to turn them off is valuable. You might also want to disable animations at specific breakpoints. Since the canvas is designed for the final "in" state, disabling animations won’t compromise the site’s look—everything still appears polished!
-2. **For "out" animations, the opposite mental model applies.** Here, animations transition from the default state to the defined animation state. For example, to fade out, the Animation Group would set `opacity: 0`. This matches the value used for an "in" animation, but there’s a critical difference: **the fill mode must be set to `forwards`**. This ensures the animation moves from the default state to the animation state and stays there, while `backwards` would reverse the direction (from animation state to default). See "[Timing](animation-group.md#timing)" for more details.
+Animate a property such as `opacity` directly when the whole child should change. Nest another group inside the child if a descendant needs its own timing.
 
-### Design patterns
+### Custom property animation pattern
 
-There are multiple ways to structure Animation Groups and their settings, each offering different levels of maintainability and complexity. The best approach often depends on the animation’s complexity.
-
-#### Direct style animation pattern
-
-In this pattern, you directly define animation properties, such as `opacity: 0`, within the Animation Group. This is the method discussed so far.
-
-It works for both simple and complex animations, but maintainability can suffer as complexity grows. The Animation Group controls the styles of its _direct_ children. If multiple levels of nested instances need animation, each level in the hierarchy requires its own Animation Group. As the number of animation groups increases, so does the management overhead and learning curve.
-
-#### Custom property animation pattern
-
-In this pattern, the Animation Group animates custom properties ([CSS variables](../foundations/css-variables.md)), such as `--child-rotate: 50deg`. These properties are both defined and applied in the Style Panel, unlocking features like UI controls and [Tokens](../foundations/design-tokens.md) for reusability.
-
-Beyond accessing Style Panel capabilities, this pattern offers another major advantage: only a single Animation Group is needed for the entire composition. The Animation Group controls the _values_ of the CSS variables, not _where_ they’re applied. In contrast, the direct style pattern manages both values and their application (the group’s direct children).
+Animate a [CSS variable](../foundations/css-variables.md) on the direct child and use it in the styles of several descendants. This lets one group drive multiple effects. See [Use CSS variables](#use-css-variables) for an example.
 
 ## Examples
 
@@ -301,6 +267,6 @@ To animate a descendant, set `--reveal: 1` on the card and `opacity: var(--revea
 
 - [Stagger Animation](stagger-animation.md) – Stagger animations across multiple children
 - [Text Animation](text-animation.md) – Split text for character/word animations
-- [Video Animation](video-animation.md) – Control video playback with scroll
+- [Video](video.md#control-playback-on-scroll) – Control video playback with scroll
 - [Animations](../foundations/animations.md) – Animation concepts and workflows
 - [CSS keyframes](../foundations/css-keyframes.md) – Reusable Global Root `@keyframes` and reduced-motion variants

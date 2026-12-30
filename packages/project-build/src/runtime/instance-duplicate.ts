@@ -1,4 +1,3 @@
-import { clearLostAncestorReferences } from "./props";
 import {
   assignUniqueBlockTemplateNamesMutable,
   ROOT_INSTANCE_ID,
@@ -153,7 +152,6 @@ export const cloneInstance = (
       type: "id",
       value: clonedRootId,
     });
-    clearLostAncestorReferences(draft, clonedRootId);
   });
   if (clonedRootId === undefined) {
     return throwBuilderRuntimeError(
@@ -227,7 +225,6 @@ export const duplicateInstanceAfterItselfMutable = ({
       value: newRootInstanceId,
     }
   );
-  clearLostAncestorReferences(data, newRootInstanceId);
   return newRootInstanceId;
 };
 

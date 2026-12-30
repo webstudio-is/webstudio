@@ -11,6 +11,7 @@ import {
   findTreeInstanceIdsExcludingSlotDescendants,
   getAllPages,
   getParentInstanceById,
+  animationVariableId,
   getAnimationParameter,
   isAnimationVariableId,
   getStyleDeclKey,
@@ -830,7 +831,7 @@ const traverseExpressions = ({
   resources,
   update,
 }: {
-  startingInstanceId: undefined | Instance["id"];
+  startingInstanceId: undefined | Instance["id"] | Instance["id"][];
   pages: undefined | Pages;
   instances: Instances;
   props: Props;
@@ -860,25 +861,36 @@ const traverseExpressions = ({
     }
   };
 
+  // Visit overlapping moves once, in the final tree. Rebinding a second time
+  // could resolve an unset name to an unrelated group with the same label.
+  const roots = new Set(
+    typeof startingInstanceId === "string"
+      ? [startingInstanceId]
+      : startingInstanceId
+  );
   let instanceIds =
     startingInstanceId === undefined
       ? new Set(instances.keys())
-      : findTreeInstanceIdsExcludingSlotDescendants(
-          instances,
-          startingInstanceId
-        );
+      : new Set<string>();
+  for (const root of roots) {
+    if (!instanceIds.has(root)) {
+      for (const id of findTreeInstanceIdsExcludingSlotDescendants(
+        instances,
+        root
+      )) {
+        instanceIds.add(id);
+      }
+    }
+  }
   for (const page of pagesList) {
-    if (startingInstanceId === ROOT_INSTANCE_ID) {
+    if (roots.has(ROOT_INSTANCE_ID)) {
       instanceIds = setUnion(
         instanceIds,
         findTreeInstanceIds(instances, page.rootInstanceId)
       );
     }
 
-    if (
-      startingInstanceId === page.rootInstanceId ||
-      startingInstanceId === ROOT_INSTANCE_ID
-    ) {
+    if (roots.has(page.rootInstanceId) || roots.has(ROOT_INSTANCE_ID)) {
       const { rootInstanceId } = page;
       updateExpression({
         expression: page.title,
@@ -1115,13 +1127,17 @@ export const findVariableUsagesByInstance = ({
 
 export const rebindTreeVariablesMutable = ({
   startingInstanceId,
+  previousVariables,
+  preserveOrdinaryBindings = false,
   pages,
   instances,
   props,
   dataSources,
   resources,
 }: {
-  startingInstanceId: Instance["id"];
+  startingInstanceId: Instance["id"] | Instance["id"][];
+  previousVariables?: ReturnType<typeof createFindAvailableVariables>;
+  preserveOrdinaryBindings?: boolean;
   pages: undefined | Pages;
   instances: Instances;
   props: Props;
@@ -1135,6 +1151,8 @@ export const rebindTreeVariablesMutable = ({
   const parentInstanceById = getParentInstanceById(instances);
   const dataSourcesByScopeInstanceId =
     getDataSourcesByScopeInstanceId(dataSources);
+  const animationPrefix = encodeDataVariableId(animationVariableId(""));
+  const lostNamesByOwner = new Map<string, Map<string, string>>();
   traverseExpressions({
     startingInstanceId,
     pages,
@@ -1143,27 +1161,43 @@ export const rebindTreeVariablesMutable = ({
     dataSources,
     resources,
     update: (expression, instanceId, args) => {
-      const { maskedIdByName: maskedVariables } = findVariablesByInstanceId({
-        startingInstanceId: instanceId,
-        parentInstanceById,
-        instances,
-        dataSources,
-        dataSourcesByScopeInstanceId,
-      });
-      const maskedIdByName = new Map(maskedVariables);
-      if (args) {
-        for (const arg of args) {
+      const hasAnimation =
+        previousVariables && expression.includes(animationPrefix);
+      if (preserveOrdinaryBindings && !hasAnimation) {
+        return;
+      }
+      const { maskedIdByName, availableDataSourceIds } =
+        findVariablesByInstanceId({
+          startingInstanceId: instanceId,
+          parentInstanceById,
+          instances,
+          dataSources,
+          dataSourcesByScopeInstanceId,
+        });
+      if (!preserveOrdinaryBindings) {
+        for (const arg of args ?? []) {
           maskedIdByName.delete(arg);
         }
+        expression = unsetExpressionVariables({ expression, unsetNameById });
+        expression = restoreExpressionVariables({ expression, maskedIdByName });
       }
-      expression = unsetExpressionVariables({
-        expression,
-        unsetNameById,
-      });
-      expression = restoreExpressionVariables({
-        expression,
-        maskedIdByName,
-      });
+      // Restore lost names last so a new group cannot capture the binding.
+      // Local variables can change a group's alias below the moved root.
+      if (hasAnimation) {
+        let names = lostNamesByOwner.get(instanceId);
+        if (!names) {
+          names = new Map();
+          for (const { id, name } of previousVariables(instanceId)) {
+            if (isAnimationVariableId(id) && !availableDataSourceIds.has(id)) {
+              names.set(id, name);
+            }
+          }
+          lostNamesByOwner.set(instanceId, names);
+        }
+        if (names.size) {
+          return unsetExpressionVariables({ expression, unsetNameById: names });
+        }
+      }
       return expression;
     },
   });
@@ -1260,6 +1294,7 @@ export const deleteVariableMutable = (
 export const createTreeVariableRebindPayload = ({
   startingInstanceId,
   startingInstanceIds,
+  previousVariables,
   pages,
   instances,
   props,
@@ -1271,6 +1306,7 @@ export const createTreeVariableRebindPayload = ({
 > & {
   startingInstanceId?: Instance["id"];
   startingInstanceIds?: Instance["id"][];
+  previousVariables?: ReturnType<typeof createFindAvailableVariables>;
 }) => {
   if (
     instances === undefined ||
@@ -1280,7 +1316,7 @@ export const createTreeVariableRebindPayload = ({
   ) {
     return [];
   }
-  if (dataSources.size === 0) {
+  if (dataSources.size === 0 && !previousVariables) {
     return [];
   }
   const instanceIds =
@@ -1289,12 +1325,12 @@ export const createTreeVariableRebindPayload = ({
   return produceWebstudioDataMutation(
     { pages, instances, props, dataSources, resources },
     (draft) => {
-      for (const instanceId of instanceIds) {
-        rebindTreeVariablesMutable({
-          startingInstanceId: instanceId,
-          ...draft,
-        });
-      }
+      rebindTreeVariablesMutable({
+        startingInstanceId: instanceIds,
+        previousVariables,
+        preserveOrdinaryBindings: dataSources.size === 0,
+        ...draft,
+      });
     }
   ).payload;
 };

@@ -1395,7 +1395,7 @@ export const builderRuntimeOperations = [
     "slots.extract",
     api("extract-slot", "extractSharedSlot"),
     mutationContract({
-      readNamespaces: ["instances", "props"],
+      readNamespaces: ["instances", "props", "dataSources"],
       writeNamespaces: ["instances", "props"],
     }),
     slot.extractSharedSlotInput,
@@ -1614,7 +1614,7 @@ export const builderRuntimeOperations = [
       retryOnConflict: true,
     }),
     props.replacePropTextInput,
-    ({ state, input, context }) => props.replacePropText(state, input, context)
+    ({ state, input }) => props.replacePropText(state, input)
   ),
   runtimeOperation(
     "instances.deleteProps",

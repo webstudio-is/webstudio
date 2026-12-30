@@ -24,7 +24,6 @@ export const props: Record<string, PropMeta> = {
     type: "string",
     description: "Replacement text for use when images are not available",
   },
-  animation: { required: false, control: "text", type: "string" },
   artboard: { required: false, control: "text", type: "string" },
   autoplay: {
     required: false,
@@ -41,7 +40,6 @@ export const props: Record<string, PropMeta> = {
     defaultValue: true,
     description: "Show user agent controls",
   },
-  endValue: { required: false, control: "number", type: "number" },
   fit: {
     required: false,
     control: "select",
@@ -57,8 +55,6 @@ export const props: Record<string, PropMeta> = {
       "scaleDown",
     ],
   },
-  group: { required: false, control: "text", type: "string" },
-  number: { required: false, control: "text", type: "string" },
   renderer: {
     required: false,
     control: "radio",
@@ -71,13 +67,5 @@ export const props: Record<string, PropMeta> = {
     type: "string",
     description: "Address of the resource",
   },
-  startValue: { required: false, control: "number", type: "number" },
   stateMachine: { required: false, control: "text", type: "string" },
-  timeline: { required: false, control: "boolean", type: "boolean" },
-  value: {
-    required: false,
-    control: "number",
-    type: "number",
-    description: "Value of the form control",
-  },
 };

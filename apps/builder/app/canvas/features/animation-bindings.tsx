@@ -1,5 +1,5 @@
 import { useStore } from "@nanostores/react";
-import { getAnimationBindings } from "@webstudio-is/react-sdk";
+import { getAnimationBindings, showAttribute } from "@webstudio-is/react-sdk";
 import { animationVariableId } from "@webstudio-is/sdk";
 import { AnimationBindings } from "@webstudio-is/sdk-components-react/player-progress";
 import { computed } from "nanostores";
@@ -17,7 +17,11 @@ const $bindings = computed([$instances, $props], (instances, props) => {
       names,
       variableIds: groups.map(animationVariableId),
       render: (children) => (
-        <AnimationBindings target={target} groups={groups}>
+        <AnimationBindings
+          target={target}
+          conditional={names.has(showAttribute)}
+          groups={groups}
+        >
           {children}
         </AnimationBindings>
       ),

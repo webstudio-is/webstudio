@@ -21,6 +21,7 @@ import {
 } from "./crawler";
 import { possibleStandardNames } from "./possible-standard-names";
 import { ignoredTags } from "./overrides";
+import { svgDescriptions, svgNotice } from "./svg-descriptions";
 
 const validHtmlAttributes = new Set<string>();
 
@@ -275,7 +276,7 @@ for (const row of rows) {
     if (attributesByTag[tag] || ignoredTags.includes(tag)) {
       continue;
     }
-    const attributes = new Set<string>();
+    const attributes = new Map<string, string>();
     const [dl] = findByTags(summary, "dl");
     for (let index = 0; index < dl.childNodes.length; index += 1) {
       const child = dl.childNodes[index];
@@ -287,32 +288,41 @@ for (const row of rows) {
           if (attrName.startsWith("on") || attrName === "style") {
             continue;
           }
+          // SVG lists animate.fill twice, first for timing and then for paint.
+          if (attributes.has(attrName)) {
+            continue;
+          }
+          const link = attrNameNode.parentNode;
+          const anchor =
+            link && "attrs" in link && getAttr(link, "href")?.value;
+          const description = anchor && svgDescriptions[anchor];
+          if (!description) {
+            throw new Error(`Missing SVG description for ${tag}.${attrName}`);
+          }
           validHtmlAttributes.add(attrName);
-          attributes.add(attrName);
+          attributes.set(attrName, description);
         }
       }
     }
-    attributesByTag[tag] = Array.from(attributes)
-      .sort()
-      .map((name) => {
-        let options = attributeOptions.get(name);
-        if (name === "externalResourcesRequired") {
-          options = ["true", "false"];
-        }
-        if (name === "accumulate") {
-          options = ["none", "sum"];
-        }
-        if (name === "additive") {
-          options = ["replace", "sum"];
-        }
-        if (name === "preserveAlpha") {
-          options = ["true", "false"];
-        }
-        if (options) {
-          return { name, description: "", type: "select", options };
-        }
-        return { name, description: "", type: "string" };
-      });
+    attributesByTag[tag] = Array.from(attributes).map(([name, description]) => {
+      let options = attributeOptions.get(name);
+      if (name === "externalResourcesRequired") {
+        options = ["true", "false"];
+      }
+      if (name === "accumulate") {
+        options = ["none", "sum"];
+      }
+      if (name === "additive") {
+        options = ["replace", "sum"];
+      }
+      if (name === "preserveAlpha") {
+        options = ["true", "false"];
+      }
+      if (options) {
+        return { name, description, type: "select", options };
+      }
+      return { name, description, type: "string" };
+    });
   }
 }
 
@@ -337,7 +347,8 @@ for (const tag of tags) {
   }
 }
 
-let attributesContent = `type Attribute = {
+let attributesContent = `${svgNotice}
+type Attribute = {
   name: string,
   description: string,
   required?: boolean,

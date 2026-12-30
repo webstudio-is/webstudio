@@ -22,6 +22,7 @@ test("exposes code content and language without exposing its design theme", () =
   expect(meta.props?.code).toBeUndefined();
   expect(meta.props?.language).toEqual({
     label: "Language",
+    description: expect.any(String),
     required: false,
     control: "select",
     type: "string",
@@ -31,6 +32,7 @@ test("exposes code content and language without exposing its design theme", () =
   });
   expect(meta.props?.theme).toEqual({
     label: "Theme",
+    description: expect.any(String),
     required: false,
     control: "select",
     type: "string",

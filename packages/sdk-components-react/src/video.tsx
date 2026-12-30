@@ -8,13 +8,7 @@ import {
   useRef,
 } from "react";
 import { mergeRefs } from "@react-aria/utils";
-import {
-  type PlayerProgressProps,
-  type PlayerSettings,
-  AnimationGroupContext,
-  resolveGroup,
-  subscribeToPlayback,
-} from "./player-progress";
+import type { PlayerProgressProps } from "./player-progress";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 
 export const defaultTag = "video";
@@ -74,10 +68,9 @@ const primeVideo = (video: HTMLVideoElement) => {
 export const Video = forwardRef<
   ElementRef<typeof defaultTag>,
   ComponentProps<typeof defaultTag> &
-    PlayerProgressProps &
-    PlayerSettings & {
+    PlayerProgressProps & {
       progress?: number;
-      playState?: "running" | "paused";
+      paused?: boolean;
       // @todo: This builder-only prop should not be part of the runtime component.
       $webstudio$canvasOnly$assetId?: string | undefined;
     }
@@ -87,9 +80,6 @@ export const Video = forwardRef<
       $progress: legacyProgress,
       $visible: legacyVisible,
       $timeline,
-      group,
-      animation,
-      timeline,
       $webstudio$canvasOnly$assetId: _,
       children,
       src: srcProp,
@@ -97,15 +87,11 @@ export const Video = forwardRef<
     },
     ref
   ) => {
-    const { progress, playState, ...props } = remainingProps;
+    const { progress, paused, ...props } = remainingProps;
     const videoRef = useRef<HTMLVideoElement>(null);
     const mergedRef = useMemo(() => mergeRefs(ref, videoRef), [ref]);
-    const ancestor = useContext(AnimationGroupContext);
-    const controller = legacyProgress
-      ? undefined
-      : resolveGroup(ancestor, group);
     const hasProgress = Object.hasOwn(remainingProps, "progress");
-    const hasPlayState = Object.hasOwn(remainingProps, "playState");
+    const hasPaused = Object.hasOwn(remainingProps, "paused");
     const { videoLoader } = useContext(ReactSdkContext);
 
     // fallback to provided src
@@ -113,10 +99,10 @@ export const Video = forwardRef<
       srcProp && videoLoader ? videoLoader({ src: srcProp }) : srcProp;
 
     useEffect(() => {
-      if (hasProgress || hasPlayState) {
+      if (hasProgress || hasPaused) {
         return;
       }
-      if (!controller && !(legacyProgress && legacyVisible)) {
+      if (!legacyProgress || !legacyVisible) {
         return;
       }
 
@@ -125,64 +111,62 @@ export const Video = forwardRef<
         return;
       }
 
-      const source = controller?.connect(video, animation);
-      const $progress = legacyProgress ?? source?.$progress;
-      const $visible = legacyVisible ?? source?.$visible;
-      if (!$progress || !$visible) {
-        return;
-      }
-
       primeVideo(video);
 
-      if (legacyProgress ? $timeline : timeline) {
-        return seekVideo(video, $progress, Boolean(controller));
+      if ($timeline) {
+        return seekVideo(video, legacyProgress, false);
       }
 
-      const unsubscribe = subscribeToPlayback({
-        $progress,
-        $visible,
-        legacy: Boolean(legacyProgress),
-        play: () => {
+      let playing = false;
+      let visible = false;
+      const resetIfHidden = () => {
+        if (!playing && !visible && !video.loop) {
+          video.currentTime = 0;
+        }
+      };
+      const unobserve = legacyVisible.subscribe((value) => {
+        visible = value;
+        resetIfHidden();
+      });
+      const unsubscribe = legacyProgress.subscribe((progress) => {
+        const active = !playing || (progress !== undefined && progress !== 0 && progress !== 1);
+        if (active === playing) {
+          return;
+        }
+        playing = active;
+        if (playing) {
           if (!video.ended) {
             video.play().catch(() => {});
           }
-        },
-        pause: () => video.pause(),
-        reset: () => {
-          if (!video.loop) {
-            video.currentTime = 0;
-          }
-        },
+        } else {
+          video.pause();
+          resetIfHidden();
+        }
       });
       return () => {
         unsubscribe();
-        if (controller) {
-          video.pause();
-        }
+        unobserve();
       };
     }, [
       legacyProgress,
       $timeline,
       legacyVisible,
-      controller,
       src,
-      animation,
-      timeline,
       hasProgress,
-      hasPlayState,
+      hasPaused,
     ]);
 
     useEffect(() => {
       const video = videoRef.current;
-      if (!video || !hasPlayState || hasProgress) {
+      if (!video || !hasPaused || hasProgress) {
         return;
       }
-      if (playState === "running") {
+      if (paused === false) {
         video.play().catch(() => {});
       } else {
         video.pause();
       }
-    }, [hasPlayState, hasProgress, playState, src]);
+    }, [hasPaused, hasProgress, paused, src]);
 
     useEffect(() => {
       if (hasProgress && videoRef.current) {
@@ -208,9 +192,7 @@ export const Video = forwardRef<
       <video
         src={src}
         {...props}
-        autoPlay={
-          controller || hasProgress || hasPlayState ? false : props.autoPlay
-        }
+        autoPlay={hasProgress || hasPaused ? false : props.autoPlay}
         ref={mergedRef}
       >
         {children}

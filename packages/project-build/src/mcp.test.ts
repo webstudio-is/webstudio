@@ -12507,7 +12507,7 @@ test("offers a standalone Video with native playback controls", async () => {
   );
 });
 
-test("inserts a Rive player, connects a named animation, and binds its number through MCP", async () => {
+test("inserts a Rive player and binds model properties and state machine inputs through MCP", async () => {
   const mcp = createAnimationMcp();
   const details = await mcp.callTool({
     name: "components.get",
@@ -12544,20 +12544,12 @@ test("inserts a Rive player, connects a named animation, and binds its number th
           type: "string",
           value: "https://example.com/gauge.riv",
         },
-        { instanceId, name: "group", type: "string", value: "nearest" },
         { instanceId, name: "renderer", type: "string", value: "WebGL2" },
-        { instanceId, name: "timeline", type: "boolean", value: true },
         {
           instanceId,
           name: "modelProperties-a-path",
           type: "string[]",
           value: ["width"],
-        },
-        {
-          instanceId,
-          name: "modelProperties-a-group",
-          type: "string",
-          value: "anim-group",
         },
         {
           instanceId,
@@ -12567,25 +12559,10 @@ test("inserts a Rive player, connects a named animation, and binds its number th
         },
         {
           instanceId,
-          name: "modelProperties-b-group",
-          type: "string",
-          value: "anim-group",
-        },
-        {
-          instanceId,
           name: "stateMachineInputs-c-path",
           type: "string[]",
           value: ["level"],
         },
-        {
-          instanceId,
-          name: "stateMachineInputs-c-group",
-          type: "string",
-          value: "anim-group",
-        },
-        { instanceId, name: "number", type: "string", value: "level" },
-        { instanceId, name: "startValue", type: "number", value: 20 },
-        { instanceId, name: "endValue", type: "number", value: 80 },
       ],
     },
   });
@@ -12603,8 +12580,11 @@ test("inserts a Rive player, connects a named animation, and binds its number th
       bindings: [
         {
           instanceId,
-          name: "modelProperties-a-start",
-          binding: { type: "expression", value: "gaugeValue" },
+          name: "modelProperties-a-value",
+          binding: {
+            type: "expression",
+            value: "animationGroup.Gauge.progress",
+          },
         },
         {
           instanceId,
@@ -12613,13 +12593,11 @@ test("inserts a Rive player, connects a named animation, and binds its number th
         },
         {
           instanceId,
-          name: "stateMachineInputs-c-start",
-          binding: { type: "expression", value: "gaugeValue" },
-        },
-        {
-          instanceId,
-          name: "value",
-          binding: { type: "expression", value: "gaugeValue" },
+          name: "stateMachineInputs-c-value",
+          binding: {
+            type: "expression",
+            value: "20 + animationGroup.Gauge.progress * 60",
+          },
         },
       ],
     },
@@ -12647,20 +12625,14 @@ test("inserts a Rive player, connects a named animation, and binds its number th
   expect(inspected.structuredContent.data).toMatchObject({
     props: expect.arrayContaining([
       expect.objectContaining({
-        name: "modelProperties-a-animation",
-        value: "Gauge",
-      }),
-      expect.objectContaining({
-        name: "modelProperties-a-start",
+        name: "modelProperties-a-value",
         type: "expression",
+        value:
+          encodeDataVariableId("$animation$anim-group") + ".Gauge.progress",
       }),
       expect.objectContaining({
         name: "modelProperties-b-path",
         value: ["apple", "stockChange"],
-      }),
-      expect.objectContaining({
-        name: "modelProperties-b-animation",
-        value: "Gauge",
       }),
       expect.objectContaining({
         name: "modelProperties-b-value",
@@ -12671,24 +12643,19 @@ test("inserts a Rive player, connects a named animation, and binds its number th
         value: ["level"],
       }),
       expect.objectContaining({
-        name: "stateMachineInputs-c-animation",
-        value: "Gauge",
-      }),
-      expect.objectContaining({
-        name: "stateMachineInputs-c-start",
+        name: "stateMachineInputs-c-value",
         type: "expression",
+        value:
+          "20 + " +
+          encodeDataVariableId("$animation$anim-group") +
+          ".Gauge.progress * 60",
       }),
-      expect.objectContaining({ name: "animation", value: "Gauge" }),
       expect.objectContaining({ name: "renderer", value: "WebGL2" }),
-      expect.objectContaining({ name: "number", value: "level" }),
-      expect.objectContaining({ name: "value", type: "expression" }),
-      expect.objectContaining({ name: "startValue", value: 20 }),
-      expect.objectContaining({ name: "endValue", value: 80 }),
     ]),
   });
 });
 
-test("inserts Shader and preserves source, parameters and group settings through MCP", async () => {
+test("inserts Shader and preserves source, parameters and playback settings through MCP", async () => {
   const adapter = createAnimationMcp(new Map());
   const details = await adapter.callTool({
     name: "components.get",
@@ -12709,10 +12676,9 @@ test("inserts Shader and preserves source, parameters and group settings through
       src: { control: "file", accept: ".frag" },
       code: { control: "code", label: "Fragment" },
       parameters: { language: "json", label: "Parameters" },
-      parameter: { label: "Parameter" },
       parameterOverrides: { label: "Parameters", control: "object" },
-      group: { control: "select" },
-      timeline: { type: "boolean" },
+      frame: { type: "number" },
+      speed: { type: "number" },
     },
   });
   const result = await adapter.callTool({
@@ -12727,11 +12693,7 @@ test("inserts Shader and preserves source, parameters and group settings through
     src: "https://example.org/water.frag",
     code: "#version 300 es\ninvalid code",
     parameters: '{"amount":0}',
-    group: "nearest",
-    timeline: true,
-    parameter: "amount",
-    startValue: 20,
-    endValue: 80,
+    frame: 250,
     speed: 2,
   };
   const updates = Object.entries(settings).map(([name, value]) => ({
@@ -12750,12 +12712,11 @@ test("inserts Shader and preserves source, parameters and group settings through
       ...updates.map(({ name, type, value }) =>
         expect.objectContaining({ name, type, value })
       ),
-      expect.objectContaining({ name: "animation", type: "string" }),
     ]),
   });
 });
 
-test("Shader parameters keep separate group selections and reject duplicate paths through MCP", async () => {
+test("Shader parameters bind to different groups and reject duplicate paths through MCP", async () => {
   const mcp = createAnimationMcp();
   const insert = async (component: string, parentInstanceId: string) => {
     const result = await mcp.callTool({
@@ -12787,10 +12748,11 @@ test("Shader parameters keep separate group selections and reject duplicate path
     type: "string[]",
     value: [name],
   });
-  const group = (id: string, value: string) => ({
+  const binding = (id: string, value: string) => ({
     instanceId,
-    name: "parameterOverrides-" + id + "-group",
-    type: "string",
+    name: "parameterOverrides-" + id + "-value",
+    type: "expression",
+    mode: "read",
     value,
   });
   await mcp.callTool({
@@ -12804,9 +12766,9 @@ test("Shader parameters keep separate group selections and reject duplicate path
           value: '{"amount":3,"scale":1}',
         },
         path("a", "amount"),
-        group("a", outer),
+        binding("a", "animationGroup.Fade.progress"),
         path("b", "scale"),
-        group("b", "nearest"),
+        binding("b", "animationGroup_1.Zoom.progress"),
       ],
     },
   });
@@ -12817,15 +12779,20 @@ test("Shader parameters keep separate group selections and reject duplicate path
         input: { instanceId, include: ["props"] },
       })
     ).structuredContent.data;
-  const selection = (id: string, value: string) =>
+  const selection = (id: string, group: string, animation: string) =>
     expect.objectContaining({
-      name: "parameterOverrides-" + id + "-animation",
-      value,
+      name: "parameterOverrides-" + id + "-value",
+      type: "expression",
+      value:
+        encodeDataVariableId("$animation$" + group) +
+        "." +
+        animation +
+        ".progress",
     });
   expect(await inspect()).toMatchObject({
     props: expect.arrayContaining([
-      selection("a", "Fade"),
-      selection("b", "Zoom"),
+      selection("a", outer, "Fade"),
+      selection("b", inner, "Zoom"),
     ]),
   });
   await expect(
@@ -12836,7 +12803,7 @@ test("Shader parameters keep separate group selections and reject duplicate path
   ).rejects.toMatchObject({
     issues: [expect.objectContaining({ code: "NESTED_PROPERTY_CONFLICT" })],
   });
-  const deletions = [{ instanceId, name: "parameterOverrides-a-group" }];
+  const deletions = [{ instanceId, name: "parameterOverrides-a-value" }];
   const plan = await mcp.callTool({
     name: "delete-props",
     input: { deletions, dryRun: true },
@@ -12851,11 +12818,11 @@ test("Shader parameters keep separate group selections and reject duplicate path
   });
   const result = await inspect();
   expect(result).toMatchObject({
-    props: expect.arrayContaining([selection("b", "Zoom")]),
+    props: expect.arrayContaining([selection("b", inner, "Zoom")]),
   });
   expect(result).toMatchObject({
     props: expect.not.arrayContaining([
-      expect.objectContaining({ name: "parameterOverrides-a-animation" }),
+      expect.objectContaining({ name: "parameterOverrides-a-value" }),
     ]),
   });
 });
@@ -12892,9 +12859,6 @@ test("inserts Lottie and round-trips its source and playback settings through MC
   expect(details.structuredContent.data).toMatchObject({
     found: true,
     standaloneInsertable: true,
-    animationUsage: expect.stringContaining(
-      "Set animation to the name of an animation in that group."
-    ),
     props: {
       src: { control: "file", accept: ".json,.lottie" },
       autoplay: { defaultValue: true },
@@ -12906,11 +12870,9 @@ test("inserts Lottie and round-trips its source and playback settings through MC
       stateMachine: { type: "string", control: "select" },
       inputs: {
         control: "object",
-        rowFields: ["group", "animation", "start", "end"],
       },
       slots: {
         control: "object",
-        rowFields: ["group", "animation", "start", "end"],
       },
       player: {
         label: "Player",
@@ -12918,13 +12880,8 @@ test("inserts Lottie and round-trips its source and playback settings through MC
         options: ["Auto", "Lightweight", "Full"],
         defaultValue: "Full",
       },
-      group: {
-        control: "select",
-        defaultValue: "none",
-        label: "Group",
-      },
-      animation: { control: "select", label: "Animation" },
-      timeline: { type: "boolean" },
+      progress: { type: "number" },
+      isPaused: { type: "boolean" },
       startFrame: { type: "number" },
       endFrame: { type: "number" },
     },
@@ -12949,25 +12906,10 @@ test("inserts Lottie and round-trips its source and playback settings through MC
       expect.objectContaining({ name: "stateMachine", value: "Auto" }),
     ]),
   });
-  await expect(
-    adapter.callTool({
-      name: "update-props",
-      input: {
-        updates: [
-          { instanceId, name: "group", type: "string", value: "missing" },
-        ],
-      },
-    })
-  ).rejects.toThrow(
-    "Choose an Animation Group above the player without crossing a Slot."
-  );
   const settings = {
     player: "Lightweight",
     animationId: "logo",
     stateMachine: "switch",
-    group: "anim-group",
-    animation: "Intro",
-    timeline: true,
     alt: "Company logo",
     autoplay: false,
     loop: false,
@@ -12985,10 +12927,7 @@ test("inserts Lottie and round-trips its source and playback settings through MC
       value,
     })),
     { instanceId, name: "slots-a-path", type: "string[]", value: ["paint"] },
-    { instanceId, name: "slots-a-group", type: "string", value: "anim-group" },
-    { instanceId, name: "slots-a-animation", type: "string", value: "Intro" },
-    { instanceId, name: "slots-a-start", type: "string", value: "#ff0000" },
-    { instanceId, name: "slots-a-end", type: "string", value: "#0000ff" },
+    { instanceId, name: "slots-a-value", type: "string", value: "#ff0000" },
   ];
   const setSource = (value: string, type = "asset") =>
     adapter.callTool({
@@ -13018,6 +12957,29 @@ test("inserts Lottie and round-trips its source and playback settings through MC
     });
   await setAnimations(["Intro", "Hold"]);
   await adapter.callTool({ name: "update-props", input: { updates } });
+  await adapter.callTool({
+    name: "bind-props",
+    input: {
+      bindings: [
+        {
+          instanceId,
+          name: "progress",
+          binding: {
+            type: "expression",
+            value: "animationGroup.Intro.progress",
+          },
+        },
+        {
+          instanceId,
+          name: "isPaused",
+          binding: {
+            type: "expression",
+            value: 'animationGroup.Intro.playState !== "running"',
+          },
+        },
+      ],
+    },
+  });
   for (const [type, value] of [
     ["asset", "lottie"],
     ["asset", "json"],
@@ -13066,8 +13028,17 @@ test("inserts Lottie and round-trips its source and playback settings through MC
   });
   expect(await inspect()).toMatchObject({
     props: expect.arrayContaining([
-      expect.objectContaining({ name: "animation", value: "Reveal" }),
-      expect.objectContaining({ name: "slots-a-animation", value: "Reveal" }),
+      expect.objectContaining({
+        name: "progress",
+        value:
+          encodeDataVariableId("$animation$anim-group") + ".Reveal.progress",
+      }),
+      expect.objectContaining({
+        name: "isPaused",
+        value:
+          encodeDataVariableId("$animation$anim-group") +
+          '.Reveal.playState !== "running"',
+      }),
     ]),
   });
   await expect(
@@ -13075,7 +13046,11 @@ test("inserts Lottie and round-trips its source and playback settings through MC
   ).rejects.toMatchObject({ code: "INVALID_INPUT" });
   expect(await inspect()).toMatchObject({
     props: expect.arrayContaining([
-      expect.objectContaining({ name: "animation", value: "Reveal" }),
+      expect.objectContaining({
+        name: "progress",
+        value:
+          encodeDataVariableId("$animation$anim-group") + ".Reveal.progress",
+      }),
     ]),
   });
   await expect(setSource("pdf")).rejects.toBeInstanceOf(BuilderRuntimeError);

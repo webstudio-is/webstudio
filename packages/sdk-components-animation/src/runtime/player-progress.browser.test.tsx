@@ -1,10 +1,11 @@
+import { AnimationBindings } from "@webstudio-is/sdk-components-react/player-progress";
 import type { ViewAnimation } from "@webstudio-is/sdk";
 import {
   ReactSdkContext,
   defaultReactSdkContext,
 } from "@webstudio-is/react-sdk/runtime";
 import { createRoot } from "react-dom/client";
-import { act } from "react-dom/test-utils";
+import { flushSync } from "react-dom";
 import { expect, test, vi } from "vitest";
 import {
   Slot,
@@ -14,10 +15,6 @@ import {
 import { VideoAnimation } from "./video-animation";
 import { StaggerAnimation } from "./stagger-animation";
 import { AnimateChildren } from "./animate-children";
-
-(
-  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-).IS_REACT_ACT_ENVIRONMENT = true;
 
 const mockVideo = () => {
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
@@ -33,7 +30,7 @@ test("a player inside a Section follows the selected Group's timing without CSS 
   document.body.append(scrollport);
   const root = createRoot(scrollport);
   try {
-    await act(async () => {
+    flushSync(() => {
       root.render(
         <>
           <div style={{ height: 400 }} />
@@ -58,6 +55,7 @@ test("a player inside a Section follows the selected Group's timing without CSS 
           >
             <section style={{ height: 200 }}>
               <AnimateChildren
+                data-ws-id="inner"
                 action={{
                   type: "view",
                   animations: [
@@ -71,29 +69,43 @@ test("a player inside a Section follows the selected Group's timing without CSS 
                 }}
               >
                 <div style={{ height: 200 }}>
-                  <Video
-                    height={20}
-                    width={30}
-                    group="outer"
-                    animation="two"
-                    timeline
-                  />
-                  <Video
-                    height={20}
-                    width={30}
-                    group="nearest"
-                    animation="from-another-group"
-                    timeline
-                  />
-                  <Video
-                    height={20}
-                    width={30}
-                    group="nearest"
-                    animation="two"
-                    timeline
-                  />
+                  <AnimationBindings groups={["outer"]}>
+                    {([outer]) => (
+                      <Video
+                        height={20}
+                        width={30}
+                        progress={outer?.two.progress}
+                      />
+                    )}
+                  </AnimationBindings>
+                  <AnimationBindings groups={["inner"]}>
+                    {([inner]) => (
+                      <Video
+                        height={20}
+                        width={30}
+                        progress={inner?.one.progress}
+                      />
+                    )}
+                  </AnimationBindings>
+                  <AnimationBindings groups={["inner"]}>
+                    {([inner]) => (
+                      <Video
+                        height={20}
+                        width={30}
+                        progress={inner?.two.progress}
+                      />
+                    )}
+                  </AnimationBindings>
                   <Video height={20} width={30} />
-                  <Video height={20} width={30} group="missing" timeline />
+                  <AnimationBindings groups={["missing"]}>
+                    {([missing]) => (
+                      <Video
+                        height={20}
+                        width={30}
+                        progress={missing?.two.progress}
+                      />
+                    )}
+                  </AnimationBindings>
                 </div>
               </AnimateChildren>
             </section>
@@ -120,7 +132,7 @@ test("a player inside a Section follows the selected Group's timing without CSS 
     expect(missing.currentTime).toBe(0);
   } finally {
     vi.restoreAllMocks();
-    await act(async () => root.unmount());
+    root.unmount();
     scrollport.remove();
   }
 });
@@ -183,7 +195,7 @@ test.each([
     document.body.append(scrollport);
     const root = createRoot(scrollport);
     try {
-      await act(async () =>
+      flushSync(() =>
         root.render(
           <>
             <div style={{ height: 400 }} />
@@ -207,7 +219,7 @@ test.each([
       scrollport.scrollTop = 500;
       await vi.waitFor(() => expect(video.currentTime).toBeCloseTo(next, 2));
     } finally {
-      await act(async () => root.unmount());
+      root.unmount();
       scrollport.remove();
       vi.restoreAllMocks();
     }
@@ -221,15 +233,17 @@ test("duration playback follows the running effect after the scroll trigger", as
   document.body.append(scrollport);
   const root = createRoot(scrollport);
   try {
-    await act(async () =>
+    flushSync(() =>
       root.render(
         <>
           <AnimateChildren
+            data-ws-id="group"
             action={{
               type: "scroll",
               source: "nearest",
               animations: [
                 {
+                  name: "Run",
                   timing: {
                     fill: "both",
                     duration: { type: "unit", value: 400, unit: "ms" },
@@ -243,13 +257,28 @@ test("duration playback follows the running effect after the scroll trigger", as
               ],
             }}
           >
-            <Video group="nearest" timeline height={80} />
+            <AnimationBindings target groups={["group"]}>
+              {([group]) => (
+                <Video
+                  progress={group?.Run.progress}
+                  data-phase={group?.Run.playState}
+                  height={80}
+                />
+              )}
+            </AnimationBindings>
           </AnimateChildren>
           <div style={{ height: 1000 }} />
         </>
       )
     );
     const video = scrollport.querySelector("video")!;
+    await vi.waitFor(() =>
+      expect(video.getAnimations().some(({ id }) => id.startsWith("Run"))).toBe(
+        true
+      )
+    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(video.dataset.phase).toBe("idle");
     scrollport.scrollTop = 80;
     await vi.waitFor(
       () => {
@@ -260,7 +289,7 @@ test("duration playback follows the running effect after the scroll trigger", as
     );
     await vi.waitFor(() => expect(video.currentTime).toBeCloseTo(1));
   } finally {
-    await act(async () => root.unmount());
+    root.unmount();
     scrollport.remove();
     vi.restoreAllMocks();
   }
@@ -285,7 +314,7 @@ test("keeps a selected entry through renaming, sorting and breakpoint disabling"
       timing: { fill: "both" as const, direction: "reverse" as const },
       keyframes: [],
     };
-    return act(async () =>
+    return flushSync(() =>
       root.render(
         <ReactSdkContext.Provider
           value={{ ...defaultReactSdkContext, breakpoints: [{ id: "base" }] }}
@@ -306,13 +335,15 @@ test("keeps a selected entry through renaming, sorting and breakpoint disabling"
               ),
             }}
           >
-            <Video
-              group="explicit"
-              autoPlay
-              animation={chosen.name}
-              timeline
-              height={80}
-            />
+            <AnimationBindings target groups={["explicit"]}>
+              {([group]) => (
+                <Video
+                  autoPlay
+                  progress={group?.[chosen.name]?.progress ?? 0}
+                  height={80}
+                />
+              )}
+            </AnimationBindings>
           </AnimateChildren>
           <div style={{ height: 720 }} />
         </ReactSdkContext.Provider>
@@ -320,7 +351,7 @@ test("keeps a selected entry through renaming, sorting and breakpoint disabling"
     );
   };
   try {
-    await render(false, true);
+    render(false, true);
     scrollport.scrollTop = 200;
     const seek = (value: number) =>
       vi.waitFor(() =>
@@ -330,28 +361,27 @@ test("keeps a selected entry through renaming, sorting and breakpoint disabling"
         )
       );
     await seek(0.25);
-    await render(true, true);
+    render(true, true);
     await seek(0.25);
-    await render(false, false);
+    render(false, false);
     await seek(0);
-    await render(false, true);
+    render(false, true);
     await seek(0.25);
-    await render(false, true, 1);
-    await seek(0.75);
-    await render(false, true, 0);
-    expect(scrollport.querySelector("video")!.autoplay).toBe(true);
-    await render(false, true, 1);
-    expect(scrollport.querySelector("video")!.autoplay).toBe(false);
-    await seek(0.75);
+    render(false, true, 1);
+    await seek(0);
+    render(false, true, 0);
+    await seek(0);
+    render(false, true);
+    await seek(0.25);
     vi.spyOn(window, "matchMedia").mockImplementation((query) =>
       matchMedia(
         query === "(prefers-reduced-motion: no-preference)" ? "not all" : query
       )
     );
-    await render(true, true);
+    render(true, true);
     await seek(0);
   } finally {
-    await act(async () => root.unmount());
+    root.unmount();
     scrollport.remove();
     vi.restoreAllMocks();
   }
@@ -366,8 +396,9 @@ test("a shared Slot isolates both players from outer timing and preserves local 
   const timing = { fill: "both" as const };
   const shared = (
     <Fragment>
-      <Video group="nearest" timeline autoPlay height={20} />
-      <Video group="outer" timeline autoPlay height={20} />
+      <AnimationBindings groups={["outer"]}>
+        {([outer]) => <Video progress={outer?.Fade.progress} height={20} />}
+      </AnimationBindings>
       <AnimateChildren
         data-ws-id="inner"
         action={{
@@ -377,14 +408,15 @@ test("a shared Slot isolates both players from outer timing and preserves local 
         }}
       >
         <div>
-          <Video group="nearest" animation="Fade" timeline height={20} />
-          <Video group="inner" animation="Fade" timeline height={20} />
+          <AnimationBindings groups={["inner"]}>
+            {([inner]) => <Video progress={inner?.Fade.progress} height={20} />}
+          </AnimationBindings>
         </div>
       </AnimateChildren>
     </Fragment>
   );
   try {
-    await act(async () =>
+    flushSync(() =>
       root.render(
         <>
           {["outer", "other"].map((id) => (
@@ -396,6 +428,7 @@ test("a shared Slot isolates both players from outer timing and preserves local 
                 source: "nearest",
                 animations: [
                   {
+                    name: "Fade",
                     timing,
                     keyframes: [
                       {
@@ -430,18 +463,13 @@ test("a shared Slot isolates both players from outer timing and preserves local 
       expect(sections).toHaveLength(2);
       for (const section of sections) {
         expect(Number(getComputedStyle(section).opacity)).toBeCloseTo(0.25, 1);
-        const [nearest, specific, local, explicit] =
-          section.querySelectorAll("video");
-        expect(nearest.autoplay).toBe(true);
-        expect(specific.autoplay).toBe(true);
-        expect(nearest.currentTime).toBe(0);
-        expect(specific.currentTime).toBe(0);
+        const [outside, local] = section.querySelectorAll("video");
+        expect(outside.currentTime).toBe(0);
         expect(local.currentTime).toBeCloseTo(0.25, 1);
-        expect(explicit.currentTime).toBeCloseTo(0.25, 1);
       }
     });
   } finally {
-    await act(async () => root.unmount());
+    root.unmount();
     scrollport.remove();
     vi.restoreAllMocks();
   }
@@ -454,10 +482,11 @@ test("a player under Stagger follows its named Group entry even without style ke
   document.body.append(scrollport);
   const root = createRoot(scrollport);
   try {
-    await act(async () =>
+    flushSync(() =>
       root.render(
         <>
           <AnimateChildren
+            data-ws-id="group"
             action={{
               type: "scroll",
               source: "nearest",
@@ -486,10 +515,18 @@ test("a player under Stagger follows its named Group entry even without style ke
           >
             <StaggerAnimation>
               <div style={{ height: 100 }}>
-                <Video height={20} group="nearest" timeline animation="Intro" />
+                <AnimationBindings groups={["group"]}>
+                  {([group]) => (
+                    <Video height={20} progress={group?.Intro.progress} />
+                  )}
+                </AnimationBindings>
               </div>
               <div style={{ height: 100 }}>
-                <Video height={20} group="nearest" timeline animation="Outro" />
+                <AnimationBindings groups={["group"]}>
+                  {([group]) => (
+                    <Video height={20} progress={group?.Outro.progress} />
+                  )}
+                </AnimationBindings>
               </div>
             </StaggerAnimation>
           </AnimateChildren>
@@ -504,7 +541,7 @@ test("a player under Stagger follows its named Group entry even without style ke
       expect(second.currentTime).toBeCloseTo(0.25, 1);
     });
   } finally {
-    await act(async () => root.unmount());
+    root.unmount();
     scrollport.remove();
     vi.restoreAllMocks();
   }

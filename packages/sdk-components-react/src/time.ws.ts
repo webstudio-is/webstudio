@@ -32,15 +32,19 @@ export const meta: WsComponentMeta = {
     },
     language: {
       ...props.language,
+      description: "Choose the language for day and month names.",
     },
     country: {
       ...props.country,
+      description: "Choose the regional format for dates and times.",
     },
     dateStyle: {
       ...props.dateStyle,
+      description: "Choose how much detail to show in the date.",
     },
     timeStyle: {
       ...props.timeStyle,
+      description: "Choose how much detail to show in the time.",
     },
     timeZone: {
       required: false,

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { blockComponent, rootComponent, type Prop } from "@webstudio-is/sdk";
 import { __testing__ } from "./props-section";
-import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 
 const {
   shouldShowPropertiesSection,
@@ -10,32 +9,6 @@ const {
   shouldWriteBoundValue,
   getStandaloneInitialProps,
 } = __testing__;
-
-test("keeps legacy Rive settings available without adding them to new instances", () => {
-  const meta = componentMetas.get("Rive")!;
-  const initialProps = meta.initialProps!.map((propName) => ({
-    propName,
-    meta: meta.props![propName],
-  }));
-  const visible = getStandaloneInitialProps({
-    component: "Rive",
-    addedProps: [],
-    initialProps,
-  }).map(({ propName }) => propName);
-  expect(visible).toContain("modelProperties");
-  for (const name of [
-    "group",
-    "animation",
-    "timeline",
-    "number",
-    "value",
-    "startValue",
-    "endValue",
-  ]) {
-    expect(visible).not.toContain(name);
-    expect(meta.props).toHaveProperty(name);
-  }
-});
 
 test("keeps a standalone Form redirect when Content mode hides Action", () => {
   const redirect = {

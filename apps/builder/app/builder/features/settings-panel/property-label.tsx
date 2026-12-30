@@ -130,7 +130,7 @@ export const PropertyLabel = ({
     humanizeAttribute(name);
   // not existing properties cannot be deleted
   const isDeletable = prop !== undefined;
-  const isResettable = useIsResettable(name);
+  const isResettable = useIsResettable(metaName);
   const isBindingResetForbidden = useIsBindingResetForbidden();
   const canDelete =
     deletable &&

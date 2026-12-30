@@ -69,10 +69,6 @@ test("server output keeps the styled fallback and omits the shader source", () =
         code="private source"
         parameters='{"amount":3}'
         parameterOverrides={{ amount: 9 }}
-        parameterOverrides-a-path={["amount"]}
-        parameterOverrides-a-group="nearest"
-        group="nearest"
-        timeline
         speed={2}
       />
     )

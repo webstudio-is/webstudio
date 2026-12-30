@@ -20,7 +20,24 @@ export const props: Record<string, PropMeta> = {
     description:
       "Relationship between the location in the document containing the hyperlink and the destination resource",
   },
-  tag: { required: false, control: "text", type: "string", defaultValue: "" },
-  xmlns: { required: false, control: "text", type: "string" },
-  "xmlns:xhtml": { required: false, control: "text", type: "string" },
+  tag: {
+    description: "Enter the XML element name.",
+    required: false,
+    control: "text",
+    type: "string",
+    defaultValue: "",
+  },
+  xmlns: {
+    description:
+      "Set the default XML namespace for this element and its children.",
+    required: false,
+    control: "text",
+    type: "string",
+  },
+  "xmlns:xhtml": {
+    description: "Set the namespace for elements with the xhtml prefix.",
+    required: false,
+    control: "text",
+    type: "string",
+  },
 };

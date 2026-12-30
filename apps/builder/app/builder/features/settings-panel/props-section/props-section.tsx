@@ -1,10 +1,8 @@
 import {
   getShaderEffect,
-  normalizeShaderName,
   parseShader,
 } from "@webstudio-is/sdk-components-react/shader-options";
-import { getObjectPropOwner, getPropRowField } from "@webstudio-is/sdk/runtime";
-import { getAncestorReferenceMeta } from "@webstudio-is/sdk-components-registry/metas";
+import { getObjectPropOwner } from "@webstudio-is/sdk/runtime";
 import { getShaderNumberProps } from "./shader-number-props";
 import { ObjectControl } from "./object-control";
 import { ParameterRows, initializeParameter } from "./parameter-rows";
@@ -207,32 +205,9 @@ const getStandaloneInitialProps = ({
     [...addedProps, ...initialProps].some(
       (item) => item.meta.control === "form-action"
     );
-  if (component === "Rive") {
-    const legacy = ["timeline", "number", "value", "startValue", "endValue"];
-    if (
-      !initialProps.some((item) => legacy.includes(item.propName) && item.prop)
-    ) {
-      return initialProps.filter((item) => !legacy.includes(item.propName));
-    }
-  }
   return initialProps.filter(
     (item) =>
       item.propName !== "successRedirect" || !hasVisibleFormActionControl
-  );
-};
-
-const isLegacyPlayerProp = (component: string, name: string) => {
-  if (
-    ["Video", "Lottie", "Rive", "Shader"].includes(component) &&
-    ["group", "animation", "timeline"].includes(name)
-  ) {
-    return true;
-  }
-  return (
-    (component === "Rive" &&
-      ["number", "value", "startValue", "endValue"].includes(name)) ||
-    (component === "Shader" &&
-      ["parameter", "startValue", "endValue"].includes(name))
   );
 };
 
@@ -248,9 +223,6 @@ const renderProperty = (
   item: PropAndMeta
 ) => {
   const { prop, propName, meta } = item;
-  if (isLegacyPlayerProp(component, propName)) {
-    return;
-  }
   if (component === blockComponent && propName === contentBlockSourceProp) {
     return (
       <Box key={propName} css={{ paddingInline: theme.panel.paddingInline }}>
@@ -352,8 +324,14 @@ const renderProperty = (
         }
         initialUpdates={
           parameters && !effect
-            ? (context, name, meta) =>
-                initializeParameter(context, name, meta, parameters.prop)
+            ? (context, name, meta, wasReflected) =>
+                initializeParameter(
+                  context,
+                  name,
+                  meta,
+                  parameters.prop,
+                  wasReflected
+                )
             : undefined
         }
         resetBinding={
@@ -369,21 +347,8 @@ const renderProperty = (
             : undefined
         }
         missingMessage={
-          (component === "Rive" || component === "Lottie") && meta.rowFields
-            ? (path, options) => {
-                const legacyNumber = targetPropValues.get("number");
-                const name = path.join("/");
-                if (
-                  component === "Rive" &&
-                  propName === "modelProperties" &&
-                  typeof legacyNumber === "string" &&
-                  options.number?.options.includes(legacyNumber) &&
-                  (legacyNumber === name || legacyNumber.startsWith(name + "/"))
-                ) {
-                  return;
-                }
-                return "This property is not available in the selected file.";
-              }
+          component === "Rive" || component === "Lottie"
+            ? () => "This property is not available in the selected file."
             : undefined
         }
         instanceKey={selectedInstanceKey}
@@ -404,22 +369,27 @@ const renderProperty = (
   const control = renderControl({
     key: shaderSelect ? `${selectedInstanceKey}:${propName}` : propName,
     separatorAfter: shaderSelect ? "File" : undefined,
-    normalizeOption: shaderSelect ? normalizeShaderName : undefined,
     instanceId: targetInstanceId,
+    previewScope: selectedInstanceKey,
+    onNumberPreview: (value) => {
+      setPropPreview(
+        selectedInstanceKey,
+        propName,
+        value === undefined
+          ? undefined
+          : {
+              id: propName,
+              instanceId: targetInstanceId,
+              name: propName,
+              type: "number",
+              value,
+            }
+      );
+    },
     numberProps:
       propName === "progress" &&
       (component === "Video" || component === "Lottie")
         ? { min: 0, max: 1, step: "any", increment: 0.01 }
-        : undefined,
-    getOptionLabel:
-      propName === "playState" &&
-      (component === "Video" || component === "Lottie")
-        ? (value) =>
-            value === "running"
-              ? "Running"
-              : value === "paused"
-                ? "Paused"
-                : value
         : undefined,
     meta,
     prop,
@@ -470,10 +440,7 @@ const $availableProps = computed(
   (instance, props, propsMetas, initialPropNames) => {
     const availableProps = new Map<Item["name"], Item>();
     for (const [name, { label, description }] of propsMetas) {
-      if (
-        name === showAttribute ||
-        (instance && isLegacyPlayerProp(instance.component, name))
-      ) {
+      if (name === showAttribute) {
         continue;
       }
       availableProps.set(name, { name, label, description });
@@ -894,49 +861,10 @@ export const PropsSectionContainer = ({
         });
         return;
       }
-      const owner = getObjectPropOwner(
-        update.name,
-        $selectedInstancePropsMetas.get()
-      );
-      const row = owner ? getPropRowField(update.name, owner) : undefined;
-      const replacesGroup =
-        row?.field === "value"
-          ? row.prefix + "group"
-          : (["Video", "Lottie"].includes(instance.component) &&
-                ["progress", "playState"].includes(update.name)) ||
-              (instance.component === "Rive" && update.name === "autoplay") ||
-              (instance.component === "Shader" &&
-                ["speed", "frame"].includes(update.name))
-            ? "group"
-            : undefined;
-      const group =
-        replacesGroup &&
-        findProp(
-          propsByInstanceId.get(instance.id) ?? [],
-          instance.id,
-          replacesGroup
-        );
-      const disconnect =
-        group &&
-        replacesGroup &&
-        (group.type !== "string" || group.value !== "none") &&
-        getAncestorReferenceMeta(instance.component, replacesGroup);
       executeRuntimeMutation({
         id: "instances.updateProps",
         input: {
-          updates: [
-            ...(disconnect
-              ? [
-                  {
-                    instanceId: instance.id,
-                    name: replacesGroup,
-                    type: "string" as const,
-                    value: "none",
-                  },
-                ]
-              : []),
-            persistedUpdate,
-          ],
+          updates: [persistedUpdate],
         },
       });
     },

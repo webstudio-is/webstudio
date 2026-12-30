@@ -10,7 +10,7 @@ import {
   blockBodyComponent,
   collectionComponent,
 } from "@webstudio-is/sdk";
-import { textContentAttribute } from "./props";
+import { showAttribute, textContentAttribute } from "./props";
 import type { ComponentGenerationPolicy } from "./component-generator";
 
 export type AnimationBinding = {
@@ -150,7 +150,7 @@ export const createAnimationBindingPolicy = ({
         const parameter = getAnimationParameter(instances.get(id))!;
         return scope.getName(parameter.id, parameter.name);
       });
-      return `<AnimationBindings groups={${JSON.stringify(binding.groups)}}${binding.target ? " target" : ""}>{([${names.join(",")}]) => <>${element}</>}</AnimationBindings>\n`;
+      return `<AnimationBindings groups={${JSON.stringify(binding.groups)}}${binding.target ? " target" : ""}${binding.names.has(showAttribute) ? " conditional" : ""}>{([${names.join(",")}]) => <>${element}</>}</AnimationBindings>\n`;
     },
   };
 };

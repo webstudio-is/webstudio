@@ -2,7 +2,7 @@ import { ShaderIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
 import { props } from "./__generated__/shader.props";
-import { playerObject, playerProps, playerSource } from "./player-meta";
+import { playerObject, playerSource } from "./player-meta";
 import { paperEffects } from "./__generated__/paper-effects";
 
 const numberProp = {
@@ -35,7 +35,6 @@ export const meta: WsComponentMeta = {
   ],
   props: {
     ...props,
-    ...playerProps,
     shader: {
       required: false,
       type: "string",
@@ -50,21 +49,6 @@ export const meta: WsComponentMeta = {
       ...playerSource(".frag"),
       description:
         "Select a .frag file or enter a URL. External hosts must allow requests from the Builder and your published site.",
-    },
-    group: {
-      ...playerProps.group,
-      label: "Group",
-      description:
-        "Choose an Animation Group above the shader to control playback. Choose None to run it independently.",
-    },
-    animation: {
-      ...playerProps.animation,
-      description: "Choose which animation in the group controls the shader.",
-    },
-    timeline: {
-      ...props.timeline,
-      description:
-        "Turn on to match a shader input to the animation’s progress. Turn off to play and pause the shader with the group.",
     },
     parameterOverrides: {
       ...playerObject("Parameters"),
@@ -89,22 +73,6 @@ export const meta: WsComponentMeta = {
       defaultValue: "{}",
       description:
         'Set input names and values as JSON, for example {"amount": 0.5, "color": [1, 0, 0]}.',
-    },
-    parameter: {
-      ...props.parameter,
-      label: "Parameter",
-      description:
-        "Enter the name of a float input, or use u_time to control time in seconds.",
-    },
-    startValue: {
-      ...props.startValue,
-      label: "Start value",
-      description: "Set the input value at the start of the animation.",
-    },
-    endValue: {
-      ...props.endValue,
-      label: "End value",
-      description: "Set the input value at the end of the animation.",
     },
     speed: {
       ...numberProp,

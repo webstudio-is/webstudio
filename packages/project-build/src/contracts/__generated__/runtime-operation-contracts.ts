@@ -69451,7 +69451,7 @@ export const runtimeOperationContractData = [
       required: ["slotId", "fragmentId", "instanceId"],
       additionalProperties: {},
     },
-    readNamespaces: ["instances", "props"],
+    readNamespaces: ["instances", "props", "dataSources"],
     writeNamespaces: ["instances", "props"],
     invalidatesNamespaces: ["instances", "props"],
     retryOnConflict: false,

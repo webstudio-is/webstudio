@@ -30,9 +30,10 @@ export const initializeParameter = (
   context: ObjectContext,
   name: string,
   meta: PropMeta,
-  source?: Prop
+  source?: Prop,
+  wasReflected = false
 ): PropValueInput[] => {
-  if (!context.options?.parameters?.options.includes(name)) {
+  if (!wasReflected && !context.options?.parameters?.options.includes(name)) {
     return [];
   }
   const base = parseShaderParameters(source?.value ?? "{}");

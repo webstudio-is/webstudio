@@ -7,10 +7,8 @@ import { afterEach, expect, test, vi, onTestFinished } from "vitest";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import { normalizeProps } from "@webstudio-is/react-sdk";
 import { projectObjectProps } from "@webstudio-is/sdk/runtime";
-import { atom } from "nanostores";
 import { Shader } from "./shader";
 import { meta as shaderMeta } from "./shader.ws";
-import { AnimationGroupContext } from "./player-progress";
 
 afterEach(() => {
   cleanup();
@@ -102,6 +100,7 @@ test("loads protocol-relative external textures with cross-origin access", async
 });
 
 const setupRenderer = (activeUniforms: WebGLActiveInfo[] = []) => {
+  vi.stubGlobal("matchMedia", () => new EventTarget());
   const style = document.createElement("style");
   style.dataset.paperShader = "";
   document.head.append(style);
@@ -271,7 +270,7 @@ test("loads visible files, cancels stale requests and restores pasted code", asy
     expect(shaderSource).toHaveBeenCalledWith(expect.anything(), "second")
   );
   expect(uniform1f).toHaveBeenCalledWith({ name: "amount" }, 7);
-  view.rerender(preview("/first.frag", "Custom"));
+  view.rerender(preview("/first.frag", "Inline"));
   await waitFor(() =>
     expect(shaderSource).toHaveBeenCalledWith(expect.anything(), "pasted")
   );
@@ -423,7 +422,7 @@ test("switches Paper effects and restores custom shader code", async () => {
     ).toBe(true)
   );
   expect(loseContext).toHaveBeenCalled();
-  view.rerender(<Preview shader="Custom" code="custom source" />);
+  view.rerender(<Preview shader="Inline" code="custom source" />);
   await waitFor(() =>
     expect(
       shaderSource.mock.calls.some(([, source]) => source === "custom source")
@@ -587,20 +586,15 @@ test.each(["throw", "gl error"])(
   }
 );
 
-test("keeps textures and timeline position across edits during and after loading", async () => {
+test("keeps textures and bound values across edits during and after loading", async () => {
   const { visible, images, texImage2D, uniform1f, loseContext } =
     setupTexture();
-  const $progress = atom<number | undefined>(0.5);
-  const group = { connect: () => ({ $progress, $visible: atom(true) }) };
   const preview = (amount: number, image = "/texture.png") => (
-    <AnimationGroupContext.Provider value={group}>
-      <Preview
-        code="shader"
-        group="nearest"
-        timeline
-        parameters={{ image, amount }}
-      />
-    </AnimationGroupContext.Provider>
+    <Preview
+      code="shader"
+      parameters={{ image, amount, u_progress: 0 }}
+      parameterOverrides={{ u_progress: 0.5 }}
+    />
   );
   const view = render(preview(1));
   act(visible);
@@ -646,13 +640,11 @@ test("updates a color without reloading the image texture", async () => {
   expect(loseContext).not.toHaveBeenCalled();
 });
 
-test.each(["File", "Inline", "Custom"])(
+test.each(["File", "Inline"])(
   "renders %s and updates a uniform from animation progress",
   async (shader) => {
     const { visible, shaderSource, uniform1f, drawArrays, loseContext } =
       setupRenderer();
-    const $progress = atom<number | undefined>(0.5);
-    const $visible = atom(true);
     const code = `#version 300 es
 precision mediump float;
 uniform float amount;
@@ -662,71 +654,47 @@ void main() { color = vec4(amount, 0.0, 0.0, 1.0); }`;
       response.setHeader("Content-Type", "text/plain");
       response.end(code);
     });
-    const view = render(
-      <AnimationGroupContext.Provider
-        value={{ connect: () => ({ $progress, $visible }) }}
-      >
-        <Shader
-          shader={shader}
-          code={shader === "File" ? "unused" : code}
-          src={origin + "/water.frag"}
-          group="nearest"
-          timeline
-          parameter="amount"
-          startValue={20}
-          endValue={80}
-        />
-      </AnimationGroupContext.Provider>
+    const preview = (amount: number) => (
+      <Shader
+        shader={shader}
+        code={shader === "File" ? "unused" : code}
+        src={origin + "/water.frag"}
+        parameters={{ amount: 0 }}
+        parameterOverrides={{ amount }}
+      />
     );
+    const view = render(preview(50));
     act(visible);
     await waitFor(() =>
       expect(uniform1f).toHaveBeenCalledWith({ name: "amount" }, 50)
     );
     expect(shaderSource).toHaveBeenCalledWith(expect.anything(), code);
     expect(drawArrays).toHaveBeenCalled();
-    act(() => $progress.set(0.25));
+    view.rerender(preview(35));
     expect(uniform1f).toHaveBeenCalledWith({ name: "amount" }, 35);
     view.unmount();
     expect(loseContext).toHaveBeenCalledOnce();
   }
 );
 
-test("scrubs shader time in seconds and reverses with the animation", async () => {
+test("updates shader time from a bound frame", async () => {
   const { visible, uniform1f } = setupRenderer();
   vi.stubGlobal("matchMedia", () => new EventTarget());
-  const progress = atom<number | undefined>(0.5);
-  const group = {
-    connect: () => ({ $progress: progress, $visible: atom(true) }),
-  };
-  const shader = (frame: number, timeline = true) => (
-    <AnimationGroupContext.Provider value={group}>
-      <Preview
-        code="shader"
-        group="nearest"
-        timeline={timeline}
-        speed={0}
-        parameter="u_time"
-        startValue={2}
-        endValue={6}
-        frame={frame}
-      />
-    </AnimationGroupContext.Provider>
+  const shader = (frame: number) => (
+    <Preview code="shader" speed={0} frame={frame} />
   );
-  const view = render(shader(9000));
+  const view = render(shader(4000));
   act(visible);
   await waitFor(() =>
     expect(uniform1f).toHaveBeenCalledWith({ name: "u_time" }, 4)
   );
-  act(() => progress.set(0.25));
+  view.rerender(shader(3000));
   await waitFor(() =>
     expect(uniform1f).toHaveBeenLastCalledWith({ name: "u_time" }, 3)
   );
-  view.rerender(shader(10000));
-  expect(uniform1f).toHaveBeenLastCalledWith({ name: "u_time" }, 3);
-  view.rerender(shader(0, false));
+  view.rerender(shader(0));
   expect(uniform1f).toHaveBeenLastCalledWith({ name: "u_time" }, 0);
   view.unmount();
-  expect(progress.lc).toBe(0);
 });
 
 test("sets and updates the standalone frame in milliseconds", async () => {
@@ -743,70 +711,37 @@ test("sets and updates the standalone frame in milliseconds", async () => {
   );
 });
 
-test("connects independent uniforms and restores their JSON defaults without restarting the other input", async () => {
+test("updates independent uniforms and restores their defaults", async () => {
   const { visible, uniform1f, loseContext } = setupRenderer();
-  const inner = atom<number | undefined>(0.25);
-  const outer = atom<number | undefined>(0.75);
-  const legacy = atom<number | undefined>(0.5);
-  const group = {
-    connect: (_: Element, name?: string) => ({
-      $progress: name === "scroll" ? inner : legacy,
-      $visible: atom(true),
-    }),
-    parent: {
-      instanceId: "outer",
-      connect: () => ({ $progress: outer, $visible: atom(true) }),
-    },
-  };
   const last = (name: string) =>
     uniform1f.mock.calls.filter(([loc]) => loc.name === name).at(-1)?.[1];
-  const renderShader = (first: boolean, value?: number) => (
-    <AnimationGroupContext.Provider value={group}>
-      <Preview
-        code="shader"
-        parameters='{"amount":3,"group":4,"speed":5,"u_progress":7}'
-        group="nearest"
-        timeline
-        parameterOverrides={{ amount: value, speed: value, u_progress: 99 }}
-        {...(first && {
-          "parameterOverrides-a-b-path": ["amount"],
-          "parameterOverrides-a-b-group": "nearest",
-          "parameterOverrides-a-b-animation": "scroll",
-          "parameterOverrides-a-b-start": 20,
-          "parameterOverrides-a-b-end": 80,
-        })}
-        parameterOverrides-c-path={["group"]}
-        parameterOverrides-c-group="outer"
-        parameterOverrides-c-start={1}
-        parameterOverrides-c-end={-1}
-      />
-    </AnimationGroupContext.Provider>
+  const renderShader = (amount?: number, group?: number) => (
+    <Preview
+      code="shader"
+      parameters='{"amount":3,"group":4,"speed":5,"u_progress":7}'
+      parameterOverrides={{ amount, group }}
+    />
   );
-  const view = render(renderShader(true, 8));
+  const view = render(renderShader(35, -0.5));
   act(visible);
   await waitFor(() => expect(last("amount")).toBe(35));
   expect(last("group")).toBe(-0.5);
-  expect(last("speed")).toBe(8);
-  expect(last("u_progress")).toBe(0.5);
-  act(() => inner.set(1));
+  expect(last("speed")).toBe(5);
+  expect(last("u_progress")).toBe(7);
+  view.rerender(renderShader(80, -0.5));
   expect(last("amount")).toBe(80);
   expect(last("group")).toBe(-0.5);
-  view.rerender(renderShader(false, 0));
+  view.rerender(renderShader(0, -0.5));
   expect(last("amount")).toBe(0);
-  expect(inner.lc).toBe(0);
-  expect(outer.lc).toBe(1);
-  view.rerender(renderShader(false));
+  view.rerender(renderShader(undefined, 1));
   expect(last("amount")).toBe(3);
   expect(last("speed")).toBe(5);
-  act(() => outer.set(0));
   expect(last("group")).toBe(1);
   expect(loseContext).not.toHaveBeenCalled();
   view.unmount();
-  expect(outer.lc).toBe(0);
-  expect(legacy.lc).toBe(0);
 });
 
-test("offers numeric and boolean JSON inputs outside the active timeline before mounting WebGL", () => {
+test("offers numeric and boolean JSON inputs before mounting WebGL", () => {
   const { shaderSource } = setupRenderer();
   const setPropOptions = vi.fn();
   const Options = () => {
@@ -815,19 +750,11 @@ test("offers numeric and boolean JSON inputs outside the active timeline before 
       <ReactSdkContext.Provider
         value={{ ...context, renderer: "canvas", setPropOptions }}
       >
-        <AnimationGroupContext.Provider
-          value={{
-            connect: () => ({ $progress: atom(0), $visible: atom(true) }),
-          }}
-        >
-          <Shader
-            data-ws-selector="hero"
-            code="shader"
-            parameters='{"amount":1,"u_progress":0,"color":"#ff0000","enabled":true,"image":"/image.png"}'
-            timeline
-            group="nearest"
-          />
-        </AnimationGroupContext.Provider>
+        <Shader
+          data-ws-selector="hero"
+          code="shader"
+          parameters='{"amount":1,"u_progress":0,"color":"#ff0000","enabled":true,"image":"/image.png"}'
+        />
       </ReactSdkContext.Provider>
     );
   };
@@ -837,6 +764,7 @@ test("offers numeric and boolean JSON inputs outside the active timeline before 
       options: [],
       properties: {
         amount: expect.objectContaining({ control: "number" }),
+        u_progress: expect.objectContaining({ control: "number" }),
         color: expect.objectContaining({ control: "color" }),
         enabled: expect.objectContaining({ control: "boolean" }),
         image: expect.objectContaining({ control: "file", accept: "image/*" }),
@@ -921,26 +849,17 @@ test("uses a selected texture and restores its source when the override is remov
   expect(sources[2]).toMatch(/^data:image\//);
 });
 
-test("animates and restores a CSS color uniform", async () => {
+test("updates and restores a bound CSS color uniform", async () => {
   const { visible, uniform4fv } = setupRenderer();
   vi.stubGlobal("matchMedia", () => new EventTarget());
-  const progress = atom<number | undefined>(0.5);
-  const group = {
-    connect: () => ({ $progress: progress, $visible: atom(true) }),
-  };
-  const shader = (connected: boolean) => (
-    <AnimationGroupContext.Provider value={group}>
-      <Preview
-        code="shader"
-        parameters='{"color":"#00ff00"}'
-        parameterOverrides-a-path={["color"]}
-        parameterOverrides-a-group={connected ? "nearest" : "none"}
-        parameterOverrides-a-start="#ff0000"
-        parameterOverrides-a-end="#0000ff"
-      />
-    </AnimationGroupContext.Provider>
+  const shader = (color?: string) => (
+    <Preview
+      code="shader"
+      parameters='{"color":"#00ff00"}'
+      parameterOverrides={color ? { color } : undefined}
+    />
   );
-  const view = render(shader(true));
+  const view = render(shader("#800080"));
   act(visible);
   await waitFor(() =>
     expect(uniform4fv).toHaveBeenLastCalledWith({ name: "color" }, [
@@ -950,9 +869,9 @@ test("animates and restores a CSS color uniform", async () => {
       1,
     ])
   );
-  act(() => progress.set(1));
+  view.rerender(shader("#0000ff"));
   expect(uniform4fv).toHaveBeenLastCalledWith({ name: "color" }, [0, 0, 1, 1]);
-  view.rerender(shader(false));
+  view.rerender(shader());
   expect(uniform4fv).toHaveBeenLastCalledWith({ name: "color" }, [0, 1, 0, 1]);
 });
 
@@ -979,66 +898,43 @@ test("updates and restores a boolean uniform override", async () => {
   );
 });
 
-test("editing a fallback preserves the last sample until the range is cleared", async () => {
+test("editing a fallback preserves its bound override until the binding is cleared", async () => {
   const { visible, uniform1f } = setupRenderer();
-  vi.stubGlobal("matchMedia", () => new EventTarget());
-  const progress = atom<number | undefined>();
-  const group = {
-    connect: () => ({
-      $visible: atom(true),
-      $progress: {
-        subscribe(listener: (value: number | undefined) => void) {
-          // Animation Group sends undefined until its next visible sample.
-          listener(undefined);
-          return progress.listen(listener);
-        },
-      },
-    }),
-  };
-  const shader = (amount: number, end?: number) => (
-    <AnimationGroupContext.Provider value={group}>
-      <Preview
-        code="shader"
-        speed={0}
-        parameters={JSON.stringify({ amount })}
-        parameterOverrides-a-path={["amount"]}
-        parameterOverrides-a-group="nearest"
-        parameterOverrides-a-start={1}
-        parameterOverrides-a-end={end}
-      />
-    </AnimationGroupContext.Provider>
+  const shader = (amount: number, override?: number) => (
+    <Preview
+      code="shader"
+      speed={0}
+      parameters={JSON.stringify({ amount })}
+      parameterOverrides={
+        override === undefined ? undefined : { amount: override }
+      }
+    />
   );
   const last = () =>
     uniform1f.mock.calls.filter(([loc]) => loc.name === "amount").at(-1)?.[1];
-  const view = render(shader(4, 3));
+  const view = render(shader(4, 1));
   act(visible);
   await waitFor(() => expect(last()).toBe(1));
-  act(() => progress.set(0.5));
+  view.rerender(shader(4, 2));
   expect(last()).toBe(2);
-  view.rerender(shader(5, 3));
+  view.rerender(shader(5, 2));
   expect(last()).toBe(2);
   view.rerender(shader(5));
   expect(last()).toBe(5);
   view.rerender(shader(6));
   expect(last()).toBe(6);
-  view.rerender(shader(7, NaN));
+  view.rerender(shader(7));
   expect(last()).toBe(7);
-  expect(progress.lc).toBe(0);
 });
 
-test("context loss disposes the player and subscriptions while the fallback stays mounted", async () => {
+test("context loss disposes the player while the fallback stays mounted", async () => {
   const { visible, loseContext } = setupRenderer();
-  const $progress = atom<number | undefined>(0.5);
-  const connect = vi.fn(() => ({ $progress, $visible: atom(true) }));
-  const view = render(
-    <AnimationGroupContext.Provider value={{ connect }}>
-      <Preview code="shader" group="nearest" timeline />
-    </AnimationGroupContext.Provider>
-  );
+  const view = render(<Preview code="shader" />);
   const root = view.container.firstElementChild;
   act(visible);
-  await waitFor(() => expect($progress.lc).toBe(1));
-  expect(connect).toHaveBeenCalledWith(root, undefined);
+  await waitFor(() =>
+    expect(view.container.querySelector("canvas")).not.toBeNull()
+  );
   const canvas = view.container.querySelector("canvas")!;
   const remove = vi.spyOn(canvas, "removeEventListener");
   act(() => {
@@ -1048,7 +944,6 @@ test("context loss disposes the player and subscriptions while the fallback stay
   expect(view.container.firstElementChild).toBe(root);
   expect(view.container.textContent).not.toBe("");
   expect(loseContext).toHaveBeenCalledOnce();
-  expect($progress.lc).toBe(0);
   expect(remove).toHaveBeenCalledWith("webglcontextlost", expect.any(Function));
   view.unmount();
   expect(loseContext).toHaveBeenCalledOnce();
@@ -1056,67 +951,49 @@ test("context loss disposes the player and subscriptions while the fallback stay
 
 test("paused uniforms draw once together and skip the pending draw after unmount", async () => {
   const { visible, drawArrays, uniform1f } = setupRenderer();
-  vi.stubGlobal("matchMedia", () => new EventTarget());
-  const $progress = atom<number | undefined>(0);
-  const group = { connect: () => ({ $progress, $visible: atom(true) }) };
-  const view = render(
-    <AnimationGroupContext.Provider value={group}>
-      <Preview
-        code="shader"
-        speed={0}
-        parameters='{"amount":0,"scale":0}'
-        parameterOverrides-a-path={["amount"]}
-        parameterOverrides-a-group="nearest"
-        parameterOverrides-a-start={0}
-        parameterOverrides-a-end={2}
-        parameterOverrides-b-path={["scale"]}
-        parameterOverrides-b-group="nearest"
-        parameterOverrides-b-start={0}
-        parameterOverrides-b-end={4}
-      />
-    </AnimationGroupContext.Provider>
+  const shader = (amount: number, scale: number) => (
+    <Preview
+      code="shader"
+      speed={0}
+      parameters='{"amount":0,"scale":0}'
+      parameterOverrides={{ amount, scale }}
+    />
   );
+  const view = render(shader(0, 0));
   act(visible);
-  await waitFor(() => expect($progress.lc).toBe(2));
+  await waitFor(() => expect(drawArrays).toHaveBeenCalled());
   drawArrays.mockClear();
-  act(() => $progress.set(0.5));
+  view.rerender(shader(1, 2));
   await Promise.resolve();
   expect(uniform1f).toHaveBeenCalledWith({ name: "amount" }, 1);
   expect(uniform1f).toHaveBeenCalledWith({ name: "scale" }, 2);
   expect(drawArrays).toHaveBeenCalledOnce();
-  act(() => $progress.set(1));
+  view.rerender(shader(2, 4));
   view.unmount();
   await Promise.resolve();
   expect(drawArrays).toHaveBeenCalledOnce();
 });
 
-test("draws the last uniform sample when the same group pauses playback", async () => {
+test("draws the last uniform sample when playback pauses", async () => {
   const { visible, drawArrays, uniform1f } = setupRenderer();
-  const $progress = atom<number | undefined>(0.5);
   const drawn: number[] = [];
   drawArrays.mockImplementation(() => {
     drawn.push(
       uniform1f.mock.calls.filter(([loc]) => loc.name === "amount").at(-1)?.[1]
     );
   });
-  render(
-    <AnimationGroupContext.Provider
-      value={{ connect: () => ({ $progress, $visible: atom(true) }) }}
-    >
-      <Preview
-        code="shader"
-        group="nearest"
-        parameters='{"amount":0}'
-        parameterOverrides-a-path={["amount"]}
-        parameterOverrides-a-group="nearest"
-        parameterOverrides-a-start={0}
-        parameterOverrides-a-end={100}
-      />
-    </AnimationGroupContext.Provider>
+  const shader = (amount: number, speed: number) => (
+    <Preview
+      code="shader"
+      parameters='{"amount":0}'
+      parameterOverrides={{ amount }}
+      speed={speed}
+    />
   );
+  const view = render(shader(50, 1));
   act(visible);
   await waitFor(() => expect(drawn.at(-1)).toBe(50));
-  act(() => $progress.set(1));
+  view.rerender(shader(100, 0));
   await Promise.resolve();
   expect(drawn.at(-1)).toBe(100);
 });
@@ -1255,30 +1132,19 @@ test("matches CSS colors and palette entries to linked vec3 and vec4 uniforms on
   expect(uniform4fv).toHaveBeenCalledTimes(2);
 });
 
-test("keeps derived built-in inputs independent of custom overrides and timelines", async () => {
+test("keeps derived built-in inputs independent of custom overrides", async () => {
   const { visible, uniform1f, uniform1i, images, sources } = setupTexture();
-  const $progress = atom<number | undefined>(0.5);
-  const controller = { connect: () => ({ $progress, $visible: atom(true) }) };
-  const preview = (shader: string, timeline?: "row" | "legacy") => (
-    <AnimationGroupContext.Provider value={controller}>
-      <Preview
-        shader={shader}
-        code="custom"
-        parameters='{"u_colorsCount":4,"u_isImage":true}'
-        parameterOverrides={{
-          u_colorsCount: 0,
-          u_isImage: false,
-          u_image: "/photo.png",
-        }}
-        parameterOverrides-count-path={["u_colorsCount"]}
-        parameterOverrides-count-group={timeline === "row" ? "nearest" : "none"}
-        parameterOverrides-count-start={0}
-        parameterOverrides-count-end={2}
-        group="nearest"
-        timeline={timeline === "legacy"}
-        parameter="u_colorsCount"
-      />
-    </AnimationGroupContext.Provider>
+  const preview = (shader: string, override = 0) => (
+    <Preview
+      shader={shader}
+      code="custom"
+      parameters='{"u_colorsCount":4,"u_isImage":true}'
+      parameterOverrides={{
+        u_colorsCount: override,
+        u_isImage: false,
+        u_image: "/photo.png",
+      }}
+    />
   );
   const count = () =>
     uniform1f.mock.calls
@@ -1288,16 +1154,13 @@ test("keeps derived built-in inputs independent of custom overrides and timeline
     uniform1i.mock.calls
       .filter(([location]) => location.name === "u_isImage")
       .at(-1)?.[1];
-  const view = render(preview("Custom"));
+  const view = render(preview("Inline"));
   act(visible);
   await waitFor(() => expect(count()).toBe(0));
   expect(isImage()).toBe(0);
-  view.rerender(preview("Mesh Gradient", "legacy"));
+  view.rerender(preview("Mesh Gradient", 1));
   await waitFor(() => expect(count()).toBe(4));
-  act(() => $progress.set(0.75));
-  expect(count()).toBe(4);
-  view.rerender(preview("Mesh Gradient", "row"));
-  act(() => $progress.set(0.25));
+  view.rerender(preview("Mesh Gradient", 2));
   expect(count()).toBe(4);
   view.rerender(preview("Mesh Gradient"));
   expect(count()).toBe(4);

@@ -1,33 +1,36 @@
 ---
-description: Scroll-Driven animations are currently the main focus of Webstudio animations.
+description: Choose how to animate text, elements and media in Webstudio.
 icon: arrow-up-big-small
 ---
 
 # Animations
 
-The Webstudio Animation Engine is a powerful, performant, and highly customizable system built on the [Web Animations API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Animations_API), with lightweight [polyfills](https://developer.mozilla.org/en-US/docs/Glossary/Polyfill) to ensure broad browser compatibility. It empowers designers and developers to create sophisticated animations with ease, offering scalability and flexibility for projects of any complexity. Whether you're animating simple transitions or orchestrating intricate, multi-layered effects, this engine provides the tools to bring your vision to life. \
-\
-If you want to learn the lower-level technical foundation behind Scroll-Driven animations, check out [https://scroll-driven-animations.style/](https://scroll-driven-animations.style/).
+Choose what starts the effect and what should change.
 
-## Core Features
+## Core features
 
-- **Extreme Performance** – Optimized for smooth playback, even with complex animations and large-scale projects.
-- **Scalability** – Seamlessly handles everything from single-element transitions to nested, multi-group sequences.
-- **Full Customization** – Animate any CSS property and stack unlimited Animation Groups for intricate effects.
-- **Cross-Browser Support** – Built on the Web Animations API with polyfills to ensure consistent behavior across browsers.
+- To animate a change between two styles, such as a button changing color on hover, use [CSS transitions](#css-transitions).
+- To reuse a sequence of styles on several elements, use [CSS keyframes](css-keyframes.md).
+- To follow scrolling or start an effect when an element comes into view, use an [Animation Group](../core-components/animation-group.md).
 
-## Key Components
+## Key components
 
-The engine’s user interface is composed of three main components, each designed to work together for a cohesive animation workflow:
+Add an **Animation Group** around the elements you want to animate. Place [Text Animation](../core-components/text-animation.md) directly inside the group to reveal words or letters. Use [Stagger Animation](../core-components/stagger-animation.md) to reveal a series of cards or images.
 
-1. [**Animation Group**](../core-components/animation-group.md) – The cornerstone of the system, Animation Groups serve as containers that define how their contents animate. They support two trigger types—view-based (scrollport entry/exit) and scroll-based (scroll position)—and offer extensive configuration options like axis, scroll source, insets, and debug tools. You can nest Animation Groups infinitely to craft complex, layered animations.
-2. [**Text Animation**](../core-components/text-animation.md) – Simplifies animating text by automatically splitting it into individual words or characters, allowing for dynamic effects without manual wrapping.
-3. [**Video Animation**](../core-components/video-animation.md) - allows video playback when video enters the scrollport.
-4. [**Stagger Animation**](../core-components/stagger-animation.md) – Creates a cascading effect by animating child elements sequentially.
+Webstudio uses the [Web Animations API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Animations_API). Explore [scroll-driven examples](https://scroll-driven-animations.style/) to see how scrolling controls the timing.
 
-## Animation Tutorials
+## Animate media
 
-Learn the fundamentals and advanced techniques:
+Each of these components can play independently or follow an Animation Group.
+
+- [Video](../core-components/video.md#control-playback-on-scroll) plays a video file or moves through it as you scroll.
+- [Lottie](../core-components/lottie.md) plays a JSON or `.lottie` animation. You can control a range of frames or change text and colors in the file.
+- [Rive](../core-components/rive.md) plays an interactive `.riv` file. Connect individual properties to different animations.
+- [Shader](../core-components/shader.md) draws an effect such as a moving gradient. Choose a preset or supply your own code.
+
+To show a percentage or change another property as the animation runs, [bind it to the group’s progress](../core-components/animation-group.md#bind-a-property-to-an-animation).
+
+## Animation tutorials
 
 | Tutorial                                                                     | Description                                  |
 | ---------------------------------------------------------------------------- | -------------------------------------------- |
@@ -41,28 +44,15 @@ Learn the fundamentals and advanced techniques:
 | [Scroll-Driven Text Animations](https://www.youtube.com/watch?v=UM8WNeqWWqM) | Animate text as users scroll                 |
 | [Perfecting Animation Ranges](https://www.youtube.com/watch?v=c_ObDvsYOnk)   | Fine-tune start/end points                   |
 
-## Hover Animations
+## CSS transitions
 
-For interactive effects like hover animations, Webstudio leverages [CSS variables](css-variables.md) with a "parent interaction modifies children" approach. Define hover states on a parent element, then use CSS variables to adjust child element properties dynamically. For more information, see [CSS variables – Parent-child interactions](css-variables.md#parent-child-interactions).
+1. Select an element in its normal state. In the Style Panel, open **Transitions** and click **+**.
+2. Set **Property** to `background-color` and **Duration** to `200ms`.
+3. Switch to the `:hover` state and choose a different background color. Preview the page and move the pointer over the element and away again.
 
-## CSS Transitions
+### Hover animations
 
-For simple state-based animations (hover effects, button interactions), use CSS Transitions in the Style Panel's Advanced section.
-
-1. Select an instance
-2. Open the **Advanced** section in the Style Panel
-3. Add a `transition` property with values like `all 0.3s ease` or target specific properties like `background-color 0.2s, transform 0.3s`
-4. Define the hover/focus states with changed values
-5. The browser will animate smoothly between states
-
-CSS Transitions work best for:
-
-- Button hover effects
-- Link underlines
-- Color changes
-- Simple transforms (scale, rotate)
-
-For complex, multi-step animations or scroll-driven effects, use [CSS keyframes](css-keyframes.md) or the Animation Group component instead.
+To change a child when you hover over its parent, set a CSS variable on the parent and change it in the parent’s `:hover` state. Use that variable in the child’s styles. See [Parent-child interactions](css-variables.md#parent-child-interactions).
 
 ## CSS keyframes and animations
 
@@ -70,15 +60,9 @@ For reusable CSS `@keyframes` animations—such as entrance, exit, and interacti
 
 <figure><picture><source srcset="../../.gitbook/assets/global-keyframes-list-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/global-keyframes-list-light.png" alt="Global Root’s Keyframes section lists reusable animations, including fade-in, fade-out and shared-fade." width="240"></picture></figure>
 
----
-
-The Webstudio Animation Engine is designed to make animations accessible yet powerful, bridging the gap between simplicity and sophistication. Whether you’re building subtle scroll-driven effects or elaborate interactive sequences, it delivers the performance and versatility to match your ambition.
 ## Related
 
-- [Scroll-Driven Animations](https://webstudio.is/scroll-driven-animations) – Learn more about scroll-driven animations in Webstudio
-- [Animation Group](../core-components/animation-group.md) – Container for scroll-driven animations
-- [Text Animation](../core-components/text-animation.md) – Animate text by words or characters
-- [Stagger Animation](../core-components/stagger-animation.md) – Create cascading animation effects
-- [Video Animation](../core-components/video-animation.md) – Control video playback on scroll
-- [CSS keyframes](css-keyframes.md) – Author reusable `@keyframes` on Global Root and apply animation entries
-- [Transforms](transforms.md) – Rotate, scale, skew, and translate elements
+- [Animation Group](../core-components/animation-group.md)
+- [CSS keyframes](css-keyframes.md)
+- [Transforms](transforms.md)
+- [Reduced motion](../core-components/animation-group.md#reduced-motion)

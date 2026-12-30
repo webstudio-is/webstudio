@@ -1,8 +1,7 @@
 import {
+  playerDescriptions,
   playerObject,
-  playerProps,
   playerProgress,
-  playerPlayState,
   playerSelect,
   playerSource,
 } from "../player-meta";
@@ -22,7 +21,7 @@ export const meta: WsComponentMeta = {
     "src",
     "alt",
     "progress",
-    "playState",
+    "isPaused",
     "animationId",
     "stateMachine",
     "inputs",
@@ -38,10 +37,12 @@ export const meta: WsComponentMeta = {
   ],
   props: {
     ...props,
-    ...playerProps,
     progress: playerProgress,
-    playState: playerPlayState,
-    group: { ...playerProps.group, label: "Group" },
+    isPaused: {
+      ...props.isPaused,
+      label: "Paused",
+      description: "Play or pause the animation. This overrides Autoplay.",
+    },
     player: {
       ...props.player,
       label: "Player",
@@ -50,21 +51,61 @@ export const meta: WsComponentMeta = {
     },
     alt: {
       ...props.alt,
-      description: undefined,
+      description: playerDescriptions.alt,
       label: "Alt",
       contentMode: true,
     },
-    autoplay: { ...props.autoplay, description: undefined, label: "Autoplay" },
-    loop: { ...props.loop, description: undefined, label: "Loop" },
-    speed: { ...props.speed, label: "Speed" },
-    direction: { ...props.direction, label: "Direction" },
-    fit: { ...props.fit, label: "Fit" },
-    startFrame: { ...props.startFrame, label: "Start frame" },
-    endFrame: { ...props.endFrame, label: "End frame" },
-    src: playerSource(".json,.lottie"),
-    stateMachine: playerSelect("State machine"),
-    inputs: playerObject("Inputs"),
-    slots: playerObject("Slots"),
-    animationId: { ...playerSelect("Animation"), contentMode: true },
+    autoplay: {
+      ...props.autoplay,
+      label: "Autoplay",
+      description: playerDescriptions.autoplay,
+    },
+    loop: {
+      ...props.loop,
+      label: "Loop",
+      description: "Repeat the animation when it ends.",
+    },
+    speed: {
+      ...props.speed,
+      label: "Speed",
+      description:
+        "Set the playback speed. Use 1 for normal speed or 2 for double speed.",
+    },
+    direction: {
+      ...props.direction,
+      label: "Direction",
+      description: "Play the animation forward or in reverse.",
+    },
+    fit: { ...props.fit, label: "Fit", description: playerDescriptions.fit },
+    startFrame: {
+      ...props.startFrame,
+      label: "Start frame",
+      description: "Set the first frame of the playback range.",
+    },
+    endFrame: {
+      ...props.endFrame,
+      label: "End frame",
+      description: "Set the last frame of the playback range.",
+    },
+    src: playerSource(
+      ".json,.lottie",
+      "Choose a .json or .lottie file or enter its URL."
+    ),
+    stateMachine: playerSelect(
+      "State machine",
+      playerDescriptions.stateMachine
+    ),
+    inputs: playerObject("Inputs", playerDescriptions.inputs),
+    slots: playerObject(
+      "Slots",
+      "Override colors, numbers or text exposed by the animation."
+    ),
+    animationId: {
+      ...playerSelect(
+        "Animation",
+        "Choose which animation to play from the .lottie file."
+      ),
+      contentMode: true,
+    },
   },
 };

@@ -648,12 +648,10 @@ const componentSource = z.union([
   z.strictObject({
     shader: z.string(),
     parameterOverrides: z.record(z.string(), z.unknown()).optional(),
-    timelineParameter: z.string().optional(),
   }),
   z.strictObject({
     parameters: z.string(),
     code: z.string().optional(),
-    timelineParameter: z.string().optional(),
   }),
   z.strictObject({ assetId: z.string().min(1), ...sourceSelection }),
   z.strictObject({ url: z.url(), ...sourceSelection }),
@@ -5806,7 +5804,7 @@ const getComponentStateUsage = (
 };
 
 const playerGuidance =
-  "Set group on Video, Lottie, or Shader to none, nearest, or an ancestor Animation Group instance ID. Set animation to the name of an animation in that group. Turn Timeline on to follow its progress, or off to play and pause.";
+  'Use bind-props with mode "read" to bind a setting to a named animation in an ancestor Animation Group. For a group labeled Animation Group Outer and an animation named Fade, use animationGroupOuter.Fade.progress. A Slot starts a separate scope. Progress can be undefined before activation or while offscreen.';
 
 const missingPropertyGuidance =
   "If the Builder shows “This property is not available in the selected file.”, inspect the current source with components.get and compare the saved property path with the returned properties before changing the row.";
@@ -5814,16 +5812,19 @@ const missingPropertyGuidance =
 const animationComponentGuidanceByComponent = new Map<string, string>([
   [
     "Rive",
-    `Inspect a .riv file with components.get using source.assetId or source.url. Include source.artboard and source.stateMachine to discover modelProperties and stateMachineInputs. Use update-props or bind-props to set property rows; each row can select its own group and animation. Number and color ranges use start and end. Set group and animation on Rive to play and pause it with an Animation Group. The older Timeline and Number controls remain available for saved settings. Leave controls enabled to let visitors pause playback. ${missingPropertyGuidance}`,
+    `${playerGuidance} Call components.get with source.assetId or source.url. Include source.artboard and source.stateMachine to discover modelProperties and stateMachineInputs. Set each property with update-props or bind its value with bind-props. For a number from 0 to 100, use (animationGroupOuter.Fade.progress ?? 0) * 100. Leave controls enabled so visitors can pause playback. ${missingPropertyGuidance}`,
   ],
-  ["Video", playerGuidance],
+  [
+    "Video",
+    `${playerGuidance} Bind progress to seek from 0 to 1. For normal playback, leave progress unset and bind paused to a boolean. True pauses, false plays. Omit both to use autoPlay.`,
+  ],
   [
     "Shader",
-    `${playerGuidance} Choose a shader from props.shader.options. For a built-in effect, call components.get with source.shader set to its name to discover parameterOverrides. For File, set src to a .frag asset reference or URL. Keep inputs in parameters. Pass the same JSON string as source.parameters to components.get to discover controls without fetching the file. For Inline, set code to a complete GLSL ES 3.00 fragment shader with #version 300 es, float precision, an out vec4 and main(). Use gl_FragCoord.xy / u_resolution, u_time in seconds and u_pixelRatio. Set parameters to a JSON string mapping names to floats, booleans, vectors, matrices or image URLs. With timeline enabled, parameter names the float mapped from startValue to endValue and u_time stays at zero.`,
+    `${playerGuidance} Choose a shader from props.shader.options. For a built-in effect, call components.get with source.shader set to its name to discover parameterOverrides. For File, set src to a .frag asset reference or URL. Keep inputs in parameters. Pass the same JSON string as source.parameters to components.get to discover controls without fetching the file. For Inline, set code to a complete GLSL ES 3.00 fragment shader with #version 300 es, float precision, an out vec4 and main(). Use gl_FragCoord.xy / u_resolution, u_time in seconds and u_pixelRatio. Set parameters to a JSON string mapping names to floats, booleans, vectors, matrices or image URLs. Bind individual parameterOverrides values to expressions. To move through three seconds of shader time, set speed to 0 and bind frame to (animationGroupOuter.Fade.progress ?? 0) * 3000. Frame uses milliseconds.`,
   ],
   [
     "Lottie",
-    `${playerGuidance} To check which player Auto will use for a Lottie file, call components.get with the file as source. For a .lottie file with multiple animations, include animationId in source to check a specific animation. The Player description reports the selection and, when available, the compatibility reason. Include source.stateMachine to inspect inputs. Check inputs and slots separately. ${missingPropertyGuidance}`,
+    `${playerGuidance} To check which player Auto will use for a Lottie file, call components.get with the file as source. For a .lottie file with multiple animations, include animationId in source to check a specific animation. The Player description reports the selection and, when available, the compatibility reason. Include source.stateMachine to inspect inputs. Bind progress to seek through the selected frame range, or leave progress unset and bind isPaused to a boolean. True pauses, false plays. Use animationId to choose a clip. Bind inputs and slots independently. ${missingPropertyGuidance}`,
   ],
   [
     "@webstudio-is/sdk-components-animation:AnimateChildren",
@@ -5865,9 +5866,7 @@ const animationComponentGuidanceByComponent = new Map<string, string>([
   [
     "@webstudio-is/sdk-components-animation:VideoAnimation",
     [
-      "Video Animation must be a direct child of Animation Group. Prefer insert-component for Video Animation so Webstudio inserts the required Video child template.",
-      "Put a Video component inside Video Animation and configure its video asset/source on that child.",
-      "Settings: timeline boolean. When enabled, the child Video receives timeline/progress data from the Animation Group; when disabled, visibility/progress still comes from the group.",
+      "For new videos, bind progress or paused directly on Video. Existing Video Animation wrappers still support timeline. Keep Video directly inside the wrapper and the wrapper directly inside Animation Group.",
       "Use an Animation Group view action such as rangeStart cover 0% and rangeEnd cover 100% for scroll-linked video progress examples.",
       "Use short, seek-friendly videos for smooth scroll-linked playback.",
     ].join(" "),

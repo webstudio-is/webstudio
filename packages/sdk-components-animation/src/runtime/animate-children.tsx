@@ -5,11 +5,7 @@ import {
   type AnimationValues,
   type AnimationStoreFactory,
 } from "@webstudio-is/sdk-components-react/player-progress";
-import {
-  getAnimationProgress,
-  observeProgress,
-} from "./shared/animation-progress";
-import { observe } from "./shared/observe";
+import { observeProgress } from "./shared/animation-progress";
 import { camelCase } from "change-case";
 import {
   Children,
@@ -43,6 +39,8 @@ import {
   animationCanPlayOnCanvasProperty,
   createAnimationBreakpointMatcher,
   getAnimationEntryIndex,
+  getInitialAnimationProgress,
+  getInitialAnimationValues,
   resolveAnimationIterations,
   type RuntimeBreakpoint,
 } from "@webstudio-is/sdk/runtime";
@@ -58,7 +56,6 @@ import {
 import {
   findKeyframeStylesAtOffset,
   findKeyframeStylesWithZeroOffset,
-  getInitialAnimationProgress,
 } from "./shared/keyframes";
 import {
   getSelfOrStickyAncestorParent,
@@ -514,12 +511,9 @@ const resolveEasing = (
   }
 };
 
-type ProgressListener = (index: number, progress: number | undefined) => void;
-
 type AnimationTarget = {
   $values?: ReturnType<AnimationStoreFactory>;
-  players: Set<ProgressListener>;
-  sample?: (force?: boolean) => void;
+  sample?: () => void;
 };
 
 type AnimationProps = {
@@ -537,7 +531,9 @@ const Animate = ({
   isCanvas,
   onError,
   getTarget,
+  initialValues,
 }: AnimationProps & {
+  initialValues: AnimationValues;
   getTarget: (target: Element) => AnimationTarget;
   isCanvas: boolean;
   onError: (err: unknown) => void;
@@ -1068,47 +1064,40 @@ const Animate = ({
     );
     for (const [target, animations] of animationTargets) {
       const state = getTarget(target);
-      const { players } = state;
       let lastFrame: number | null = null;
-      state.sample = (force = false) => {
+      state.sample = () => {
         const { $values } = state;
-        if (!players.size && !$values?.lc) {
+        if (!$values?.lc) {
           return;
         }
         const frame = document.timeline?.currentTime;
-        if (!force && typeof frame === "number" && frame === lastFrame) {
+        if (typeof frame === "number" && frame === lastFrame) {
           return;
         }
         lastFrame = typeof frame === "number" ? frame : null;
-        const previous = $values?.value;
+        const previous = $values.value;
         let next: AnimationValues | undefined;
         for (const [index, name] of names.entries()) {
+          if (!name) {
+            continue;
+          }
           const animation = animations[index] as
             | (Animation & { overallProgress?: number | null })
             | undefined;
-          const timing = animation?.effect?.getComputedTiming();
-          if (players.size) {
-            const progress = getAnimationProgress(animation, timing);
-            for (const listener of players) {
-              listener(index, progress);
-            }
-          }
-          if (!$values?.lc || !name) {
-            continue;
-          }
-          // The zero-length scroll trigger isn't the authored duration effect.
-          const effect =
-            animation && !isDurationEventAnimation(animation)
-              ? animation
-              : undefined;
-          const value = {
-            progress: effect ? (timing?.progress ?? undefined) : undefined,
-            currentIteration: effect
-              ? (timing?.currentIteration ?? undefined)
-              : undefined,
-            overallProgress: effect?.overallProgress ?? undefined,
-            playState: effect?.playState,
-          };
+          // A zero-length trigger holds the authored starting phase until
+          // the duration effect replaces it.
+          const waiting = animation && isDurationEventAnimation(animation);
+          const timing = waiting
+            ? undefined
+            : animation?.effect?.getComputedTiming();
+          const value = waiting
+            ? initialValues[name]
+            : {
+                progress: timing?.progress ?? undefined,
+                currentIteration: timing?.currentIteration ?? undefined,
+                overallProgress: animation?.overallProgress ?? undefined,
+                playState: animation?.playState,
+              };
           if (!shallowEqual(previous?.[name], value)) {
             // Copy at most once per sample. Names may include "__proto__".
             next ??= Object.assign(
@@ -1119,17 +1108,12 @@ const Animate = ({
           }
         }
         if (next) {
-          $values?.set(next);
+          $values.set(next);
         }
       };
       disposables.push(() => {
         state.sample = undefined;
         state.$values?.set(undefined);
-        for (const [index] of action.animations.entries()) {
-          for (const listener of players) {
-            listener(index, undefined);
-          }
-        }
       });
     }
 
@@ -1144,6 +1128,7 @@ const Animate = ({
     onError,
     resolveKeyframes,
     getTarget,
+    initialValues,
     prefersReducedMotion,
   ]);
 
@@ -1821,102 +1806,85 @@ export const AnimateChildren = forwardRef<
       return (element: Element) => {
         let target = targets.get(element);
         if (!target) {
-          target = { players: new Set() };
+          target = {};
           targets.set(element, target);
         }
         return target;
       };
     });
-    const group = useMemo(
-      () => ({
-        parent,
-        instanceId,
-        empty: !action?.animations.length,
-        subscribeValues(
-          element: Element,
-          listener: (values?: AnimationValues) => void,
-          createStore: AnimationStoreFactory
-        ) {
-          const target = element.closest(createChildrenSelector(id));
-          if (!target) {
-            return () => {};
-          }
-          const state = getTarget(target);
-          state.$values ??= createStore(target, (visibleTarget, reset) =>
-            observeProgress(
-              visibleTarget,
-              () => state.sample?.(),
-              (visible) => (visible ? state.sample?.(true) : reset())
-            )
-          );
-          return state.$values.subscribe(listener);
-        },
-        connect(element: Element, entryName?: string) {
-          const entryIndex = getAnimationEntryIndex(
-            action?.animations ?? [],
-            entryName
-          );
-          // A nested player follows the existing animation on its containing child.
-          const target = element.closest(createChildrenSelector(id));
-          const state = target ? getTarget(target) : undefined;
-          return {
-            $progress: {
-              subscribe(listener: (progress: number | undefined) => void) {
-                let previous: number | undefined;
-                let nearViewport = false;
-                const requestState = (force = false) => {
-                  state?.sample?.(force);
-                };
-                const onProgress: ProgressListener = (index, progress) => {
-                  if (
-                    index !== entryIndex ||
-                    !nearViewport ||
-                    progress === previous
-                  ) {
-                    return;
-                  }
-                  previous = progress;
-                  listener(progress);
-                };
-                state?.players.add(onProgress);
-                listener(undefined);
-                const unobserve = observeProgress(
-                  element,
-                  () => requestState(),
-                  (visible) => {
-                    nearViewport = visible;
-                    if (visible) {
-                      requestState(true);
-                    } else if (previous !== undefined) {
-                      previous = undefined;
-                      listener(undefined);
-                    }
-                  }
-                );
-                return () => {
-                  unobserve();
-                  state?.players.delete(onProgress);
-                };
-              },
-            },
-            $visible: {
-              subscribe: (listener: (visible: boolean) => void) =>
-                observe(listener, element, "0px"),
-            },
-          };
-        },
-      }),
-      [id, parent, getTarget, instanceId, action]
-    );
-    const [updateKey, setUpdateKey] = useState(0);
-    const [hardResetKey, setHardResetKey] = useState(0);
-    const previousPinnedRef = useRef(action?.isPinned);
     const {
       renderer,
       breakpoints,
       keyframes: globalKeyframes,
       onError,
     } = useContext(ReactSdkContext);
+    const isCanvas = renderer === "canvas";
+    const canAnimate = isCanvas
+      ? (action?.isPinned ?? false) || (canPlayOnCanvas ?? false)
+      : true;
+
+    const initialValues = useMemo(
+      () => getInitialAnimationValues(action),
+      [action]
+    );
+    const group = useMemo(
+      () => ({
+        parent,
+        instanceId,
+        // Active effects depend on visibility, breakpoint and motion settings.
+        // Only a stopped canvas can use the authored phase without an effect.
+        initialValues: canAnimate ? undefined : initialValues,
+        subscribeValues(
+          element: Element,
+          listener: (values?: AnimationValues) => void,
+          createStore: AnimationStoreFactory
+        ) {
+          if (!canAnimate || !action?.animations.length) {
+            listener(canAnimate ? undefined : initialValues);
+            return () => {};
+          }
+          const target = element.closest(createChildrenSelector(id));
+          if (!target) {
+            listener(undefined);
+            return () => {};
+          }
+          const state = getTarget(target);
+          const $values = (state.$values ??= createStore());
+          // A fixed player can remain visible outside its animated container.
+          // Observe each consumer, but share the timing read across the target.
+          let visibleTarget = element;
+          while (
+            visibleTarget.parentElement &&
+            getComputedStyle(visibleTarget).display === "contents"
+          ) {
+            visibleTarget = visibleTarget.parentElement;
+          }
+          let unsubscribe: (() => void) | undefined;
+          const unobserve = observeProgress(
+            visibleTarget,
+            () => state.sample?.(),
+            (visible) => {
+              unsubscribe?.();
+              if (visible) {
+                unsubscribe = $values.subscribe(listener);
+                state.sample?.();
+              } else {
+                unsubscribe = undefined;
+                listener(undefined);
+              }
+            }
+          );
+          return () => {
+            unsubscribe?.();
+            unobserve();
+          };
+        },
+      }),
+      [id, parent, getTarget, instanceId, action, initialValues, canAnimate]
+    );
+    const [updateKey, setUpdateKey] = useState(0);
+    const [hardResetKey, setHardResetKey] = useState(0);
+    const previousPinnedRef = useRef(action?.isPinned);
     const breakpointsRef = useRef(breakpoints);
 
     useEffect(() => {
@@ -2095,11 +2063,6 @@ export const AnimateChildren = forwardRef<
       };
     }, [id, hardResetKey, renderer]);
 
-    const isCanvas = renderer === "canvas";
-    const canAnimate = isCanvas
-      ? (action?.isPinned ?? false) || (canPlayOnCanvas ?? false)
-      : true;
-
     const canDebug = renderer === undefined ? false : (action?.debug ?? false);
 
     const isBannerVisible =
@@ -2137,6 +2100,7 @@ export const AnimateChildren = forwardRef<
                 key={`${updateKey}`}
                 {...animation}
                 getTarget={getTarget}
+                initialValues={initialValues}
                 isCanvas={isCanvas}
                 onError={onError}
               />

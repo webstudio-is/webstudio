@@ -2,7 +2,11 @@ import {
   getInstancePropName,
   getJsxPropName,
 } from "@webstudio-is/content-engine/jsx-attributes";
-import { ariaAttributes, attributesByTag } from "@webstudio-is/html-data";
+import {
+  ariaAttributes,
+  attributesByTag,
+  htmlTags,
+} from "@webstudio-is/html-data";
 import { propsToArgTypes } from "../arg-types";
 
 const ignoreComponents = new Set(["Embed"]);
@@ -40,8 +44,12 @@ export const addDescriptions = (
 };
 
 const attributeDescriptions: Record<string, string> = {};
-for (const attribute of Object.values(attributesByTag).flat()) {
-  if (attribute) {
+// SVG definitions depend on the element and can conflict with HTML props.
+for (const tag of ["*", ...htmlTags]) {
+  if (tag === "svg") {
+    continue;
+  }
+  for (const attribute of attributesByTag[tag] ?? []) {
     attributeDescriptions[attribute.name] = attribute.description;
   }
 }

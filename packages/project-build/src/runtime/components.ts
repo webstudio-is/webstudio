@@ -59,8 +59,6 @@ import {
 import type { BuilderRuntimeContext } from "./context";
 import { isFragmentContentModeCopyableProp } from "./content-mode-copy-policy";
 import { isContentModeTemplateDefaultPropType } from "./content-mode-permissions";
-import { applyAnimationDefaults } from "./animation-selection";
-import { assertAncestorReferences } from "./ancestor-reference";
 import { assertObjectProps } from "./props";
 import { findAvailableVariables } from "./data";
 import { addZodValidationIssue, throwBuilderRuntimeError } from "./errors";
@@ -965,7 +963,6 @@ const createInsertFragmentMutation = <
     props: mutationState.props,
     nextProps: insertedObjectProps,
   });
-  const namedEntries: BuilderPatch[] = [];
   if (validateContentModel) {
     const validationInstances = new Map(nextData.instances);
     const validationParent: Instance = {
@@ -992,32 +989,6 @@ const createInsertFragmentMutation = <
               ],
     };
     validationInstances.set(parent.id, validationParent);
-    const insertedProps = Array.from(nextData.props.values()).filter(
-      (prop) => !mutationState.instances.has(prop.instanceId)
-    );
-    assertAncestorReferences(validationInstances, insertedProps);
-    const count = insertedProps.length;
-    applyAnimationDefaults({
-      instances: validationInstances,
-      props: mutationState.props,
-      nextProps: insertedProps,
-      createId: context.createId,
-    });
-    for (const [index, prop] of insertedProps.entries()) {
-      // Selecting an unnamed entry updates its existing Group. Keep that
-      // replacement separate from the insert-only ID collision checks.
-      if (mutationState.instances.has(prop.instanceId)) {
-        namedEntries.push({ op: "replace", path: [prop.id], value: prop });
-      } else {
-        if (index >= count && nextData.props.has(prop.id)) {
-          return throwGeneratedIdConflict(
-            "props",
-            "stage:fragment-record-insertion"
-          );
-        }
-        nextData.props.set(prop.id, prop);
-      }
-    }
     const { instanceSelector: parentSelector } =
       findPageAndSelectorByInstanceId(
         mutationState.pages,
@@ -1101,7 +1072,6 @@ const createInsertFragmentMutation = <
     return createRuntimeMutation({
       payload: compactBuilderPatchPayload([
         ...insertPayload,
-        { namespace: "props", patches: namedEntries },
       ]),
       result: createResult(parent.id, []),
       invalidatesNamespaces: componentInsertNamespaces,
@@ -1136,7 +1106,6 @@ const createInsertFragmentMutation = <
     payload: compactBuilderPatchPayload([
       ...replacementPayload,
       ...insertPayload,
-      { namespace: "props", patches: namedEntries },
     ]),
     result: createResult(parent.id, replacedInstanceIds),
     invalidatesNamespaces: componentInsertNamespaces,

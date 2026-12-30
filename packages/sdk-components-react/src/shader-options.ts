@@ -107,14 +107,12 @@ export const parseShader = ({
   code = "",
   parameters = "{}",
   parameterOverrides,
-  timelineParameter,
 }: {
   builtIn?: boolean;
   maxColorCount?: number;
   code?: string;
   parameters?: string | Record<string, unknown>;
   parameterOverrides?: Record<string, unknown>;
-  timelineParameter?: string;
 }) => {
   try {
     const mount: unknown = code.trimStart().startsWith("{")
@@ -232,21 +230,6 @@ export const parseShader = ({
     if (paletteSize && (builtIn || values.u_colorsCount === undefined)) {
       values.u_colorsCount = paletteSize;
     }
-    if (
-      timelineParameter !== undefined &&
-      timelineParameter !== "u_time" &&
-      !derived?.has(timelineParameter)
-    ) {
-      if (
-        !isUniformName(timelineParameter) ||
-        choices.has(timelineParameter) ||
-        (timelineParameter in values &&
-          typeof values[timelineParameter] !== "number")
-      ) {
-        return;
-      }
-      values[timelineParameter] = 0;
-    }
     const { imageMask } = mount;
     if (imageMask !== undefined) {
       if (
@@ -290,7 +273,6 @@ export const parseShader = ({
       noiseTexture:
         mount.noiseTexture === true && !("u_noiseTexture" in values),
       mipmaps,
-      timelineParameter,
       speed:
         typeof speed === "number" && Number.isFinite(speed) ? speed : undefined,
       frame:
@@ -343,23 +325,14 @@ export const getLinkedInputs = (canvas: HTMLCanvasElement) => {
 };
 
 export const getShaderOptions = (
-  {
-    derived,
-    values,
-    choices,
-    timelineParameter,
-  }: NonNullable<ReturnType<typeof parseShader>>,
+  { derived, values, choices }: NonNullable<ReturnType<typeof parseShader>>,
   linked?: ShaderParameters
 ): PropOptions => {
   const properties: Record<string, PropMeta> = {};
   for (const [name, value] of Object.entries(
     linked ? { ...linked, ...values } : values
   )) {
-    if (
-      name === timelineParameter ||
-      Array.isArray(value) ||
-      derived?.has(name)
-    ) {
+    if (Array.isArray(value) || derived?.has(name)) {
       continue;
     }
     const choice = choices.get(name);
@@ -389,10 +362,6 @@ export const getShaderOptions = (
   }
   return result;
 };
-
-// Projects saved before the Inline rename still use Custom.
-export const normalizeShaderName = (name: string) =>
-  name === "Custom" ? "Inline" : name;
 
 export const getShaderEffect = (name: unknown) => {
   if (typeof name === "string" && Object.hasOwn(paperEffects, name)) {

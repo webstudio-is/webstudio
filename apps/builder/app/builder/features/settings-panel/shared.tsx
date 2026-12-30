@@ -83,9 +83,9 @@ export type ControlProps<Control> = {
   computedValue: unknown;
   computedProps?: ReadonlyMap<string, unknown>;
   onPreview?: (value: string | undefined) => void;
+  onNumberPreview?: (value: number | undefined) => void;
+  previewScope?: string;
   separatorAfter?: string;
-  normalizeOption?: (value: string) => string;
-  getOptionLabel?: (value: string) => string;
   numberProps?: Pick<
     ComponentProps<typeof NumberField>,
     "min" | "max" | "step" | "increment"
@@ -458,10 +458,16 @@ const getInstancePropsMetas = (
   for (const [name, propMeta] of Object.entries(meta?.props ?? {}).reverse()) {
     // Component props take precedence over their equivalent HTML attributes.
     const htmlName = reactPropsToStandardAttributes[name];
+    const description = propsMetas.get(htmlName ?? name)?.description;
     if (htmlName) {
       propsMetas.delete(htmlName);
     }
-    propsMetas.set(name, propMeta);
+    propsMetas.set(
+      name,
+      description && !propMeta.description
+        ? { ...propMeta, description }
+        : propMeta
+    );
   }
   propsMetas.set(showAttribute, showAttributeMeta);
   return new Map(Array.from(propsMetas.entries()).reverse());

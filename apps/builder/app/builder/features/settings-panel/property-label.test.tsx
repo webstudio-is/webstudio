@@ -139,3 +139,54 @@ test("uses the deletion override for tooltip reset and Alt-click", () => {
   );
   expect(onDelete).toHaveBeenCalledTimes(2);
 });
+
+test("uses the owning property's reset behavior for a saved object field", () => {
+  const marker: Prop = {
+    id: "marker",
+    instanceId: block.id,
+    name: "settings-a-path",
+    type: "string[]",
+    value: ["color"],
+  };
+  const onDelete = vi.fn();
+  act(() => {
+    $props.set(new Map([[marker.id, marker]]));
+    root.render(
+      <TooltipProvider>
+        <PropertyLabel
+          name={marker.name}
+          metaName={contentBlockSourceProp}
+          onDelete={onDelete}
+        />
+      </TooltipProvider>
+    );
+  });
+  const label = container.querySelector("button")!;
+  act(() => label.click());
+  const reset = [...document.body.querySelectorAll("button")].find((button) =>
+    button.textContent?.includes("Reset value")
+  );
+  expect(reset).toBeDefined();
+  act(() => reset!.click());
+  expect(onDelete).toHaveBeenCalledOnce();
+});
+
+test("keeps delete wording for an optional property", () => {
+  const marker: Prop = {
+    id: "marker",
+    instanceId: block.id,
+    name: "optionalSetting",
+    type: "string",
+    value: "value",
+  };
+  act(() => {
+    $props.set(new Map([[marker.id, marker]]));
+    root.render(
+      <TooltipProvider>
+        <PropertyLabel name={marker.name} />
+      </TooltipProvider>
+    );
+  });
+  act(() => container.querySelector("button")!.click());
+  expect(document.body.textContent).toContain("Delete property");
+});

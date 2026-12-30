@@ -24,6 +24,7 @@ const rootMeta: WsComponentMeta = {
 };
 
 export const elementComponent = "ws:element";
+export const htmlTagDescription = "Choose the HTML tag for this element.";
 
 const elementMeta: WsComponentMeta = {
   selectionReveal: { type: "native-option" },
@@ -33,6 +34,7 @@ const elementMeta: WsComponentMeta = {
   initialProps: [tagProperty, "id", "class"],
   props: {
     [tagProperty]: {
+      description: htmlTagDescription,
       type: "string",
       control: "tag",
       required: true,
@@ -59,16 +61,22 @@ const collectionMeta: WsComponentMeta = {
   initialProps: ["data"],
   props: {
     data: {
+      description:
+        "Choose the array or object to repeat the Collection’s children for.",
       required: true,
       control: "json",
       type: "json",
     },
     item: {
+      description:
+        "The current value available to elements inside the Collection.",
       required: false,
       control: "text",
       type: "string",
     },
     itemKey: {
+      description:
+        "The current array index or object key available to elements inside the Collection.",
       required: false,
       control: "text",
       type: "string",
@@ -90,6 +98,7 @@ const descendantMeta: WsComponentMeta = {
   initialProps: ["selector"],
   props: {
     selector: {
+      description: "Choose which elements inside the parent to style.",
       required: true,
       type: "string",
       control: "select",

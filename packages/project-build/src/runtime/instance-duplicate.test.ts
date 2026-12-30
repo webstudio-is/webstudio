@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import {
+  encodeDataVariableId,
   getStyleDeclKey,
   ROOT_INSTANCE_ID,
   type DataSource,
@@ -606,18 +607,14 @@ test("copying a player into a Slot clears its old external link and leaves the o
     ...createInstance("fragment"),
     component: "Fragment",
   });
-  for (const [name, value] of [
-    ["group", "parent"],
-    ["animation", "Fade"],
-  ]) {
-    data.props.set(name, {
-      id: name,
-      type: "string",
-      name,
-      instanceId: "child",
-      value,
-    });
-  }
+  const original = encodeDataVariableId("$animation$parent") + ".Fade.progress";
+  data.props.set("progress", {
+    id: "progress",
+    type: "expression",
+    name: "progress",
+    instanceId: "child",
+    value: original,
+  });
   let count = 0;
   const mutation = cloneInstance(
     data,
@@ -636,8 +633,15 @@ test("copying a player into a Slot clears its old external link and leaves the o
     createId: () => "copy-" + count++,
   });
   expect(duplicate && data.instances.get(duplicate)?.component).toBe("Video");
-  expect([...data.props.values()].map((prop) => prop.instanceId)).toEqual([
-    "child",
-    "child",
-  ]);
+  expect(data.props.get("progress")?.value).toBe(original);
+  for (const instanceId of [mutation.result.instanceId, duplicate]) {
+    expect([...data.props.values()]).toContainEqual(
+      expect.objectContaining({
+        instanceId,
+        type: "expression",
+        name: "progress",
+        value: "animationGroup.Fade.progress",
+      })
+    );
+  }
 });

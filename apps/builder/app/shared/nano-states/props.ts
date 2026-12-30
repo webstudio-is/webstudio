@@ -1,3 +1,4 @@
+import { getInitialAnimationValues } from "@webstudio-is/sdk/runtime";
 import { atom, computed } from "nanostores";
 import type {
   DataSource,
@@ -440,7 +441,8 @@ const computePropValues = async ({
   const traverseInstances = async (instanceSelector: InstanceSelector) => {
     const [instanceId] = instanceSelector;
     const instance = instances.get(instanceId);
-    if (instance === undefined) {
+    // An in-flight traversal can still see the tree from before cycle repair.
+    if (instance === undefined || instanceSelector.includes(instanceId, 1)) {
       return;
     }
 
@@ -663,12 +665,15 @@ const computeVariableValues = async ({
     instanceSelector: InstanceSelector,
     parentVariableValues = new Map<string, unknown>()
   ) => {
+    const [instanceId] = instanceSelector;
+    if (instanceSelector.includes(instanceId, 1)) {
+      return;
+    }
     let variableValues = collectVariables(
       instanceSelector,
       parentVariableValues
     );
 
-    const [instanceId] = instanceSelector;
     const props = propsByInstanceId.get(instanceId);
     const { propValues, parameters } = await computeInstanceProps(
       props,
@@ -726,27 +731,9 @@ const computeVariableValues = async ({
     if (parameter) {
       const action = props?.find((prop) => prop.type === "animationAction");
       variableValues = new Map(variableValues);
-      // Offer the shape to the expression picker without saving samples or
-      // sending per-frame values between the canvas and the editor.
       variableValues.set(
         parameter.id,
-        Object.fromEntries(
-          (action?.value.animations ?? []).flatMap(({ name }) =>
-            name?.trim()
-              ? [
-                  [
-                    name.trim(),
-                    {
-                      progress: undefined,
-                      currentIteration: undefined,
-                      overallProgress: undefined,
-                      playState: undefined,
-                    },
-                  ],
-                ]
-              : []
-          )
-        )
+        getInitialAnimationValues(action?.value)
       );
     }
     // reset values for slot children to let slots behave as isolated components

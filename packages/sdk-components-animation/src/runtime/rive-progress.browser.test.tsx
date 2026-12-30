@@ -1,12 +1,9 @@
+import { AnimationBindings } from "@webstudio-is/sdk-components-react/player-progress";
 import { Rive } from "@webstudio-is/sdk-components-react/components";
 import { createRoot } from "react-dom/client";
-import { act } from "react-dom/test-utils";
+import { flushSync } from "react-dom";
 import { expect, test, vi } from "vitest";
 import { AnimateChildren } from "./animate-children";
-
-(
-  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-).IS_REACT_ACT_ENVIRONMENT = true;
 
 const source = new URL(
   "../../../sdk-components-react/src/fixtures/rive/data_binding_test_2.riv",
@@ -39,7 +36,7 @@ test("holds the drawn rectangle while paused and catches up on resume", async ()
   document.body.append(container);
   const root = createRoot(container);
   try {
-    await act(async () => {
+    flushSync(() => {
       root.render(
         <AnimateChildren
           data-ws-id="group"
@@ -51,23 +48,24 @@ test("holds the drawn rectangle while paused and catches up on resume", async ()
             ],
           }}
         >
-          <Rive
-            style={{
-              width: 350,
-              height: 350,
-              position: "fixed",
-              right: 12,
-              top: 12,
-            }}
-            src={source}
-            artboard="artboard-1"
-            group="nearest"
-            animation="Rectangle"
-            timeline
-            number="num"
-            startValue={20}
-            endValue={80}
-          />
+          <AnimationBindings target groups={["group"]}>
+            {([group]) => (
+              <Rive
+                style={{
+                  width: 350,
+                  height: 350,
+                  position: "fixed",
+                  right: 12,
+                  top: 12,
+                }}
+                src={source}
+                artboard="artboard-1"
+                modelProperties={{
+                  num: 20 + 60 * (group?.Rectangle.progress ?? 0),
+                }}
+              />
+            )}
+          </AnimationBindings>
         </AnimateChildren>
       );
     });
@@ -79,20 +77,20 @@ test("holds the drawn rectangle while paused and catches up on resume", async ()
     const canvas = container.querySelector("canvas")!;
     const button = container.querySelector("button")!;
     await vi.waitFor(() => expect(rectangleCenter(canvas)).toBeGreaterThan(0));
-    await act(async () => button.click());
-    expect(button.textContent).toBe("Play");
+    button.click();
+    await vi.waitFor(() => expect(button.textContent).toBe("Play"));
     const paused = rectangleCenter(canvas);
     window.scrollTo(0, document.documentElement.scrollHeight);
     await vi.waitFor(() => expect(window.scrollY).toBeGreaterThan(0));
     await nextFrame();
     await nextFrame();
     expect(rectangleCenter(canvas)).toBe(paused);
-    await act(async () => button.click());
+    button.click();
     await vi.waitFor(() =>
       expect(rectangleCenter(canvas)).toBeGreaterThan(paused + 1)
     );
   } finally {
-    await act(async () => root.unmount());
+    root.unmount();
     container.remove();
     window.scrollTo(0, 0);
   }

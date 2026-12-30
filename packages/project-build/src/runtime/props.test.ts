@@ -89,8 +89,7 @@ test("validates only prop replacements selected by the limit", () => {
       replace: '"',
       match: "substring",
       limit: 1,
-    },
-    { createId: () => "unused" }
+    }
   );
 
   expect(result).toMatchObject({
@@ -116,8 +115,7 @@ test("does not invalidate props when text replacement finds no matches", () => {
       replace: "Replacement",
       match: "substring",
       limit: 100,
-    },
-    { createId: () => "unused" }
+    }
   );
 
   expect(result.payload).toEqual([]);
@@ -139,8 +137,7 @@ test.each(["Image", "Lottie", "Rive"])(
     ]);
     const mutation = replacePropText(
       { instances: new Map([[instance.id, instance]]), props },
-      { find: "old", replace: "new", match: "exact", names: ["src"], limit: 1 },
-      { createId: () => "unused" }
+      { find: "old", replace: "new", match: "exact", names: ["src"], limit: 1 }
     );
     const updated = applyBuilderNamespacePatches(
       props,
@@ -170,8 +167,7 @@ test.each(["Image", "Lottie", "Rive"])(
         match: "exact",
         names: ["src", "alt"],
         limit: 2,
-      },
-      { createId: () => "unused" }
+      }
     );
     const updated = applyBuilderNamespacePatches(
       props,
@@ -2814,14 +2810,19 @@ const animationPlayers = () => {
       value: action(["Intro", "Outro", "Hold"]),
     });
   }
-  for (const instanceId of ["player", "video"]) {
-    for (const [name, value] of [
-      ["group", "nearest"],
-      ["animation", "Outro"],
-    ]) {
-      const id = instanceId + name;
-      props.set(id, { id, instanceId, name, value, type: "string" });
-    }
+  for (const [instanceId, groupId] of [
+    ["player", "left"],
+    ["video", "inner"],
+  ]) {
+    const id = instanceId + "Progress";
+    props.set(id, {
+      id,
+      instanceId,
+      name: "progress",
+      type: "expression",
+      value:
+        encodeDataSourceVariable("$animation$" + groupId) + ".Outro.progress",
+    });
   }
   const state = { instances, props };
   const save = (
@@ -2847,91 +2848,64 @@ const animationPlayers = () => {
       state.props,
       mutation.payload[0].patches
     );
-    return state.props.get("playeranimation")?.value;
+    return state.props.get("playerProgress")?.value;
   };
   return { state, save };
 };
 
-test("text replacement validates group connections and resets their animation", () => {
-  const { state } = animationPlayers();
-  const replace = (value: string) =>
-    executeBuilderRuntimeOperation({
-      id: "instances.replacePropText",
-      state,
-      input: {
-        find: "nearest",
-        replace: value,
-        match: "exact",
-        instanceIds: ["player"],
-        names: ["group"],
-        limit: 1,
-      },
-      context: { createId: () => "new-animation" },
-    });
-  expect(() => replace("missing")).toThrow();
-  const mutation = replace("left") as BuilderRuntimeMutation;
-  const updated = applyBuilderNamespacePatches(
-    state.props,
-    mutation.payload[0].patches
-  );
-  expect(updated.get("playergroup")?.value).toBe("left");
-  expect(updated.get("playeranimation")?.value).toBe("Intro");
-});
-
-test("text replacement creates a default animation for a group connection", () => {
-  const { state } = animationPlayers();
-  state.props.delete("playeranimation");
-  const mutation = executeBuilderRuntimeOperation({
-    id: "instances.replacePropText",
-    state,
-    input: {
-      find: "nearest",
-      replace: "left",
-      match: "exact",
-      instanceIds: ["player"],
-      names: ["group"],
-      limit: 1,
-    },
-    context: { createId: () => "new-animation" },
-  }) as BuilderRuntimeMutation;
-  const updated = applyBuilderNamespacePatches(
-    state.props,
-    mutation.payload[0].patches
-  );
-  expect(updated.get("new-animation")?.value).toBe("Intro");
-});
-
-test("renames a selected animation on reorder without affecting a nested Group", () => {
+test("renaming and reordering an animation preserves the nested group's binding", () => {
   const { state, save } = animationPlayers();
+  const finish =
+    encodeDataSourceVariable("$animation$left") + ".Finish.progress";
   expect(
     save(["Hold", "Intro", "Finish"], { oldName: "Outro", newName: "Finish" })
-  ).toBe("Finish");
-  expect(state.props.get("videoanimation")?.value).toBe("Outro");
-  expect(save(["Intro", "Finish", "Hold"])).toBe("Finish");
+  ).toBe(finish);
+  expect(state.props.get("videoProgress")?.value).toBe(
+    encodeDataSourceVariable("$animation$inner") + ".Outro.progress"
+  );
+  expect(save(["Intro", "Finish", "Hold"])).toBe(finish);
 });
 
-test("renames references targeting a specific outer Group through a nested Group", () => {
-  const { state, save } = animationPlayers();
-  state.props.set("videogroup", {
-    type: "string",
-    id: "videogroup",
-    name: "group",
-    instanceId: "video",
-    value: "left",
-  });
-  expect(
-    save(["Intro", "End", "Hold"], { oldName: "Outro", newName: "End" })
-  ).toBe("End");
-  expect(state.props.get("videoanimation")?.value).toBe("End");
-});
-
-test("replacing an entry is a deletion, and the first remaining selection persists", () => {
+test("deleting an animation keeps the authored binding instead of selecting another entry", () => {
   const { save } = animationPlayers();
-  expect(save(["Intro", "Replacement", "Hold"])).toBe("Intro");
-  expect(save(["Hold", "Intro", "Replacement"])).toBe("Intro");
-  expect(save([])).toBe("");
-  expect(save(["New", "Intro"])).toBe("New");
-  expect(save(["Intro", "New"])).toBe("New");
+  const original =
+    encodeDataSourceVariable("$animation$left") + ".Outro.progress";
+  expect(save(["Intro", "Replacement", "Hold"])).toBe(original);
+  expect(save([])).toBe(original);
+});
+
+test("a player inside a Slot can bind only to the group inside it", () => {
+  const { state } = animationPlayers();
+  state.instances.get("left")!.children = [{ type: "id", value: "slot" }];
+  state.instances.set("slot", {
+    id: "slot",
+    type: "instance",
+    component: "Slot",
+    children: [{ type: "id", value: "section" }],
+  });
+  state.instances.get("section")!.component = "Fragment";
+  const bind = (id: string) =>
+    executeBuilderRuntimeOperation({
+      id: "instances.updateProps",
+      state: { ...state, dataSources: new Map() },
+      input: {
+        updates: [
+          {
+            instanceId: "video",
+            name: "progress",
+            type: "expression",
+            mode: "read",
+            value:
+              encodeDataSourceVariable("$animation$" + id) + ".Intro.progress",
+          },
+        ],
+      },
+      context: { createId: () => "unused" },
+    });
+  expect(() => bind("inner")).not.toThrow();
+  expect(() => bind("left")).toThrow(
+    expect.objectContaining({ code: "BAD_REQUEST" })
+  );
 });
 
 test("rejects stale rename metadata before updating consumers", () => {
@@ -2942,9 +2916,11 @@ test("rejects stale rename metadata before updating consumers", () => {
     ["Outro", "Intro"],
   ]) {
     expect(() => save(["Intro", "New"], { oldName, newName })).toThrow(
-      "Rename one existing animation to a new name in this group."
+      expect.objectContaining({ code: "INVALID_INPUT" })
     );
-    expect(state.props.get("playeranimation")?.value).toBe("Outro");
+    expect(state.props.get("playerProgress")?.value).toBe(
+      encodeDataSourceVariable("$animation$left") + ".Outro.progress"
+    );
   }
 });
 
@@ -2977,118 +2953,90 @@ test("allows editing and reducing older duplicate animation names, but never add
   );
 });
 
-test("a repeated group in a batch still propagates the rename unless the player changes selection", () => {
-  const { state } = animationPlayers();
-  const rename = (override: boolean) => {
-    const mutation = updateProps(
-      state,
-      {
-        updates: [
-          {
-            instanceId: "left",
-            type: "animationAction",
-            name: "action",
-            value: {
-              type: "view",
-              animations: ["Intro", "End", "Hold"].map((name) => ({
-                name,
-                timing: {},
-                keyframes: [],
-              })),
+test.each(["existing", "new", "numeric"])(
+  "renaming an animation in a batch respects edits to a %s player binding",
+  (previous) => {
+    const { state } = animationPlayers();
+    if (previous === "new") {
+      state.props.delete("playerProgress");
+    }
+    if (previous === "numeric") {
+      state.props.set("playerProgress", {
+        type: "number",
+        id: "playerProgress",
+        instanceId: "player",
+        name: "progress",
+        value: 0.25,
+      });
+    }
+    const group = encodeDataSourceVariable("$animation$left");
+    const rename = (value: string) => {
+      const mutation = updateProps(
+        state,
+        {
+          updates: [
+            {
+              instanceId: "left",
+              type: "animationAction",
+              name: "action",
+              value: {
+                type: "view",
+                animations: ["Intro", "End", "Hold"].map((name) => ({
+                  name,
+                  timing: {},
+                  keyframes: [],
+                })),
+              },
+              rename: { oldName: "Outro", newName: "End" },
             },
-            rename: { oldName: "Outro", newName: "End" },
-          },
-          {
-            instanceId: "player",
-            type: "string",
-            name: "group",
-            value: "nearest",
-          },
-          ...(override
-            ? [
-                {
-                  instanceId: "player",
-                  type: "string" as const,
-                  name: "animation",
-                  value: "Hold",
-                },
-              ]
-            : []),
-        ],
-      },
-      { createId: () => "unused" }
+            {
+              instanceId: "player",
+              name: "progress",
+              type: "expression",
+              mode: "read",
+              value,
+            },
+          ],
+        },
+        { createId: () => "playerProgress" }
+      );
+      return applyBuilderNamespacePatches(
+        state.props,
+        mutation.payload[0].patches
+      ).get("playerProgress")?.value;
+    };
+    expect(rename(group + ".Outro.progress * 2")).toBe(
+      group + ".End.progress * 2"
     );
-    return applyBuilderNamespacePatches(
-      state.props,
-      mutation.payload[0].patches
-    ).get("playeranimation")?.value;
-  };
-  expect(rename(false)).toBe("End");
-  expect(rename(true)).toBe("Hold");
-});
-
-test("connecting by group alone stores the first name and gives unnamed entries stable names", () => {
-  const { state } = animationPlayers();
-  state.props.delete("playergroup");
-  state.props.delete("playeranimation");
-  const action = state.props.get("left");
-  if (action?.type !== "animationAction") {
-    throw new Error();
+    expect(rename(group + ".Hold.progress")).toBe(group + ".Hold.progress");
   }
-  action.value.animations[0].name = undefined;
-  const update = (value: string) => {
-    let i = 0;
-    const mutation = updateProps(
-      state,
-      {
-        updates: [
-          { instanceId: "player", type: "string", name: "group", value },
-        ],
-      },
-      { createId: () => "new-" + i++ }
-    );
-    state.props = applyBuilderNamespacePatches(
-      state.props,
-      mutation.payload[0].patches
-    );
-    return [...state.props.values()].find(
-      (p) => p.instanceId === "player" && p.name === "animation"
-    )?.value;
-  };
-  expect(update("nearest")).toBe("1");
-  const named = state.props.get("left");
-  expect(
-    named?.type === "animationAction" && named.value.animations[0].name
-  ).toBe("1");
-  expect(action.value.animations[0].name).toBeUndefined();
-  expect(update("none")).toBe("");
-  expect(update("left")).toBe("1");
-});
+);
 
-test("renaming a group entry updates only its Rive property, including through a nested group", () => {
+test("renaming a group entry updates only matching Rive property bindings", () => {
   const { state, save } = animationPlayers();
   state.instances.get("video")!.component = "Rive";
-  for (const [name, value] of [
-    ["modelProperties-a-group", "left"],
-    ["modelProperties-b-group", "nearest"],
-    ["modelProperties-a-animation", "Outro"],
-    ["modelProperties-b-animation", "Outro"],
-    ["modelProperties-c-group", "left"],
-    ["modelProperties-c-animation", "Outro"],
+  state.props.delete("videoProgress");
+  const outer = encodeDataSourceVariable("$animation$left");
+  const inner = encodeDataSourceVariable("$animation$inner");
+  for (const [name, group] of [
+    ["modelProperties-a-value", outer],
+    ["modelProperties-b-value", inner],
   ]) {
     state.props.set(name, {
       id: name,
       instanceId: "video",
       name,
-      type: "string",
-      value,
+      type: "expression",
+      value: group + ".Outro.progress",
     });
   }
   save(["Intro", "Finish", "Hold"], { oldName: "Outro", newName: "Finish" });
-  expect(state.props.get("modelProperties-a-animation")?.value).toBe("Finish");
-  expect(state.props.get("modelProperties-b-animation")?.value).toBe("Outro");
-  expect(state.props.get("modelProperties-c-animation")?.value).toBe("Finish");
-  expect(state.props.get("videoanimation")?.value).toBe("Outro");
+  expect(state.props.get("modelProperties-a-value")?.value).toBe(
+    outer + ".Finish.progress"
+  );
+  expect(state.props.get("modelProperties-b-value")?.value).toBe(
+    inner + ".Outro.progress"
+  );
 });
 
 test("binds by group label and keeps prop and text paths through renames", () => {

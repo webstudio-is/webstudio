@@ -718,7 +718,7 @@ Call `components.get` for `Shader` and choose a name from `props.shader.options`
 
 For `File`, set `src` to a `.frag` asset reference or URL. Keep inputs in `parameters`. Pass the same JSON string as `source.parameters` to `components.get` to discover controls without fetching the file.
 
-For `Inline`, set `code` to a complete GLSL ES 3.00 fragment shader with `#version 300 es`, precision, an `out vec4` and `main()`. Set `parameters` to a JSON string containing the shader inputs. Use `u_resolution` for pixel size and `u_time` for seconds. To drive a float with a group, use `update-props` to set `group`, `animation`, `timeline: true`, `parameter`, `startValue` and `endValue`. The clock stays at zero while scrubbing.
+For `Inline`, set `code` to a complete GLSL ES 3.00 fragment shader with `#version 300 es`, precision, an `out vec4` and `main()`. Set `parameters` to a JSON string containing the shader inputs. Use `u_resolution` for pixel size and `u_time` for seconds. Bind individual `parameterOverrides` values to expressions. To move through three seconds of shader time, set `speed` to `0` and bind `frame` to `(animationGroupOuter.Fade.progress ?? 0) * 3000`. Frame uses milliseconds.
 
 Commands:
 

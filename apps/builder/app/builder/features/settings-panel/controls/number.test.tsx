@@ -14,6 +14,7 @@ test("pausing or cancelling a number scrub does not save intermediate settings",
   document.body.appendChild(host);
   const root = createRoot(host);
   const onChange = vi.fn();
+  const onNumberPreview = vi.fn();
 
   try {
     const render = (value: number) =>
@@ -27,6 +28,7 @@ test("pausing or cancelling a number scrub does not save intermediate settings",
               propName="amount"
               computedValue={value}
               onChange={onChange}
+              onNumberPreview={onNumberPreview}
             />
           </TooltipProvider>
         )
@@ -57,12 +59,14 @@ test("pausing or cancelling a number scrub does not save intermediate settings",
       pointer("pointermove", 3);
       pointer("pointermove", 2);
       expect(input.valueAsNumber).toBe(0.9);
+      expect(onNumberPreview).toHaveBeenLastCalledWith(0.9);
       // Let the browser blur the inert scrub container and pass the draft autosave delay.
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 600));
       });
       expect(onChange).not.toHaveBeenCalled();
       pointer(end);
+      expect(onNumberPreview).toHaveBeenLastCalledWith(undefined);
       if (end === "pointercancel") {
         expect(input.valueAsNumber).toBe(0.8);
       }
@@ -80,6 +84,7 @@ test("percent controls keep fractions in bindings, pasted values, arrow steps an
   document.body.appendChild(host);
   const root = createRoot(host);
   const onChange = vi.fn();
+  const onNumberPreview = vi.fn();
   try {
     const render = (value: number, bound = false) =>
       act(() =>
@@ -103,6 +108,7 @@ test("percent controls keep fractions in bindings, pasted values, arrow steps an
               computedValue={value}
               numberProps={{ min: -1, max: 1, increment: 0.01, percent: true }}
               onChange={onChange}
+              onNumberPreview={onNumberPreview}
             />
           </TooltipProvider>
         )
@@ -157,12 +163,200 @@ test("percent controls keep fractions in bindings, pasted values, arrow steps an
       });
       if (movementX === 2) {
         expect(input.getAttribute("aria-valuetext")).toBe("57.55%");
+        expect(onNumberPreview).toHaveBeenLastCalledWith(0.5755);
       }
     }
     expect(onChange).toHaveBeenLastCalledWith({
       type: "number",
       value: 0.5755,
     });
+    expect(onNumberPreview).toHaveBeenLastCalledWith(undefined);
+  } finally {
+    act(() => root.unmount());
+    vi.restoreAllMocks();
+    host.remove();
+  }
+});
+
+test("clears a scrub preview when switching to another instance", () => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const firstPreview = vi.fn();
+  const nextPreview = vi.fn();
+  const onChange = vi.fn();
+  try {
+    const render = (
+      previewScope: string,
+      onNumberPreview: typeof firstPreview
+    ) =>
+      act(() =>
+        root.render(
+          <TooltipProvider>
+            <NumberControl
+              instanceId="item"
+              meta={{ type: "number", control: "number", required: false }}
+              prop={undefined}
+              propName="amount"
+              computedValue={0.5}
+              previewScope={previewScope}
+              onNumberPreview={onNumberPreview}
+              onChange={onChange}
+            />
+          </TooltipProvider>
+        )
+      );
+    render("first", firstPreview);
+    const input = host.querySelector("input")!;
+    vi.spyOn(input.parentElement!, "setPointerCapture").mockImplementation(
+      () => {}
+    );
+    vi.spyOn(input.parentElement!, "requestPointerLock").mockImplementation(
+      () => new Promise(() => {})
+    );
+    for (const [type, movementX] of [
+      ["pointerdown", 0],
+      ["pointermove", 3],
+      ["pointermove", 2],
+    ] as const) {
+      act(() =>
+        input.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
+        )
+      );
+    }
+    expect(firstPreview).toHaveBeenLastCalledWith(0.6);
+    render("second", nextPreview);
+    expect(firstPreview).toHaveBeenLastCalledWith(undefined);
+    expect(host.querySelector("input")!.valueAsNumber).toBe(0.5);
+    expect(nextPreview).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    vi.restoreAllMocks();
+    host.remove();
+  }
+});
+
+test("keeps the same preview target for a whole scrub", () => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const firstPreview = vi.fn();
+  const nextPreview = vi.fn();
+  try {
+    const render = (onNumberPreview: typeof firstPreview) =>
+      act(() =>
+        root.render(
+          <TooltipProvider>
+            <NumberControl
+              instanceId="item"
+              meta={{ type: "number", control: "number", required: false }}
+              prop={undefined}
+              propName="amount"
+              computedValue={0.5}
+              onNumberPreview={onNumberPreview}
+              onChange={() => {}}
+            />
+          </TooltipProvider>
+        )
+      );
+    render(firstPreview);
+    const input = host.querySelector("input")!;
+    vi.spyOn(input.parentElement!, "setPointerCapture").mockImplementation(
+      () => {}
+    );
+    vi.spyOn(input.parentElement!, "requestPointerLock").mockImplementation(
+      () => new Promise(() => {})
+    );
+    const pointer = (type: string, movementX = 0) =>
+      act(() =>
+        input.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
+        )
+      );
+    pointer("pointerdown");
+    pointer("pointermove", 3);
+    pointer("pointermove", 2);
+    expect(firstPreview).toHaveBeenLastCalledWith(0.6);
+    render(nextPreview);
+    pointer("pointermove", 2);
+    expect(firstPreview).toHaveBeenLastCalledWith(0.7);
+    expect(nextPreview).not.toHaveBeenCalled();
+    pointer("pointerup");
+    expect(firstPreview).toHaveBeenLastCalledWith(undefined);
+  } finally {
+    act(() => root.unmount());
+    vi.restoreAllMocks();
+    host.remove();
+  }
+});
+
+test("clears a scrub preview when the saved value changes or becomes bound", () => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const onNumberPreview = vi.fn();
+  const onChange = vi.fn();
+  try {
+    const render = (value: number, bound = false) =>
+      act(() =>
+        root.render(
+          <TooltipProvider>
+            <NumberControl
+              instanceId="item"
+              meta={{ type: "number", control: "number", required: false }}
+              prop={
+                bound
+                  ? {
+                      id: "prop",
+                      instanceId: "item",
+                      name: "amount",
+                      type: "expression",
+                      value: "0.25",
+                    }
+                  : undefined
+              }
+              propName="amount"
+              computedValue={value}
+              onNumberPreview={onNumberPreview}
+              onChange={onChange}
+            />
+          </TooltipProvider>
+        )
+      );
+    const drag = () => {
+      const input = host.querySelector("input")!;
+      vi.spyOn(input.parentElement!, "setPointerCapture").mockImplementation(
+        () => {}
+      );
+      vi.spyOn(input.parentElement!, "requestPointerLock").mockImplementation(
+        () => new Promise(() => {})
+      );
+      for (const [type, movementX] of [
+        ["pointerdown", 0],
+        ["pointermove", 3],
+        ["pointermove", 2],
+      ] as const) {
+        act(() =>
+          input.dispatchEvent(
+            new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
+          )
+        );
+      }
+    };
+    render(0.5);
+    drag();
+    expect(onNumberPreview).toHaveBeenLastCalledWith(0.6);
+    render(0.25);
+    expect(onNumberPreview).toHaveBeenLastCalledWith(undefined);
+    expect(onChange).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+    drag();
+    expect(onNumberPreview).toHaveBeenLastCalledWith(0.35);
+    render(0.25, true);
+    expect(onNumberPreview).toHaveBeenLastCalledWith(undefined);
+    expect(onChange).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());
     vi.restoreAllMocks();

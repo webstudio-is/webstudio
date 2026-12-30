@@ -1,6 +1,5 @@
 import {
   breakpointPasteLimitWarning,
-  clearLostAncestorReferences,
   extractWebstudioFragment,
   findChildReferenceIndex,
   getInstancePath,
@@ -584,28 +583,11 @@ const insertPastedFragment = async ({
       if (revalidated === undefined) {
         return pasteHandled;
       }
-      // Only a clipboard copy may discard an external link that no longer
-      // reaches its target. Authored fragments must still pass validation.
-      const copy = revalidated.fragment;
-      const instances = new Map(
-        copy.instances.map((instance) => [instance.id, instance])
-      );
-      const props = new Map(copy.props.map((prop) => [prop.id, prop]));
-      const ancestors = pasteTarget.parentSelector;
-      const slot = ancestors.findIndex(
-        (id) => $instances.get().get(id)?.component === portalComponent
-      );
-      const scope = ancestors.slice(0, slot < 0 ? undefined : slot);
-      for (const child of copy.children) {
-        if (child.type === "id") {
-          clearLostAncestorReferences({ instances, props }, child.value, scope);
-        }
-      }
       const result = await executeRuntimeMutationAsync({
         id: "instances.insertFragment",
         input: {
           parentInstanceId: pasteTarget.parentSelector[0],
-          fragment: { ...copy, props: [...props.values()] },
+          fragment: revalidated.fragment,
           conflictResolution,
           ...(revalidated.resolution === undefined
             ? {}

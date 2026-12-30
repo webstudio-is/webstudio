@@ -161,7 +161,12 @@ export const props: Record<string, PropMeta> = {
     type: "boolean",
     defaultValue: true,
   },
-  showPreview: { required: false, control: "boolean", type: "boolean" },
+  showPreview: {
+    description: "Show a preview image before the video plays.",
+    required: false,
+    control: "boolean",
+    type: "boolean",
+  },
   showRelatedVideos: {
     description:
       "Whether to show related videos at the end.\nOriginal parameter: `rel`",

@@ -1,3 +1,4 @@
+import type { AnimationAction } from "./schema/animation-schema";
 import type { PropMeta } from "./schema/prop-meta";
 export * from "./resource-loader";
 export {
@@ -21,11 +22,7 @@ export * from "./json-ld";
 
 // Repeated fields are normal props named <namespace>-<row ID>-<field>.
 // A declared namespace can contain hyphens, as can the NanoID itself.
-export const getPropRowField = (
-  name: string,
-  namespace: string,
-  meta?: { rowFields?: string[] }
-) => {
+export const getPropRowField = (name: string, namespace: string) => {
   if (!namespace || !name.startsWith(namespace + "-")) {
     return;
   }
@@ -36,13 +33,7 @@ export const getPropRowField = (
     return;
   }
   const [, id, field] = match;
-  if (
-    !meta ||
-    field === "path" ||
-    field === "object" ||
-    field === "value" ||
-    meta.rowFields?.includes(field)
-  ) {
+  if (field === "path" || field === "object" || field === "value") {
     return { prefix: namespace + "-" + id, namespace, field };
   }
 };
@@ -64,7 +55,7 @@ export const getObjectPropRow = (
     if (meta.control !== "object") {
       continue;
     }
-    const field = getPropRowField(name, namespace, meta);
+    const field = getPropRowField(name, namespace);
     if (field && (!row || field.namespace.length > row.namespace.length)) {
       row = field;
     }
@@ -157,15 +148,6 @@ export const projectObjectProps = <T>({
       for (const [name, child] of node.children) {
         const { prefix } = child;
         if (prefix) {
-          // Keep the connection separate from the component's typed value.
-          if (meta.rowFields?.some((field) => group.has(prefix + field))) {
-            for (const field of ["path", ...meta.rowFields]) {
-              const key = prefix + field;
-              if (group.has(key) && values.has(key)) {
-                result.set(key, values.get(key)!);
-              }
-            }
-          }
           if (group.has(prefix + "value") && values.has(prefix + "value")) {
             entries.set(name, values.get(prefix + "value")!);
             continue;
@@ -218,6 +200,66 @@ export const getAnimationEntryIndex = (
     0,
     entries.findIndex((entry) => entry.name?.trim() === name)
   );
+};
+
+export const getInitialAnimationProgress = (
+  direction:
+    | "normal"
+    | "reverse"
+    | "alternate"
+    | "alternate-reverse" = "normal",
+  iterationStart = 0
+): number => {
+  const safeStart =
+    Number.isFinite(iterationStart) && iterationStart >= 0 ? iterationStart : 0;
+  const iteration = Math.floor(safeStart);
+  const iterationProgress = safeStart - iteration;
+  const isReversed =
+    direction === "reverse" ||
+    (direction === "alternate" && iteration % 2 === 1) ||
+    (direction === "alternate-reverse" && iteration % 2 === 0);
+  return isReversed ? 1 - iterationProgress : iterationProgress;
+};
+
+// Match the starting phase held by StylesBeforeAnimate. The browser owns
+// overallProgress and the live timing once an effect is running.
+export const getInitialAnimationValues = (action?: AnimationAction) => {
+  const values = new Map<
+    string,
+    {
+      progress: number | undefined;
+      currentIteration: number | undefined;
+      overallProgress: number | undefined;
+      playState: AnimationPlayState | undefined;
+    }
+  >();
+  for (const { name, timing } of action?.animations ?? []) {
+    const key = name?.trim();
+    if (!key || values.has(key)) {
+      continue;
+    }
+    const filled = timing.fill === "backwards" || timing.fill === "both";
+    const phase = getInitialAnimationProgress(
+      timing.direction,
+      timing.iterationStart
+    );
+    values.set(key, {
+      progress:
+        filled &&
+        (phase === 0 ||
+          phase === 1 ||
+          !timing.easing ||
+          timing.easing === "linear")
+          ? phase
+          : undefined,
+      currentIteration: filled
+        ? Math.floor(timing.iterationStart ?? 0)
+        : undefined,
+      overallProgress: undefined,
+      playState: "idle",
+    });
+  }
+  return Object.fromEntries(values);
 };
 
 export const resolveAnimationIterations = (

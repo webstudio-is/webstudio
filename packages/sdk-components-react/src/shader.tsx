@@ -19,41 +19,26 @@ import {
   getShaderOptions,
   getLinkedInputs,
   getShaderEffect,
-  normalizeShaderName,
   shaderColor,
   type ShaderParameters,
 } from "./shader-options";
 import { selectorIdAttribute } from "@webstudio-is/react-sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import type { ShaderMount } from "./__generated__/paper";
-import {
-  AnimationGroupContext,
-  resolveGroup,
-  subscribeToPlayback,
-  type PlayerSettings,
-  type PlayerProperty,
-  takePlayerProperties,
-  subscribeToTimeline,
-} from "./player-progress";
-import { colorRange, parsePlayerColor } from "./player-range";
 
-type Props = Omit<ComponentProps<"div">, "children"> &
-  PlayerSettings & {
-    code?: string;
-    src?: string;
-    $webstudio$canvasOnly$assetId?: string;
-    shader?: string;
-    parameters?: string | Record<string, unknown>;
-    parameterOverrides?: Record<string, unknown>;
-    [selectorIdAttribute]?: string;
-    parameter?: string;
-    speed?: number;
-    frame?: number;
-    minPixelRatio?: number;
-    maxPixelCount?: number;
-    startValue?: number;
-    endValue?: number;
-  };
+type Props = Omit<ComponentProps<"div">, "children"> & {
+  code?: string;
+  src?: string;
+  $webstudio$canvasOnly$assetId?: string;
+  shader?: string;
+  parameters?: string | Record<string, unknown>;
+  parameterOverrides?: Record<string, unknown>;
+  [selectorIdAttribute]?: string;
+  speed?: number;
+  frame?: number;
+  minPixelRatio?: number;
+  maxPixelCount?: number;
+};
 
 type Mount = ComponentProps<typeof ShaderMount>;
 type Player = Parameters<Mount["onShaderReady"]>[0];
@@ -64,57 +49,23 @@ const Uniform = ({
   name,
   value,
   initial,
-  row: { group, animation, start, end } = {},
 }: {
   player: Player;
   name: string;
   value: ShaderParameters[string];
   initial: ShaderParameters[string];
-  row?: PlayerProperty;
 }) => {
-  const controller = resolveGroup(useContext(AnimationGroupContext), group);
-  const isColor = typeof value === "string";
-  // Group subscriptions restart with undefined progress. Editing an unused
-  // fallback must not reset a live input to the start of its range.
-  const fallback =
-    controller &&
-    (isColor
-      ? parsePlayerColor(start) && parsePlayerColor(end)
-      : Number.isFinite(start) && Number.isFinite(end))
-      ? undefined
-      : value;
   const current = useRef(initial);
   useEffect(() => {
-    const update = (next: typeof value) => {
-      if (current.current !== next) {
-        const uniformValue =
-          typeof next === "string" ? shaderColor(next) : next;
-        if (uniformValue === undefined) {
-          return;
-        }
-        current.current = next;
+    if (current.current !== value) {
+      const uniformValue =
+        typeof value === "string" ? shaderColor(value) : value;
+      if (uniformValue !== undefined) {
+        current.current = value;
         player.setUniforms({ [name]: uniformValue });
       }
-    };
-    if (fallback !== undefined) {
-      update(fallback);
-      return;
     }
-    if (controller) {
-      const applyColor = isColor
-        ? colorRange(start, end, (r, g, b, a) =>
-            update([r / 255, g / 255, b / 255, a])
-          )
-        : undefined;
-      return subscribeToTimeline({
-        $progress: controller.connect(player.parentElement, animation)
-          .$progress,
-        start: isColor ? 0 : start,
-        end: isColor ? 1 : end,
-        update: applyColor ?? update,
-      });
-    }
-  }, [player, name, fallback, controller, animation, start, end, isColor]);
+  }, [player, name, value]);
   return null;
 };
 
@@ -215,30 +166,15 @@ const Surface = ({
   noiseTexture,
   choices,
   derived,
-  timelines,
   parameterOverrides,
   speed,
   frame,
   minPixelRatio,
   maxPixelCount,
-  controller,
-  animation,
-  timeline,
-  parameter,
-  startValue,
-  endValue,
 }: Required<
   Pick<Props, "code" | "speed" | "frame" | "minPixelRatio" | "maxPixelCount">
 > &
-  Pick<
-    Props,
-    | "parameterOverrides"
-    | "animation"
-    | "timeline"
-    | "parameter"
-    | "startValue"
-    | "endValue"
-  > & {
+  Pick<Props, "parameterOverrides"> & {
     hostRef: Mount["hostRef"];
     onLink?: (parameters?: ShaderParameters) => void;
     values: ShaderParameters | undefined;
@@ -247,15 +183,11 @@ const Surface = ({
     imageMask?: NonNullable<ReturnType<typeof parseShader>>["imageMask"];
     choices?: NonNullable<ReturnType<typeof parseShader>>["choices"];
     derived?: ReadonlySet<string>;
-    timelines: Map<string, PlayerProperty>;
-    controller: ReturnType<typeof resolveGroup>;
   }) => {
   const { renderer } = useContext(ReactSdkContext);
   const [Paper, setPaper] = useState<typeof ShaderMount>();
   const [player, setPlayer] = useState<Player>();
   const [error, setError] = useState<string>();
-  const scrubTime =
-    controller !== undefined && timeline && parameter === "u_time";
   // Paper loads images whenever its uniforms prop changes. Supply them once,
   // then apply the latest non-texture values even if loading was still pending.
   const [initialValues] = useState(values);
@@ -339,49 +271,22 @@ const Surface = ({
     return () => canvas.removeEventListener("webglcontextlost", lost);
   }, [player]);
 
-  // Scrubbing changes Paper's frame even when its frame prop stays at zero.
-  const playbackFrame = controller && timeline ? undefined : frame;
   useEffect(() => {
-    const target = playbackFrame ?? 0;
-    if (player && !error && !scrubTime && player.getCurrentFrame() !== target) {
-      player.setFrame(target);
+    if (player && !error && player.getCurrentFrame() !== frame) {
+      player.setFrame(frame);
     }
-  }, [player, scrubTime, playbackFrame, error]);
+  }, [player, frame, error]);
 
   useEffect(() => {
     if (!player || error) {
       return;
-    }
-    player.setSpeed(0);
-    if (controller && timeline) {
-      return;
-    }
-    const source = controller?.connect(player.parentElement, animation);
-    if (source) {
-      return subscribeToPlayback({
-        ...source,
-        play: () => player.setSpeed(speed),
-        pause: () => player.setSpeed(0),
-      });
     }
     const media = matchMedia("(prefers-reduced-motion: reduce)");
     const update = () => player.setSpeed(media.matches ? 0 : speed);
     update();
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
-  }, [player, controller, animation, timeline, speed, error]);
-
-  useEffect(() => {
-    if (!player || !controller || !scrubTime || error) {
-      return;
-    }
-    return subscribeToTimeline({
-      $progress: controller.connect(player.parentElement, animation).$progress,
-      start: startValue,
-      end: endValue,
-      update: (seconds) => player.setFrame(seconds * 1000),
-    });
-  }, [player, controller, animation, scrubTime, startValue, endValue, error]);
+  }, [player, speed, error]);
 
   if (error || !initialValues || !values) {
     return renderer === "canvas"
@@ -397,7 +302,7 @@ const Surface = ({
         {...source}
         hostRef={hostRef}
         mipmaps={mipmaps}
-        frame={playbackFrame}
+        frame={frame}
         minPixelRatio={minPixelRatio}
         maxPixelCount={maxPixelCount}
         onShaderReady={setPlayer}
@@ -416,10 +321,6 @@ const Surface = ({
           if (derived?.has(name) || (typeof value === "string" && !color)) {
             return null;
           }
-          const row =
-            (typeof value === "number" && !choices?.has(name)) || color
-              ? timelines.get(name)
-              : undefined;
           const override =
             !choices?.has(name) &&
             parameterOverrides &&
@@ -443,7 +344,6 @@ const Surface = ({
                       ? override
                       : value
               }
-              row={row}
             />
           );
         })}
@@ -457,39 +357,24 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
       code: customCode,
       src,
       $webstudio$canvasOnly$assetId: _,
-      shader: name = "Inline",
+      shader: shaderName = "Inline",
       parameters = "{}",
       parameterOverrides,
-      parameter = "u_progress",
-      startValue = 0,
-      endValue = 1,
       speed,
       frame,
       minPixelRatio,
       maxPixelCount,
-      group,
-      animation,
-      timeline = false,
       ...props
     },
     ref
   ) => {
     const { renderer, isSafeMode, setPropOptions } =
       useContext(ReactSdkContext);
-    const controller = resolveGroup(useContext(AnimationGroupContext), group);
     const selector = props[selectorIdAttribute];
-    const rows = takePlayerProperties(props, "parameterOverrides");
-    const timelines = new Map<string, PlayerProperty>();
-    for (const row of rows) {
-      if (row.name && !timelines.has(row.name)) {
-        timelines.set(row.name, row);
-      }
-    }
     const root = useRef<HTMLDivElement>(null);
     const mergedRef = useMemo(() => mergeRefs(ref, root), [ref]);
     const [visible, setVisible] = useState(false);
     const [linked, setLinked] = useState<ShaderParameters>();
-    const shaderName = normalizeShaderName(name);
     const effect = getShaderEffect(shaderName);
     const [loaded, setLoaded] = useState<{ name: string; code?: string }>();
     useEffect(() => {
@@ -530,16 +415,6 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
       observer.observe(root.current);
       return () => observer.disconnect();
     }, []);
-    const scrubbing = timeline && controller !== undefined;
-    // The original single-input binding owns its float when active.
-    if (scrubbing && group && parameter !== "u_time") {
-      timelines.set(parameter, {
-        group,
-        animation,
-        start: startValue,
-        end: endValue,
-      });
-    }
     // Numeric and boolean samples go straight to Uniform. Only choices,
     // textures and preset palettes affect parsing.
     const configuration = JSON.stringify(
@@ -562,7 +437,6 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
           code,
           parameters: effect ? undefined : parameters,
           parameterOverrides: Object.fromEntries(JSON.parse(configuration)),
-          timelineParameter: scrubbing ? parameter : undefined,
         });
       }
     }, [
@@ -574,9 +448,7 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
       code,
       isSafeMode,
       parameters,
-      parameter,
       configuration,
-      scrubbing,
     ]);
     const values = shader?.values;
     const fileSrc = file ? src : undefined;
@@ -632,7 +504,6 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
                 choices={shader?.choices}
                 derived={shader?.derived}
                 values={values}
-                timelines={timelines}
                 parameterOverrides={parameterOverrides}
                 speed={speed ?? shader?.speed ?? 1}
                 frame={frame ?? shader?.frame ?? 0}
@@ -640,12 +511,6 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
                 maxPixelCount={
                   Number.isFinite(pixels) && pixels > 0 ? pixels : 1920 * 1080
                 }
-                controller={controller}
-                animation={animation}
-                timeline={timeline}
-                parameter={parameter}
-                startValue={startValue}
-                endValue={endValue}
               />
             )
           : renderer === "canvas" &&

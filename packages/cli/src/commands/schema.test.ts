@@ -186,7 +186,6 @@ test("prints compact mcp tool summaries as json by default", () => {
         properties: {
           parameters: { type: "string" },
           code: { type: "string" },
-          timelineParameter: { type: "string" },
         },
         required: ["parameters"],
         additionalProperties: false,

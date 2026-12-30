@@ -428,7 +428,8 @@ Use MCP itself after startup, or call the same tools with `webstudio mcp single-
 - `components.coverage-status`: page-specific covered/missing component report with `missingRoots` and `missingParts`
 - `components.search`: focused component/template search by id, namespace, label, category, or content model
 - `components.find`: compatibility alias for focused component search
-- `components.get`: inspect one component. For Rive, pass `source.assetId` or `source.url` and an optional `source.artboard` to discover the file’s artboards, state machines, and numeric View Model paths.
+- `components.get`: inspect one component.
+  - **Rive** — Call `components.get` with `source.assetId` or `source.url`. Include `source.artboard` and `source.stateMachine` to discover `modelProperties` and `stateMachineInputs`.
 - `templates.list`: compact metadata for template-backed insertions only
 - `templates.get`: full registry item and payload metadata for one template
 - `search-project`: find a known value or id with `webstudio search-project '{"query":"pricing"}'` or MCP `search-project {"query":"pricing"}`; use focused list/get tools when the target structure is unknown
@@ -475,7 +476,7 @@ terms, agents can:
 - Update plain text and expression text.
 - Update structured rich text.
 - Add, update, delete, and bind instance props (including Animation Group `animationAction` props). Animation Group timing supports direction, end delay, iteration start, composite and scroll smoothing. Each keyframe also can set composite and easing. The existing Global Root keyframe selector remains in the Keyframes row.
-- Use `insert-component` with `component: "Shader"` and set `shader` to a name from `props.shader.options`. Call `components.get` with `{"component":"Shader","source":{"shader":"Mesh Gradient"}}` to see that effect’s inputs. For `File`, set `src` to a `.frag` asset reference or URL. Keep inputs in `parameters`. Pass the same JSON string as `source.parameters` to `components.get` to discover controls without fetching the file. For `Inline`, set `code` and `parameters` as strings with `update-props`. Set `timeline` to true and `parameter` to the float name to map group progress from `startValue` to `endValue`.
+- Use `insert-component` with `component: "Shader"` and set `shader` to a name from `props.shader.options`. Call `components.get` with `{"component":"Shader","source":{"shader":"Mesh Gradient"}}` to see that effect’s inputs. For `File`, set `src` to a `.frag` asset reference or URL. Keep inputs in `parameters`. Pass the same JSON string as `source.parameters` to `components.get` to discover controls without fetching the file. For `Inline`, set `code` and `parameters` as strings with `update-props`. Bind individual `parameterOverrides` values to expressions. To move through three seconds of shader time, set `speed` to `0` and bind `frame` to `(animationGroupOuter.Fade.progress ?? 0) * 3000`. Frame uses milliseconds.
 - Bind props to expressions, resources, actions, and runtime system values.
 - Read, add, update, delete, and replace local styles (including `hidden` declarations and per-layer `hidden` flags on `animation*` longhands).
 - Update selected style-source styles.

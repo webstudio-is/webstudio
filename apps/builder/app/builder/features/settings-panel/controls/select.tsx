@@ -3,9 +3,10 @@ import {
   $instancePropOptions,
   $selectedInstanceSelector,
 } from "~/shared/nano-states";
-import { useEffect, useId, useRef } from "react";
+import { useId } from "react";
 import { Select } from "@webstudio-is/design-system";
 import { BindableExpressionControl } from "~/builder/shared/bindable-expression";
+import { useUnmount } from "~/shared/hook-utils/use-mount";
 import { type ControlProps, ResponsiveLayout } from "../shared";
 import { PropertyLabel } from "../property-label";
 import { useStringOptions } from "./use-string-options";
@@ -43,13 +44,9 @@ const OptionsSelect = ({
   onChange,
   onPreview,
   separatorAfter,
-  normalizeOption,
-  getOptionLabel,
 }: ControlProps<"select">) => {
   const id = useId();
-  const preview = useRef(onPreview);
-  preview.current = onPreview;
-  useEffect(() => () => preview.current?.(undefined), []);
+  useUnmount(() => onPreview?.(undefined));
 
   const { options, overwritable, binding } = useStringOptions({
     meta,
@@ -58,7 +55,6 @@ const OptionsSelect = ({
     computedValue,
     onChange,
     allowEmptyValue: true,
-    normalizeOption,
   });
 
   return (
@@ -80,7 +76,6 @@ const OptionsSelect = ({
             disabled={readOnly}
             value={value}
             options={options}
-            getLabel={getOptionLabel}
             separatorAfter={separatorAfter}
             onItemHighlight={onPreview}
             onOpenChange={(open) => {

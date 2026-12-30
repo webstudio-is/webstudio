@@ -151,6 +151,7 @@ type YouTubePlayerParameters = {
 type YouTubePlayerOptions = {
   /** The YouTube video URL or ID */
   url?: string;
+  /** Show a preview image before the video plays. */
   showPreview?: boolean;
   /**
    * Opens a connection to the YouTube player before playback.

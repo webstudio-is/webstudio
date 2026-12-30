@@ -6,7 +6,7 @@ import {
   parseShader,
 } from "@webstudio-is/sdk-components-react/shader-options";
 import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
-import { getPropRowField } from "@webstudio-is/sdk/runtime";
+import { getPropRowField, projectObjectProps } from "@webstudio-is/sdk/runtime";
 import {
   blockBodyComponent,
   blockComponent,
@@ -20,7 +20,7 @@ import { registerContainers, serverSyncStore } from "~/shared/sync/sync-stores";
 import { createDefaultPages } from "@webstudio-is/project-build";
 import { act } from "react-dom/test-utils";
 import { createRoot } from "react-dom/client";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { page, userEvent } from "@vitest/browser/context";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
@@ -301,19 +301,27 @@ test("previews a shader only on the selected instance and saves only a selection
         )
       );
       const rows = new Map(before);
-      for (const [id, field] of Object.entries({
-        path: { type: "string[]", value: ["u_innerGlow"] as string[] },
-        group: { type: "string", value: "nearest" },
-        start: { type: "number", value: 0.29 },
-        end: { type: "number", value: 1.25 },
-      } as const)) {
-        rows.set(id === "path" ? "override" : id, {
-          id,
-          instanceId: shader.id,
-          name: "parameterOverrides-example-" + id,
-          ...field,
-        });
-      }
+      rows.set("override", {
+        id: "override",
+        instanceId: shader.id,
+        name: "parameterOverrides-example-path",
+        type: "string[]",
+        value: ["u_innerGlow"],
+      });
+      rows.set("color-path", {
+        id: "color-path",
+        instanceId: shader.id,
+        name: "parameterOverrides-color-path",
+        type: "string[]",
+        value: ["u_colorBack"],
+      });
+      rows.set("color-value", {
+        id: "color-value",
+        instanceId: shader.id,
+        name: "parameterOverrides-color-value",
+        type: "string",
+        value: "#123456",
+      });
       $props.set(rows);
     });
     await show("Gem Smoke");
@@ -335,25 +343,145 @@ test("previews a shader only on the selected instance and saves only a selection
     expect(scrollArea!.scrollTop).toBeGreaterThan(0);
     expect(header.getBoundingClientRect().top).toBe(headerTop);
     scrollArea!.scrollTop = 0;
+    const colorLabel = [...panel.querySelectorAll<HTMLElement>("*")].find(
+      (element) =>
+        element.childElementCount === 0 && element.textContent === "Color back"
+    )!;
+    expect(colorLabel).toBeDefined();
+    let colorRow = colorLabel.parentElement;
+    while (colorRow && !colorRow.querySelector("input")) {
+      colorRow = colorRow.parentElement;
+    }
+    const colorInput = colorRow?.querySelector("input");
+    expect(colorInput).toBeTruthy();
+    expect(colorRow?.querySelector('[aria-label="Remove"]')).toBeNull();
+    expect(
+      Math.abs(
+        colorLabel.getBoundingClientRect().top -
+          colorInput!.getBoundingClientRect().top
+      )
+    ).toBeLessThan(12);
     const values = [
       ...panel.querySelectorAll<HTMLInputElement>('input[type="number"]'),
     ];
     expect(values.slice(0, 3).map((input) => input.valueAsNumber)).toEqual([
       80, 60, 55,
     ]);
-    values[3].scrollIntoView();
-    await act(async () => {
-      await userEvent.fill(values[3], "50");
-      values[3].blur();
+    const scrubInput = values[3];
+    vi.spyOn(scrubInput.parentElement!, "setPointerCapture").mockImplementation(
+      () => {}
+    );
+    vi.spyOn(
+      scrubInput.parentElement!,
+      "requestPointerLock"
+    ).mockImplementation(() => new Promise(() => {}));
+    const scrub = (type: string, movementX = 0) =>
+      act(() =>
+        scrubInput.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
+        )
+      );
+    let previewUpdates = 0;
+    const stopListening = $memoryProps.listen(() => previewUpdates++);
+    scrub("pointerdown");
+    scrub("pointermove", 3);
+    scrub("pointermove", 2);
+    stopListening();
+    expect(previewUpdates).toBe(1);
+    expect(
+      $memoryProps.get().get(key)?.get("parameterOverrides-example-value")
+    ).toMatchObject({ type: "number", value: scrubInput.valueAsNumber / 100 });
+    expect(
+      [...$props.get().values()].some(
+        (prop) => prop.name === "parameterOverrides-example-value"
+      )
+    ).toBe(false);
+    scrub("pointercancel");
+    expect(
+      $memoryProps.get().get(key)?.has("parameterOverrides-example-value")
+    ).toBeFalsy();
+    const unsavedInput = values[0];
+    vi.spyOn(
+      unsavedInput.parentElement!,
+      "setPointerCapture"
+    ).mockImplementation(() => {});
+    vi.spyOn(
+      unsavedInput.parentElement!,
+      "requestPointerLock"
+    ).mockImplementation(() => new Promise(() => {}));
+    const unsavedScrub = (type: string, movementX = 0) =>
+      act(() =>
+        unsavedInput.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
+        )
+      );
+    unsavedScrub("pointerdown");
+    unsavedScrub("pointermove", 3);
+    unsavedScrub("pointermove", 2);
+    const unsavedPreview = [...($memoryProps.get().get(key)?.values() ?? [])];
+    const previewPath = unsavedPreview.find(
+      (prop) =>
+        prop.type === "string[]" && prop.value[0] === "u_innerDistortion"
+    )!;
+    expect(previewPath).toBeDefined();
+    expect(
+      $memoryProps
+        .get()
+        .get(key)
+        ?.get(previewPath.name.slice(0, -4) + "value")
+    ).toMatchObject({
+      type: "number",
+      value: unsavedInput.valueAsNumber / 100,
     });
-    expect($props.get().get("group")?.value).toBe("none");
+    const projected = projectObjectProps({
+      metas: componentMetas.get("Shader")!.props,
+      values: $propValuesByInstanceSelectorWithMemoryProps.get().get(key)!,
+      render: Object.fromEntries,
+    });
+    expect(projected.get("parameterOverrides")).toMatchObject({
+      u_innerDistortion: unsavedInput.valueAsNumber / 100,
+    });
+    expect(
+      [...$props.get().values()].some(
+        (prop) =>
+          prop.type === "string[]" && prop.value[0] === "u_innerDistortion"
+      )
+    ).toBe(false);
+    unsavedScrub("pointercancel");
+    expect($memoryProps.get().get(key)?.size ?? 0).toBe(0);
+    unsavedScrub("pointerdown");
+    unsavedScrub("pointermove", 3);
+    unsavedScrub("pointermove", 2);
+    const savedValue = unsavedInput.valueAsNumber / 100;
+    unsavedScrub("pointerup");
+    const savedPath = [...$props.get().values()].find(
+      (prop) =>
+        prop.type === "string[]" && prop.value[0] === "u_innerDistortion"
+    )!;
+    expect(savedPath).toBeDefined();
+    expect(
+      [...$props.get().values()].find(
+        (prop) => prop.name === savedPath.name.slice(0, -4) + "value"
+      )?.value
+    ).toBe(savedValue);
+    expect($memoryProps.get().get(key)?.size ?? 0).toBe(0);
+    await act(async () => serverSyncStore.undo());
+    expect($props.get().has(savedPath.id)).toBe(false);
+    await show("Gem Smoke");
+    const glowInput = panel.querySelectorAll<HTMLInputElement>(
+      'input[type="number"]'
+    )[3];
+    glowInput.scrollIntoView();
+    await act(async () => {
+      await userEvent.fill(glowInput, "50");
+      glowInput.blur();
+    });
     expect(
       [...$props.get().values()].find(
         (prop) => prop.name === "parameterOverrides-example-value"
       )?.value
     ).toBe(0.5);
     await act(async () => serverSyncStore.undo());
-    expect($props.get().get("group")?.value).toBe("nearest");
     expect(
       [...$props.get().values()].find(
         (prop) => prop.name === "parameterOverrides-example-value"
@@ -611,21 +739,21 @@ test("previews a shader only on the selected instance and saves only a selection
     ).toBe("File");
     await act(async () => {
       $props.set(
-        new Map($props.get()).set("group", {
-          id: "group",
-          name: "group",
+        new Map($props.get()).set("frame", {
+          id: "frame",
+          name: "frame",
           instanceId: shader.id,
-          type: "string",
-          value: "nearest",
+          type: "expression",
+          value: "500 * 2",
         })
       );
       $propValuesByInstanceSelector.set(
         new Map([
           [
             key,
-            new Map([
+            new Map<string, unknown>([
               ["shader", "File"],
-              ["group", "nearest"],
+              ["frame", 1000],
             ]),
           ],
         ])
@@ -636,6 +764,38 @@ test("previews a shader only on the selected instance and saves only a selection
     expect(container.textContent).toContain("Source");
     expect(container.textContent).toContain("Parameters");
     expect(container.textContent).not.toContain("Fragment");
+    const speedInput = container.querySelector<HTMLInputElement>(
+      'input[type="number"]'
+    )!;
+    vi.spyOn(speedInput.parentElement!, "setPointerCapture").mockImplementation(
+      () => {}
+    );
+    vi.spyOn(
+      speedInput.parentElement!,
+      "requestPointerLock"
+    ).mockImplementation(() => new Promise(() => {}));
+    for (const [type, movementX] of [
+      ["pointerdown", 0],
+      ["pointermove", 3],
+      ["pointermove", 2],
+    ] as const) {
+      act(() =>
+        speedInput.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
+        )
+      );
+    }
+    expect($memoryProps.get().get(key)?.has("frame")).toBeFalsy();
+    expect($memoryProps.get().get(key)?.get("speed")?.value).toBe(
+      speedInput.valueAsNumber
+    );
+    act(() =>
+      speedInput.dispatchEvent(
+        new PointerEvent("pointercancel", { bubbles: true })
+      )
+    );
+    expect($props.get().get("frame")?.value).toBe("500 * 2");
+    expect($memoryProps.get().get(key)?.has("speed")).toBeFalsy();
     const source: Prop = {
       id: "base",
       name: "parameters",
@@ -644,13 +804,81 @@ test("previews a shader only on the selected instance and saves only a selection
       value: '{"amount":1,"vector":[1,2]}',
     };
     const previousOptions = $instancePropOptions.get().get(selector.join(","))!;
-    await act(async () =>
+    const beforeFileScrub = $props.get();
+    await act(async () => {
       setPropOptions(selector.join(","), {
         ...previousOptions,
         parameters: { options: ["amount"] },
-      })
-    );
+      });
+    });
     panel = await openParameters();
+    const fileInput = input();
+    vi.spyOn(fileInput.parentElement!, "setPointerCapture").mockImplementation(
+      () => {}
+    );
+    vi.spyOn(fileInput.parentElement!, "requestPointerLock").mockImplementation(
+      () => new Promise(() => {})
+    );
+    for (const [type, movementX] of [
+      ["pointerdown", 0],
+      ["pointermove", 3],
+      ["pointermove", 2],
+    ] as const) {
+      act(() =>
+        fileInput.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
+        )
+      );
+    }
+    expect($memoryProps.get().get(key)?.get("parameters")?.value).toBe(
+      '{"amount":1}'
+    );
+    expect(stored()).toBeUndefined();
+    await act(async () => {
+      $props.set(
+        new Map($props.get()).set("concurrent-parameters", {
+          id: "concurrent-parameters",
+          name: "parameters",
+          instanceId: shader.id,
+          type: "string",
+          value: '{"other":2}',
+        })
+      );
+      setPropOptions(selector.join(","), {
+        ...previousOptions,
+        parameters: { options: [] },
+      });
+    });
+    const fileValue = fileInput.valueAsNumber;
+    act(() =>
+      fileInput.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))
+    );
+    expect(stored()?.value).toBe('{"other":2,"amount":1}');
+    expect(
+      [...$props.get().values()].find(
+        (prop) => prop.name === "parameterOverrides-example-value"
+      )?.value
+    ).toBe(fileValue);
+    expect($memoryProps.get().get(key)?.has("parameters")).toBeFalsy();
+    await act(async () => {
+      serverSyncStore.undo();
+      expect(
+        [...$props.get().values()].find(
+          (prop) => prop.name === "parameterOverrides-example-value"
+        )
+      ).toEqual(
+        [...beforeFileScrub.values()].find(
+          (prop) => prop.name === "parameterOverrides-example-value"
+        )
+      );
+      expect(stored()?.value).toBe('{"other":2}');
+      $props.set(beforeFileScrub);
+      setPropOptions(selector.join(","), {
+        ...previousOptions,
+        parameters: { options: ["amount"] },
+      });
+    });
+    expect(stored()).toBeUndefined();
     await act(async () => {
       await userEvent.fill(input(), "8");
       input().blur();
@@ -746,7 +974,7 @@ test("previews a shader only on the selected instance and saves only a selection
     await act(async () => {
       $props.set(savedRows);
     });
-    await show("Custom");
+    await show("Inline");
     await expect.element(select).toHaveTextContent("Inline");
     expect(container.textContent).not.toContain("Source");
     expect(page.getByText("Fragment", { exact: true }).element()).toBeVisible();
@@ -772,11 +1000,11 @@ test("previews a shader only on the selected instance and saves only a selection
           name: "shader",
           instanceId: shader.id,
           type: "expression",
-          value: '"Custom"',
+          value: '"Inline"',
         })
       );
     });
-    await show("Custom");
+    await show("Inline");
     const bound = container.querySelector<HTMLButtonElement>(
       'button[data-variant="bound"]'
     )!;
@@ -790,7 +1018,7 @@ test("previews a shader only on the selected instance and saves only a selection
     )!;
     expect(reset).not.toBeNull();
     expect(bound.querySelector('[data-variant="error"]')).toBeNull();
-    expect($props.get().get(saved.id)?.value).toBe('"Custom"');
+    expect($props.get().get(saved.id)?.value).toBe('"Inline"');
     await act(async () => reset.click());
     await expect
       .poll(() => $props.get().get(saved.id))
@@ -805,6 +1033,7 @@ test("previews a shader only on the selected instance and saves only a selection
       .poll(() => document.querySelector('[role="tooltip"]')?.textContent)
       .toContain(help);
   } finally {
+    vi.restoreAllMocks();
     act(() => root.unmount());
     container.remove();
     selectInstance(undefined);
@@ -928,9 +1157,9 @@ test("keeps compact property controls on one row and truncates long labels", asy
     await act(async () =>
       root.render(
         <TooltipProvider>
-          {field("playState", lottie.playState, "running")}
+          {field("fit", lottie.fit, "contain")}
           {field(
-            "fit",
+            "option",
             {
               type: "string",
               control: "select",
@@ -983,7 +1212,7 @@ test("keeps compact property controls on one row and truncates long labels", asy
       ])
     );
     await render("contain");
-    const [group, select] =
+    const [fit, select] =
       container.querySelectorAll<HTMLElement>('[role="combobox"]');
     const [number, url] = container.querySelectorAll<HTMLElement>(
       "[data-input-field-input]"
@@ -996,7 +1225,7 @@ test("keeps compact property controls on one row and truncates long labels", asy
     const panel = container.getBoundingClientRect();
     const before = select.getBoundingClientRect();
     for (const control of [
-      group,
+      fit,
       select,
       number.parentElement!,
       url.parentElement!,
@@ -1005,7 +1234,7 @@ test("keeps compact property controls on one row and truncates long labels", asy
     ]) {
       expect(control.getBoundingClientRect().left).toBe(panel.left + 88);
     }
-    for (const control of [group, select, asset, toggle]) {
+    for (const control of [fit, select, asset, toggle]) {
       expect(control.getBoundingClientRect().right).toBe(panel.right);
     }
     const direction = container.querySelector('[role="radiogroup"]')!;
@@ -1183,12 +1412,6 @@ test("shows bindable Lottie playback controls without legacy group selectors", a
               type: "asset",
               value: "asset",
             },
-            {
-              instanceId: "player",
-              name: "group",
-              type: "string",
-              value: "outer",
-            },
           ],
         },
       });
@@ -1219,7 +1442,7 @@ test("shows bindable Lottie playback controls without legacy group selectors", a
     expect(
       source!.compareDocumentPosition(alt!) & Node.DOCUMENT_POSITION_FOLLOWING
     ).not.toBe(0);
-    for (const name of ["Progress", "Play state"]) {
+    for (const name of ["Progress", "Paused"]) {
       const label = findLabel(name);
       expect(label).toBeDefined();
       expect(
@@ -1229,34 +1452,22 @@ test("shows bindable Lottie playback controls without legacy group selectors", a
     for (const name of ["Group", "Animation", "Timeline"]) {
       expect(findLabel(name)).toBeUndefined();
     }
-    await act(async () =>
-      page.getByRole("combobox", { name: "Play state" }).click()
-    );
-    expect(
-      page.getByRole("option", { name: "Running" }).element()
-    ).toBeVisible();
-    expect(
-      page.getByRole("option", { name: "Paused" }).element()
-    ).toBeVisible();
-    await act(async () =>
-      page.getByRole("option", { name: "Running" }).click()
-    );
-    expect(
+    const paused = () =>
       [...$props.get().values()].find(
-        (prop) => prop.instanceId === "player" && prop.name === "group"
-      )?.value
-    ).toBe("none");
-    expect(
-      [...$props.get().values()].find(
-        (prop) => prop.instanceId === "player" && prop.name === "playState"
-      )?.value
-    ).toBe("running");
+        (prop) => prop.instanceId === "player" && prop.name === "isPaused"
+      )?.value;
+    expect(paused()).toBeUndefined();
+    const toggle = [
+      ...container.querySelectorAll<HTMLElement>('[role="switch"]'),
+    ].find(
+      (item) =>
+        findLabel("Paused")!.compareDocumentPosition(item) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    await act(async () => userEvent.click(toggle!));
+    expect(paused()).toBe(true);
     await act(async () => serverSyncStore.undo());
-    expect(
-      [...$props.get().values()].find(
-        (prop) => prop.instanceId === "player" && prop.name === "group"
-      )?.value
-    ).toBe("outer");
+    expect(paused()).toBeUndefined();
     await expect
       .poll(() =>
         Array.from(
@@ -1767,7 +1978,7 @@ test("warns about a missing Lottie input only after file options load", async ()
   }
 });
 
-test("does not mark a Rive property as missing when a legacy number uses it", async () => {
+test("recognizes a saved Rive property when the model exposes its path", async () => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -1786,13 +1997,6 @@ test("does not mark a Rive property as missing when a legacy number uses it", as
     $instances.set(new Map([[player.id, player]]));
     const fields: Prop[] = [
       {
-        id: "legacy-number",
-        instanceId: player.id,
-        name: "number",
-        type: "string",
-        value: "stock/price",
-      },
-      {
         id: "property-path",
         instanceId: player.id,
         name: "modelProperties-example-path",
@@ -1804,10 +2008,7 @@ test("does not mark a Rive property as missing when a legacy number uses it", as
     $registeredComponentMetas.set(componentMetas);
     $authPermit.set("build");
     selectInstance([player.id]);
-    setPropOptions(player.id, {
-      number: { options: ["stock/price"] },
-      modelProperties: { options: [], properties: {} },
-    });
+    setModelOptions(player.id, { number: { options: ["stock/price"] } });
     await act(async () =>
       root.render(
         <TooltipProvider>
@@ -1816,13 +2017,6 @@ test("does not mark a Rive property as missing when a legacy number uses it", as
             selectedInstanceKey={getInstanceKey([player.id])}
           />
         </TooltipProvider>
-      )
-    );
-    act(() =>
-      $propValuesByInstanceSelector.set(
-        new Map([
-          [getInstanceKey([player.id]), new Map([["number", "stock/price"]])],
-        ])
       )
     );
     const button = [...container.querySelectorAll("button")].find(

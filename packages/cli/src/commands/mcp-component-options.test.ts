@@ -200,15 +200,22 @@ test("exposes the selected Rive artboard's number and machine options through pu
   expect(result.structuredContent.data).toMatchObject({
     found: true,
     sourceOptions: {
-      riveBoolean: { options: ["bool-prop"] },
-      riveString: { options: ["pad-string"] },
+      modelProperties: {
+        properties: {
+          "wrong-pad-type": { type: "number", control: "number" },
+          "bool-prop": { type: "boolean", control: "boolean" },
+          "pad-string": { type: "string", control: "text" },
+        },
+      },
+      stateMachineInputs: { properties: expect.any(Object) },
     },
     props: {
       artboard: {
         options: ["artboard-1", "artboard-3", "artboard-2"],
         defaultValue: "artboard-3",
       },
-      number: { options: ["wrong-pad-type"] },
+      modelProperties: { control: "object" },
+      stateMachineInputs: { control: "object" },
       stateMachine: { options: ["State Machine 1"] },
     },
   });
@@ -505,14 +512,6 @@ test("discovers typed Shader inputs without loading images or running a renderer
     }),
   };
   const result = await inspect(source, {}, "Shader");
-  const animated = await inspect(
-    { ...source, timelineParameter: "u_scale" },
-    {},
-    "Shader"
-  );
-  expect(animated.structuredContent.data).not.toHaveProperty(
-    "props.parameterOverrides.properties.u_scale"
-  );
   expect(result.structuredContent.data).toMatchObject({
     props: {
       parameterOverrides: {
@@ -534,14 +533,6 @@ test("discovers typed Shader inputs without loading images or running a renderer
 
 test("discovers the built-in shader's real inputs without a renderer", async () => {
   const result = await inspect({ shader: "Dithering" }, {}, "Shader");
-  const animated = await inspect(
-    { shader: "Dithering", timelineParameter: "u_pxSize" },
-    {},
-    "Shader"
-  );
-  expect(animated.structuredContent.data).not.toHaveProperty(
-    "props.parameterOverrides.properties.u_pxSize"
-  );
   expect(result.structuredContent.data).toMatchObject({
     props: {
       parameterOverrides: {

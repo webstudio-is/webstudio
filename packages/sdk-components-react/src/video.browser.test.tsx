@@ -1,4 +1,3 @@
-import { AnimationGroupContext } from "./player-progress";
 import { wsVideoLoader } from "@webstudio-is/image";
 import {
   defaultReactSdkContext,
@@ -106,35 +105,6 @@ test("Video Animation passes easing overshoot to native seeking", () => {
   expect(video.currentTime).toBe(12);
 });
 
-test("direct Timeline catches up after metadata loads and after a slow seek", () => {
-  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
-  const $progress = atom<number | undefined>(0.6);
-  const group = { connect: () => ({ $progress, $visible: atom(true) }) };
-  const { container, unmount } = render(
-    <AnimationGroupContext.Provider value={group}>
-      <Video group="nearest" timeline autoPlay />
-    </AnimationGroupContext.Provider>
-  );
-  const video = container.querySelector("video")!;
-  expect(video.autoplay).toBe(false);
-  let seeking = false;
-  Object.defineProperties(video, {
-    readyState: { value: 1 },
-    duration: { value: 10 },
-    seeking: { get: () => seeking },
-  });
-  video.dispatchEvent(new Event("loadedmetadata"));
-  expect(video.currentTime).toBe(6);
-  seeking = true;
-  $progress.set(0.75);
-  $progress.set(0.9);
-  seeking = false;
-  video.dispatchEvent(new Event("seeked"));
-  expect(video.currentTime).toBe(9);
-  unmount();
-  expect($progress.lc).toBe(0);
-});
-
 test("seeks a bound progress value after metadata loads and on later updates", () => {
   const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
@@ -169,43 +139,24 @@ test("seeks a bound progress value after metadata loads and on later updates", (
   expect(video.currentTime).toBe(9);
 });
 
-test("plays and pauses at normal speed when play state changes", () => {
+test("plays and pauses at normal speed when the paused value changes", () => {
   const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
   const pause = vi
     .spyOn(HTMLMediaElement.prototype, "pause")
     .mockImplementation(() => {});
-  const { rerender } = render(<Video playState="paused" />);
+  const { rerender } = render(<Video paused />);
   expect(pause).toHaveBeenCalled();
-  expect(document.querySelector("video")?.hasAttribute("playstate")).toBe(
+  expect(document.querySelector("video")?.hasAttribute("paused")).toBe(
     false
   );
-  rerender(<Video playState="running" />);
+  rerender(<Video paused={false} />);
   expect(play).toHaveBeenCalled();
-  rerender(<Video playState="paused" />);
+  rerender(<Video paused />);
   expect(pause).toHaveBeenCalledTimes(2);
-  rerender(<Video playState={undefined} autoPlay />);
+  rerender(<Video paused={undefined} autoPlay />);
   expect(pause).toHaveBeenCalledTimes(3);
   expect(document.querySelector("video")?.autoplay).toBe(false);
   play.mockClear();
-  rerender(<Video playState="running" progress={0.5} />);
+  rerender(<Video paused={false} progress={0.5} />);
   expect(play).toHaveBeenCalledTimes(1);
-});
-
-test("restarts active Group playback after replacing the source", () => {
-  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
-  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
-  const $progress = atom<number | undefined>(0.5);
-  const group = { connect: () => ({ $progress, $visible: atom(true) }) };
-  const video = (src: string) => (
-    <AnimationGroupContext.Provider value={group}>
-      <Video group="nearest" src={src} />
-    </AnimationGroupContext.Provider>
-  );
-  const { rerender, unmount } = render(video("data:video/mp4,one"));
-  play.mockClear();
-  rerender(video("data:video/mp4,two"));
-  expect(play).toHaveBeenCalledTimes(2);
-  expect($progress.lc).toBe(1);
-  unmount();
-  expect($progress.lc).toBe(0);
 });

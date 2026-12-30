@@ -12,6 +12,13 @@ export const meta: WsComponentMeta = {
     children: ["instance"],
   },
   presetStyle: { div },
-  props,
+  props: {
+    ...props,
+    timeline: {
+      ...props.timeline,
+      description:
+        "Use animation progress to seek through the video instead of playing it at normal speed.",
+    },
+  },
   initialProps: ["timeline"],
 };

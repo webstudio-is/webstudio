@@ -1,8 +1,7 @@
 import { chain, mergeProps, mergeRefs } from "@react-aria/utils";
 import {
   createJsonStringifyProxy,
-  getPropRowField,
-  getObjectPropPath,
+  type getInitialAnimationValues,
 } from "@webstudio-is/sdk/runtime";
 import {
   cloneElement,
@@ -18,51 +17,18 @@ import {
   type ReactNode,
   type ForwardedRef,
 } from "react";
-import { atom, onStart, onStop, type ReadableAtom } from "nanostores";
-import { playerPropertyFields } from "./player-meta";
-import { numberRange } from "./player-range";
+import { atom, type ReadableAtom } from "nanostores";
 
 type PlaybackSource = {
   $progress: Pick<ReadableAtom<number | undefined>, "subscribe">;
   $visible: Pick<ReadableAtom<boolean>, "subscribe">;
 };
 
-export type AnimationValues = Record<
-  string,
-  {
-    progress: number | undefined;
-    currentIteration: number | undefined;
-    overallProgress: number | undefined;
-    playState: AnimationPlayState | undefined;
-  }
->;
+export type AnimationValues = ReturnType<typeof getInitialAnimationValues>;
 
 // Keep the store lifecycle in the binding consumer. Pages that only play
 // animations don't need to load it or create a store per target.
-const createAnimationStore = (
-  element: Element,
-  observe: (visibleTarget: Element, reset: () => void) => () => void
-) => {
-  const $values = atom<AnimationValues | undefined>();
-  const reset = () => $values.set(undefined);
-  let unobserve: (() => void) | undefined;
-  onStart($values, () => {
-    // A display: contents wrapper has no box for IntersectionObserver.
-    let visibleTarget = element;
-    while (
-      visibleTarget.parentElement &&
-      getComputedStyle(visibleTarget).display === "contents"
-    ) {
-      visibleTarget = visibleTarget.parentElement;
-    }
-    unobserve = observe(visibleTarget, reset);
-  });
-  onStop($values, () => {
-    unobserve?.();
-    reset();
-  });
-  return $values;
-};
+const createAnimationStore = () => atom<AnimationValues | undefined>();
 
 export type AnimationStoreFactory = typeof createAnimationStore;
 
@@ -74,8 +40,7 @@ type AnimationGroup = {
   ) => () => void;
   parent?: AnimationGroup;
   instanceId?: string;
-  empty?: boolean;
-  connect: (element: Element, entryName?: string) => PlaybackSource;
+  initialValues?: AnimationValues;
 };
 
 export const AnimationGroupContext = createContext<AnimationGroup | undefined>(
@@ -90,25 +55,41 @@ export const AnimationBindings = /* @__PURE__ */ forwardRef<
   Element,
   {
     target?: boolean;
+    conditional?: boolean;
     groups: string[];
     children: (values: (AnimationValues | undefined)[]) => ReactNode;
   }
->(({ target, groups, children, ...injected }, forwardedRef) => {
+>(({ target, conditional, groups, children, ...injected }, forwardedRef) => {
   const parent = useContext(AnimationTarget);
   const group = useContext(AnimationGroupContext);
   const [element, setElement] = useState<Element | null>(null);
   // Resolve from the consumer when possible. A structural parent can ignore
   // its ref, and a portal can place a consumer outside the group altogether.
-  const anchor = element ?? (target ? null : parent);
-  const [values, setValues] = useState<(AnimationValues | undefined)[]>([]);
+  // Show can remove the consumer. Its visibility must be measured on the
+  // same animated parent while the child is both mounted and absent.
+  const anchor =
+    conditional && !target && parent
+      ? parent
+      : (element ?? (target ? null : parent));
   const groupIds = JSON.stringify(groups);
-  useEffect(() => {
+  const sources = useMemo(() => {
     const ids: string[] = JSON.parse(groupIds);
-    if (!anchor || !group || !ids.length) {
+    return ids.map((id) => {
+      let source = group;
+      while (source && source.instanceId !== id) {
+        source = source.parent;
+      }
+      return source;
+    });
+  }, [group, groupIds]);
+  const [values, setValues] = useState(() =>
+    sources.map((source) => source?.initialValues)
+  );
+  useEffect(() => {
+    if (!anchor || !sources.length) {
       return;
     }
-    const cleanups = ids.map((id, index) => {
-      const source = resolveGroup(group, id);
+    const cleanups = sources.map((source, index) => {
       return source?.subscribeValues?.(
         anchor,
         (value) => {
@@ -128,7 +109,7 @@ export const AnimationBindings = /* @__PURE__ */ forwardRef<
       cleanups.forEach((cleanup) => cleanup?.());
       setValues([]);
     };
-  }, [anchor, group, groupIds]);
+  }, [anchor, sources]);
   // Generated JSX uses a fragment for conditional rendering. Forward the
   // props and refs added by asChild triggers and playback wrappers to its child.
   const rendered = children(
@@ -191,143 +172,6 @@ export const AnimationBindings = /* @__PURE__ */ forwardRef<
     : content;
 });
 
-export type PlayerSettings = {
-  group?: string;
-  animation?: string;
-  timeline?: boolean;
-};
-
-export const resolveGroup = (
-  group: AnimationGroup | undefined,
-  selection: string | undefined
-) => {
-  if (!selection || selection === "none") {
-    return;
-  }
-  while (group && selection !== "nearest" && group.instanceId !== selection) {
-    group = group.parent;
-  }
-  return group?.empty ? undefined : group;
-};
-
 export type PlayerProgressProps = Partial<PlaybackSource> & {
   $timeline?: boolean;
-};
-
-export const subscribeToTimeline = ({
-  $progress,
-  start,
-  end,
-  update,
-}: Pick<PlaybackSource, "$progress"> & {
-  start: unknown;
-  end: unknown;
-  update: (value: number) => void;
-}) => {
-  const apply = numberRange(start, end, update);
-  if (!apply) {
-    return;
-  }
-  return $progress.subscribe((progress) => {
-    apply(Math.min(1, Math.max(0, progress ?? 0)));
-  });
-};
-
-export const subscribeToPlayback = ({
-  $progress,
-  $visible,
-  legacy = false,
-  play,
-  pause,
-  reset,
-}: PlaybackSource & {
-  legacy?: boolean;
-  play: () => void;
-  pause: () => void;
-  reset?: () => void;
-}) => {
-  let playing = false;
-  let visible = false;
-  const resetIfHidden = () => {
-    if (!playing && !visible) {
-      reset?.();
-    }
-  };
-  const unobserve =
-    reset &&
-    $visible.subscribe((value) => {
-      visible = value;
-      resetIfHidden();
-    });
-  const unsubscribe = $progress.subscribe((progress) => {
-    // Saved Video Animation wrappers start on their first notification,
-    // including the initial undefined progress, and allow easing overshoot.
-    const active = legacy
-      ? !playing || (progress !== undefined && progress !== 0 && progress !== 1)
-      : progress !== undefined && progress > 0 && progress < 1;
-    if (active === playing) {
-      return;
-    }
-    playing = active;
-    if (playing) {
-      play();
-    } else {
-      pause();
-      resetIfHidden();
-    }
-  });
-  return () => {
-    unsubscribe();
-    unobserve?.();
-  };
-};
-
-export type PlayerProperty = {
-  name?: string;
-  group?: string;
-  animation?: string;
-  start?: unknown;
-  end?: unknown;
-  value?: unknown;
-};
-
-// Connection fields are passed next to the projected property object.
-// Consume only declared fields so other attributes reach the wrapper.
-export const takePlayerProperties = (
-  props: object,
-  namespace: string,
-  {
-    includeValue = false,
-    nameFromPath = (path) => (path.length === 1 ? path[0] : undefined),
-  }: {
-    includeValue?: boolean;
-    nameFromPath?: (path: string[]) => string | undefined;
-  } = {}
-) => {
-  const meta = { rowFields: playerPropertyFields };
-  const rows = new Map<string, PlayerProperty>();
-  for (const [key, value] of Object.entries(props)) {
-    const field = getPropRowField(key, namespace, meta);
-    if (!field || (!includeValue && field.field === "value")) {
-      continue;
-    }
-    Reflect.deleteProperty(props, key);
-    if (field.field === "object") {
-      continue;
-    }
-    const property = rows.get(field.prefix) ?? {};
-    if (field.field === "path") {
-      const path = getObjectPropPath(value);
-      if (path) {
-        property.name = nameFromPath(path);
-      }
-    } else if (
-      ["value", "start", "end"].includes(field.field) ||
-      typeof value === "string"
-    ) {
-      Object.assign(property, { [field.field]: value });
-    }
-    rows.set(field.prefix, property);
-  }
-  return [...rows.values()];
 };

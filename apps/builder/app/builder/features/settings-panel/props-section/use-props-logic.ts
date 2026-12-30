@@ -46,12 +46,25 @@ import {
 import { getEditableTextTarget } from "@webstudio-is/project-build/runtime";
 
 // Keep previews on the selected instance path without changing stored props.
-export const setPropPreview = (key: string, name: string, prop?: Prop) => {
+export const setPropPreview = (
+  key: string,
+  nameOrUpdates: string | ReadonlyArray<readonly [string, Prop | undefined]>,
+  prop?: Prop
+) => {
   const previews = new Map($memoryProps.get());
   const fields: Props = new Map(previews.get(key));
-  if (prop) {
-    fields.set(name, prop);
-  } else if (!fields.delete(name)) {
+  const updates: ReadonlyArray<readonly [string, Prop | undefined]> =
+    typeof nameOrUpdates === "string" ? [[nameOrUpdates, prop]] : nameOrUpdates;
+  let changed = false;
+  for (const [name, value] of updates) {
+    if (value) {
+      fields.set(name, value);
+      changed = true;
+    } else if (fields.delete(name)) {
+      changed = true;
+    }
+  }
+  if (!changed) {
     return;
   }
   if (fields.size) {
@@ -402,9 +415,7 @@ export const usePropsLogic = ({
     const meta = propsMetas.get(namespace);
     return (
       meta?.control === "object" &&
-      ["value", ...(meta.rowFields ?? [])].every(
-        (key) => getObjectPropOwner(prefix + key, propsMetas) === namespace
-      )
+      getObjectPropOwner(prefix + "value", propsMetas) === namespace
     );
   };
   const createRowPrefix = (namespace: string) => {

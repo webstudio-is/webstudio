@@ -3818,14 +3818,24 @@ test("copying a Group with a player remaps the chosen ancestor and preserves the
   const Rive = createTemplateComponentFixture("Rive");
   const source = renderData(
     <Box ws:id="group">
-      <Lottie ws:id="player" group="group" animation="entry" />
-      <Rive
-        ws:id="rive"
-        modelProperties-a-group="group"
-        modelProperties-a-animation="entry"
-      />
+      <Lottie ws:id="player" />
+      <Rive ws:id="rive" modelProperties-a-path={["size"]} />
     </Box>
   );
+  source.instances.get("group")!.component =
+    "@webstudio-is/sdk-components-animation:AnimateChildren";
+  for (const [instanceId, name] of [
+    ["player", "progress"],
+    ["rive", "modelProperties-a-value"],
+  ]) {
+    source.props.set(name, {
+      id: name,
+      instanceId,
+      name,
+      type: "expression",
+      value: encodeDataVariableId("$animation$group") + ".entry.progress",
+    });
+  }
   source.props.set("action", {
     type: "animationAction",
     instanceId: "group",
@@ -3854,23 +3864,21 @@ test("copying a Group with a player remaps the chosen ancestor and preserves the
     (prop) => prop.type === "animationAction"
   );
   expect(action?.value.animations[1].name).toBe("entry");
-  const selected = [...target.props.values()].filter(
-    (prop) => prop.instanceId === newInstanceIds.get("player")
-  );
-  expect([...target.props.values()]).toContainEqual(
-    expect.objectContaining({
-      instanceId: newInstanceIds.get("rive"),
-      name: "modelProperties-a-group",
-      value: newInstanceIds.get("group"),
-    })
-  );
-  expect(selected).toEqual(
+  const binding =
+    encodeDataVariableId("$animation$" + newInstanceIds.get("group")) +
+    ".entry.progress";
+  expect([...target.props.values()]).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
-        name: "group",
-        value: newInstanceIds.get("group"),
+        instanceId: newInstanceIds.get("rive"),
+        name: "modelProperties-a-value",
+        value: binding,
       }),
-      expect.objectContaining({ name: "animation", value: "entry" }),
+      expect.objectContaining({
+        instanceId: newInstanceIds.get("player"),
+        name: "progress",
+        value: binding,
+      }),
     ])
   );
 });
