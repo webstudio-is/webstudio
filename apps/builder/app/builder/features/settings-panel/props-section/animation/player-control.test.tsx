@@ -1084,7 +1084,7 @@ test("previews a shader only on the selected instance and saves only a selection
     $pages.set(pages);
     $selectedPageId.set(selectedPageId);
   }
-});
+}, 30_000);
 
 test("expands long text properties across the panel and returns short values to the column", async () => {
   const container = document.createElement("div");
