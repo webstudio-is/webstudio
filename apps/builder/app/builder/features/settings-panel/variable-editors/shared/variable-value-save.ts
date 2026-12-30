@@ -20,6 +20,7 @@ const saveVariable = (
     return;
   }
   const name = z.string().parse(formData.get("name"));
+  const description = formData.get("description")?.toString();
   const value = z.string().nullable().parse(formData.get("value"));
   const variableValue = createDataVariableValueFromInput({ type, value });
   if (variable === undefined) {
@@ -28,6 +29,7 @@ const saveVariable = (
       input: {
         scopeInstanceId,
         name,
+        description,
         value: variableValue,
       },
     });
@@ -39,6 +41,7 @@ const saveVariable = (
         values: {
           scopeInstanceId,
           name,
+          description,
           value: variableValue,
         },
       },

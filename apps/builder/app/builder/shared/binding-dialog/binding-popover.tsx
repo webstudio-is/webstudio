@@ -30,6 +30,13 @@ import {
   InputErrorsTooltip,
   theme,
 } from "@webstudio-is/design-system";
+import { getVariableDescription } from "@webstudio-is/project-build/runtime";
+import {
+  $dataSources,
+  $instances,
+  $props,
+  $resources,
+} from "~/shared/sync/data-stores";
 import { $isDesignMode } from "~/shared/nano-states";
 import { $hasPendingResources } from "~/shared/resources";
 import { ExpressionEditor, type EditorApi } from "../expression-editor";
@@ -38,6 +45,7 @@ import {
   type BindingExpressionEvaluation,
   type PreviewTarget,
   buildScopeEntries,
+  resolveBindingVariable,
   buildSearchableScopeEntries,
   deriveSelectedTreeState,
   evaluateBindingExpressionSync,
@@ -284,6 +292,24 @@ const BindingPanel = ({
     () => activeTarget?.segments ?? [],
     [activeTarget]
   );
+  const dataSources = useStore($dataSources);
+  const instances = useStore($instances);
+  const props = useStore($props);
+  const resources = useStore($resources);
+  const variable = resolveBindingVariable(
+    activeVariableId,
+    dataSources,
+    instances
+  );
+  const description =
+    variable &&
+    getVariableDescription({
+      variable,
+      instances,
+      resources,
+      props,
+      segments: activeSegments,
+    });
   const activeVariableValue =
     activeVariableId !== undefined
       ? getValueAtSegments(scope[activeVariableId], activeSegments)
@@ -534,6 +560,9 @@ const BindingPanel = ({
           >
             <Flex align="center" gap="1">
               <Text variant="labels">Selected value</Text>
+              {description && (
+                <InfoTooltip label="Description" content={description} />
+              )}
             </Flex>
             {scopeEntries.length === 0 || activeVariableName === undefined ? (
               <EmptyPanelState>No variables available</EmptyPanelState>

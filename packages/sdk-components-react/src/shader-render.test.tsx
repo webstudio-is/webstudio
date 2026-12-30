@@ -430,6 +430,51 @@ test("switches Paper effects and restores custom shader code", async () => {
   );
 });
 
+test("updates parameter descriptions when switching presets and inline code", async () => {
+  setupRenderer();
+  const setPropOptions = vi.fn();
+  const renderShader = (shader: string) => (
+    <ReactSdkContext.Consumer>
+      {(context) => (
+        <ReactSdkContext.Provider
+          value={{ ...context, renderer: "canvas", setPropOptions }}
+        >
+          <Shader
+            shader={shader}
+            code="void main() {}"
+            parameters='{"amount":1}'
+            data-ws-selector="hero"
+          />
+        </ReactSdkContext.Provider>
+      )}
+    </ReactSdkContext.Consumer>
+  );
+  const view = render(renderShader("Gem Smoke"));
+  await waitFor(() =>
+    expect(
+      setPropOptions.mock.lastCall?.[1]?.parameterOverrides.properties
+        .u_innerGlow.description
+    ).toBeTruthy()
+  );
+  view.rerender(renderShader("Swirl"));
+  await waitFor(() =>
+    expect(
+      setPropOptions.mock.lastCall?.[1]?.parameterOverrides.properties.u_twist
+        .description
+    ).toBeTruthy()
+  );
+  view.rerender(renderShader("Inline"));
+  await waitFor(() => {
+    expect(
+      setPropOptions.mock.lastCall?.[1]?.parameterOverrides.properties.amount
+    ).toBeDefined();
+    expect(
+      setPropOptions.mock.lastCall?.[1]?.parameterOverrides.properties.amount
+        .description
+    ).toBeUndefined();
+  });
+});
+
 test("updates a bound preset number without resetting the parameter controls", async () => {
   const { visible, uniform1f } = setupRenderer([
     { name: "u_swirl", size: 1, type: 0x1406 } as WebGLActiveInfo,

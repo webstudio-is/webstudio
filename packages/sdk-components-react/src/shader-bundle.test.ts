@@ -16,11 +16,19 @@ test.each(["Box", "Shader"] as const)(
     const masks = scripts.filter((file) =>
       file.moduleIds.some((id) => id.endsWith("/__generated__/paper-mask.js"))
     );
+    const descriptions = scripts.filter((file) =>
+      file.moduleIds.some((id) =>
+        id.endsWith("/__generated__/paper-descriptions.ts")
+      )
+    );
     if (component === "Box") {
       expect(masks).toHaveLength(0);
       expect(paper).toHaveLength(0);
+      expect(descriptions).toHaveLength(0);
       return;
     }
+    expect(descriptions).toHaveLength(1);
+    expect(descriptions[0].isDynamicEntry).toBe(true);
     expect(masks).toHaveLength(1);
     const [mask] = masks;
     expect(mask.isDynamicEntry).toBe(true);
@@ -48,6 +56,11 @@ test.each(["Box", "Shader"] as const)(
       dependencies.add(fileName);
       chunks.get(fileName)?.imports.forEach(collect);
     };
+    const entry = scripts.find((file) => file.isEntry);
+    assert(entry);
+    collect(entry.fileName);
+    expect(dependencies.has(descriptions[0].fileName)).toBe(false);
+    dependencies.clear();
     collect(effect.fileName);
     const loaded = [...dependencies]
       .map((name) => chunks.get(name)?.code ?? "")

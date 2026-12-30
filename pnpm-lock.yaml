@@ -2885,6 +2885,9 @@ importers:
         specifier: 4.4.1
         version: 4.4.1
     devDependencies:
+      '@babel/parser':
+        specifier: 7.29.7
+        version: 7.29.7
       '@lottie-animation-community/lottie-specs':
         specifier: 0.3.2
         version: 0.3.2

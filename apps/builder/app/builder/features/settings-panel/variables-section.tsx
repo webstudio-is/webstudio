@@ -58,6 +58,7 @@ import {
 } from "~/shared/nano-states";
 import {
   findAvailableVariables,
+  getVariableDescription,
   findUsedVariables,
 } from "@webstudio-is/project-build/runtime";
 import {
@@ -152,19 +153,6 @@ const getVariableBadge = (variable: DataSource) => {
   }
 };
 
-const formVariableDescriptions: Record<string, string> = {
-  formData: "Submitted field values from this Form, keyed by input name.",
-  browserInfo:
-    "Visitor IP address, browser, language, and referrer available to this Form.",
-  formState: "The current Form state: initial, success, or error.",
-  formProgress:
-    "Submission activity, upload byte counts, and selected file details.",
-  results:
-    "Responses from selected actions, in order. Each includes the resource name, HTTP status code, and response body.",
-  errors:
-    "Errors from failed actions, in order. Each includes the resource name, HTTP status code, response body, and message.",
-};
-
 const DataVariableBadge = ({ variable }: { variable: DataSource }) => {
   const badge = getVariableBadge(variable);
   if (badge === undefined) {
@@ -239,10 +227,11 @@ const VariablesItem = ({
   const dataSources = useStore($dataSources);
   const valueSourceId = variable.scopeInstanceId ?? ROOT_INSTANCE_ID;
   const valueSource = instances.get(valueSourceId);
-  const formVariableDescription =
-    valueSource?.component === "ResourceForm"
-      ? formVariableDescriptions[variable.name]
-      : undefined;
+  const description = getVariableDescription({
+    variable,
+    instances,
+    resources: useStore($resources),
+  });
   const valueSourceName =
     valueSourceId === ROOT_INSTANCE_ID
       ? "Global root"
@@ -325,9 +314,7 @@ const VariablesItem = ({
                     </Text>
                     <DataVariableBadge variable={variable} />
                   </Flex>
-                  {formVariableDescription && (
-                    <Text>{formVariableDescription}</Text>
-                  )}
+                  {description && <Text>{description}</Text>}
                   <Text color="moreSubtle">Value comes from</Text>
                   <Flex gap="1" wrap="wrap">
                     {source === "local" && (

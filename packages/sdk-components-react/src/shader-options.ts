@@ -326,7 +326,8 @@ export const getLinkedInputs = (canvas: HTMLCanvasElement) => {
 
 export const getShaderOptions = (
   { derived, values, choices }: NonNullable<ReturnType<typeof parseShader>>,
-  linked?: ShaderParameters
+  linked?: ShaderParameters,
+  descriptions?: Record<string, string>
 ): PropOptions => {
   const properties: Record<string, PropMeta> = {};
   for (const [name, value] of Object.entries(
@@ -351,6 +352,7 @@ export const getShaderOptions = (
             ? { type: "boolean", control: "boolean", required: false }
             : { type: "number", control: "number", required: false };
     properties[name].defaultValue ??= value;
+    properties[name].description = descriptions?.[name.split("[")[0]];
   }
   const result: PropOptions = {
     parameterOverrides: { options: [], properties },

@@ -12354,6 +12354,15 @@ const createAnimationMcp = (assets: BuilderState["assets"] = new Map()) => {
       "bind-props",
       "verify-bindings",
       "create-variable",
+      "update-variable",
+      "list-variables",
+      "create-resource",
+      "update-resource",
+      "create-assets-resource",
+      "update-assets-resource",
+      "get-assets-resource",
+      "list-resources",
+      "insert-collection",
       "list-breakpoints",
       "create-breakpoint",
       "list-keyframes",
@@ -12417,6 +12426,165 @@ const createAnimationMcp = (assets: BuilderState["assets"] = new Map()) => {
 
   return adapter;
 };
+
+test("round-trips variable descriptions through MCP without changing binding values", async () => {
+  const mcp = createAnimationMcp();
+  const scopeInstanceId = "anim-group";
+  const call = async (name: string, input: Record<string, unknown> = {}) =>
+    (await mcp.callTool({ name, input })).structuredContent.data;
+  const value = { type: "number", value: 42 };
+  await call("create-variable", {
+    scopeInstanceId,
+    name: "speed",
+    description: "Playback speed",
+    value,
+  });
+  const list = async () => {
+    const { variables } = (await call("list-variables", { verbose: true })) as {
+      variables: { id: string; description?: string }[];
+    };
+    return variables[0];
+  };
+  const variable = await list();
+  expect(variable).toMatchObject({ description: "Playback speed", value });
+  const update = (description: string) =>
+    call("update-variable", {
+      dataSourceId: variable.id,
+      values: { description },
+    });
+  await update("Frames per second");
+  expect(await call("list-variables")).toMatchObject({
+    variables: [{ description: "Frames per second" }],
+  });
+  const inspection = (await call("inspect-instance", {
+    instanceId: scopeInstanceId,
+    include: ["variables"],
+  })) as { variables: { name: string; description?: string }[] };
+  expect(inspection.variables).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: "system", type: "parameter" }),
+      expect.objectContaining({
+        name: "speed",
+        description: "Frames per second",
+      }),
+    ])
+  );
+  for (const metadata of inspection.variables) {
+    expect(metadata).not.toHaveProperty("value");
+  }
+  await update("");
+  const cleared = await list();
+  expect(cleared).toMatchObject({ value });
+  expect(cleared.description).toBeUndefined();
+});
+
+test("MCP keeps a resource variable description across resource edits", async () => {
+  const mcp = createAnimationMcp();
+  const call = async (name: string, input: Record<string, unknown> = {}) =>
+    (await mcp.callTool({ name, input })).structuredContent.data;
+  await call("create-resource", {
+    scopeInstanceId: "anim-group",
+    dataSourceDescription: "Latest posts",
+    resource: {
+      name: "Posts",
+      method: "get",
+      url: '"https://example.com/posts"',
+      headers: [],
+    },
+  });
+  const {
+    resources: [resource],
+  } = (await call("list-resources")) as {
+    resources: { id: string; dataSourceDescription?: string }[];
+  };
+  expect(resource.dataSourceDescription).toBe("Latest posts");
+  await call("update-resource", {
+    resourceId: resource.id,
+    values: { name: "News" },
+  });
+  expect(await call("list-resources")).toMatchObject({
+    resources: [{ name: "News", dataSourceDescription: "Latest posts" }],
+  });
+  await call("update-resource", {
+    resourceId: resource.id,
+    values: {},
+    dataSourceDescription: "Updates",
+  });
+  expect(await call("list-resources")).toMatchObject({
+    resources: [{ dataSourceDescription: "Updates" }],
+  });
+});
+
+test("MCP edits only the Assets resource description without changing its query", async () => {
+  const mcp = createAnimationMcp();
+  const created = await mcp.callTool({
+    name: "create-assets-resource",
+    input: {
+      scopeInstanceId: "anim-group",
+      name: "posts",
+      query: { limit: "50" },
+    },
+  });
+  const { resourceId } = created.structuredContent.data as {
+    resourceId: string;
+  };
+  await mcp.callTool({
+    name: "update-assets-resource",
+    input: { resourceId, values: {}, dataSourceDescription: "Latest posts" },
+  });
+  const result = await mcp.callTool({
+    name: "get-assets-resource",
+    input: { resourceId },
+  });
+  expect(result.structuredContent.data).toMatchObject({
+    resource: {
+      dataSourceDescription: "Latest posts",
+      query: { limit: "50" },
+    },
+  });
+});
+
+test("MCP adds and clears a description on a renamed collection parameter", async () => {
+  const mcp = createAnimationMcp();
+  const inserted = await mcp.callTool({
+    name: "insert-collection",
+    input: {
+      parentInstanceId: "anim-group",
+      data: { type: "json", value: ["red"] },
+      itemFragment: "<div />",
+    },
+  });
+  const { itemRootInstanceId, itemParameterId } = inserted.structuredContent
+    .data as { itemRootInstanceId: string; itemParameterId: string };
+  const inspectItem = async () => {
+    const inspected = await mcp.callTool({
+      name: "inspect-instance",
+      input: { instanceId: itemRootInstanceId, include: ["variables"] },
+    });
+    const { variables } = inspected.structuredContent.data as {
+      variables: { id: string; description?: string }[];
+    };
+    return variables.find(({ id }) => id === itemParameterId);
+  };
+  const initial = await inspectItem();
+  expect(initial).toMatchObject({ name: "collectionItem", type: "parameter" });
+  await mcp.callTool({
+    name: "update-variable",
+    input: {
+      dataSourceId: itemParameterId,
+      values: { name: "color", description: "Swatch" },
+    },
+  });
+  expect(await inspectItem()).toMatchObject({
+    name: "color",
+    description: "Swatch",
+  });
+  await mcp.callTool({
+    name: "update-variable",
+    input: { dataSourceId: itemParameterId, values: { description: "" } },
+  });
+  expect((await inspectItem())?.description).toBe(initial?.description);
+});
 
 test("reports unsupported source discovery on hosts without a component reader", async () => {
   const adapter = createAnimationMcp();

@@ -1,9 +1,10 @@
 import { describe, expect, test } from "vitest";
 import { encodeDataVariableName } from "@webstudio-is/project-build/runtime";
-import { encodeDataSourceVariable } from "@webstudio-is/sdk";
+import { encodeDataSourceVariable, systemParameter } from "@webstudio-is/sdk";
 import { MAX_TREE_DEPTH } from "./binding-data-tree";
 import {
   buildScopeEntries,
+  resolveBindingVariable,
   buildSearchableScopeEntries,
   deriveSelectedTreeState,
   evaluateBindingExpressionSync,
@@ -16,6 +17,16 @@ import {
   resolveInitialPreviewTarget,
   traverseScopeTerms,
 } from "./binding-popover-utils";
+
+test("resolves the synthetic global system without a stored variable", () => {
+  expect(
+    resolveBindingVariable(
+      encodeDataSourceVariable(systemParameter.id),
+      new Map(),
+      new Map()
+    )
+  ).toBe(systemParameter);
+});
 
 describe("buildScopeEntries", () => {
   test("shadows earlier entries that share the same display alias", () => {

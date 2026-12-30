@@ -442,6 +442,7 @@ const instanceInspectInput = z.object({
         "props",
         "styles",
         "bindings",
+        "variables",
         "children",
         "sources",
         "ancestors",
@@ -1236,6 +1237,8 @@ export const builderRuntimeOperations = [
     "instances.inspect",
     api("inspect-instance", "inspectInstance"),
     readContract([
+      "dataSources",
+      "resources",
       "instances",
       "props",
       "styles",

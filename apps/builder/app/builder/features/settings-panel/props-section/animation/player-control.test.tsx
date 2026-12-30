@@ -63,6 +63,13 @@ const expectPickerOver = (parent: HTMLElement, picker: HTMLElement) => {
   expect.soft(bounds.bottom).toBeLessThanOrEqual(window.innerHeight + 1);
 };
 
+const expectSameRow = (label: Element, control: Element) => {
+  const name = label.getBoundingClientRect();
+  const field = control.getBoundingClientRect();
+  expect(name.right).toBeLessThanOrEqual(field.left);
+  expect(Math.abs(name.top - field.top)).toBeLessThan(12);
+};
+
 test("previews a shader only on the selected instance and saves only a selection", async () => {
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -286,20 +293,43 @@ test("previews a shader only on the selected instance and saves only a selection
     );
     const before = $props.get();
     let panel = await openParameters();
+    // A previously nested field may now be a scalar. Its saved branch must remain removable.
+    act(() =>
+      $props.set(
+        new Map(before).set("nested", {
+          id: "nested",
+          instanceId: shader.id,
+          name: "parameterOverrides-nested-path",
+          type: "string[]",
+          value: ["amount", "child"],
+        })
+      )
+    );
+    const removeBranch = [
+      ...panel.querySelectorAll('[aria-label="Remove"]'),
+    ].find(
+      (button) =>
+        document.getElementById(button.getAttribute("aria-describedby") ?? "")
+          ?.textContent === "Amount"
+    );
+    expect(removeBranch).toBeDefined();
+    await act(async () => userEvent.click(removeBranch!));
+    expect($props.get().has("nested")).toBe(false);
+    act(() => $props.set(before));
     const options = $instancePropOptions.get().get(selector.join(","));
     const effect = getShaderEffect("Gem Smoke")!;
     const { code } = await effect.load();
     await act(async () => {
-      setPropOptions(
-        selector.join(","),
-        getShaderOptions(
-          parseShader({
-            code,
-            builtIn: true,
-            maxColorCount: effect.maxColorCount,
-          })!
-        )
+      const presetOptions = getShaderOptions(
+        parseShader({
+          code,
+          builtIn: true,
+          maxColorCount: effect.maxColorCount,
+        })!
       );
+      presetOptions.parameterOverrides.properties!.u_colorBack.description =
+        "Background color of the shader";
+      setPropOptions(selector.join(","), presetOptions);
       const rows = new Map(before);
       rows.set("override", {
         id: "override",
@@ -355,12 +385,18 @@ test("previews a shader only on the selected instance and saves only a selection
     const colorInput = colorRow?.querySelector("input");
     expect(colorInput).toBeTruthy();
     expect(colorRow?.querySelector('[aria-label="Remove"]')).toBeNull();
-    expect(
-      Math.abs(
-        colorLabel.getBoundingClientRect().top -
-          colorInput!.getBoundingClientRect().top
-      )
-    ).toBeLessThan(12);
+    expectSameRow(colorLabel, colorInput!);
+    await act(async () => userEvent.click(colorLabel));
+    expect(document.body.textContent).toContain(
+      "Background color of the shader"
+    );
+    await act(async () =>
+      page.getByRole("button", { name: "Reset value" }).first().click()
+    );
+    expect($props.get().has("color-value")).toBe(false);
+    expect($props.get().get("color-path")?.value).toEqual(["u_colorBack"]);
+    expect(colorInput!.value).toBe("rgb(240 239 234 / 1)");
+    await show("Gem Smoke");
     const values = [
       ...panel.querySelectorAll<HTMLInputElement>('input[type="number"]'),
     ];
@@ -1690,6 +1726,16 @@ test("adds, edits and removes Rive properties independently", async () => {
     expectPickerOver(panel, child);
     expect(child.textContent).toContain("No properties added.");
     await add(child, "stockChange");
+    const stockLabel = [...child.querySelectorAll("button")].find(
+      (button) => button.textContent === "stockChange"
+    );
+    expect(stockLabel).toBeDefined();
+    expectSameRow(stockLabel!, child.querySelector("input")!);
+    expect(
+      child
+        .querySelector('[aria-label="Remove"]')
+        ?.getAttribute("aria-description")
+    ).toBe("stockChange");
     expect(child.textContent).not.toContain("No properties added.");
     expect(nested?.textContent).toContain("1 property");
     await act(async () => userEvent.keyboard("{Escape}"));
@@ -1966,6 +2012,11 @@ test("warns about a missing Lottie input only after file options load", async ()
       })
     );
     expect(panel.querySelector('[role="alert"]')).toBeNull();
+    const enabled = [...panel.querySelectorAll("button")].find(
+      (button) => button.textContent === "enabled"
+    );
+    expect(enabled).toBeDefined();
+    expectSameRow(enabled!, panel.querySelector('[role="switch"]')!);
   } finally {
     act(() => root.unmount());
     container.remove();

@@ -61,6 +61,8 @@ import {
 import {
   createTreeVariableRebindPayload,
   createFindAvailableVariables,
+  findAvailableVariables,
+  getVariableDescription,
   produceWebstudioDataMutation,
   rebindTreeVariablesMutable,
 } from "./data";
@@ -4004,18 +4006,34 @@ type InstanceInspection = ReturnType<typeof serializeInstanceSummary> & {
   presetStyles?: PresetStyleDecl[];
   children?: Array<ReturnType<typeof serializeInstanceSummary>>;
   bindings?: Prop[];
+  variables?: Pick<
+    DataSource,
+    "id" | "name" | "type" | "scopeInstanceId" | "description"
+  >[];
   sources?: string[];
 };
 
 export const inspectInstance = (
   state: Pick<
     BuilderState,
-    "instances" | "props" | "styles" | "styleSources" | "styleSourceSelections"
+    | "dataSources"
+    | "resources"
+    | "instances"
+    | "props"
+    | "styles"
+    | "styleSources"
+    | "styleSourceSelections"
   >,
   input: {
     instanceId: string;
     include?: Array<
-      "props" | "styles" | "children" | "bindings" | "sources" | "ancestors"
+      | "props"
+      | "styles"
+      | "children"
+      | "bindings"
+      | "sources"
+      | "ancestors"
+      | "variables"
     >;
     childDepth?: number;
   }
@@ -4077,6 +4095,23 @@ export const inspectInstance = (
           parents.get(child.id)
         )
       );
+  }
+  if (include.has("variables")) {
+    details.variables = findAvailableVariables({
+      startingInstanceId: instance.id,
+      instances,
+      dataSources: state.dataSources ?? new Map(),
+    }).map((variable) => ({
+      id: variable.id,
+      type: variable.type,
+      scopeInstanceId: variable.scopeInstanceId,
+      name: variable.name,
+      description: getVariableDescription({
+        instances,
+        resources: state.resources,
+        variable,
+      }),
+    }));
   }
   if (include.has("bindings")) {
     details.bindings = Array.from(state.props?.values() ?? []).filter(

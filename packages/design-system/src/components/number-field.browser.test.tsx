@@ -128,6 +128,14 @@ test("the field border scrubs without making the suffix interactive", () => {
   expect(getComputedStyle(button).cursor).not.toContain("ew-resize");
 });
 
+test("keeps the scrub cursor when a hovered field updates without pointer movement", async () => {
+  const { input, rerender } = render();
+  await userEvent.hover(input);
+  expect(getComputedStyle(input).cursor).toContain("10 10, ew-resize");
+  act(() => rerender({ variant: "chromeless" }));
+  expect(getComputedStyle(input).cursor).toContain("10 10, ew-resize");
+});
+
 test("scrubbing survives adding and removing a text unit", () => {
   const { input, rerender, complete } = render();
   act(() => input.focus());

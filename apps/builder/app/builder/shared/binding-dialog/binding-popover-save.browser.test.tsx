@@ -10,6 +10,7 @@ import {
   encodeDataSourceVariable,
   SYSTEM_VARIABLE_ID,
 } from "@webstudio-is/sdk";
+import { $dataSources } from "~/shared/sync/data-stores";
 import { $builderMode } from "~/shared/nano-states";
 import { BindingPopover } from "./binding-popover";
 import { ExpressionEditor } from "../expression-editor";
@@ -749,6 +750,20 @@ test("omits root row and handles duplicate system aliases in runtime scope", asy
   const onChange = vi.fn();
   $builderMode.set("design");
   const globalSystemId = encodeDataSourceVariable(SYSTEM_VARIABLE_ID);
+  const previousSources = $dataSources.get();
+  $dataSources.set(
+    new Map([
+      [
+        "page-system",
+        {
+          id: "page-system",
+          type: "parameter",
+          name: "system",
+          description: "Page URL details",
+        },
+      ],
+    ])
+  );
   const pageSystemId = encodeDataSourceVariable("page-system");
   const titleId = encodeDataSourceVariable("title-id");
   const systemValue = {
@@ -798,6 +813,18 @@ test("omits root row and handles duplicate system aliases in runtime scope", asy
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog).not.toBeNull();
 
+    const description = () =>
+      getExplorerPane(dialog).querySelector<SVGElement>(
+        '[aria-label="Description"]'
+      );
+    expect(description()).not.toBeNull();
+    await act(async () => description()!.focus());
+    await vi.waitFor(() => {
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+        "Page URL details"
+      );
+    });
+
     // Left pane lists "system" once even when global system and a data source share the alias.
     const systemOptions = Array.from(
       dialog.querySelectorAll<HTMLElement>('[role="option"], button')
@@ -835,6 +862,8 @@ test("omits root row and handles duplicate system aliases in runtime scope", asy
     const queryTreeButton = findTreeButton("query");
     expect(queryTreeButton).toBeDefined();
 
+    await act(async () => userEvent.click(findTreeButton("title")!));
+    expect(description()).toBeNull();
     await clickTreeInsertButton(queryTreeButton!);
 
     const editor = getExpressionEditor(dialog);
@@ -851,6 +880,7 @@ test("omits root row and handles duplicate system aliases in runtime scope", asy
     );
   } finally {
     await act(async () => root.unmount());
+    $dataSources.set(previousSources);
     $builderMode.set(previousMode);
     container.remove();
     vi.unstubAllGlobals();

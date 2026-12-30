@@ -1,8 +1,11 @@
 import { useStore } from "@nanostores/react";
-import { type RefObject, useState, useRef } from "react";
+import { type RefObject, useState, useRef, useId } from "react";
 import { RefreshIcon } from "@webstudio-is/icons";
 import {
   Button,
+  Grid,
+  Label,
+  TextArea,
   DialogClose,
   DialogMaximize,
   DialogTitleActions,
@@ -11,10 +14,15 @@ import {
 import {
   type DataSource,
   SYSTEM_VARIABLE_ID,
+  isAnimationVariableId,
   hasAssetsResourceUrl,
 } from "@webstudio-is/sdk";
 import { currentDateResourceUrl } from "@webstudio-is/sdk/runtime";
-import { isManagedFormParameter } from "@webstudio-is/project-build/runtime";
+import {
+  getVariableDescription,
+  isManagedFormParameter,
+  systemResourceDescriptions,
+} from "@webstudio-is/project-build/runtime";
 import { formatValue } from "~/builder/shared/expression-editor";
 import { $resources, $instances } from "~/shared/sync/data-stores";
 import { Row } from "../../shared";
@@ -40,6 +48,7 @@ export const VariableEditorDialog = ({
   const editorRef = useRef<undefined | PanelApi>(undefined);
   const isSystemVariable =
     variable?.id === SYSTEM_VARIABLE_ID ||
+    isAnimationVariableId(variable?.id) ||
     isManagedFormParameter(variable, $instances.get());
   const [value, setValue] = useState<unknown>(() => {
     if (variable?.type === "variable") {
@@ -51,6 +60,8 @@ export const VariableEditorDialog = ({
   });
   const [name, setName] = useState(variable?.name ?? "");
 
+  const descriptionId = useId();
+  const [description, setDescription] = useState(variable?.description ?? "");
   const resources = useStore($resources);
   const [variableType, setVariableType] = useState<VariableType>(() => {
     if (variable?.type === "resource") {
@@ -84,6 +95,16 @@ export const VariableEditorDialog = ({
     }
     return "string";
   });
+
+  const resourceDescriptions: Partial<Record<VariableType, string>> =
+    systemResourceDescriptions;
+  const defaultDescription =
+    resourceDescriptions[variableType] ??
+    (variable &&
+      getVariableDescription({
+        variable,
+        instances: $instances.get(),
+      }));
 
   const updateVariableType = (variableType: VariableType) => {
     setVariableType(variableType);
@@ -123,6 +144,26 @@ export const VariableEditorDialog = ({
           value={name}
           onChange={setName}
         />
+      </Row>
+      <Row>
+        <Grid gap={1}>
+          <Label htmlFor={descriptionId}>Description</Label>
+          <TextArea
+            readOnly={isSystemVariable}
+            id={descriptionId}
+            name="description"
+            rows={1}
+            autoGrow
+            maxRows={5}
+            value={
+              isSystemVariable
+                ? (defaultDescription ?? description)
+                : description
+            }
+            placeholder={variable?.description ? undefined : defaultDescription}
+            onChange={setDescription}
+          />
+        </Grid>
       </Row>
       {variableType !== "parameter" && (
         <Row>

@@ -12,6 +12,7 @@ import { Shader } from "./shader";
 import { meta } from "./shader.ws";
 import { getShaderOptions, parseShader } from "./shader-options";
 import { paperEffects } from "./__generated__/paper-effects";
+import { paperDescriptions } from "./__generated__/paper-descriptions";
 
 const parseParameters = (parameters: string) =>
   parseShader({ parameters })?.values;
@@ -162,6 +163,23 @@ test("a preset palette override sets its stop count without changing the preset"
   expect(parsed?.values["u_colors[1]"]).toBe("blue");
   expect(parsed?.values["u_colors[2]"]).toBeUndefined();
   expect(parseShader({ code, builtIn: true })?.values.u_colorsCount).toBe(3);
+});
+
+test("provides preset parameter descriptions without affecting external shaders", async () => {
+  const { code } = await paperEffects["Gem Smoke"].load();
+  const shader = parseShader({ code, builtIn: true })!;
+  const descriptions = paperDescriptions["Gem Smoke"];
+  const preset = getShaderOptions(shader, undefined, descriptions);
+  expect(preset.parameterOverrides.properties?.u_innerGlow.description).toBe(
+    descriptions.u_innerGlow
+  );
+  expect(
+    preset.parameterOverrides.properties?.["u_colors[0]"].description
+  ).toBe(descriptions.u_colors);
+  const external = getShaderOptions(shader);
+  expect(
+    external.parameterOverrides.properties?.u_innerGlow.description
+  ).toBeUndefined();
 });
 
 test("built-in shaders expose editable inputs and keep their rendering defaults", async () => {

@@ -9,7 +9,15 @@ import {
   evaluateExpressionSync,
   getExpressionErrorMessages,
 } from "@webstudio-is/project-build/runtime";
-import { decodeDataVariableId } from "@webstudio-is/sdk";
+import {
+  decodeDataVariableId,
+  type DataSources,
+  type Instances,
+  systemParameter,
+  animationVariableId,
+  getAnimationParameter,
+  isAnimationVariableId,
+} from "@webstudio-is/sdk";
 import {
   type BindingTreeRange,
   MAX_TREE_DEPTH,
@@ -82,6 +90,26 @@ export const traverseScopeTerms = function* (
 export type PreviewTarget = {
   variableId: string;
   segments: Array<string | number>;
+};
+
+export const resolveBindingVariable = (
+  identifier: string | undefined,
+  dataSources: DataSources,
+  instances: Instances
+) => {
+  const id = identifier && decodeDataVariableId(identifier);
+  if (!id) {
+    return;
+  }
+  if (id === systemParameter.id) {
+    return systemParameter;
+  }
+  if (isAnimationVariableId(id)) {
+    return getAnimationParameter(
+      instances.get(id.slice(animationVariableId("").length))
+    );
+  }
+  return dataSources.get(id);
 };
 
 export const buildScopeEntries = (

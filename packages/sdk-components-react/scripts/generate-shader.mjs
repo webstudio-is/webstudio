@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "esbuild";
+import { parse } from "@babel/parser";
 
 // Consumers outside this workspace don't inherit pnpm patches. Ship the
 // patched React component and the renderer together, without Paper's presets.
@@ -140,6 +141,7 @@ const paper = await import(
 );
 const effectsDir = new URL("./paper-effects/", dir);
 const effects = [];
+const descriptions = {};
 for (const file of (await readdir(new URL("./shaders/", entry))).sort()) {
   if (!file.endsWith(".js")) {
     continue;
@@ -149,9 +151,37 @@ for (const file of (await readdir(new URL("./shaders/", entry))).sort()) {
     .split("-")
     .map((part) => part[0].toUpperCase() + part.slice(1));
   const component = words.join("");
+  const declarations = await readFile(
+    new URL(`./shaders/${slug}.d.ts`, core),
+    "utf8"
+  );
+  const syntax = parse(declarations, {
+    sourceType: "module",
+    plugins: ["typescript"],
+  });
+  const fragment = syntax.program.body.find((node) =>
+    node.declaration?.declarations?.some(
+      ({ id }) =>
+        id.name ===
+        component[0].toLowerCase() + component.slice(1) + "FragmentShader"
+    )
+  );
+  const comments =
+    fragment?.leadingComments?.map(({ value }) => value).join("\n") ?? "";
+  const inputs = {};
+  // Paper documents uniforms as '- name (type): description' in the shader's JSDoc.
+  for (const line of comments.split("\n")) {
+    const match = /^\s*\*\s*-\s+(u_[A-Za-z0-9_]+)\s*\([^)]*\):\s*(.+)$/.exec(
+      line
+    );
+    if (match) {
+      inputs[match[1]] = match[2];
+    }
+  }
   const label = words
     .map((word) => (word === "Cmyk" ? "CMYK" : word))
     .join(" ");
+  descriptions[label] = inputs;
   let mount;
   renderToStaticMarkup(
     createElement(paper[component], {
@@ -197,4 +227,8 @@ for (const { slug, code } of effects) {
 await writeFile(
   new URL("paper-effects.ts", dir),
   `${header}\nexport const paperEffects = {\n${effects.map(({ label, slug, speed, maxColorCount }) => `  ${JSON.stringify(label)}: { speed: ${speed}, maxColorCount: ${maxColorCount}, load: () => import("./paper-effects/${slug}") },`).join("\n")}\n};\n`
+);
+await writeFile(
+  new URL("paper-descriptions.ts", dir),
+  `${header}\n/*! ${notice}\n${license} */\nexport const paperDescriptions: Record<string, Record<string, string>> = ${JSON.stringify(descriptions, null, 2)};\n`
 );

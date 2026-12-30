@@ -410,6 +410,19 @@ test.each([
     );
     expect(tooltipContent).not.toBeNull();
     expect(getComputedStyle(tooltipContent!).maxWidth).toBe("224px");
+    if (variable.type === "parameter") {
+      const row = container.querySelector<HTMLButtonElement>(
+        `[aria-label="Variable ${name}"]`
+      )!;
+      await act(async () => userEvent.click(row));
+      await vi.waitFor(() => {
+        const field = document.querySelector<HTMLTextAreaElement>(
+          'textarea[name="description"]'
+        );
+        expect(field?.matches(":disabled")).toBe(true);
+        expect(field?.value).toBe(description);
+      });
+    }
   }
 );
 

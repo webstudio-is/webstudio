@@ -362,7 +362,11 @@ export const humanizeAttribute = (string: string) => {
   if (string === "for" || string === "htmlFor") {
     return "For";
   }
-  return humanizeString(standardAttributesToReactProps[string] ?? string);
+  return humanizeString(
+    Object.hasOwn(standardAttributesToReactProps, string)
+      ? standardAttributesToReactProps[string]
+      : string
+  );
 };
 
 type Attribute = (typeof ariaAttributes)[number] & { defaultValue?: string };

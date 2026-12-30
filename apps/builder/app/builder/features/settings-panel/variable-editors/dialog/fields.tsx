@@ -22,6 +22,7 @@ import {
 import { type DataSource } from "@webstudio-is/sdk";
 import {
   findAvailableVariables,
+  systemResourceDescriptions,
   findUnsetVariableNames,
 } from "@webstudio-is/project-build/runtime";
 import { validateDataVariableName } from "~/builder/shared/data-variable-utils";
@@ -210,8 +211,7 @@ export const TypeField = ({
     {
       value: "assets-resource",
       label: getResourceTypeLabel("Assets resource"),
-      description:
-        "Loads all project assets by default, with optional filters, sorting, pagination, and file content.",
+      description: systemResourceDescriptions["assets-resource"],
     },
     {
       value: "email-resource",
@@ -222,13 +222,12 @@ export const TypeField = ({
     {
       value: "sitemap-resource",
       label: getResourceTypeLabel("Sitemap resource"),
-      description: "Resource that loads the sitemap data of the current site.",
+      description: systemResourceDescriptions["sitemap-resource"],
     },
     {
       value: "current-date-resource",
       label: getResourceTypeLabel("Current date resource"),
-      description:
-        "Provides current date information (year, month, day) normalized to midnight UTC. Time components are set to 00:00:00 to prevent React hydration errors.",
+      description: systemResourceDescriptions["current-date-resource"],
     },
   ];
   const options = new Map(optionsList.map((option) => [option.value, option]));

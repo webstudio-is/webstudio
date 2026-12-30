@@ -15,18 +15,24 @@
  */
 
 import { clamp } from "@react-aria/utils";
-import { css } from "../../stitches.config";
+import { css, globalCss } from "../../stitches.config";
 
 const scrubCursor = (caret: string, arrows: string, fallback: string) => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 32 32" fill="#fff" stroke="#111"><path paint-order="stroke" stroke-width="2" d="${caret}"/><path d="${arrows}"/></svg>`;
   const src = `data:image/svg+xml,${encodeURIComponent(svg)}`;
   const cursor = `url("${src}") 10 10, ${fallback}!important`;
-  const native = `${fallback}!important`;
+
   return {
     src,
     // The active root cursor must win over the handle’s native hover cursor.
     style: css({ cursor, "& *, &:root *": { cursor } }),
-    nativeStyle: css({ cursor: native, "*": { cursor: native } }),
+    fallback,
+    hoverStyle: globalCss({
+      [`[data-scrub-cursor="${fallback}"]`]: { cursor },
+      [`[data-scrub-cursor="native-${fallback}"]`]: {
+        cursor: `${fallback}!important`,
+      },
+    }),
   };
 };
 
@@ -206,9 +212,10 @@ export const numericScrubControl = (
 
   const cursor = cursors[direction];
   const cursorClass = cursor.style().toString();
-  const hoverCursorClass = options.nativeHoverCursor
-    ? cursor.nativeStyle().toString()
-    : cursorClass;
+  cursor.hoverStyle();
+  const hoverCursor = options.nativeHoverCursor
+    ? "native-" + cursor.fallback
+    : cursor.fallback;
   const canScrub = (node: EventTarget | null): node is Element =>
     node instanceof Element &&
     !node.matches(":disabled") &&
@@ -426,9 +433,10 @@ export const numericScrubControl = (
   let hovered: Element | undefined;
   const setHover = (node?: Element) => {
     if (node !== hovered) {
-      hovered?.classList.remove(hoverCursorClass);
+      // React may replace className while the pointer is stationary.
+      hovered?.removeAttribute("data-scrub-cursor");
       hovered = node;
-      hovered?.classList.add(hoverCursorClass);
+      hovered?.setAttribute("data-scrub-cursor", hoverCursor);
     }
   };
   // Spacing handles attach the control after the pointer has already entered.

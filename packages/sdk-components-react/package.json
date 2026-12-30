@@ -135,8 +135,9 @@
     "shiki": "4.4.1"
   },
   "devDependencies": {
-    "@paper-design/shaders-react": "0.0.84",
+    "@babel/parser": "7.29.7",
     "@lottie-animation-community/lottie-specs": "0.3.2",
+    "@paper-design/shaders-react": "0.0.84",
     "@testing-library/dom": "^10.4.0",
     "@testing-library/react": "^16.2.0",
     "@types/react": "^18.2.70",

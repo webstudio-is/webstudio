@@ -481,8 +481,30 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
         selector,
         getShaderOptions(shader, effect ? undefined : linked)
       );
-      return () => setPropOptions(selector, undefined);
-    }, [selector, setPropOptions, shader, effect, linked]);
+      let stale = false;
+      if (effect) {
+        import("./__generated__/paper-descriptions")
+          .then(({ paperDescriptions }) => {
+            if (!stale) {
+              setPropOptions(
+                selector,
+                getShaderOptions(
+                  shader,
+                  undefined,
+                  paperDescriptions[shaderName]
+                )
+              );
+            }
+          })
+          .catch((error) =>
+            console.error("Could not load shader descriptions", error)
+          );
+      }
+      return () => {
+        stale = true;
+        setPropOptions(selector, undefined);
+      };
+    }, [selector, setPropOptions, shader, shaderName, effect, linked]);
 
     return (
       <div {...props} ref={mergedRef}>

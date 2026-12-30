@@ -48,6 +48,8 @@ import {
 import { produceWithPatches } from "immer";
 import {
   browserInfoParameterName,
+  currentDateResourceUrl,
+  sitemapResourceUrl,
   createJsonStringifyProxy,
   formDataParameterName,
   isPlainObject,
@@ -197,6 +199,7 @@ export const serializeDataVariables = ({
     .map((dataSource) => ({
       id: dataSource.id,
       name: dataSource.name,
+      description: dataSource.description,
       scopeInstanceId: dataSource.scopeInstanceId,
       value: dataSource.value,
     })),
@@ -217,6 +220,7 @@ export const listDataVariables = (
         compact: {
           id: variable.id,
           name: variable.name,
+          description: variable.description,
           scopeInstanceId: variable.scopeInstanceId,
           valueType: variable.value.type,
         },
@@ -242,10 +246,13 @@ export const optionalResourceScopeInstanceIdInput = z
   .optional()
   .describe(resourceScopeInstanceIdDescription);
 
+export const variableDescriptionInput = z.string().trim().optional();
+
 export const dataVariableCreateInput = z.object({
   dataSourceId: runtimeGeneratedIdInput,
   scopeInstanceId: resourceScopeInstanceIdInput,
   name: z.string().min(1),
+  description: variableDescriptionInput,
   value: dataVariableValueInput,
 });
 
@@ -254,6 +261,7 @@ export const dataVariableUpdateInput = z.object({
   values: z.object({
     scopeInstanceId: optionalResourceScopeInstanceIdInput,
     name: z.string().min(1).optional(),
+    description: variableDescriptionInput,
     value: dataVariableValueInput.optional(),
   }),
 });
@@ -1454,16 +1462,19 @@ const createDataVariableValue = ({
   dataSourceId,
   scopeInstanceId,
   name,
+  description,
   value,
 }: {
   dataSourceId: DataSource["id"];
   scopeInstanceId: Instance["id"];
   name: DataSource["name"];
+  description?: string;
   value: DataVariable["value"];
 }): DataVariable => ({
   id: dataSourceId,
   scopeInstanceId,
   name,
+  ...(description && { description }),
   type: "variable",
   value,
 });
@@ -1472,12 +1483,14 @@ export const createDataVariableCreatePayload = ({
   dataSourceId,
   scopeInstanceId,
   name,
+  description,
   value,
   dataSources,
 }: {
   dataSourceId: DataSource["id"];
   scopeInstanceId: Instance["id"];
   name: DataSource["name"];
+  description?: string;
   value: DataVariable["value"];
   dataSources: Iterable<DataSource>;
 }) => {
@@ -1513,6 +1526,7 @@ export const createDataVariableCreatePayload = ({
               dataSourceId,
               scopeInstanceId,
               name,
+              description,
               value,
             }),
           },
@@ -1572,7 +1586,9 @@ export const createDataVariableUpdatePayload = ({
   dataSources,
 }: {
   variable: Pick<DataSource, "id" | "name" | "scopeInstanceId">;
-  values: Partial<Pick<DataVariable, "scopeInstanceId" | "name" | "value">>;
+  values: Partial<
+    Pick<DataVariable, "scopeInstanceId" | "name" | "description" | "value">
+  >;
   dataSources: Iterable<DataSource>;
 }) => {
   if (values.name !== undefined || values.scopeInstanceId !== undefined) {
@@ -1614,6 +1630,7 @@ export const createDataVariable = (
     dataSourceId,
     scopeInstanceId: input.scopeInstanceId,
     name: input.name,
+    description: input.description,
     value: input.value,
     dataSources: dataSources.values(),
   });
@@ -1631,6 +1648,7 @@ export const createDataVariable = (
     dataSourceId,
     scopeInstanceId: input.scopeInstanceId,
     name: input.name,
+    description: input.description,
     value: input.value,
   });
   return createRuntimeMutation({
@@ -1648,6 +1666,87 @@ export const createDataVariable = (
       "resources",
     ],
   });
+};
+
+const formVariableDescriptions: Record<string, string> = {
+  formData: "Submitted field values from this Form, keyed by input name.",
+  browserInfo:
+    "Visitor IP address, browser, language, and referrer available to this Form.",
+  formState: "The current Form state: initial, success, or error.",
+  formProgress:
+    "Submission activity, upload byte counts, and selected file details.",
+  results:
+    "Responses from selected actions, in order. Each includes the resource name, HTTP status code, and response body.",
+  errors:
+    "Errors from failed actions, in order. Each includes the resource name, HTTP status code, response body, and message.",
+};
+
+export const systemResourceDescriptions = {
+  "assets-resource":
+    "Loads all project assets by default, with optional filters, sorting, pagination, and file content.",
+  "sitemap-resource":
+    "Resource that loads the sitemap data of the current site.",
+  "current-date-resource":
+    "Provides current date information (year, month, day) normalized to midnight UTC. Time components are set to 00:00:00 to prevent React hydration errors.",
+};
+
+export const getVariableDescription = ({
+  variable,
+  instances,
+  resources,
+  props,
+  segments = [],
+}: {
+  variable: DataSource;
+  instances?: Instances;
+  resources?: Resources;
+  props?: Props;
+  segments?: readonly (string | number)[];
+}) => {
+  if (variable.description) {
+    return variable.description;
+  }
+  if (
+    isAnimationVariableId(variable.id) &&
+    segments.length === 1 &&
+    variable.scopeInstanceId
+  ) {
+    const action = findProp(
+      props?.values() ?? [],
+      variable.scopeInstanceId,
+      "action"
+    );
+    if (action?.type === "animationAction") {
+      return action.value.animations.find(
+        ({ name }) => name?.trim() === segments[0]
+      )?.description;
+    }
+  }
+  const component = instances?.get(variable.scopeInstanceId ?? "")?.component;
+  if (variable.type === "resource") {
+    const resource = resources?.get(variable.resourceId);
+    if (resource?.control === "system") {
+      if (isAssetsResource(resource)) {
+        return systemResourceDescriptions["assets-resource"];
+      }
+      if (resource.url === JSON.stringify(currentDateResourceUrl)) {
+        return systemResourceDescriptions["current-date-resource"];
+      }
+      if (resource.url === JSON.stringify(sitemapResourceUrl)) {
+        return systemResourceDescriptions["sitemap-resource"];
+      }
+    }
+    return;
+  }
+  if (
+    component === "ResourceForm" &&
+    Object.hasOwn(formVariableDescriptions, variable.name)
+  ) {
+    return formVariableDescriptions[variable.name];
+  }
+  if (component === "WebhookForm" && variable.name === "formState") {
+    return formVariableDescriptions.formState;
+  }
 };
 
 export const isManagedFormParameter = (
@@ -1727,9 +1826,10 @@ export const updateDataVariable = (
   if (error) {
     return throwBuilderRuntimeError("BAD_REQUEST", error.message);
   }
-  const { value, ...metadataValues } = input.values;
+  const { value, description, ...metadataValues } = input.values;
   if (
     dataSource.type === "resource" &&
+    description === undefined &&
     value === undefined &&
     (metadataValues.scopeInstanceId === undefined ||
       metadataValues.scopeInstanceId === dataSource.scopeInstanceId)
@@ -1747,6 +1847,7 @@ export const updateDataVariable = (
             dataSourceId: dataSource.id,
             scopeInstanceId,
             name: dataSource.name,
+            description: dataSource.description,
             value,
           }),
           ...metadataValues,
@@ -1756,6 +1857,12 @@ export const updateDataVariable = (
           ...metadataValues,
           ...(value === undefined ? {} : { value }),
         };
+  if (description) {
+    nextDataSource.description = description;
+  }
+  if (description === "") {
+    delete nextDataSource.description;
+  }
   return createRuntimeMutation({
     payload: createDataSourceUpsertPayload({
       ...state,
@@ -2049,6 +2156,7 @@ export const resourceCreateInput = z
     dataSourceId: runtimeGeneratedIdInput,
     scopeInstanceId: optionalResourceScopeInstanceIdInput,
     dataSourceName: z.string().optional(),
+    dataSourceDescription: variableDescriptionInput,
     exposeAsDataSource: exposeAsDataSourceInput,
   })
   .superRefine((input, context) => {
@@ -2070,6 +2178,7 @@ export const resourceUpdateInput = z.object({
   resourceId: z.string(),
   values: resourceFieldsUpdateInput,
   dataSourceName: z.string().optional(),
+  dataSourceDescription: variableDescriptionInput,
   scopeInstanceId: optionalResourceScopeInstanceIdInput,
   exposeAsDataSource: exposeAsDataSourceInput,
 });
@@ -2108,6 +2217,7 @@ export const resourceUpsertInput = z.object({
   dataSourceId: z.string().optional(),
   scopeInstanceId: z.string(),
   dataSourceName: z.string().optional(),
+  dataSourceDescription: variableDescriptionInput,
 });
 
 export const resourcePropUpsertInput = z.object({
@@ -2603,16 +2713,19 @@ const createResourceDataSource = ({
   dataSourceId,
   scopeInstanceId,
   name,
+  description,
   resourceId,
 }: {
   dataSourceId: DataSource["id"];
   scopeInstanceId: Instance["id"];
   name: DataSource["name"];
+  description?: string;
   resourceId: Resource["id"];
 }): DataSource => ({
   id: dataSourceId,
   scopeInstanceId,
   name,
+  ...(description && { description }),
   type: "resource",
   resourceId,
 });
@@ -2681,6 +2794,7 @@ export const upsertResourceMutable = ({
   dataSourceId,
   scopeInstanceId,
   dataSourceName,
+  dataSourceDescription,
   exposeAsDataSource = scopeInstanceId !== undefined,
 }: {
   data: Pick<
@@ -2693,6 +2807,7 @@ export const upsertResourceMutable = ({
   dataSourceId?: DataSource["id"];
   scopeInstanceId?: Instance["id"];
   dataSourceName?: DataSource["name"];
+  dataSourceDescription?: string;
   exposeAsDataSource?: boolean;
 }) => {
   data.resources.set(resource.id, resource);
@@ -2721,9 +2836,12 @@ export const upsertResourceMutable = ({
     dataSourceId !== undefined &&
     scopeInstanceId !== undefined
   ) {
+    const description =
+      dataSourceDescription ?? data.dataSources.get(dataSourceId)?.description;
     data.dataSources.set(
       dataSourceId,
       createResourceDataSource({
+        description,
         dataSourceId,
         scopeInstanceId,
         name: dataSourceName ?? resource.name,
@@ -2750,6 +2868,7 @@ export const createResourceUpsertPatchPayload = ({
   dataSourceId,
   scopeInstanceId,
   dataSourceName,
+  dataSourceDescription,
   exposeAsDataSource,
 }: {
   build: Pick<
@@ -2768,6 +2887,7 @@ export const createResourceUpsertPatchPayload = ({
   dataSourceId?: DataSource["id"];
   scopeInstanceId?: Instance["id"];
   dataSourceName?: DataSource["name"];
+  dataSourceDescription?: string;
   exposeAsDataSource?: boolean;
 }) => {
   const before = createWebstudioDataFromBuild({ build });
@@ -2778,6 +2898,7 @@ export const createResourceUpsertPatchPayload = ({
       dataSourceId,
       scopeInstanceId,
       dataSourceName,
+      dataSourceDescription,
       exposeAsDataSource,
     });
   }).payload;
@@ -3053,6 +3174,7 @@ export const serializeResources = ({
           url: resource.url,
           scopeInstanceId: dataSource?.scopeInstanceId,
           exposedAsDataSource: dataSource !== undefined,
+          dataSourceDescription: dataSource?.description,
           dataSourceId: dataSource?.id,
         };
       }),
@@ -3163,6 +3285,7 @@ export const createResource = (
       dataSourceId,
       scopeInstanceId: input.scopeInstanceId,
       dataSourceName: input.dataSourceName,
+      dataSourceDescription: input.dataSourceDescription,
       exposeAsDataSource,
     }),
     result: {
@@ -3213,6 +3336,7 @@ export const updateResource = (
     clearBody === false &&
     Object.values(values).every((value) => value === undefined) &&
     input.dataSourceName === undefined &&
+    input.dataSourceDescription === undefined &&
     input.scopeInstanceId === undefined &&
     input.exposeAsDataSource === undefined
   ) {
@@ -3303,6 +3427,7 @@ export const updateResource = (
       dataSourceId,
       scopeInstanceId,
       dataSourceName: input.dataSourceName ?? dataSource?.name,
+      dataSourceDescription: input.dataSourceDescription,
       exposeAsDataSource,
     }),
     result: {
@@ -3462,6 +3587,7 @@ export const upsertResource = (
       dataSourceId,
       scopeInstanceId: input.scopeInstanceId,
       dataSourceName: input.dataSourceName,
+      dataSourceDescription: input.dataSourceDescription,
     }),
     result: { resourceId, dataSourceId },
     invalidatesNamespaces: [

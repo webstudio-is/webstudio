@@ -332,7 +332,6 @@ const ObjectPanel = ({
       if (!meta || !prefix) {
         return null;
       }
-      const label = all ? title : "Value";
       const propName = prefix + "value";
       const prop = saved.get(propName);
       if (!design && !prop) {
@@ -438,40 +437,34 @@ const ObjectPanel = ({
       };
       if (meta.control === "color") {
         return (
-          <PropertyLabelContext.Provider value={label}>
-            <TextControl
-              {...control}
-              meta={{
-                type: "string",
-                control: "text",
-                required: false,
-                label,
-              }}
-              renderInput={(readOnly) => (
-                <ObjectColor
-                  instanceKey={instanceKey}
-                  instanceId={instanceId}
-                  name={propName}
-                  previewPath={
-                    child.prefix
-                      ? undefined
-                      : { name: prefix + "path", value: name }
-                  }
-                  text={typeof computedValue === "string" ? computedValue : ""}
-                  disabled={readOnly}
-                  onChange={control.onChange}
-                  onReset={() => remove([propName])}
-                />
-              )}
-            />
-          </PropertyLabelContext.Provider>
+          <TextControl
+            {...control}
+            meta={{
+              type: "string",
+              control: "text",
+              required: false,
+              label: title,
+            }}
+            renderInput={(readOnly) => (
+              <ObjectColor
+                instanceKey={instanceKey}
+                instanceId={instanceId}
+                name={propName}
+                previewPath={
+                  child.prefix
+                    ? undefined
+                    : { name: prefix + "path", value: name }
+                }
+                text={typeof computedValue === "string" ? computedValue : ""}
+                disabled={readOnly}
+                onChange={control.onChange}
+                onReset={() => remove([propName])}
+              />
+            )}
+          />
         );
       }
-      return (
-        <PropertyLabelContext.Provider value={label}>
-          {renderControl({ ...control, meta: { ...meta, label } })}
-        </PropertyLabelContext.Provider>
-      );
+      return renderControl({ ...control, meta: { ...meta, label: title } });
     };
     const removeChild = () => {
       const prefixes = new Set<string>();
@@ -507,34 +500,44 @@ const ObjectPanel = ({
     if (!design && nestedPanel) {
       return nestedPanel;
     }
-    if (all && meta && !nested && editable) {
-      return (
-        <Flex key={name} direction="column" gap="1">
-          {name !== names[0] && <Separator />}
-          {renderValue()}
-        </Flex>
-      );
-    }
+    const value = editable && !nested && renderValue();
     return (
       <Flex key={name} direction="column" gap="1">
         {name !== names[0] && <Separator />}
         <Flex justify="between" align="center" gap="2">
-          {nestedPanel || (
-            <Text
-              id={childLabelId}
-              truncate
-              title={title}
-              css={{ minWidth: 0 }}
-            >
-              {title}
-            </Text>
+          {value ? (
+            <Box css={{ flex: "1 1 0%", minWidth: 0 }}>
+              <PropertyLabelContext.Provider
+                value={{
+                  label: title,
+                  description: meta?.description,
+                  hasDefault:
+                    meta?.defaultValue !== undefined ||
+                    context.options?.[namespace]?.properties !== undefined,
+                }}
+              >
+                {value}
+              </PropertyLabelContext.Provider>
+            </Box>
+          ) : (
+            nestedPanel || (
+              <Text
+                id={childLabelId}
+                truncate
+                title={title}
+                css={{ minWidth: 0 }}
+              >
+                {title}
+              </Text>
+            )
           )}
-          {design && node.children.has(name) && (
+          {design && !(all && value) && node.children.has(name) && (
             <SmallIconButton
               type="button"
               variant="destructive"
               aria-label="Remove"
-              aria-describedby={childLabelId}
+              aria-describedby={value ? undefined : childLabelId}
+              aria-description={value ? title : undefined}
               icon={<MinusIcon />}
               onClick={removeChild}
             />
@@ -545,7 +548,6 @@ const ObjectPanel = ({
             {missingMessage}
           </Text>
         )}
-        {editable && !nested && renderValue()}
       </Flex>
     );
   };
@@ -670,7 +672,7 @@ const ObjectPanel = ({
     <ResponsiveLayout
       fitContent
       label={
-        <PropertyLabelContext.Provider value={label}>
+        <PropertyLabelContext.Provider value={{ label }}>
           <PropertyLabel
             name={context.resetProp ?? marker ?? namespace}
             metaName={namespace}

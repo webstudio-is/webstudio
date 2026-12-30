@@ -97,6 +97,12 @@ test.each(["new", "existing"] as const)(
       expect(current).not.toBeNull();
       return current!;
     });
+    await act(async () =>
+      userEvent.fill(
+        dialog.querySelector('[name="description"]')!,
+        "Delivery notes"
+      )
+    );
     if (mode === "new") {
       await act(async () =>
         userEvent.fill(dialog.querySelector('input[name="name"]')!, "Notify")
@@ -147,6 +153,9 @@ test.each(["new", "existing"] as const)(
       .toBeNull();
     expect($resources.get().size).toBe(1);
     expect($dataSources.get().size).toBe(1);
+    expect(Array.from($dataSources.get().values())[0].description).toBe(
+      "Delivery notes"
+    );
     expect(Array.from($resources.get().values())[0].email).toMatchObject({
       sender: "Acme <acme@example.com>",
       subject: JSON.stringify("Draft subject"),

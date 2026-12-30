@@ -21,11 +21,7 @@ import {
 } from "~/shared/nano-states";
 import { getPropIdsToDelete } from "@webstudio-is/project-build/runtime";
 import { $props } from "~/shared/sync/data-stores";
-import {
-  $selectedInstanceInitialPropNames,
-  $selectedInstancePropsMetas,
-  humanizeAttribute,
-} from "./shared";
+import { $selectedInstancePropsMetas, humanizeAttribute } from "./shared";
 
 export const useIsBindingResetForbidden = () => {
   const isContentMode = useStore($isContentMode);
@@ -84,16 +80,25 @@ const deleteProp = (name: string) => {
 const useIsResettable = (name: string) => {
   const store = useMemo(() => {
     return computed(
-      [$selectedInstanceInitialPropNames],
-      (initialPropNames) => name === showAttribute || initialPropNames.has(name)
+      [
+        $selectedInstancePropsMetas,
+        $selectedInstanceSelector,
+        $instancePropOptions,
+      ],
+      (metas, selector, options) =>
+        name === showAttribute ||
+        metas.get(name)?.defaultValue !== undefined ||
+        (selector !== undefined &&
+          metas.get(name)?.control === "select" &&
+          options.get(selector.join(","))?.[name]?.value !== undefined)
     );
   }, [name]);
   return useStore(store);
 };
 
-export const PropertyLabelContext = createContext<string | undefined>(
-  undefined
-);
+export const PropertyLabelContext = createContext<
+  { label: string; description?: string; hasDefault?: boolean } | undefined
+>(undefined);
 
 export const PropertyLabel = ({
   id,
@@ -124,13 +129,11 @@ export const PropertyLabel = ({
     [metaName]
   );
   const description = useStore(descriptionStore);
-  const label =
-    useContext(PropertyLabelContext) ??
-    propMeta?.label ??
-    humanizeAttribute(name);
+  const context = useContext(PropertyLabelContext);
+  const label = context?.label ?? propMeta?.label ?? humanizeAttribute(name);
   // not existing properties cannot be deleted
   const isDeletable = prop !== undefined;
-  const isResettable = useIsResettable(metaName);
+  const isResettable = useIsResettable(metaName) || context?.hasDefault;
   const isBindingResetForbidden = useIsBindingResetForbidden();
   const canDelete =
     deletable &&
@@ -152,7 +155,9 @@ export const PropertyLabel = ({
       content={
         <>
           <Text variant="titles">{label}</Text>
-          {propMeta?.description && <Text>{propMeta.description}</Text>}
+          {(context?.description ?? propMeta?.description) && (
+            <Text>{context?.description ?? propMeta?.description}</Text>
+          )}
           {description && <Text>{description}</Text>}
           {readOnly && (
             <Flex gap="1">

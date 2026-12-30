@@ -8725,6 +8725,9 @@ export const runtimeOperationContractData = [
                               name: {
                                 type: "string",
                               },
+                              description: {
+                                type: "string",
+                              },
                               value: {
                                 anyOf: [
                                   {
@@ -8798,6 +8801,9 @@ export const runtimeOperationContractData = [
                               name: {
                                 type: "string",
                               },
+                              description: {
+                                type: "string",
+                              },
                             },
                             required: ["type", "id", "name"],
                           },
@@ -8815,6 +8821,9 @@ export const runtimeOperationContractData = [
                                 type: "string",
                               },
                               name: {
+                                type: "string",
+                              },
+                              description: {
                                 type: "string",
                               },
                               resourceId: {
@@ -12343,6 +12352,9 @@ export const runtimeOperationContractData = [
                               name: {
                                 type: "string",
                               },
+                              description: {
+                                type: "string",
+                              },
                               value: {
                                 anyOf: [
                                   {
@@ -12416,6 +12428,9 @@ export const runtimeOperationContractData = [
                               name: {
                                 type: "string",
                               },
+                              description: {
+                                type: "string",
+                              },
                             },
                             required: ["type", "id", "name"],
                           },
@@ -12433,6 +12448,9 @@ export const runtimeOperationContractData = [
                                 type: "string",
                               },
                               name: {
+                                type: "string",
+                              },
+                              description: {
                                 type: "string",
                               },
                               resourceId: {
@@ -16080,6 +16098,9 @@ export const runtimeOperationContractData = [
                               name: {
                                 type: "string",
                               },
+                              description: {
+                                type: "string",
+                              },
                               value: {
                                 anyOf: [
                                   {
@@ -16153,6 +16174,9 @@ export const runtimeOperationContractData = [
                               name: {
                                 type: "string",
                               },
+                              description: {
+                                type: "string",
+                              },
                             },
                             required: ["type", "id", "name"],
                           },
@@ -16170,6 +16194,9 @@ export const runtimeOperationContractData = [
                                 type: "string",
                               },
                               name: {
+                                type: "string",
+                              },
+                              description: {
                                 type: "string",
                               },
                               resourceId: {
@@ -19698,6 +19725,9 @@ export const runtimeOperationContractData = [
                               name: {
                                 type: "string",
                               },
+                              description: {
+                                type: "string",
+                              },
                               value: {
                                 anyOf: [
                                   {
@@ -19771,6 +19801,9 @@ export const runtimeOperationContractData = [
                               name: {
                                 type: "string",
                               },
+                              description: {
+                                type: "string",
+                              },
                             },
                             required: ["type", "id", "name"],
                           },
@@ -19788,6 +19821,9 @@ export const runtimeOperationContractData = [
                                 type: "string",
                               },
                               name: {
+                                type: "string",
+                              },
+                              description: {
                                 type: "string",
                               },
                               resourceId: {
@@ -26239,6 +26275,9 @@ export const runtimeOperationContractData = [
                                     name: {
                                       type: "string",
                                     },
+                                    description: {
+                                      type: "string",
+                                    },
                                     value: {
                                       anyOf: [
                                         {
@@ -26312,6 +26351,9 @@ export const runtimeOperationContractData = [
                                     name: {
                                       type: "string",
                                     },
+                                    description: {
+                                      type: "string",
+                                    },
                                   },
                                   required: ["type", "id", "name"],
                                 },
@@ -26329,6 +26371,9 @@ export const runtimeOperationContractData = [
                                       type: "string",
                                     },
                                     name: {
+                                      type: "string",
+                                    },
+                                    description: {
                                       type: "string",
                                     },
                                     resourceId: {
@@ -30067,6 +30112,9 @@ export const runtimeOperationContractData = [
                                     name: {
                                       type: "string",
                                     },
+                                    description: {
+                                      type: "string",
+                                    },
                                     value: {
                                       anyOf: [
                                         {
@@ -30140,6 +30188,9 @@ export const runtimeOperationContractData = [
                                     name: {
                                       type: "string",
                                     },
+                                    description: {
+                                      type: "string",
+                                    },
                                   },
                                   required: ["type", "id", "name"],
                                 },
@@ -30157,6 +30208,9 @@ export const runtimeOperationContractData = [
                                       type: "string",
                                     },
                                     name: {
+                                      type: "string",
+                                    },
+                                    description: {
                                       type: "string",
                                     },
                                     resourceId: {
@@ -33761,6 +33815,7 @@ export const runtimeOperationContractData = [
               "props",
               "styles",
               "bindings",
+              "variables",
               "children",
               "sources",
               "ancestors",
@@ -39058,6 +39113,32 @@ export const runtimeOperationContractData = [
             ],
           },
         },
+        variables: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              id: {
+                type: "string",
+              },
+              name: {
+                type: "string",
+              },
+              type: {
+                type: "string",
+                enum: ["variable", "resource", "parameter"],
+              },
+              scopeInstanceId: {
+                type: "string",
+              },
+              description: {
+                type: "string",
+              },
+            },
+            required: ["id", "name", "type"],
+            additionalProperties: {},
+          },
+        },
         sources: {
           type: "array",
           items: {
@@ -41765,6 +41846,8 @@ export const runtimeOperationContractData = [
       },
     },
     readNamespaces: [
+      "dataSources",
+      "resources",
       "instances",
       "props",
       "styles",
@@ -45861,6 +45944,9 @@ export const runtimeOperationContractData = [
                               name: {
                                 type: "string",
                               },
+                              description: {
+                                type: "string",
+                              },
                               value: {
                                 anyOf: [
                                   {
@@ -45934,6 +46020,9 @@ export const runtimeOperationContractData = [
                               name: {
                                 type: "string",
                               },
+                              description: {
+                                type: "string",
+                              },
                             },
                             required: ["type", "id", "name"],
                           },
@@ -45951,6 +46040,9 @@ export const runtimeOperationContractData = [
                                 type: "string",
                               },
                               name: {
+                                type: "string",
+                              },
+                              description: {
                                 type: "string",
                               },
                               resourceId: {
@@ -49564,6 +49656,9 @@ export const runtimeOperationContractData = [
                               name: {
                                 type: "string",
                               },
+                              description: {
+                                type: "string",
+                              },
                               value: {
                                 anyOf: [
                                   {
@@ -49637,6 +49732,9 @@ export const runtimeOperationContractData = [
                               name: {
                                 type: "string",
                               },
+                              description: {
+                                type: "string",
+                              },
                             },
                             required: ["type", "id", "name"],
                           },
@@ -49654,6 +49752,9 @@ export const runtimeOperationContractData = [
                                 type: "string",
                               },
                               name: {
+                                type: "string",
+                              },
+                              description: {
                                 type: "string",
                               },
                               resourceId: {
@@ -57084,6 +57185,9 @@ export const runtimeOperationContractData = [
                       name: {
                         type: "string",
                       },
+                      description: {
+                        type: "string",
+                      },
                       value: {
                         anyOf: [
                           {
@@ -57157,6 +57261,9 @@ export const runtimeOperationContractData = [
                       name: {
                         type: "string",
                       },
+                      description: {
+                        type: "string",
+                      },
                     },
                     required: ["type", "id", "name"],
                   },
@@ -57174,6 +57281,9 @@ export const runtimeOperationContractData = [
                         type: "string",
                       },
                       name: {
+                        type: "string",
+                      },
+                      description: {
                         type: "string",
                       },
                       resourceId: {
@@ -63424,6 +63534,9 @@ export const runtimeOperationContractData = [
                       name: {
                         type: "string",
                       },
+                      description: {
+                        type: "string",
+                      },
                       value: {
                         anyOf: [
                           {
@@ -63497,6 +63610,9 @@ export const runtimeOperationContractData = [
                       name: {
                         type: "string",
                       },
+                      description: {
+                        type: "string",
+                      },
                     },
                     required: ["type", "id", "name"],
                   },
@@ -63514,6 +63630,9 @@ export const runtimeOperationContractData = [
                         type: "string",
                       },
                       name: {
+                        type: "string",
+                      },
+                      description: {
                         type: "string",
                       },
                       resourceId: {
@@ -79495,6 +79614,9 @@ export const runtimeOperationContractData = [
           items: {
             type: "object",
             properties: {
+              description: {
+                type: "string",
+              },
               id: {
                 type: "string",
               },
@@ -79628,6 +79750,9 @@ export const runtimeOperationContractData = [
           type: "string",
           minLength: 1,
         },
+        description: {
+          type: "string",
+        },
         value: {
           anyOf: [
             {
@@ -79733,6 +79858,9 @@ export const runtimeOperationContractData = [
             name: {
               type: "string",
               minLength: 1,
+            },
+            description: {
+              type: "string",
             },
             value: {
               anyOf: [
@@ -79945,6 +80073,9 @@ export const runtimeOperationContractData = [
           items: {
             type: "object",
             properties: {
+              dataSourceDescription: {
+                type: "string",
+              },
               id: {
                 type: "string",
               },
@@ -80053,6 +80184,9 @@ export const runtimeOperationContractData = [
           items: {
             type: "object",
             properties: {
+              dataSourceDescription: {
+                type: "string",
+              },
               resourceId: {
                 type: "string",
               },
@@ -80454,6 +80588,9 @@ export const runtimeOperationContractData = [
         resource: {
           type: "object",
           properties: {
+            dataSourceDescription: {
+              type: "string",
+            },
             resourceId: {
               type: "string",
             },
@@ -81139,6 +81276,9 @@ export const runtimeOperationContractData = [
         dataSourceName: {
           type: "string",
         },
+        dataSourceDescription: {
+          type: "string",
+        },
       },
       required: ["name", "scopeInstanceId"],
       $defs: {
@@ -81713,6 +81853,9 @@ export const runtimeOperationContractData = [
         dataSourceName: {
           type: "string",
         },
+        dataSourceDescription: {
+          type: "string",
+        },
       },
       required: ["resourceId", "values"],
       $defs: {
@@ -82132,6 +82275,9 @@ export const runtimeOperationContractData = [
         dataSourceName: {
           type: "string",
         },
+        dataSourceDescription: {
+          type: "string",
+        },
         exposeAsDataSource: {
           description:
             "Expose the resource as render-time data. Scoped GET resources default to true; write resources default to false.",
@@ -82430,6 +82576,9 @@ export const runtimeOperationContractData = [
           required: [],
         },
         dataSourceName: {
+          type: "string",
+        },
+        dataSourceDescription: {
           type: "string",
         },
         scopeInstanceId: {
@@ -82841,6 +82990,9 @@ export const runtimeOperationContractData = [
           type: "string",
         },
         dataSourceName: {
+          type: "string",
+        },
+        dataSourceDescription: {
           type: "string",
         },
       },
