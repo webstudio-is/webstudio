@@ -9,7 +9,7 @@ import {
   Text,
 } from "@webstudio-is/design-system";
 import { AlertIcon } from "@webstudio-is/icons";
-import type { Prop, PropMeta } from "@webstudio-is/sdk";
+import type { Prop } from "@webstudio-is/sdk";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import {
   $authPermit,
@@ -76,11 +76,6 @@ const deleteProp = (name: string) => {
   });
 };
 
-const hasDefault = (meta: PropMeta): boolean =>
-  meta.defaultValue !== undefined ||
-  (meta.control === "object" &&
-    Object.values(meta.properties).some(hasDefault));
-
 const useIsResettable = (name: string) => {
   const store = useMemo(() => {
     return computed(
@@ -93,7 +88,8 @@ const useIsResettable = (name: string) => {
         const meta = metas.get(name);
         const discovered = selector && options.get(selector.join(","))?.[name];
         return (
-          (meta !== undefined && hasDefault(meta)) ||
+          meta?.defaultValue !== undefined ||
+          meta?.control === "object" ||
           discovered?.value !== undefined ||
           discovered?.properties !== undefined
         );

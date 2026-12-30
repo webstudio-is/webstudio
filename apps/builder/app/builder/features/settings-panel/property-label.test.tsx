@@ -8,7 +8,6 @@ import {
   coreMetas,
   type Instance,
   type Prop,
-  type PropMeta,
 } from "@webstudio-is/sdk";
 import {
   $authPermit,
@@ -335,63 +334,36 @@ test.each([
   }
 );
 
-test.each(["static", "discovered"] as const)(
-  "recognizes nested %s object defaults",
-  (source) => {
-    const nested: PropMeta = {
-      type: "object",
-      control: "object",
-      required: false,
-      properties: {
-        nested: {
-          type: "object",
-          control: "object",
-          required: false,
-          properties: {
-            enabled: {
-              type: "boolean",
-              control: "boolean",
-              required: false,
-              defaultValue: false,
-            },
-          },
-        },
-      },
-    };
-    act(() => {
-      $registeredComponentMetas.set(
-        new Map([
-          [
-            blockComponent,
-            {
-              ...coreMetas[blockComponent],
-              props: {
-                ...coreMetas[blockComponent].props,
-                settings: {
-                  ...nested,
-                  properties: source === "static" ? nested.properties : {},
-                },
+test("uses reset when an object's fallback is unknown", () => {
+  act(() => {
+    $registeredComponentMetas.set(
+      new Map([
+        [
+          blockComponent,
+          {
+            ...coreMetas[blockComponent],
+            props: {
+              ...coreMetas[blockComponent].props,
+              settings: {
+                type: "object",
+                control: "object",
+                required: false,
+                properties: {},
               },
             },
-          ],
-        ])
-      );
-      setPropOptions(block.id, {
-        settings: {
-          options: [],
-          properties: source === "discovered" ? nested.properties : {},
-        },
-      });
-      root.render(
-        <TooltipProvider>
-          <PropertyLabel name={contentBlockSourceProp} metaName="settings" />
-        </TooltipProvider>
-      );
-    });
-    act(() => container.querySelector("button")!.click());
-    expect(document.body.textContent).toContain("Reset value");
-  }
-);
+          },
+        ],
+      ])
+    );
+    root.render(
+      <TooltipProvider>
+        <PropertyLabel name={contentBlockSourceProp} metaName="settings" />
+      </TooltipProvider>
+    );
+  });
+  act(() => container.querySelector("button")!.click());
+  expect(document.body.textContent).toContain("Reset value");
+});
 
 test.each([
   { hasDefault: true, action: "Reset value" },
