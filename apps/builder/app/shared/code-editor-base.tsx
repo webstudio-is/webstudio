@@ -698,7 +698,11 @@ export const EditorContent = ({
 };
 
 const editorDialogControlStyle = css({
+  display: "grid",
   position: "relative",
+  "& > :first-child": {
+    gridArea: "1 / 1",
+  },
   "&:hover, &:focus-within": {
     [maximizeIconVisibilityVar]: "visible",
   },
@@ -718,9 +722,14 @@ export const EditorDialogButton = forwardRef<
       {...props}
       ref={ref}
       css={{
-        position: "absolute",
-        top: 4,
-        right: 4,
+        position: "sticky",
+        top: 0,
+        gridArea: "1 / 1",
+        justifySelf: "end",
+        alignSelf: "start",
+        marginTop: 4,
+        marginRight: 4,
+        zIndex: 1,
         visibility: cssVar(maximizeIconVisibilityVar, "hidden"),
       }}
     >
