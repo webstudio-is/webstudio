@@ -1,4 +1,8 @@
-# Shader
+---
+description: Create animated visual effects with presets or custom shaders.
+---
+
+# 🌈 Shader
 
 Use **Shader** to draw a moving gradient, add a texture or distort an image. Start with a preset or supply a fragment shader, a small program that calculates the color of each pixel.
 

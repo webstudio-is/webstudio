@@ -1,4 +1,8 @@
-# Lottie
+---
+description: Play and control Lottie animations from JSON or .lottie files.
+---
+
+# 🎞️ Lottie
 
 Add **Lottie** from the **Components** panel. In **Settings**, upload a JSON or `.lottie` file or paste its URL. If you host the file elsewhere, the host must allow cross-origin requests from the Builder and your published site. If the file contains several animations, choose one under **Animation**.
 

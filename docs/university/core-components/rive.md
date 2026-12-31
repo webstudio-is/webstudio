@@ -1,4 +1,8 @@
-# Rive
+---
+description: Add interactive Rive animations and control their properties.
+---
+
+# 🪄 Rive
 
 Add **Rive** from the **Components** panel. In **Settings**, choose a `.riv` asset or paste its URL. If you host the file elsewhere, the host must allow cross-origin requests from the Builder and your published site. Rive files can use embedded assets or assets hosted by Rive. Assets referenced elsewhere need to be embedded before upload.
 

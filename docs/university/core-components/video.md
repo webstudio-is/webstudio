@@ -2,7 +2,7 @@
 description: Play a video file on its own or control playback with an Animation Group.
 ---
 
-# Video
+# 🎥 Video
 
 Use **Video** for a file you upload or host yourself. For a video hosted on [YouTube](youtube.md) or [Vimeo](vimeo.md), use the matching component.
 
