@@ -95,7 +95,8 @@ export const AnimationBindings = /* @__PURE__ */ forwardRef<
         anchor,
         (value) => {
           setSnapshot((previous) => {
-            const current = previous?.sources === sources ? previous.values : [];
+            const current =
+              previous?.sources === sources ? previous.values : [];
             if (current[index] === value) {
               return previous;
             }
@@ -117,16 +118,13 @@ export const AnimationBindings = /* @__PURE__ */ forwardRef<
   // Generated JSX uses a fragment for conditional rendering. Forward the
   // props and refs added by asChild triggers and playback wrappers to its child.
   const rendered = children(
-    useMemo(
-      () => {
-        const values = snapshot?.sources === sources ? snapshot.values : [];
-        return sources.map((source, index) => {
-          const value = values[index] ?? source?.initialValues;
-          return value && createJsonStringifyProxy(value, { readOnly: true });
-        });
-      },
-      [sources, snapshot]
-    )
+    useMemo(() => {
+      const values = snapshot?.sources === sources ? snapshot.values : [];
+      return sources.map((source, index) => {
+        const value = values[index] ?? source?.initialValues;
+        return value && createJsonStringifyProxy(value, { readOnly: true });
+      });
+    }, [sources, snapshot])
   );
   const child =
     isValidElement(rendered) && rendered.type === Fragment

@@ -883,7 +883,9 @@ test("a direct Show binding does not remount its own hidden target", async () =>
                 const visible = (group?.Fade.progress ?? 0) < 0.5;
                 visibility.push(visible);
                 return visible ? (
-                  <section style={{ position: "sticky", top: 0, height: 200 }} />
+                  <section
+                    style={{ position: "sticky", top: 0, height: 200 }}
+                  />
                 ) : null;
               }}
             </AnimationBindings>
@@ -892,7 +894,9 @@ test("a direct Show binding does not remount its own hidden target", async () =>
         </>
       )
     );
-    await vi.waitFor(() => expect(scrollport.querySelector("section")).not.toBeNull());
+    await vi.waitFor(() =>
+      expect(scrollport.querySelector("section")).not.toBeNull()
+    );
     visibility.length = 0;
     scrollport.scrollTop = 1800;
     await vi.waitFor(() => expect(visibility).toContain(false));
