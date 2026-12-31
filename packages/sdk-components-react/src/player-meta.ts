@@ -20,7 +20,7 @@ export const playerSource = (accept: string, description?: string) =>
     contentMode: true,
   }) satisfies PropMeta;
 
-export const playerObject = (label: string, description?: string) =>
+export const playerObject = (label: string, description: string) =>
   ({
     label,
     description,
@@ -40,11 +40,33 @@ export const playerSelect = (label: string, description: string) =>
     options: [],
   }) satisfies PropMeta;
 
-export const playerDescriptions = {
-  alt: "Describe the animation or its action for people who use screen readers.",
-  autoplay: "Start playing when the animation loads.",
-  fit: "Choose how the animation fits inside the available space.",
-  stateMachine:
-    "Choose the state machine that controls how the animation responds to interactions.",
-  inputs: "Set values or trigger events in the selected state machine.",
-};
+export const animationPlayerProps = (props: Record<string, PropMeta>) => ({
+  ...props,
+  alt: {
+    ...props.alt,
+    label: "Alt",
+    description:
+      "Describe the animation or its action for people who use screen readers.",
+    contentMode: true,
+  },
+  autoplay: {
+    ...props.autoplay,
+    label: "Autoplay",
+    description: "Start playing when the animation loads.",
+  },
+  fit: {
+    ...props.fit,
+    label: "Fit",
+    description: "Choose how the animation fits inside the available space.",
+  },
+  stateMachine: playerSelect(
+    "State machine",
+    "Choose the state machine that controls how the animation responds to interactions."
+  ),
+});
+
+export const stateMachineInputs = (label: string) =>
+  playerObject(
+    label,
+    "Set values or trigger events in the selected state machine."
+  );

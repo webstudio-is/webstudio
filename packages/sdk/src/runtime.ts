@@ -135,10 +135,6 @@ export const projectObjectProps = <T>({
     result.delete(name);
   }
   for (const [namespace, group] of fields) {
-    const meta = metas?.[namespace];
-    if (meta?.control !== "object") {
-      continue;
-    }
     const root = getObjectPropTree({ namespace, values: group });
     if ((!root.prefix && !root.children.size) || values.has(namespace)) {
       continue;
@@ -147,11 +143,10 @@ export const projectObjectProps = <T>({
       const entries = new Map<string, T>();
       for (const [name, child] of node.children) {
         const { prefix } = child;
-        if (prefix) {
-          if (group.has(prefix + "value") && values.has(prefix + "value")) {
-            entries.set(name, values.get(prefix + "value")!);
-            continue;
-          }
+        const key = prefix && prefix + "value";
+        if (key && group.has(key) && values.has(key)) {
+          entries.set(name, values.get(key)!);
+          continue;
         }
         if (
           child.children.size ||
@@ -227,7 +222,7 @@ export const getInitialAnimationValues = (action?: AnimationAction) => {
   const values = new Map<
     string,
     {
-      progress: number | undefined;
+      progress: number;
       currentIteration: number | undefined;
       overallProgress: number | undefined;
       playState: AnimationPlayState | undefined;
@@ -245,13 +240,12 @@ export const getInitialAnimationValues = (action?: AnimationAction) => {
     );
     values.set(key, {
       progress:
-        filled &&
-        (phase === 0 ||
-          phase === 1 ||
-          !timing.easing ||
-          timing.easing === "linear")
+        phase === 0 ||
+        phase === 1 ||
+        !timing.easing ||
+        timing.easing === "linear"
           ? phase
-          : undefined,
+          : 0,
       currentIteration: filled
         ? Math.floor(timing.iterationStart ?? 0)
         : undefined,

@@ -2,12 +2,39 @@ import { describe, expect, test } from "vitest";
 import type { IsEqual } from "type-fest";
 import {
   createAnimationBreakpointMatcher,
+  getInitialAnimationValues,
   getTagFromProps,
   getPropRowField,
   projectObjectProps,
   matchMediaBreakpoints,
   tagProperty,
 } from "./runtime";
+
+test("provides initial progress without inventing an active iteration", () => {
+  const values = getInitialAnimationValues({
+    type: "scroll",
+    animations: [
+      { name: "Normal", timing: {}, keyframes: [] },
+      { name: "Reverse", timing: { direction: "reverse" }, keyframes: [] },
+      {
+        name: "Fractional",
+        timing: { direction: "alternate", iterationStart: 1.25 },
+        keyframes: [],
+      },
+      {
+        name: "Eased",
+        timing: { iterationStart: 0.25, easing: "ease-in" },
+        keyframes: [],
+      },
+    ],
+  });
+  expect(values.Normal.progress).toBe(0);
+  expect(values.Reverse.progress).toBe(1);
+  expect(values.Fractional.progress).toBe(0.75);
+  expect(values.Eased.progress).toBe(0);
+  expect(values.Normal.currentIteration).toBeUndefined();
+  expect(values.Reverse.currentIteration).toBeUndefined();
+});
 
 test("ignores empty tag overrides", () => {
   expect(getTagFromProps({ [tagProperty]: "" })).toBeUndefined();

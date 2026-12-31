@@ -62,10 +62,10 @@ import {
   createTreeVariableRebindPayload,
   createFindAvailableVariables,
   findAvailableVariables,
-  getVariableDescription,
   produceWebstudioDataMutation,
   rebindTreeVariablesMutable,
 } from "./data";
+import { getVariableDescription } from "./variable-descriptions";
 import { applyBuilderPatchPayloadMutable } from "../state/patch";
 import {
   isRichTextContent,
@@ -4016,6 +4016,7 @@ type InstanceInspection = ReturnType<typeof serializeInstanceSummary> & {
 export const inspectInstance = (
   state: Pick<
     BuilderState,
+    | "pages"
     | "dataSources"
     | "resources"
     | "instances"
@@ -4107,6 +4108,8 @@ export const inspectInstance = (
       scopeInstanceId: variable.scopeInstanceId,
       name: variable.name,
       description: getVariableDescription({
+        pages: state.pages,
+        props: state.props,
         instances,
         resources: state.resources,
         variable,

@@ -1237,6 +1237,7 @@ export const builderRuntimeOperations = [
     "instances.inspect",
     api("inspect-instance", "inspectInstance"),
     readContract([
+      "pages",
       "dataSources",
       "resources",
       "instances",

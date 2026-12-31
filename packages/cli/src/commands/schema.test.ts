@@ -168,16 +168,16 @@ test("prints compact mcp tool summaries as json by default", () => {
   // a parameters source on components.get. Named animation guidance adds
   // 133 characters to the bind-props description in both payloads.
   // Built-in Shader parameterOverrides add 99 characters to both payloads.
-  // Variable descriptions and inspection bring the full and filtered
-  // payloads to 239,404 and 238,134 characters respectively.
-  expect(JSON.stringify(handshakePayload).length).toBeLessThan(239_405);
+  // Variable descriptions and inspection, including maxLength on seven
+  // write inputs, bring the payloads to 239,523 and 238,253 characters.
+  expect(JSON.stringify(handshakePayload).length).toBeLessThan(239_524);
   expect(
     JSON.stringify(
       handshakePayload.filter(
         ({ name }) => name !== "validate-publish" && name !== "get-publish-log"
       )
     ).length
-  ).toBeLessThan(238_135);
+  ).toBeLessThan(238_254);
   const componentTool = expectedTools.find(
     ({ name }) => name === "components.get"
   );

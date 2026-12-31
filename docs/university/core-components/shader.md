@@ -14,7 +14,7 @@ Set **Speed** to `0` to hold a still image. For a preset that uses time, set **F
 ## Animate a parameter
 
 1. Place Shader inside an [Animation Group](animation-group.md) and add a named animation to the group.
-2. For **Gem Smoke**, open **Parameters** and bind **Inner glow** to `0.2 + (animationGroupOuter.Fade.progress ?? 0) * 0.6`. At 50% progress, the glow reaches 50%.
+2. For **Gem Smoke**, open **Parameters** and bind **Inner glow** to `0.2 + animationGroupOuter.Fade.progress * 0.6`. At 50% progress, the glow reaches 50%.
 3. Set **Speed** to `0` if you want only the bound parameters to change.
 
 ## Load a custom shader
@@ -41,7 +41,7 @@ If the code fails to compile, check the message on the canvas. Edit pasted code 
 
 ## Connect a timeline
 
-To control time on scroll, set **Speed** to `0` and bind **Frame** to `(animationGroupOuter.Fade.progress ?? 0) * 3000` to move through the first three seconds. **Frame** uses milliseconds. The shader clock stops when visitors prefer reduced motion.
+To control time on scroll, set **Speed** to `0` and bind **Frame** to `animationGroupOuter.Fade.progress * 3000` to move through the first three seconds. **Frame** uses milliseconds. The shader clock stops when visitors prefer reduced motion.
 
 Keep essential information in text outside the shader. For continuous motion, give visitors a way to pause it by binding **Speed** to a variable and setting it to zero.
 

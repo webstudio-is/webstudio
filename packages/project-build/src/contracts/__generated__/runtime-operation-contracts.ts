@@ -41846,6 +41846,7 @@ export const runtimeOperationContractData = [
       },
     },
     readNamespaces: [
+      "pages",
       "dataSources",
       "resources",
       "instances",
@@ -79752,6 +79753,7 @@ export const runtimeOperationContractData = [
         },
         description: {
           type: "string",
+          maxLength: 1000,
         },
         value: {
           anyOf: [
@@ -79861,6 +79863,7 @@ export const runtimeOperationContractData = [
             },
             description: {
               type: "string",
+              maxLength: 1000,
             },
             value: {
               anyOf: [
@@ -81278,6 +81281,7 @@ export const runtimeOperationContractData = [
         },
         dataSourceDescription: {
           type: "string",
+          maxLength: 1000,
         },
       },
       required: ["name", "scopeInstanceId"],
@@ -81855,6 +81859,7 @@ export const runtimeOperationContractData = [
         },
         dataSourceDescription: {
           type: "string",
+          maxLength: 1000,
         },
       },
       required: ["resourceId", "values"],
@@ -82277,6 +82282,7 @@ export const runtimeOperationContractData = [
         },
         dataSourceDescription: {
           type: "string",
+          maxLength: 1000,
         },
         exposeAsDataSource: {
           description:
@@ -82580,6 +82586,7 @@ export const runtimeOperationContractData = [
         },
         dataSourceDescription: {
           type: "string",
+          maxLength: 1000,
         },
         scopeInstanceId: {
           description: 'Instance ID or ":root" for Global Root.',
@@ -82994,6 +83001,7 @@ export const runtimeOperationContractData = [
         },
         dataSourceDescription: {
           type: "string",
+          maxLength: 1000,
         },
       },
       required: ["resource", "scopeInstanceId"],

@@ -118,7 +118,7 @@ test.each(["normal", "reverse", "fractional"] as const)(
               <AnimationBindings groups={["group"]}>
                 {([group]) => (
                   <Video
-                    paused={!group?.Reveal.progress}
+                    paused={group?.Reveal.currentIteration == null}
                     style={{ marginTop: 2500 }}
                   />
                 )}
@@ -181,7 +181,9 @@ test.each(["disabled", "reduced motion"])(
               }}
             >
               <AnimationBindings target groups={["group"]}>
-                {([group]) => <Video paused={!group?.Reveal.progress} />}
+                {([group]) => (
+                  <Video paused={group?.Reveal.currentIteration == null} />
+                )}
               </AnimationBindings>
             </AnimateChildren>
             <div style={{ height: 800 }} />
@@ -196,6 +198,156 @@ test.each(["disabled", "reduced motion"])(
     }
   }
 );
+
+test.each([
+  { direction: "normal", initial: 0 },
+  { direction: "reverse", initial: 1 },
+] as const)(
+  "$direction binding progress uses its default until timing is available and when offscreen",
+  async ({ direction, initial }) => {
+    const { scrollport, root, dispose } = createScrollport();
+    const values = vi.fn();
+    try {
+      flushSync(() => {
+        root.render(
+          <AnimateChildren
+            data-ws-id="group"
+            action={{
+              type: "scroll",
+              source: "nearest",
+              animations: [
+                {
+                  name: "Reveal",
+                  timing: { fill: "both", direction },
+                  keyframes: [],
+                },
+              ],
+            }}
+          >
+            <section style={{ height: 3000 }}>
+              <AnimationBindings groups={["group"]}>
+                {([group]) => {
+                  values(group?.Reveal);
+                  return <div style={{ marginTop: 300, height: 20 }} />;
+                }}
+              </AnimationBindings>
+            </section>
+          </AnimateChildren>
+        );
+      });
+      expect(values.mock.calls[0][0]?.progress).toBe(initial);
+      scrollport.scrollTop = 200;
+      await vi.waitFor(() => {
+        const progress = values.mock.lastCall?.[0]?.progress;
+        expect(typeof progress).toBe("number");
+        expect(Math.abs(progress - initial)).toBeGreaterThan(0.001);
+      });
+      scrollport.scrollTop = 1400;
+      await vi.waitFor(() => {
+        expect(values.mock.lastCall?.[0]?.progress).toBe(initial);
+        expect(values.mock.lastCall?.[0]?.currentIteration).toBeUndefined();
+      });
+    } finally {
+      dispose();
+    }
+  }
+);
+
+test("uses default progress outside a no-fill range while the target remains visible", async () => {
+  const { scrollport, root, dispose } = createScrollport();
+  const values = vi.fn();
+  try {
+    flushSync(() => {
+      root.render(
+        <AnimateChildren
+          data-ws-id="group"
+          action={{
+            type: "scroll",
+            source: "nearest",
+            animations: [
+              {
+                name: "Reveal",
+                timing: {
+                  fill: "none",
+                  rangeStart: ["start", { type: "unit", value: 20, unit: "%" }],
+                  rangeEnd: ["start", { type: "unit", value: 80, unit: "%" }],
+                },
+                keyframes: [],
+              },
+            ],
+          }}
+        >
+          <section style={{ height: 3000 }}>
+            <AnimationBindings groups={["group"]}>
+              {([group]) => {
+                values(group?.Reveal);
+                return (
+                  <div style={{ position: "sticky", top: 0, height: 20 }} />
+                );
+              }}
+            </AnimationBindings>
+          </section>
+        </AnimateChildren>
+      );
+    });
+    const effect = () =>
+      scrollport.querySelector("section")?.getAnimations()[0];
+    await vi.waitFor(() => {
+      expect(effect()).toBeDefined();
+      expect(values.mock.lastCall?.[0]?.progress).toBe(0);
+      expect(values.mock.lastCall?.[0]?.currentIteration).toBeUndefined();
+      expect(values.mock.lastCall?.[0]?.playState).toBe(effect()?.playState);
+    });
+    const animation = effect();
+    scrollport.scrollTop = 1400;
+    await vi.waitFor(() => {
+      expect(values.mock.lastCall?.[0]?.progress).toBeGreaterThan(0);
+      expect(values.mock.lastCall?.[0]?.currentIteration).toBe(0);
+    });
+    scrollport.scrollTop = 2700;
+    await vi.waitFor(() => {
+      expect(values.mock.lastCall?.[0]?.progress).toBe(0);
+      expect(values.mock.lastCall?.[0]?.currentIteration).toBeUndefined();
+      expect(values.mock.lastCall?.[0]?.playState).toBe(animation?.playState);
+    });
+  } finally {
+    dispose();
+  }
+});
+
+test("updates defaults when a binding has no rendered target", () => {
+  const { root, dispose } = createScrollport();
+  const values = vi.fn();
+  const render = (direction: "normal" | "reverse") =>
+    flushSync(() =>
+      root.render(
+        <AnimateChildren
+          data-ws-id="group"
+          action={{
+            type: "scroll",
+            animations: [
+              { name: "Reveal", timing: { direction }, keyframes: [] },
+            ],
+          }}
+        >
+          <AnimationBindings target groups={["group"]}>
+            {([group]) => {
+              values(group?.Reveal.progress);
+              return null;
+            }}
+          </AnimationBindings>
+        </AnimateChildren>
+      )
+    );
+  try {
+    render("normal");
+    expect(values).toHaveBeenLastCalledWith(0);
+    render("reverse");
+    expect(values).toHaveBeenLastCalledWith(1);
+  } finally {
+    dispose();
+  }
+});
 
 test("a playing video pauses offscreen and resumes when it returns", async () => {
   const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
@@ -212,7 +364,14 @@ test("a playing video pauses offscreen and resumes when it returns", async () =>
             type: "scroll",
             source: "nearest",
             animations: [
-              { name: "Reveal", timing: { fill: "both" }, keyframes: [] },
+              {
+                name: "Reveal",
+                timing: {
+                  fill: "none",
+                  rangeStart: ["start", { type: "unit", value: 5, unit: "%" }],
+                },
+                keyframes: [],
+              },
             ],
           }}
         >
@@ -220,7 +379,7 @@ test("a playing video pauses offscreen and resumes when it returns", async () =>
             <AnimationBindings groups={["group"]}>
               {([group]) => (
                 <Video
-                  paused={!group?.Reveal.progress}
+                  paused={group?.Reveal.currentIteration == null}
                   style={{ marginTop: 300 }}
                 />
               )}
@@ -264,7 +423,7 @@ test("a video added offscreen waits until it approaches the viewport", async () 
           <AnimationBindings groups={["group"]}>
             {([group]) => (
               <Video
-                paused={!group?.Reveal.progress}
+                paused={group?.Reveal.currentIteration == null}
                 style={{ marginTop: 2500 }}
               />
             )}
@@ -702,7 +861,51 @@ test("nested Show keeps the same child until progress falls below the threshold"
   }
 });
 
-test("Show clears the direct target's value when it hides the target", async () => {
+test("a direct Show binding does not remount its own hidden target", async () => {
+  const { scrollport, root, dispose } = createScrollport();
+  const visibility: boolean[] = [];
+  try {
+    flushSync(() =>
+      root.render(
+        <>
+          <AnimateChildren
+            data-ws-id="group"
+            action={{
+              type: "scroll",
+              source: "nearest",
+              animations: [
+                { name: "Fade", timing: { fill: "both" }, keyframes: [] },
+              ],
+            }}
+          >
+            <AnimationBindings target conditional groups={["group"]}>
+              {([group]) => {
+                const visible = (group?.Fade.progress ?? 0) < 0.5;
+                visibility.push(visible);
+                return visible ? (
+                  <section style={{ position: "sticky", top: 0, height: 200 }} />
+                ) : null;
+              }}
+            </AnimationBindings>
+          </AnimateChildren>
+          <div style={{ height: 2800 }} />
+        </>
+      )
+    );
+    await vi.waitFor(() => expect(scrollport.querySelector("section")).not.toBeNull());
+    visibility.length = 0;
+    scrollport.scrollTop = 1800;
+    await vi.waitFor(() => expect(visibility).toContain(false));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const hiddenAt = visibility.indexOf(false);
+    expect(visibility.slice(hiddenAt)).not.toContain(true);
+    expect(scrollport.querySelector("section")).toBeNull();
+  } finally {
+    dispose();
+  }
+});
+
+test("Show uses default progress when it hides the direct target", async () => {
   const { scrollport, root, dispose } = createScrollport();
   const values = vi.fn();
   const action = {
@@ -733,12 +936,12 @@ test("Show clears the direct target's value when it hides the target", async () 
     render(true);
     await vi.waitFor(() => expect(values).toHaveBeenLastCalledWith(0));
     render(false);
-    await vi.waitFor(() => expect(values).toHaveBeenLastCalledWith(undefined));
+    await vi.waitFor(() => expect(values).toHaveBeenLastCalledWith(0));
     values.mockClear();
     scrollport.scrollTop = 500;
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(scrollport.querySelector("section")).toBeNull();
-    expect(values).not.toHaveBeenCalled();
+    expect(values.mock.calls.every(([progress]) => progress === 0)).toBe(true);
   } finally {
     dispose();
   }

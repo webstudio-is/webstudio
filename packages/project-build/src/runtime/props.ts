@@ -33,6 +33,7 @@ import {
   validateJsonLd,
 } from "@webstudio-is/sdk/runtime";
 import type { BuilderState } from "../state/builder-state";
+import type { BuilderPatchChange } from "../contracts/patch";
 import {
   throwBuilderRuntimeError,
   throwBuilderValidationError,
@@ -1504,32 +1505,28 @@ export const updateProps = (
     }
   }
   assertReadwritePropBindingsSupported({ instances, props, nextProps });
-  const { payload, propIds } = createPropUpsertPayload({
+  const { payload: propChanges, propIds } = createPropUpsertPayload({
     instances,
     props: props.values(),
     nextProps,
   });
+  const payload: BuilderPatchChange[] = propChanges;
   if (changedInstances.size) {
-    return createRuntimeMutation({
-      payload: [
-        ...payload,
-        {
-          namespace: "instances",
-          patches: Array.from(changedInstances, ([id, value]) => ({
-            op: "replace" as const,
-            path: [id],
-            value,
-          })),
-        },
-      ],
-      result: { propIds },
-      invalidatesNamespaces: ["props", "instances"],
+    payload.push({
+      namespace: "instances",
+      patches: Array.from(changedInstances, ([id, value]) => ({
+        op: "replace" as const,
+        path: [id],
+        value,
+      })),
     });
   }
   return createRuntimeMutation({
     payload,
     result: { propIds },
-    invalidatesNamespaces: ["props"],
+    invalidatesNamespaces: changedInstances.size
+      ? ["props", "instances"]
+      : ["props"],
   });
 };
 

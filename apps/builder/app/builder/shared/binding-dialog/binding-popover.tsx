@@ -34,6 +34,7 @@ import { getVariableDescription } from "@webstudio-is/project-build/runtime";
 import {
   $dataSources,
   $instances,
+  $pages,
   $props,
   $resources,
 } from "~/shared/sync/data-stores";
@@ -294,6 +295,7 @@ const BindingPanel = ({
   );
   const dataSources = useStore($dataSources);
   const instances = useStore($instances);
+  const pages = useStore($pages);
   const props = useStore($props);
   const resources = useStore($resources);
   const variable = resolveBindingVariable(
@@ -308,6 +310,7 @@ const BindingPanel = ({
       instances,
       resources,
       props,
+      pages,
       segments: activeSegments,
     });
   const activeVariableValue =

@@ -43,31 +43,7 @@ type Props = Omit<ComponentProps<"div">, "children"> & {
 type Mount = ComponentProps<typeof ShaderMount>;
 type Player = Parameters<Mount["onShaderReady"]>[0];
 
-// Keep each subscription stable when another input is edited.
-const Uniform = ({
-  player,
-  name,
-  value,
-  initial,
-}: {
-  player: Player;
-  name: string;
-  value: ShaderParameters[string];
-  initial: ShaderParameters[string];
-}) => {
-  const current = useRef(initial);
-  useEffect(() => {
-    if (current.current !== value) {
-      const uniformValue =
-        typeof value === "string" ? shaderColor(value) : value;
-      if (uniformValue !== undefined) {
-        current.current = value;
-        player.setUniforms({ [name]: uniformValue });
-      }
-    }
-  }, [player, name, value]);
-  return null;
-};
+type ParsedShader = NonNullable<ReturnType<typeof parseShader>>;
 
 const fileError = "Could not load shader file.";
 const selectFile = "Select a .frag file.";
@@ -109,8 +85,13 @@ const loadFragment = async (src: string, signal: AbortSignal) => {
 const ShaderSource = ({
   src,
   surfaceKey,
+  shader,
   ...props
-}: ComponentProps<typeof Surface> & { src?: string; surfaceKey: string }) => {
+}: Omit<ComponentProps<typeof Surface>, "shader" | "code"> & {
+  shader?: ParsedShader;
+  src?: string;
+  surfaceKey: string;
+}) => {
   const { renderer } = useContext(ReactSdkContext);
   const [fragment, setFragment] = useState<string>();
   const [error, setError] = useState<string>();
@@ -150,22 +131,29 @@ const ShaderSource = ({
       request.abort();
     };
   }, [src]);
-  if (src && props.values && !fragment) {
+  if (!shader) {
+    return renderer === "canvas"
+      ? "Check the parameter names and JSON values."
+      : null;
+  }
+  if (src && !fragment) {
     return renderer === "canvas" ? error : null;
   }
-  return <Surface key={surfaceKey} {...props} code={fragment ?? props.code} />;
+  return (
+    <Surface
+      key={surfaceKey}
+      {...props}
+      shader={shader}
+      code={fragment ?? shader.code}
+    />
+  );
 };
 
 const Surface = ({
   hostRef,
   onLink,
   code,
-  values,
-  mipmaps,
-  imageMask,
-  noiseTexture,
-  choices,
-  derived,
+  shader,
   parameterOverrides,
   speed,
   frame,
@@ -177,27 +165,21 @@ const Surface = ({
   Pick<Props, "parameterOverrides"> & {
     hostRef: Mount["hostRef"];
     onLink?: (parameters?: ShaderParameters) => void;
-    values: ShaderParameters | undefined;
-    mipmaps?: string[];
-    noiseTexture?: boolean;
-    imageMask?: NonNullable<ReturnType<typeof parseShader>>["imageMask"];
-    choices?: NonNullable<ReturnType<typeof parseShader>>["choices"];
-    derived?: ReadonlySet<string>;
+    shader: ParsedShader;
   }) => {
   const { renderer } = useContext(ReactSdkContext);
-  const [Paper, setPaper] = useState<typeof ShaderMount>();
   const [player, setPlayer] = useState<Player>();
+  const { values, mipmaps, imageMask, noiseTexture } = shader;
   const [error, setError] = useState<string>();
   // Paper loads images whenever its uniforms prop changes. Supply them once,
   // then apply the latest non-texture values even if loading was still pending.
   const [initialValues] = useState(values);
-  const [source, setSource] =
-    useState<Pick<Mount, "fragmentShader" | "uniforms">>();
+  const [source, setSource] = useState<{
+    Paper: typeof ShaderMount;
+    uniforms: Mount["uniforms"];
+  }>();
 
   useEffect(() => {
-    if (!initialValues) {
-      return;
-    }
     let stale = false;
     let maskUrl: string | undefined;
     const load = async () => {
@@ -235,8 +217,7 @@ const Surface = ({
         maskUrl = URL.createObjectURL(blob);
         data.u_image = maskUrl;
       }
-      setSource({ fragmentShader: code, uniforms: data });
-      setPaper(() => ShaderMount);
+      setSource({ Paper: ShaderMount, uniforms: data });
     };
     load().catch(() => {
       if (!stale) {
@@ -271,6 +252,49 @@ const Surface = ({
     return () => canvas.removeEventListener("webglcontextlost", lost);
   }, [player]);
 
+  // Apply all changed inputs before seeking or pausing the frame.
+  const applied = useRef<ShaderParameters>();
+  useEffect(() => {
+    if (!player || error) {
+      return;
+    }
+    const updates: Parameters<Player["setUniforms"]>[0] = {};
+    applied.current ??= { ...initialValues };
+    for (const [name, value] of Object.entries(values)) {
+      if (
+        shader.derived?.has(name) ||
+        (typeof value === "string" && !shaderColor(value))
+      ) {
+        continue;
+      }
+      const override =
+        !shader.choices.has(name) &&
+        parameterOverrides &&
+        Object.hasOwn(parameterOverrides, name)
+          ? parameterOverrides[name]
+          : undefined;
+      let next = value;
+      if (
+        (typeof value === "string" &&
+          typeof override === "string" &&
+          shaderColor(override)) ||
+        (typeof value === "boolean" && typeof override === "boolean") ||
+        (typeof value === "number" &&
+          typeof override === "number" &&
+          Number.isFinite(override))
+      ) {
+        next = override;
+      }
+      if (applied.current[name] !== next) {
+        applied.current[name] = next;
+        updates[name] = typeof next === "string" ? shaderColor(next) : next;
+      }
+    }
+    if (Object.keys(updates).length) {
+      player.setUniforms(updates);
+    }
+  }, [player, error, values, shader, parameterOverrides, initialValues]);
+
   useEffect(() => {
     if (player && !error && player.getCurrentFrame() !== frame) {
       player.setFrame(frame);
@@ -288,66 +312,30 @@ const Surface = ({
     return () => media.removeEventListener("change", update);
   }, [player, speed, error]);
 
-  if (error || !initialValues || !values) {
-    return renderer === "canvas"
-      ? (error ?? "Check the parameter names and JSON values.")
-      : null;
+  if (error) {
+    return renderer === "canvas" ? error : null;
   }
-  if (!Paper || !source) {
+  if (!source) {
     return null;
   }
   return (
-    <>
-      <Paper
-        {...source}
-        hostRef={hostRef}
-        mipmaps={mipmaps}
-        frame={frame}
-        minPixelRatio={minPixelRatio}
-        maxPixelCount={maxPixelCount}
-        onShaderReady={setPlayer}
-        onShaderError={(reason) =>
-          setError(
-            reason instanceof Error
-              ? reason.message
-              : "Could not render the shader."
-          )
-        }
-      />
-      {player &&
-        Object.entries(values).map(([name, value]) => {
-          const color =
-            typeof value === "string" && shaderColor(value) !== undefined;
-          if (derived?.has(name) || (typeof value === "string" && !color)) {
-            return null;
-          }
-          const override =
-            !choices?.has(name) &&
-            parameterOverrides &&
-            Object.hasOwn(parameterOverrides, name)
-              ? parameterOverrides[name]
-              : undefined;
-          return (
-            <Uniform
-              key={name}
-              player={player}
-              name={name}
-              initial={initialValues[name]}
-              value={
-                color && typeof override === "string" && shaderColor(override)
-                  ? override
-                  : typeof value === "boolean" && typeof override === "boolean"
-                    ? override
-                    : typeof value === "number" &&
-                        typeof override === "number" &&
-                        Number.isFinite(override)
-                      ? override
-                      : value
-              }
-            />
-          );
-        })}
-    </>
+    <source.Paper
+      fragmentShader={code}
+      uniforms={source.uniforms}
+      hostRef={hostRef}
+      mipmaps={mipmaps}
+      frame={frame}
+      minPixelRatio={minPixelRatio}
+      maxPixelCount={maxPixelCount}
+      onShaderReady={setPlayer}
+      onShaderError={(reason) =>
+        setError(
+          reason instanceof Error
+            ? reason.message
+            : "Could not render the shader."
+        )
+      }
+    />
   );
 };
 
@@ -415,7 +403,7 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
       observer.observe(root.current);
       return () => observer.disconnect();
     }, []);
-    // Numeric and boolean samples go straight to Uniform. Only choices,
+    // Numeric and boolean samples go straight to the player. Only choices,
     // textures and preset palettes affect parsing.
     const configuration = JSON.stringify(
       Object.entries(parameterOverrides ?? {}).filter(
@@ -426,11 +414,11 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
             value.every((color) => typeof color === "string"))
       )
     );
+    const shouldParse =
+      (custom || file || code) &&
+      (setPropOptions || (visible && (code || file) && !isSafeMode));
     const shader = useMemo(() => {
-      if (
-        (custom || file || code) &&
-        (setPropOptions || (visible && (code || file) && !isSafeMode))
-      ) {
+      if (shouldParse) {
         return parseShader({
           builtIn: Boolean(effect),
           maxColorCount: effect?.maxColorCount,
@@ -439,17 +427,7 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
           parameterOverrides: Object.fromEntries(JSON.parse(configuration)),
         });
       }
-    }, [
-      custom,
-      file,
-      effect,
-      setPropOptions,
-      visible,
-      code,
-      isSafeMode,
-      parameters,
-      configuration,
-    ]);
+    }, [shouldParse, effect, code, parameters, configuration]);
     const values = shader?.values;
     const fileSrc = file ? src : undefined;
     const surfaceKey = useMemo(
@@ -518,14 +496,8 @@ export const Shader = forwardRef<HTMLDivElement, Props>(
                   !effect && selector && setPropOptions ? setLinked : undefined
                 }
                 surfaceKey={surfaceKey}
-                code={shader?.code ?? code ?? ""}
+                shader={shader}
                 src={fileSrc}
-                mipmaps={shader?.mipmaps}
-                imageMask={shader?.imageMask}
-                noiseTexture={shader?.noiseTexture}
-                choices={shader?.choices}
-                derived={shader?.derived}
-                values={values}
                 parameterOverrides={parameterOverrides}
                 speed={speed ?? shader?.speed ?? 1}
                 frame={frame ?? shader?.frame ?? 0}

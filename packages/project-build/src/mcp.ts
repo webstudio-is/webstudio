@@ -5804,7 +5804,7 @@ const getComponentStateUsage = (
 };
 
 const playerGuidance =
-  'Use bind-props with mode "read" to bind a setting to a named animation in an ancestor Animation Group. For a group labeled Animation Group Outer and an animation named Fade, use animationGroupOuter.Fade.progress. A Slot starts a separate scope. Progress can be undefined before activation or while offscreen.';
+  'Use bind-props with mode "read" to bind a setting to a named animation in an ancestor Animation Group. For a group labeled Animation Group Outer and an animation named Fade, use animationGroupOuter.Fade.progress. A Slot starts a separate scope. Progress uses a default while browser timing is unavailable, including offscreen. With the default starting iteration, it is 0 for forward and 1 for reverse. For a fractional start with non-linear easing, it is 0 until browser timing is available. Current iteration and overall progress can be undefined; play state defaults to idle. Live easing can take progress outside 0–1.';
 
 const missingPropertyGuidance =
   "If the Builder shows “This property is not available in the selected file.”, inspect the current source with components.get and compare the saved property path with the returned properties before changing the row.";
@@ -5812,7 +5812,7 @@ const missingPropertyGuidance =
 const animationComponentGuidanceByComponent = new Map<string, string>([
   [
     "Rive",
-    `${playerGuidance} Call components.get with source.assetId or source.url. Include source.artboard and source.stateMachine to discover modelProperties and stateMachineInputs. Set each property with update-props or bind its value with bind-props. For a number from 0 to 100, use (animationGroupOuter.Fade.progress ?? 0) * 100. Leave controls enabled so visitors can pause playback. ${missingPropertyGuidance}`,
+    `${playerGuidance} Call components.get with source.assetId or source.url. Include source.artboard and source.stateMachine to discover modelProperties and stateMachineInputs. Set each property with update-props or bind its value with bind-props. For a number from 0 to 100, use animationGroupOuter.Fade.progress * 100. Leave controls enabled so visitors can pause playback. ${missingPropertyGuidance}`,
   ],
   [
     "Video",
@@ -5820,7 +5820,7 @@ const animationComponentGuidanceByComponent = new Map<string, string>([
   ],
   [
     "Shader",
-    `${playerGuidance} Choose a shader from props.shader.options. For a built-in effect, call components.get with source.shader set to its name to discover parameterOverrides. For File, set src to a .frag asset reference or URL. Keep inputs in parameters. Pass the same JSON string as source.parameters to components.get to discover controls without fetching the file. For Inline, set code to a complete GLSL ES 3.00 fragment shader with #version 300 es, float precision, an out vec4 and main(). Use gl_FragCoord.xy / u_resolution, u_time in seconds and u_pixelRatio. Set parameters to a JSON string mapping names to floats, booleans, vectors, matrices or image URLs. Bind individual parameterOverrides values to expressions. To move through three seconds of shader time, set speed to 0 and bind frame to (animationGroupOuter.Fade.progress ?? 0) * 3000. Frame uses milliseconds.`,
+    `${playerGuidance} Choose a shader from props.shader.options. For a built-in effect, call components.get with source.shader set to its name to discover parameterOverrides. For File, set src to a .frag asset reference or URL. Keep inputs in parameters. Pass the same JSON string as source.parameters to components.get to discover controls without fetching the file. For Inline, set code to a complete GLSL ES 3.00 fragment shader with #version 300 es, float precision, an out vec4 and main(). Use gl_FragCoord.xy / u_resolution, u_time in seconds and u_pixelRatio. Set parameters to a JSON string mapping names to floats, booleans, vectors, matrices or image URLs. Bind individual parameterOverrides values to expressions. To move through three seconds of shader time, set speed to 0 and bind frame to animationGroupOuter.Fade.progress * 3000. Frame uses milliseconds.`,
   ],
   [
     "Lottie",
@@ -5831,7 +5831,7 @@ const animationComponentGuidanceByComponent = new Map<string, string>([
     [
       "Animation Group is the root animation controller. Put the instances to animate directly inside it, or put Text Animation, Stagger Animation, or Video Animation directly inside it.",
       playerGuidance,
-      "Use `animationGroupOuter.Fade.progress` in a read-only prop or text binding inside a group labeled Animation Group Outer with a named Fade animation. Each animated child has its own values. Slots reset the scope. Other fields are `currentIteration`, `overallProgress` and `playState`. Easing may take progress outside 0–1. Missing values are `undefined`, including `overallProgress` on unsupported browsers or timelines.",
+      "Use `animationGroupOuter.Fade.progress` in a read-only prop or text binding inside a group labeled Animation Group Outer with a named Fade animation. Each animated child has its own values. Slots reset the scope. Other fields are `currentIteration`, `overallProgress` and `playState`.",
       'Set the action prop to an animationAction. Use type:"view" for visibility-driven entry/exit animations and type:"scroll" for scroll-progress animations.',
       "For view actions, common settings are axis, subject, insetStart, insetEnd, isPinned, debug, and animations. Use subject only when another element should drive progress.",
       "For scroll actions, common settings are axis, source (nearest, root, or closest), isPinned, debug, and animations.",

@@ -22,9 +22,15 @@ import {
   getVariableDescription,
   isManagedFormParameter,
   systemResourceDescriptions,
+  variableDescriptionMaxLength,
 } from "@webstudio-is/project-build/runtime";
 import { formatValue } from "~/builder/shared/expression-editor";
-import { $resources, $instances } from "~/shared/sync/data-stores";
+import {
+  $resources,
+  $instances,
+  $props,
+  $pages,
+} from "~/shared/sync/data-stores";
 import { Row } from "../../shared";
 import { canDeleteVariable, VariableMenu } from "../../variable-menu";
 import type { PanelApi } from "../shared/variable-panel-api";
@@ -41,7 +47,6 @@ export const VariableEditorDialog = ({
 }: {
   formRef: RefObject<HTMLFormElement>;
   variable?: DataSource;
-  isOpen: boolean;
   onClose: () => void;
   onSave: (saved: boolean) => void;
 }) => {
@@ -104,8 +109,13 @@ export const VariableEditorDialog = ({
       getVariableDescription({
         variable,
         instances: $instances.get(),
+        pages: $pages.get(),
+        props: $props.get(),
       }));
 
+  const descriptionTooLong =
+    description !== variable?.description &&
+    description.length > variableDescriptionMaxLength;
   const updateVariableType = (variableType: VariableType) => {
     setVariableType(variableType);
     setValue((previous: unknown) =>
@@ -124,6 +134,15 @@ export const VariableEditorDialog = ({
       nameElement instanceof HTMLInputElement &&
       nameElement.checkValidity()
     ) {
+      // Older projects can have longer descriptions. Keep the stored text
+      // when the user edits another field.
+      if (description === variable?.description) {
+        formData.delete("description");
+      } else if (descriptionTooLong) {
+        formRef.current?.reportValidity();
+        onSave(false);
+        return;
+      }
       const saved = editorRef.current?.save(formData);
       onSave(saved !== false);
       // close popover whenever new variable is created
@@ -135,6 +154,31 @@ export const VariableEditorDialog = ({
   };
 
   const Editor = variableEditors[variableType];
+  const descriptionField = (
+    <Row>
+      <Grid gap={1}>
+        <Label htmlFor={descriptionId}>Description</Label>
+        <TextArea
+          readOnly={isSystemVariable}
+          id={descriptionId}
+          name="description"
+          maxLength={variableDescriptionMaxLength}
+          autoGrow
+          maxRows={isSystemVariable ? undefined : 5}
+          value={
+            isSystemVariable ? (defaultDescription ?? description) : description
+          }
+          placeholder={variable?.description ? undefined : defaultDescription}
+          onInput={({ currentTarget }) => {
+            if (currentTarget.validity.tooLong) {
+              currentTarget.reportValidity();
+            }
+          }}
+          onChange={setDescription}
+        />
+      </Grid>
+    </Row>
+  );
   const commonFields = (
     <>
       <Row>
@@ -145,29 +189,14 @@ export const VariableEditorDialog = ({
           onChange={setName}
         />
       </Row>
-      <Row>
-        <Grid gap={1}>
-          <Label htmlFor={descriptionId}>Description</Label>
-          <TextArea
-            readOnly={isSystemVariable}
-            id={descriptionId}
-            name="description"
-            rows={1}
-            autoGrow
-            maxRows={5}
-            value={
-              isSystemVariable
-                ? (defaultDescription ?? description)
-                : description
-            }
-            placeholder={variable?.description ? undefined : defaultDescription}
-            onChange={setDescription}
-          />
-        </Grid>
-      </Row>
+      {variable && descriptionField}
       {variableType !== "parameter" && (
         <Row>
-          <TypeField value={variableType} onChange={updateVariableType} />
+          <TypeField
+            value={variableType}
+            onChange={updateVariableType}
+            disabled={descriptionTooLong}
+          />
         </Row>
       )}
     </>
@@ -208,22 +237,21 @@ export const VariableEditorDialog = ({
   );
 
   return (
-    <>
-      <Editor
-        key={variableType}
-        ref={editorRef}
-        variable={variable}
-        formRef={formRef}
-        onSubmit={handleSubmit}
-        disabled={isSystemVariable}
-        commonFields={commonFields}
-        title={variable ? "Edit variable" : "New variable"}
-        titleActions={titleActions}
-        value={value}
-        onValueChange={setValue}
-        variableType={variableType}
-      />
-    </>
+    <Editor
+      key={variableType}
+      ref={editorRef}
+      variable={variable}
+      formRef={formRef}
+      onSubmit={handleSubmit}
+      disabled={isSystemVariable}
+      commonFields={commonFields}
+      trailingFields={variable === undefined && descriptionField}
+      title={variable ? "Edit variable" : "New variable"}
+      titleActions={titleActions}
+      value={value}
+      onValueChange={setValue}
+      variableType={variableType}
+    />
   );
 };
 

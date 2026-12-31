@@ -12,7 +12,7 @@ Choose Canvas for a smaller download. If the animation does not look right, try 
 
 Place Rive inside an [Animation Group](animation-group.md#bind-a-property-to-an-animation). Under **Model properties**, bind each value separately. For older files, use **State machine inputs**.
 
-For a meter that expects 0 to 100, bind its number to `(animationGroupOuter.Fade.progress ?? 0) * 100`. For a switch or trigger, use `animationGroupOuter.Fade.progress >= 0.5`. A trigger fires each time the expression changes to `true`.
+For a meter that expects 0 to 100, bind its number to `animationGroupOuter.Fade.progress * 100`. For a switch or trigger, use `animationGroupOuter.Fade.progress >= 0.5`. A trigger fires each time the expression changes to `true`.
 
 The state machine controls playback. To let visitors start the animation themselves, turn off **Autoplay** and leave **Show playback control** on.
 

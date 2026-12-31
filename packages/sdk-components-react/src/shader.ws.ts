@@ -45,16 +45,14 @@ export const meta: WsComponentMeta = {
       options: ["Inline", "File", ...Object.keys(paperEffects)],
       defaultValue: "Inline",
     },
-    src: {
-      ...playerSource(".frag"),
-      description:
-        "Select a .frag file or enter a URL. External hosts must allow requests from the Builder and your published site.",
-    },
-    parameterOverrides: {
-      ...playerObject("Parameters"),
-      description:
-        "Change individual inputs without editing the shader. Connect a number or color to an Animation Group to animate it.",
-    },
+    src: playerSource(
+      ".frag",
+      "Select a .frag file or enter a URL. External hosts must allow requests from the Builder and your published site."
+    ),
+    parameterOverrides: playerObject(
+      "Parameters",
+      "Change individual inputs without editing the shader. Connect a number or color to an Animation Group to animate it."
+    ),
     code: {
       required: false,
       control: "code",

@@ -1,5 +1,6 @@
 import {
-  playerDescriptions,
+  animationPlayerProps,
+  stateMachineInputs,
   playerObject,
   playerProgress,
   playerSelect,
@@ -36,7 +37,7 @@ export const meta: WsComponentMeta = {
     "player",
   ],
   props: {
-    ...props,
+    ...animationPlayerProps(props),
     progress: playerProgress,
     isPaused: {
       ...props.isPaused,
@@ -48,17 +49,6 @@ export const meta: WsComponentMeta = {
       label: "Player",
       description:
         "Auto selects a player based on the animation. Lightweight downloads about 80 KB, but may not support features such as expressions. Full downloads about 675 KB and supports more animation features. Try Full if the animation doesn’t look right. Sizes are compressed and exclude the animation file.",
-    },
-    alt: {
-      ...props.alt,
-      description: playerDescriptions.alt,
-      label: "Alt",
-      contentMode: true,
-    },
-    autoplay: {
-      ...props.autoplay,
-      label: "Autoplay",
-      description: playerDescriptions.autoplay,
     },
     loop: {
       ...props.loop,
@@ -76,7 +66,6 @@ export const meta: WsComponentMeta = {
       label: "Direction",
       description: "Play the animation forward or in reverse.",
     },
-    fit: { ...props.fit, label: "Fit", description: playerDescriptions.fit },
     startFrame: {
       ...props.startFrame,
       label: "Start frame",
@@ -91,11 +80,7 @@ export const meta: WsComponentMeta = {
       ".json,.lottie",
       "Choose a .json or .lottie file or enter its URL."
     ),
-    stateMachine: playerSelect(
-      "State machine",
-      playerDescriptions.stateMachine
-    ),
-    inputs: playerObject("Inputs", playerDescriptions.inputs),
+    inputs: stateMachineInputs("Inputs"),
     slots: playerObject(
       "Slots",
       "Override colors, numbers or text exposed by the animation."

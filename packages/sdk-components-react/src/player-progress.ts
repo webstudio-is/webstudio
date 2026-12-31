@@ -82,9 +82,10 @@ export const AnimationBindings = /* @__PURE__ */ forwardRef<
       return source;
     });
   }, [group, groupIds]);
-  const [values, setValues] = useState(() =>
-    sources.map((source) => source?.initialValues)
-  );
+  const [snapshot, setSnapshot] = useState<{
+    sources: typeof sources;
+    values: (AnimationValues | undefined)[];
+  }>();
   useEffect(() => {
     if (!anchor || !sources.length) {
       return;
@@ -93,13 +94,14 @@ export const AnimationBindings = /* @__PURE__ */ forwardRef<
       return source?.subscribeValues?.(
         anchor,
         (value) => {
-          setValues((previous) => {
-            if (previous[index] === value) {
+          setSnapshot((previous) => {
+            const current = previous?.sources === sources ? previous.values : [];
+            if (current[index] === value) {
               return previous;
             }
-            const next = previous.slice();
+            const next = current.slice();
             next[index] = value;
-            return next;
+            return { sources, values: next };
           });
         },
         createAnimationStore
@@ -107,19 +109,23 @@ export const AnimationBindings = /* @__PURE__ */ forwardRef<
     });
     return () => {
       cleanups.forEach((cleanup) => cleanup?.());
-      setValues([]);
+      if (!conditional || !target) {
+        setSnapshot(undefined);
+      }
     };
-  }, [anchor, sources]);
+  }, [anchor, sources, conditional, target]);
   // Generated JSX uses a fragment for conditional rendering. Forward the
   // props and refs added by asChild triggers and playback wrappers to its child.
   const rendered = children(
     useMemo(
-      () =>
-        values.map(
-          (value) =>
-            value && createJsonStringifyProxy(value, { readOnly: true })
-        ),
-      [values]
+      () => {
+        const values = snapshot?.sources === sources ? snapshot.values : [];
+        return sources.map((source, index) => {
+          const value = values[index] ?? source?.initialValues;
+          return value && createJsonStringifyProxy(value, { readOnly: true });
+        });
+      },
+      [sources, snapshot]
     )
   );
   const child =

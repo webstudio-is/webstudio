@@ -48,8 +48,6 @@ import {
 import { produceWithPatches } from "immer";
 import {
   browserInfoParameterName,
-  currentDateResourceUrl,
-  sitemapResourceUrl,
   createJsonStringifyProxy,
   formDataParameterName,
   isPlainObject,
@@ -246,7 +244,12 @@ export const optionalResourceScopeInstanceIdInput = z
   .optional()
   .describe(resourceScopeInstanceIdDescription);
 
-export const variableDescriptionInput = z.string().trim().optional();
+export const variableDescriptionMaxLength = 1000;
+export const variableDescriptionInput = z
+  .string()
+  .max(variableDescriptionMaxLength)
+  .trim()
+  .optional();
 
 export const dataVariableCreateInput = z.object({
   dataSourceId: runtimeGeneratedIdInput,
@@ -1666,87 +1669,6 @@ export const createDataVariable = (
       "resources",
     ],
   });
-};
-
-const formVariableDescriptions: Record<string, string> = {
-  formData: "Submitted field values from this Form, keyed by input name.",
-  browserInfo:
-    "Visitor IP address, browser, language, and referrer available to this Form.",
-  formState: "The current Form state: initial, success, or error.",
-  formProgress:
-    "Submission activity, upload byte counts, and selected file details.",
-  results:
-    "Responses from selected actions, in order. Each includes the resource name, HTTP status code, and response body.",
-  errors:
-    "Errors from failed actions, in order. Each includes the resource name, HTTP status code, response body, and message.",
-};
-
-export const systemResourceDescriptions = {
-  "assets-resource":
-    "Loads all project assets by default, with optional filters, sorting, pagination, and file content.",
-  "sitemap-resource":
-    "Resource that loads the sitemap data of the current site.",
-  "current-date-resource":
-    "Provides current date information (year, month, day) normalized to midnight UTC. Time components are set to 00:00:00 to prevent React hydration errors.",
-};
-
-export const getVariableDescription = ({
-  variable,
-  instances,
-  resources,
-  props,
-  segments = [],
-}: {
-  variable: DataSource;
-  instances?: Instances;
-  resources?: Resources;
-  props?: Props;
-  segments?: readonly (string | number)[];
-}) => {
-  if (variable.description) {
-    return variable.description;
-  }
-  if (
-    isAnimationVariableId(variable.id) &&
-    segments.length === 1 &&
-    variable.scopeInstanceId
-  ) {
-    const action = findProp(
-      props?.values() ?? [],
-      variable.scopeInstanceId,
-      "action"
-    );
-    if (action?.type === "animationAction") {
-      return action.value.animations.find(
-        ({ name }) => name?.trim() === segments[0]
-      )?.description;
-    }
-  }
-  const component = instances?.get(variable.scopeInstanceId ?? "")?.component;
-  if (variable.type === "resource") {
-    const resource = resources?.get(variable.resourceId);
-    if (resource?.control === "system") {
-      if (isAssetsResource(resource)) {
-        return systemResourceDescriptions["assets-resource"];
-      }
-      if (resource.url === JSON.stringify(currentDateResourceUrl)) {
-        return systemResourceDescriptions["current-date-resource"];
-      }
-      if (resource.url === JSON.stringify(sitemapResourceUrl)) {
-        return systemResourceDescriptions["sitemap-resource"];
-      }
-    }
-    return;
-  }
-  if (
-    component === "ResourceForm" &&
-    Object.hasOwn(formVariableDescriptions, variable.name)
-  ) {
-    return formVariableDescriptions[variable.name];
-  }
-  if (component === "WebhookForm" && variable.name === "formState") {
-    return formVariableDescriptions.formState;
-  }
 };
 
 export const isManagedFormParameter = (

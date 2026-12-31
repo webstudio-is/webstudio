@@ -1093,7 +1093,7 @@ const Animate = ({
           const value = waiting
             ? initialValues[name]
             : {
-                progress: timing?.progress ?? undefined,
+                progress: timing?.progress ?? initialValues[name].progress,
                 currentIteration: timing?.currentIteration ?? undefined,
                 overallProgress: animation?.overallProgress ?? undefined,
                 playState: animation?.playState,
@@ -1827,22 +1827,23 @@ export const AnimateChildren = forwardRef<
       () => getInitialAnimationValues(action),
       [action]
     );
-    const group = useMemo(
-      () => ({
+    const group = useMemo<
+      React.ContextType<typeof AnimationGroupContext>
+    >(() => {
+      if (!canAnimate || !action?.animations.length) {
+        return { parent, instanceId, initialValues };
+      }
+      return {
         parent,
         instanceId,
-        // Active effects depend on visibility, breakpoint and motion settings.
-        // Only a stopped canvas can use the authored phase without an effect.
-        initialValues: canAnimate ? undefined : initialValues,
-        subscribeValues(
-          element: Element,
-          listener: (values?: AnimationValues) => void,
-          createStore: AnimationStoreFactory
-        ) {
-          if (!canAnimate || !action?.animations.length) {
-            listener(canAnimate ? undefined : initialValues);
-            return () => {};
-          }
+        // Offscreen players have a starting phase but no active iteration.
+        initialValues: Object.fromEntries(
+          Object.entries(initialValues).map(([name, value]) => [
+            name,
+            { ...value, currentIteration: undefined },
+          ])
+        ),
+        subscribeValues(element, listener, createStore) {
           const target = element.closest(createChildrenSelector(id));
           if (!target) {
             listener(undefined);
@@ -1879,9 +1880,8 @@ export const AnimateChildren = forwardRef<
             unobserve();
           };
         },
-      }),
-      [id, parent, getTarget, instanceId, action, initialValues, canAnimate]
-    );
+      };
+    }, [id, parent, getTarget, instanceId, action, initialValues, canAnimate]);
     const [updateKey, setUpdateKey] = useState(0);
     const [hardResetKey, setHardResetKey] = useState(0);
     const previousPinnedRef = useRef(action?.isPinned);

@@ -1,11 +1,5 @@
 import { computed } from "nanostores";
-import {
-  type ComponentPropsWithoutRef,
-  type ReactNode,
-  useRef,
-  useState,
-  type ComponentProps,
-} from "react";
+import { type ReactNode, useRef, type ComponentProps } from "react";
 import {
   ariaAttributes,
   attributesByTag,
@@ -36,7 +30,6 @@ import {
   Box,
   Flex,
   Grid,
-  InfoTooltip,
   Text,
   theme,
 } from "@webstudio-is/design-system";
@@ -93,76 +86,27 @@ export type ControlProps<Control> = {
   onChange: (value: PropValue) => void;
 };
 
-const SimpleLabel = ({
+export const Label = ({
   children,
-  ...rest
-}: ComponentPropsWithoutRef<typeof BaseLabel> & { children: string }) => {
+  htmlFor,
+}: {
+  children: string;
+  htmlFor: string;
+}) => {
   const ref = useRef<HTMLLabelElement>(null);
   const truncated = useIsTruncated(ref, children);
 
   const label = (
-    <BaseLabel truncate {...rest} ref={ref}>
+    <BaseLabel truncate htmlFor={htmlFor} ref={ref}>
       {children}
     </BaseLabel>
   );
 
-  return truncated ? <Tooltip content={children}>{label}</Tooltip> : label;
-};
-
-type LabelProps = ComponentPropsWithoutRef<typeof BaseLabel> & {
-  htmlFor?: string;
-  children: string;
-  description?: string;
-  openOnClick?: boolean;
-  readOnly?: boolean;
-};
-
-export const Label = ({
-  htmlFor,
-  children,
-  description,
-  openOnClick = false,
-  readOnly,
-  ...rest
-}: LabelProps) => {
-  const [isOpen, setIsOpen] = useState(false);
-
-  let label: ReactNode;
-
-  if (description == null) {
-    label = <SimpleLabel htmlFor={htmlFor}>{children}</SimpleLabel>;
-  } else {
-    label = (
-      <Tooltip
-        open={isOpen}
-        onOpenChange={setIsOpen}
-        content={
-          <Flex
-            direction="column"
-            gap="2"
-            css={{ maxWidth: theme.spacing[28] }}
-          >
-            <Text variant="titles">{children}</Text>
-            <Text>{description}</Text>
-          </Flex>
-        }
-      >
-        <BaseLabel truncate htmlFor={htmlFor} {...rest}>
-          {children}
-        </BaseLabel>
-      </Tooltip>
-    );
-  }
-
   return (
-    <Flex align="center" css={{ gap: theme.spacing[3], width: "100%" }}>
-      <Box>{label}</Box>
-      {readOnly && (
-        <InfoTooltip
-          label="About expression controlled value"
-          content="The value is controlled by an expression and cannot be changed."
-        />
-      )}
+    <Flex align="center" css={{ width: "100%" }}>
+      <Box>
+        {truncated ? <Tooltip content={children}>{label}</Tooltip> : label}
+      </Box>
     </Flex>
   );
 };

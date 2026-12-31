@@ -12,6 +12,7 @@ export const VariableEditorLayout = ({
   onSubmit,
   disabled,
   commonFields,
+  trailingFields,
   fields,
   preview,
   title,
@@ -21,6 +22,7 @@ export const VariableEditorLayout = ({
   onSubmit: (formData: FormData) => void;
   disabled: boolean;
   commonFields: ReactNode;
+  trailingFields?: ReactNode;
   fields: ReactNode;
   preview: ReactNode;
   title: string;
@@ -56,6 +58,7 @@ export const VariableEditorLayout = ({
               >
                 {commonFields}
                 {fields}
+                {trailingFields}
               </Flex>
             </fieldset>
           </form>

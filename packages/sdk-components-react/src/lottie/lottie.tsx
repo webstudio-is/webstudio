@@ -29,7 +29,6 @@ import type { LottieAnimation } from "./lottie-player-types";
 type Playback = {
   player: "Auto" | "Lightweight" | "Full";
   src: string;
-  autoplay: boolean;
   loop: boolean;
   speed: number;
   direction: "forward" | "reverse";
@@ -46,6 +45,7 @@ type Playback = {
 
 type Props = Omit<ComponentProps<"div">, "children"> &
   Partial<Playback> & {
+    autoplay?: boolean;
     alt?: string;
     [selectorIdAttribute]?: string;
     $webstudio$canvasOnly$assetId?: string;
@@ -54,7 +54,7 @@ type Props = Omit<ComponentProps<"div">, "children"> &
 const Player = ({
   player: playerType,
   src,
-  autoplay,
+  playback,
   loop,
   speed,
   direction,
@@ -67,14 +67,11 @@ const Player = ({
   startFrame,
   endFrame,
   progress,
-  hasProgress,
   isPaused,
-  hasPaused,
   selector,
 }: Playback & {
   selector?: string;
-  hasProgress: boolean;
-  hasPaused: boolean;
+  playback: "progress" | "isPaused" | "autoplay" | "paused";
   setClickPlayer: (player?: DotLottie) => void;
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -252,8 +249,7 @@ const Player = ({
     player !== "error" &&
     stateMachine &&
     renderer !== "canvas" &&
-    !hasProgress &&
-    (autoplay || hasPaused) &&
+    (playback === "autoplay" || playback === "isPaused") &&
     startFrame === undefined &&
     endFrame === undefined &&
     direction === "forward"
@@ -289,18 +285,6 @@ const Player = ({
       reset: startFrame === undefined && endFrame === undefined,
     };
   }, [player, startFrame, endFrame, direction]);
-  // Changes to unused playback settings must not reset a bound frame.
-  const playback = useMemo(
-    () =>
-      hasProgress
-        ? "progress"
-        : hasPaused
-          ? "isPaused"
-          : autoplay
-            ? "autoplay"
-            : "paused",
-    [hasProgress, hasPaused, autoplay]
-  );
 
   useEffect(() => {
     if (!player || player === "error") {
@@ -409,6 +393,14 @@ export const Lottie = forwardRef<HTMLDivElement, Props>(
     ref
   ) => {
     const { progress, isPaused, ...props } = remainingProps;
+    // A binding still owns playback while its value is undefined.
+    const playback = Object.hasOwn(remainingProps, "progress")
+      ? "progress"
+      : Object.hasOwn(remainingProps, "isPaused")
+        ? "isPaused"
+        : autoplay
+          ? "autoplay"
+          : "paused";
     const { renderer } = useContext(ReactSdkContext);
     const [clickPlayer, setClickPlayer] = useState<DotLottie>();
     return (
@@ -458,7 +450,7 @@ export const Lottie = forwardRef<HTMLDivElement, Props>(
             ])}
             src={src}
             player={player}
-            autoplay={autoplay}
+            playback={playback}
             loop={loop}
             speed={speed}
             direction={direction}
@@ -471,9 +463,7 @@ export const Lottie = forwardRef<HTMLDivElement, Props>(
             startFrame={startFrame}
             endFrame={endFrame}
             progress={progress}
-            hasProgress={Object.hasOwn(remainingProps, "progress")}
             isPaused={isPaused}
-            hasPaused={Object.hasOwn(remainingProps, "isPaused")}
             selector={props[selectorIdAttribute]}
           />
         ) : (

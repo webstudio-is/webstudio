@@ -12452,6 +12452,11 @@ test("round-trips variable descriptions through MCP without changing binding val
       dataSourceId: variable.id,
       values: { description },
     });
+  await update("x".repeat(1000));
+  await expect(update("x".repeat(1001))).rejects.toMatchObject({
+    code: "INVALID_INPUT",
+  });
+  expect((await list()).description).toHaveLength(1000);
   await update("Frames per second");
   expect(await call("list-variables")).toMatchObject({
     variables: [{ description: "Frames per second" }],
@@ -12462,7 +12467,11 @@ test("round-trips variable descriptions through MCP without changing binding val
   })) as { variables: { name: string; description?: string }[] };
   expect(inspection.variables).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ name: "system", type: "parameter" }),
+      expect.objectContaining({
+        name: "system",
+        type: "parameter",
+        description: expect.any(String),
+      }),
       expect.objectContaining({
         name: "speed",
         description: "Frames per second",
@@ -12498,6 +12507,13 @@ test("MCP keeps a resource variable description across resource edits", async ()
     resources: { id: string; dataSourceDescription?: string }[];
   };
   expect(resource.dataSourceDescription).toBe("Latest posts");
+  await expect(
+    call("update-resource", {
+      resourceId: resource.id,
+      values: {},
+      dataSourceDescription: "x".repeat(1001),
+    })
+  ).rejects.toMatchObject({ code: "INVALID_INPUT" });
   await call("update-resource", {
     resourceId: resource.id,
     values: { name: "News" },
@@ -12567,7 +12583,11 @@ test("MCP adds and clears a description on a renamed collection parameter", asyn
     return variables.find(({ id }) => id === itemParameterId);
   };
   const initial = await inspectItem();
-  expect(initial).toMatchObject({ name: "collectionItem", type: "parameter" });
+  expect(initial).toMatchObject({
+    name: "collectionItem",
+    type: "parameter",
+    description: expect.any(String),
+  });
   await mcp.callTool({
     name: "update-variable",
     input: {

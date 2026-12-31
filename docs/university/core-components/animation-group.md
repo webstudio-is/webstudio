@@ -149,11 +149,11 @@ Each animated child and its descendants read that child's animation. Give nested
 | `overallProgress` | The browser's [overall progress](https://developer.mozilla.org/en-US/docs/Web/API/Animation/overallProgress) across iterations, when supported. Some browsers and scroll timelines don't provide it. |
 | `playState` | `idle`, `running`, `paused` or `finished`. |
 
-In the Builder and on a stopped canvas, `playState` starts as `idle`. With `backwards` or `both` fill, Webstudio uses the starting iteration and direction. Fractional starts with non-linear easing need browser timing. On a running page, values stay `undefined` until the element is near the viewport and the browser has set up the animation. A duration animation waiting for its trigger uses its starting values. Once it exists, `playState` can be available even when `progress` and `currentIteration` are `undefined`.
+Progress uses a default while browser timing is unavailable, including offscreen. With the default starting iteration, it is 0 for forward and 1 for reverse. For a fractional start with non-linear easing, it is 0 until browser timing is available. Current iteration and overall progress can be undefined; play state defaults to idle. Live easing can take progress outside 0–1.
 
-Outside the active range, **Fill mode** matters. With `backwards` or `both`, `progress` and `currentIteration` can both be `0` before the range starts. With `forwards` or `both`, the final values can remain available after it ends. When the animated element moves far enough offscreen, Webstudio can clear all four values until it comes near the viewport again, even with fill enabled.
+Outside the active range, **Fill mode** matters. With `backwards` or `both`, `progress` and `currentIteration` can both be `0` before the range starts. With `forwards` or `both`, the final values can remain available after it ends.
 
-To show a percentage with a fallback, use `(animationGroupOuter.Fade.progress ?? 0) * 100`. This uses zero only when progress is unavailable. It preserves values below 0% or above 100% caused by easing.
+To show a percentage, use `animationGroupOuter.Fade.progress * 100`.
 
 To show or hide content based on progress, animate a Box and bind the visibility of an element inside it. Hiding the animated Box itself removes its animation and can make the visibility condition switch back and forth.
 
