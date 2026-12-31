@@ -486,13 +486,7 @@ export const TokensContent = ({
           }
         }}
       >
-        <DialogContent
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              handleCreateToken();
-            }
-          }}
-        >
+        <DialogContent>
           <DialogTitle>{STYLE_MANAGER_COPY.create.token}</DialogTitle>
           <PanelContent as={Flex} direction="column" gap="2">
             <InputField
@@ -503,6 +497,11 @@ export const TokensContent = ({
               onChange={(event) => {
                 setNewTokenName(event.target.value);
                 setNewTokenError(undefined);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  handleCreateToken();
+                }
               }}
             />
             {newTokenError && (
@@ -531,13 +530,7 @@ export const TokensContent = ({
           }
         }}
       >
-        <DialogContent
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              handleRenameToken();
-            }
-          }}
-        >
+        <DialogContent>
           <DialogTitle>Rename token</DialogTitle>
           <PanelContent as={Flex} direction="column" gap="2">
             <InputField
@@ -548,6 +541,11 @@ export const TokensContent = ({
               onChange={(event) => {
                 setRenameTokenName(event.target.value);
                 setRenameTokenError(undefined);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  handleRenameToken();
+                }
               }}
             />
             {renameTokenError && (

@@ -87,13 +87,7 @@ export const StyleManagerOrgDialogs = ({
           }
         }}
       >
-        <DialogContent
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              onSubmitGroupDialog();
-            }
-          }}
-        >
+        <DialogContent>
           <DialogTitle>
             {groupDialog?.mode === "rename"
               ? STYLE_MANAGER_COPY.groups.renameTitle
@@ -110,6 +104,11 @@ export const StyleManagerOrgDialogs = ({
               value={groupNameInput}
               color={groupNameError ? "error" : undefined}
               onChange={(event) => onGroupNameChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  onSubmitGroupDialog();
+                }
+              }}
             />
             {groupNameError && (
               <Text color="destructive" variant="monoBold">
@@ -139,13 +138,7 @@ export const StyleManagerOrgDialogs = ({
           }
         }}
       >
-        <DialogContent
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              onSubmitThemeDialog();
-            }
-          }}
-        >
+        <DialogContent>
           <DialogTitle>
             {themeDialog?.mode === "rename"
               ? STYLE_MANAGER_COPY.themes.renameTitle
@@ -162,6 +155,11 @@ export const StyleManagerOrgDialogs = ({
               value={themeNameInput}
               color={themeNameError ? "error" : undefined}
               onChange={(event) => onThemeNameChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  onSubmitThemeDialog();
+                }
+              }}
             />
             {themeNameError && (
               <Text color="destructive" variant="monoBold">

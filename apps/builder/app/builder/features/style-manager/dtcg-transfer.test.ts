@@ -4,6 +4,7 @@ import { createDefaultPages } from "@webstudio-is/project-build";
 import type { Project } from "@webstudio-is/project";
 import {
   ROOT_INSTANCE_ID,
+  generateCss,
   getStyleDeclKey,
   type Instance,
   type StyleDecl,
@@ -183,6 +184,49 @@ const seedStores = () => {
   $styles.set(new Map(decls.map((d) => [getStyleDeclKey(d), d])));
   $props.set(new Map());
   $styleManager.set(styleManager);
+};
+
+const withGeneratedThemeCss = (
+  themeNames: ReadonlyArray<string>,
+  run: (sections: Record<string, HTMLElement>) => void
+) => {
+  const { cssText } = generateCss({
+    assets: new Map(),
+    instances: $instances.get(),
+    props: $props.get(),
+    breakpoints: $breakpoints.get(),
+    styles: $styles.get(),
+    styleSources: $styleSources.get(),
+    styleSourceSelections: $styleSourceSelections.get(),
+    styleManager: $styleManager.get(),
+    componentMetas: new Map(),
+    assetBaseUrl: "",
+    atomic: false,
+  });
+  const styleEl = document.createElement("style");
+  styleEl.textContent = cssText;
+  document.head.appendChild(styleEl);
+  const sections: Record<string, HTMLElement> = {};
+  for (const themeName of themeNames) {
+    const section = document.createElement("section");
+    section.setAttribute("data-theme", themeName);
+    document.body.appendChild(section);
+    sections[themeName] = section;
+  }
+  const previousRootTheme = document.documentElement.getAttribute("data-theme");
+  try {
+    run(sections);
+  } finally {
+    if (previousRootTheme === null) {
+      document.documentElement.removeAttribute("data-theme");
+    } else {
+      document.documentElement.setAttribute("data-theme", previousRootTheme);
+    }
+    for (const section of Object.values(sections)) {
+      section.remove();
+    }
+    styleEl.remove();
+  }
 };
 
 afterEach(() => {
@@ -448,7 +492,7 @@ describe("DTCG 2025.10 Style Manager import and export", () => {
     expect(groupExport.skippedNonVariableCount).toBe(1);
   });
 
-  test("preserves DTCG aliases as var(--...) and avoids duplicating cascading semantic tokens in Resolver themes", async () => {
+  test("preserves DTCG aliases as var(--...) and redeclares sibling-varying values and dependent aliases across themes", async () => {
     seedStores();
     const aliasResolver = {
       version: "2025.10",
@@ -509,11 +553,30 @@ describe("DTCG 2025.10 Style Manager import and export", () => {
       plan.baseVariables.find((v) => v.sourceProperty === "--color-button")
         ?.cssValue
     ).toBe("var(--color-brand)");
-    // midnight only overrides --color-brand; --color-button remains var(--color-brand) on :root
+    // Both light and midnight declare sibling-varying --color-brand and dependent --color-button
+    // so scoped sections reset overrides in either nesting direction.
+    const lightTheme = plan.themes.find((t) => t.contextName === "light");
+    expect(lightTheme?.variables).toEqual([
+      {
+        property: "--color-brand",
+        cssValue: "rgb(51 102 230 / 1)",
+        type: "color",
+      },
+      {
+        property: "--color-button",
+        cssValue: "var(--color-brand)",
+        type: "color",
+      },
+    ]);
     const midnightTheme = plan.themes.find((t) => t.contextName === "midnight");
     expect(midnightTheme?.variables.map((v) => v.property)).toEqual([
       "--color-brand",
+      "--color-button",
     ]);
+    expect(
+      midnightTheme?.variables.find((v) => v.property === "--color-button")
+        ?.cssValue
+    ).toBe("var(--color-brand)");
 
     const result = await importDtcgStyleManager({
       document: aliasResolver,
@@ -640,17 +703,17 @@ describe("DTCG 2025.10 Style Manager import and export", () => {
         (v) => v.sourceProperty === "--typography-body-font-family"
       )?.type
     ).toBe("fontFamily");
-    // Context-varying --color-ink lands in each theme
+    // Context-varying --color-ink and its dependent alias --color-text land in each theme; unrelated typography vars stay on :root only
     expect(
       plan.themes
         .find((t) => t.contextName === "day")
         ?.variables.map((v) => v.property)
-    ).toEqual(["--color-ink"]);
+    ).toEqual(["--color-ink", "--color-text"]);
     expect(
       plan.themes
         .find((t) => t.contextName === "night")
         ?.variables.map((v) => v.property)
-    ).toEqual(["--color-ink"]);
+    ).toEqual(["--color-ink", "--color-text"]);
   });
 
   test("serializes lossless composites, deduplicates key collisions, resolves cross-set aliases, and skips non-representable typed values", () => {
@@ -1126,7 +1189,7 @@ describe("DTCG 2025.10 Style Manager import and export", () => {
       singlePlan.themes
         .find((t) => t.contextName === "day")
         ?.variables.map((v) => v.property)
-    ).toEqual(["--color-ink", "--color-themeonlysame"]);
+    ).toEqual(["--color-ink", "--color-themeonlysame", "--color-text"]);
 
     // 3. Two selected contexts: theme-only token with identical values across day & night
     // is NOT promoted to :root because its origin is the theme modifier
@@ -1588,5 +1651,596 @@ describe("DTCG 2025.10 Style Manager import and export", () => {
     expect(
       toValue($styles.get().get(`${overrideTokenId}:base:--surface:`)!.value)
     ).toBe("rgb(230 26 26 / 1)");
+  });
+
+  test("preserves direct, transitive, and composite dependent aliases in themes so scoped [data-theme] sections and site-wide themes both resolve overridden dependencies without duplicating unrelated aliases", async () => {
+    seedStores();
+    const scopedAliasResolver = {
+      version: "2025.10",
+      sets: {
+        base: {
+          sources: [
+            {
+              color: {
+                $type: "color",
+                palette: {
+                  $value: { colorSpace: "srgb", components: [0.1, 0.3, 0.9] },
+                },
+                action: { $value: "{color.palette}" },
+                button: { $value: "{color.action}" },
+              },
+              space: {
+                $type: "dimension",
+                px: { $value: { value: 1, unit: "px" } },
+                hairline: { $value: "{space.px}" },
+                md: { $value: { value: 16, unit: "px" } },
+                card: { $value: "{space.md}" },
+              },
+              border: {
+                card: {
+                  $type: "border",
+                  $value: {
+                    width: "{space.px}",
+                    style: "solid",
+                    color: "{color.action}",
+                  },
+                },
+              },
+              shadow: {
+                card: {
+                  $type: "shadow",
+                  $value: {
+                    color: "{color.button}",
+                    offsetX: { value: 0, unit: "px" },
+                    offsetY: { value: 4, unit: "px" },
+                    blur: { value: 12, unit: "px" },
+                    spread: { value: 0, unit: "px" },
+                  },
+                },
+              },
+              gradient: {
+                hero: {
+                  $type: "gradient",
+                  $value: [
+                    { color: "{color.palette}", position: 0 },
+                    {
+                      color: { colorSpace: "srgb", components: [1, 1, 1] },
+                      position: 1,
+                    },
+                  ],
+                },
+              },
+              typography: {
+                body: {
+                  $type: "typography",
+                  $value: {
+                    fontFamily: "Inter",
+                    fontSize: "{space.md}",
+                    fontWeight: 500,
+                    letterSpacing: { value: 0, unit: "px" },
+                    lineHeight: 1.5,
+                  },
+                },
+              },
+              rawFallback: {
+                $value: "var(--missing-var, var(--color-action))",
+              },
+            },
+          ],
+        },
+      },
+      modifiers: {
+        theme: {
+          default: "light",
+          contexts: {
+            light: [{}],
+            midnight: [
+              {
+                color: {
+                  $type: "color",
+                  palette: {
+                    $value: { colorSpace: "srgb", components: [0.4, 0.6, 1] },
+                  },
+                },
+              },
+            ],
+            compact: [
+              {
+                space: {
+                  $type: "dimension",
+                  md: { $value: { value: 12, unit: "px" } },
+                },
+              },
+            ],
+          },
+        },
+      },
+      resolutionOrder: [{ $ref: "#/sets/base" }, { $ref: "#/modifiers/theme" }],
+    };
+
+    const inspection = inspectDtcgImportSource({
+      document: scopedAliasResolver,
+    });
+    expect(inspection.kind).toBe("resolver");
+    const selection = createDefaultDtcgImportSelection(inspection);
+    const plan = planDtcgStyleManagerImport({
+      document: scopedAliasResolver,
+      selection,
+      styles: $styles.get(),
+      styleSources: $styleSources.get(),
+      styleSourceSelections: $styleSourceSelections.get(),
+      styleManager: $styleManager.get(),
+      breakpointId: "base",
+      conflictResolution: "theirs",
+    });
+
+    expect(plan.errors).toEqual([]);
+    const expectedThemeProperties = [
+      "--color-palette",
+      "--color-action",
+      "--color-button",
+      "--space-md",
+      "--space-card",
+      "--border-card",
+      "--shadow-card",
+      "--gradient-hero",
+      "--typography-body-font-size",
+      "--rawfallback",
+    ];
+    // Every sibling theme redeclares values varying in any sibling context plus dependent aliases,
+    // while omitting invariant values/aliases (--space-px, --space-hairline, other typography fields).
+    for (const contextName of ["light", "midnight", "compact"]) {
+      const vars =
+        plan.themes.find((theme) => theme.contextName === contextName)
+          ?.variables ?? [];
+      expect(vars.map((item) => item.property)).toEqual(
+        expectedThemeProperties
+      );
+      expect(
+        vars.find((item) => item.property === "--color-action")?.cssValue
+      ).toBe("var(--color-palette)");
+      expect(
+        vars.find((item) => item.property === "--color-button")?.cssValue
+      ).toBe("var(--color-action)");
+      expect(
+        vars.find((item) => item.property === "--border-card")?.cssValue
+      ).toBe("var(--space-px) solid var(--color-action)");
+      expect(
+        vars.find((item) => item.property === "--shadow-card")?.cssValue
+      ).toBe("0px 4px 12px 0px var(--color-button)");
+      expect(
+        vars.find((item) => item.property === "--gradient-hero")?.cssValue
+      ).toBe(
+        "linear-gradient(90deg, var(--color-palette) 0%, rgb(255 255 255 / 1) 100%)"
+      );
+      expect(
+        vars.find((item) => item.property === "--rawfallback")?.cssValue
+      ).toBe("var(--missing-var, var(--color-action))");
+      expect(
+        vars.find((item) => item.property === "--space-card")?.cssValue
+      ).toBe("var(--space-md)");
+      expect(
+        vars.find((item) => item.property === "--typography-body-font-size")
+          ?.cssValue
+      ).toBe("var(--space-md)");
+    }
+
+    const result = await importDtcgStyleManager({
+      document: scopedAliasResolver,
+      selection,
+      breakpointId: "base",
+    });
+    expect(result.cancelled).toBe(false);
+
+    // Verify real Chromium CSS resolution for both scoped [data-theme] sections and site-wide root theme
+    withGeneratedThemeCss(
+      ["light", "midnight", "compact"],
+      ({ light, midnight, compact }) => {
+        document.documentElement.removeAttribute("data-theme");
+        // Base :root resolves to base palette color and invariant alias
+        const rootStyles = getComputedStyle(document.documentElement);
+        expect(rootStyles.getPropertyValue("--color-button").trim()).toBe(
+          "rgb(26 77 230 / 1)"
+        );
+        expect(rootStyles.getPropertyValue("--space-card").trim()).toBe("16px");
+        expect(rootStyles.getPropertyValue("--space-hairline").trim()).toBe(
+          "1px"
+        );
+
+        // Scoped midnight section resolves direct, transitive, composite, and fallback aliases to midnight's palette (NOT base!)
+        const midnightStyles = getComputedStyle(midnight!);
+        expect(midnightStyles.getPropertyValue("--color-action").trim()).toBe(
+          "rgb(102 153 255 / 1)"
+        );
+        expect(midnightStyles.getPropertyValue("--color-button").trim()).toBe(
+          "rgb(102 153 255 / 1)"
+        );
+        expect(midnightStyles.getPropertyValue("--border-card").trim()).toBe(
+          "1px solid rgb(102 153 255 / 1)"
+        );
+        expect(midnightStyles.getPropertyValue("--shadow-card").trim()).toBe(
+          "0px 4px 12px 0px rgb(102 153 255 / 1)"
+        );
+        expect(midnightStyles.getPropertyValue("--gradient-hero").trim()).toBe(
+          "linear-gradient(90deg, rgb(102 153 255 / 1) 0%, rgb(255 255 255 / 1) 100%)"
+        );
+        expect(midnightStyles.getPropertyValue("--rawfallback").trim()).toBe(
+          "rgb(102 153 255 / 1)"
+        );
+        expect(midnightStyles.getPropertyValue("--space-card").trim()).toBe(
+          "16px"
+        );
+        // Invariant alias inherits cleanly from :root without duplication
+        expect(midnightStyles.getPropertyValue("--space-hairline").trim()).toBe(
+          "1px"
+        );
+
+        // Scoped compact section resolves dependent space + decomposed typography aliases while keeping base color
+        const compactStyles = getComputedStyle(compact!);
+        expect(compactStyles.getPropertyValue("--space-card").trim()).toBe(
+          "12px"
+        );
+        expect(
+          compactStyles.getPropertyValue("--typography-body-font-size").trim()
+        ).toBe("12px");
+        expect(compactStyles.getPropertyValue("--color-button").trim()).toBe(
+          "rgb(26 77 230 / 1)"
+        );
+
+        // Reversed root/section: midnight site-wide on <html> + light on <section>
+        // light must reset overridden palette + dependent aliases back to base instead of inheriting midnight!
+        document.documentElement.setAttribute("data-theme", "midnight");
+        const siteMidnightStyles = getComputedStyle(document.documentElement);
+        expect(
+          siteMidnightStyles.getPropertyValue("--color-button").trim()
+        ).toBe("rgb(102 153 255 / 1)");
+        expect(
+          siteMidnightStyles.getPropertyValue("--border-card").trim()
+        ).toBe("1px solid rgb(102 153 255 / 1)");
+        const lightInsideMidnight = getComputedStyle(light!);
+        expect(
+          lightInsideMidnight.getPropertyValue("--color-palette").trim()
+        ).toBe("rgb(26 77 230 / 1)");
+        expect(
+          lightInsideMidnight.getPropertyValue("--color-action").trim()
+        ).toBe("rgb(26 77 230 / 1)");
+        expect(
+          lightInsideMidnight.getPropertyValue("--color-button").trim()
+        ).toBe("rgb(26 77 230 / 1)");
+        expect(
+          lightInsideMidnight.getPropertyValue("--border-card").trim()
+        ).toBe("1px solid rgb(26 77 230 / 1)");
+        expect(
+          lightInsideMidnight.getPropertyValue("--shadow-card").trim()
+        ).toBe("0px 4px 12px 0px rgb(26 77 230 / 1)");
+        expect(
+          lightInsideMidnight.getPropertyValue("--gradient-hero").trim()
+        ).toBe(
+          "linear-gradient(90deg, rgb(26 77 230 / 1) 0%, rgb(255 255 255 / 1) 100%)"
+        );
+        expect(
+          lightInsideMidnight.getPropertyValue("--rawfallback").trim()
+        ).toBe("rgb(26 77 230 / 1)");
+
+        // Cross-sibling reversal: compact site-wide on <html> + midnight on <section>
+        // midnight must reset compact's --space-md and dependent space/typography aliases back to 16px!
+        document.documentElement.setAttribute("data-theme", "compact");
+        const midnightInsideCompact = getComputedStyle(midnight!);
+        expect(
+          midnightInsideCompact.getPropertyValue("--space-md").trim()
+        ).toBe("16px");
+        expect(
+          midnightInsideCompact.getPropertyValue("--space-card").trim()
+        ).toBe("16px");
+        expect(
+          midnightInsideCompact
+            .getPropertyValue("--typography-body-font-size")
+            .trim()
+        ).toBe("16px");
+        expect(
+          midnightInsideCompact.getPropertyValue("--color-button").trim()
+        ).toBe("rgb(102 153 255 / 1)");
+      }
+    );
+  });
+
+  test("preserves dependent aliases in post-modifier scoped themes and rewrites them across renamed base-variable conflicts", async () => {
+    seedStores();
+    const postModifierScopedResolver = {
+      version: "2025.10",
+      sets: {
+        semantic: {
+          sources: [
+            {
+              color: {
+                $type: "color",
+                text: { $value: "{color.ink}" },
+              },
+              border: {
+                panel: {
+                  $type: "border",
+                  $value: {
+                    width: { value: 1, unit: "px" },
+                    style: "solid",
+                    color: "{color.text}",
+                  },
+                },
+              },
+              space: {
+                $type: "dimension",
+                gap: { $value: { value: 8, unit: "px" } },
+                section: { $value: "{space.gap}" },
+              },
+            },
+          ],
+        },
+      },
+      modifiers: {
+        theme: {
+          default: "day",
+          contexts: {
+            day: [
+              {
+                color: {
+                  $type: "color",
+                  ink: {
+                    $value: { colorSpace: "srgb", components: [0.1, 0.1, 0.1] },
+                  },
+                },
+              },
+            ],
+            night: [
+              {
+                color: {
+                  $type: "color",
+                  ink: {
+                    $value: {
+                      colorSpace: "srgb",
+                      components: [0.95, 0.95, 0.95],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+      resolutionOrder: [
+        { $ref: "#/modifiers/theme" },
+        { $ref: "#/sets/semantic" },
+      ],
+    };
+
+    const inspection = inspectDtcgImportSource({
+      document: postModifierScopedResolver,
+    });
+    expect(inspection.kind).toBe("resolver");
+    const selection = createDefaultDtcgImportSelection(inspection);
+    const plan = planDtcgStyleManagerImport({
+      document: postModifierScopedResolver,
+      selection,
+      styles: $styles.get(),
+      styleSources: $styleSources.get(),
+      styleSourceSelections: $styleSourceSelections.get(),
+      styleManager: $styleManager.get(),
+      breakpointId: "base",
+      conflictResolution: "theirs",
+    });
+
+    expect(plan.errors).toEqual([]);
+    for (const contextName of ["day", "night"]) {
+      expect(
+        plan.themes
+          .find((theme) => theme.contextName === contextName)
+          ?.variables.map((item) => item.property)
+      ).toEqual(["--color-ink", "--color-text", "--border-panel"]);
+    }
+
+    const importResult = await importDtcgStyleManager({
+      document: postModifierScopedResolver,
+      selection,
+      breakpointId: "base",
+    });
+    expect(importResult.cancelled).toBe(false);
+
+    withGeneratedThemeCss(["day", "night"], ({ day, night }) => {
+      // Unthemed root + scoped day section resolves post-modifier aliases (instead of guaranteed-invalid)
+      document.documentElement.removeAttribute("data-theme");
+      expect(
+        getComputedStyle(day!).getPropertyValue("--color-text").trim()
+      ).toBe("rgb(26 26 26 / 1)");
+      expect(
+        getComputedStyle(day!).getPropertyValue("--border-panel").trim()
+      ).toBe("1px solid rgb(26 26 26 / 1)");
+
+      // Site-wide day root + scoped night section resolves night's values (instead of inheriting day!)
+      document.documentElement.setAttribute("data-theme", "day");
+      expect(
+        getComputedStyle(night!).getPropertyValue("--color-text").trim()
+      ).toBe("rgb(242 242 242 / 1)");
+      expect(
+        getComputedStyle(night!).getPropertyValue("--border-panel").trim()
+      ).toBe("1px solid rgb(242 242 242 / 1)");
+    });
+
+    // Renamed base variable conflict ("theirs") preserves and rewrites dependent theme alias references
+    const renamedConflictResolver = {
+      version: "2025.10",
+      sets: {
+        base: {
+          sources: [
+            {
+              color: {
+                $type: "color",
+                // Collides with seeded :root --color-accent (rgb(0 0 0 / 1))
+                accent: {
+                  $value: { colorSpace: "srgb", components: [0.1, 0.3, 0.9] },
+                },
+                link: { $value: "{color.accent}" },
+              },
+            },
+          ],
+        },
+      },
+      modifiers: {
+        theme: {
+          default: "light",
+          contexts: {
+            light: [{}],
+            sunset: [
+              {
+                color: {
+                  $type: "color",
+                  accent: {
+                    $value: {
+                      colorSpace: "srgb",
+                      components: [0.95, 0.4, 0.2],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+      resolutionOrder: [{ $ref: "#/sets/base" }, { $ref: "#/modifiers/theme" }],
+    };
+    const conflictInspection = inspectDtcgImportSource({
+      document: renamedConflictResolver,
+    });
+    const conflictPlan = planDtcgStyleManagerImport({
+      document: renamedConflictResolver,
+      selection: createDefaultDtcgImportSelection(conflictInspection),
+      styles: $styles.get(),
+      styleSources: $styleSources.get(),
+      styleSourceSelections: $styleSourceSelections.get(),
+      styleManager: $styleManager.get(),
+      breakpointId: "base",
+      conflictResolution: "theirs",
+    });
+    expect(conflictPlan.errors).toEqual([]);
+    expect(
+      conflictPlan.themes.find((theme) => theme.contextName === "light")
+        ?.variables
+    ).toEqual([
+      {
+        property: "--color-accent-1",
+        cssValue: "rgb(26 77 230 / 1)",
+        type: "color",
+      },
+      {
+        property: "--color-link",
+        cssValue: "var(--color-accent-1)",
+        type: "color",
+      },
+    ]);
+    expect(
+      conflictPlan.themes.find((theme) => theme.contextName === "sunset")
+        ?.variables
+    ).toEqual([
+      {
+        property: "--color-accent-1",
+        cssValue: "rgb(242 102 51 / 1)",
+        type: "color",
+      },
+      {
+        property: "--color-link",
+        cssValue: "var(--color-accent-1)",
+        type: "color",
+      },
+    ]);
+
+    // Under "ours", skipped base --color-accent retains local black rgb(0 0 0 / 1):
+    // base-equal light theme must reset to the retained local black (not rejected imported blue),
+    // while sunset preserves its deliberate orange delta.
+    const oursConflictPlan = planDtcgStyleManagerImport({
+      document: renamedConflictResolver,
+      selection: createDefaultDtcgImportSelection(conflictInspection),
+      styles: $styles.get(),
+      styleSources: $styleSources.get(),
+      styleSourceSelections: $styleSourceSelections.get(),
+      styleManager: $styleManager.get(),
+      breakpointId: "base",
+      conflictResolution: "ours",
+    });
+    expect(oursConflictPlan.errors).toEqual([]);
+    expect(
+      oursConflictPlan.baseVariables.find(
+        (item) => item.sourceProperty === "--color-accent"
+      )
+    ).toMatchObject({ action: "skip", conflict: true });
+    expect(
+      oursConflictPlan.themes.find((theme) => theme.contextName === "light")
+        ?.variables
+    ).toEqual([
+      {
+        property: "--color-accent",
+        cssValue: "rgb(0 0 0 / 1)",
+        type: "color",
+      },
+      {
+        property: "--color-link",
+        cssValue: "var(--color-accent)",
+        type: "color",
+      },
+    ]);
+    expect(
+      oursConflictPlan.themes.find((theme) => theme.contextName === "sunset")
+        ?.variables
+    ).toEqual([
+      {
+        property: "--color-accent",
+        cssValue: "rgb(242 102 51 / 1)",
+        type: "color",
+      },
+      {
+        property: "--color-link",
+        cssValue: "var(--color-accent)",
+        type: "color",
+      },
+    ]);
+
+    vi.spyOn(
+      builderApiTesting.api,
+      "showTokenConflictDialog"
+    ).mockResolvedValue("ours");
+    const oursImportResult = await importDtcgStyleManager({
+      document: renamedConflictResolver,
+      selection: createDefaultDtcgImportSelection(conflictInspection),
+      breakpointId: "base",
+    });
+    expect(oursImportResult.cancelled).toBe(false);
+
+    withGeneratedThemeCss(["light", "sunset"], ({ light, sunset }) => {
+      // Site-wide light keeps retained local black instead of clobbering it with rejected blue
+      document.documentElement.setAttribute("data-theme", "light");
+      expect(
+        getComputedStyle(document.documentElement)
+          .getPropertyValue("--color-accent")
+          .trim()
+      ).toBe("rgb(0 0 0 / 1)");
+      expect(
+        getComputedStyle(document.documentElement)
+          .getPropertyValue("--color-link")
+          .trim()
+      ).toBe("rgb(0 0 0 / 1)");
+
+      // Scoped sunset inside light resolves deliberate orange delta
+      expect(
+        getComputedStyle(sunset!).getPropertyValue("--color-accent").trim()
+      ).toBe("rgb(242 102 51 / 1)");
+      expect(
+        getComputedStyle(sunset!).getPropertyValue("--color-link").trim()
+      ).toBe("rgb(242 102 51 / 1)");
+
+      // Reversed: site-wide sunset + scoped light resets back to retained local black
+      document.documentElement.setAttribute("data-theme", "sunset");
+      expect(
+        getComputedStyle(light!).getPropertyValue("--color-accent").trim()
+      ).toBe("rgb(0 0 0 / 1)");
+      expect(
+        getComputedStyle(light!).getPropertyValue("--color-link").trim()
+      ).toBe("rgb(0 0 0 / 1)");
+    });
   });
 });

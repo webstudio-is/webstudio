@@ -1000,4 +1000,407 @@ describe("StyleManagerPanel", () => {
       )
     ).not.toBeNull();
   });
+
+  const getDialog = () => document.querySelector('[role="dialog"]');
+  const getDialogButton = (label: string) =>
+    Array.from(getDialog()?.querySelectorAll("button") ?? []).find(
+      (btn) => btn.textContent === label
+    );
+  const pressEnterOn = async (target: HTMLElement) => {
+    await act(async () => {
+      target.focus();
+      await userEvent.keyboard("{Enter}");
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+  };
+  const openMenuItem = async (
+    scope: HTMLElement,
+    buttonSelector: string,
+    itemLabel: string
+  ) => {
+    const trigger = scope.querySelector<HTMLButtonElement>(buttonSelector);
+    expect(trigger).not.toBeNull();
+    await act(async () => {
+      await userEvent.click(trigger!);
+    });
+    const menuItem = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="menuitem"]')
+    ).find((item) => item.textContent === itemLabel);
+    expect(menuItem).toBeDefined();
+    await act(async () => {
+      await userEvent.click(menuItem!);
+    });
+  };
+
+  test("group and theme create/rename dialogs cancel on Enter when Cancel is focused and still submit on input or primary button Enter", async () => {
+    seedPopulatedState();
+    const el = mountPanel({ defaultTab: "tokens" });
+
+    // 1. Create group: Enter while Cancel is focused closes without creating
+    await act(async () => {
+      await userEvent.click(
+        el.querySelector<HTMLButtonElement>('button[aria-label="New group"]')!
+      );
+    });
+    const createGroupInput = getDialog()?.querySelector<HTMLInputElement>(
+      'input[aria-label="New group"]'
+    );
+    expect(createGroupInput).not.toBeNull();
+    await act(async () => {
+      await userEvent.type(createGroupInput!, "CancelledGroup");
+    });
+    await pressEnterOn(getDialogButton("Cancel")!);
+    expect(getDialog()).toBeNull();
+    expect($styleManager.get().groups.map((g) => g.name)).toEqual([
+      "Brand",
+      "Actions",
+    ]);
+
+    // Create group: Enter while input is focused submits and creates group
+    await act(async () => {
+      await userEvent.click(
+        el.querySelector<HTMLButtonElement>('button[aria-label="New group"]')!
+      );
+    });
+    const createGroupInput2 = getDialog()?.querySelector<HTMLInputElement>(
+      'input[aria-label="New group"]'
+    );
+    await act(async () => {
+      await userEvent.type(createGroupInput2!, "KeyboardGroup");
+    });
+    await pressEnterOn(createGroupInput2!);
+    expect(getDialog()).toBeNull();
+    expect($styleManager.get().groups.map((g) => g.name)).toEqual([
+      "Brand",
+      "Actions",
+      "KeyboardGroup",
+    ]);
+
+    // 2. Rename group (active view is now KeyboardGroup): Enter on Cancel keeps name
+    const main = el.querySelector("main")!;
+    await openMenuItem(
+      main,
+      'button[aria-label="KeyboardGroup actions"]',
+      "Rename"
+    );
+    const renameGroupInput = getDialog()?.querySelector<HTMLInputElement>(
+      'input[aria-label="Rename group"]'
+    );
+    expect(renameGroupInput).not.toBeNull();
+    await act(async () => {
+      await userEvent.clear(renameGroupInput!);
+      await userEvent.type(renameGroupInput!, "CancelledRename");
+    });
+    await pressEnterOn(getDialogButton("Cancel")!);
+    expect(getDialog()).toBeNull();
+    expect($styleManager.get().groups.map((g) => g.name)).toEqual([
+      "Brand",
+      "Actions",
+      "KeyboardGroup",
+    ]);
+
+    // Rename group: Enter while primary Rename button is focused submits normally
+    await openMenuItem(
+      main,
+      'button[aria-label="KeyboardGroup actions"]',
+      "Rename"
+    );
+    const renameGroupInput2 = getDialog()?.querySelector<HTMLInputElement>(
+      'input[aria-label="Rename group"]'
+    );
+    await act(async () => {
+      await userEvent.clear(renameGroupInput2!);
+      await userEvent.type(renameGroupInput2!, "RenamedGroup");
+    });
+    await pressEnterOn(getDialogButton("Rename")!);
+    expect(getDialog()).toBeNull();
+    expect($styleManager.get().groups.map((g) => g.name)).toEqual([
+      "Brand",
+      "Actions",
+      "RenamedGroup",
+    ]);
+
+    // 3. Create theme: Enter while Cancel is focused closes without creating
+    await act(async () => {
+      await userEvent.click(
+        el.querySelector<HTMLButtonElement>('button[aria-label="New theme"]')!
+      );
+    });
+    const createThemeInput = getDialog()?.querySelector<HTMLInputElement>(
+      'input[aria-label="New theme"]'
+    );
+    expect(createThemeInput).not.toBeNull();
+    await act(async () => {
+      await userEvent.type(createThemeInput!, "cancelled-theme");
+    });
+    await pressEnterOn(getDialogButton("Cancel")!);
+    expect(getDialog()).toBeNull();
+    expect($styleManager.get().themes.map((t) => t.name)).toEqual([
+      "light",
+      "dark",
+      "high-contrast",
+    ]);
+
+    // Create theme: Enter while input is focused submits and creates theme
+    await act(async () => {
+      await userEvent.click(
+        el.querySelector<HTMLButtonElement>('button[aria-label="New theme"]')!
+      );
+    });
+    const createThemeInput2 = getDialog()?.querySelector<HTMLInputElement>(
+      'input[aria-label="New theme"]'
+    );
+    await act(async () => {
+      await userEvent.type(createThemeInput2!, "ocean");
+    });
+    await pressEnterOn(createThemeInput2!);
+    expect(getDialog()).toBeNull();
+    expect($styleManager.get().themes.map((t) => t.name)).toEqual([
+      "light",
+      "dark",
+      "high-contrast",
+      "ocean",
+    ]);
+
+    // 4. Rename theme (active view is now ocean): Enter on Cancel keeps name
+    await openMenuItem(main, 'button[aria-label="ocean actions"]', "Rename");
+    const renameThemeInput = getDialog()?.querySelector<HTMLInputElement>(
+      'input[aria-label="Rename theme"]'
+    );
+    expect(renameThemeInput).not.toBeNull();
+    await act(async () => {
+      await userEvent.clear(renameThemeInput!);
+      await userEvent.type(renameThemeInput!, "cancelled-ocean");
+    });
+    await pressEnterOn(getDialogButton("Cancel")!);
+    expect(getDialog()).toBeNull();
+    expect($styleManager.get().themes.map((t) => t.name)).toEqual([
+      "light",
+      "dark",
+      "high-contrast",
+      "ocean",
+    ]);
+
+    // Rename theme: Enter while input is focused submits and renames theme
+    await openMenuItem(main, 'button[aria-label="ocean actions"]', "Rename");
+    const renameThemeInput2 = getDialog()?.querySelector<HTMLInputElement>(
+      'input[aria-label="Rename theme"]'
+    );
+    await act(async () => {
+      await userEvent.clear(renameThemeInput2!);
+      await userEvent.type(renameThemeInput2!, "midnight");
+    });
+    await pressEnterOn(renameThemeInput2!);
+    expect(getDialog()).toBeNull();
+    expect($styleManager.get().themes.map((t) => t.name)).toEqual([
+      "light",
+      "dark",
+      "high-contrast",
+      "midnight",
+    ]);
+  });
+
+  test("token create and rename dialogs cancel on Enter when Cancel is focused and submit on input Enter", async () => {
+    seedPopulatedState();
+    const el = mountPanel({ defaultTab: "tokens" });
+
+    const getTokenNames = () =>
+      Array.from($styleSources.get().values())
+        .filter((source) => source.type === "token")
+        .map((source) => source.name);
+
+    // 1. Create token: Enter while Cancel is focused closes without creating
+    await act(async () => {
+      await userEvent.click(
+        el.querySelector<HTMLButtonElement>('button[aria-label="New token"]')!
+      );
+    });
+    const createTokenInput = getDialog()?.querySelector<HTMLInputElement>(
+      'input[aria-label="New token"]'
+    );
+    expect(createTokenInput).not.toBeNull();
+    await act(async () => {
+      await userEvent.type(createTokenInput!, "Cancelled Token");
+    });
+    await pressEnterOn(getDialogButton("Cancel")!);
+    expect(getDialog()).toBeNull();
+    expect(getTokenNames()).not.toContain("Cancelled Token");
+
+    // Create token: Enter while input is focused creates token
+    await act(async () => {
+      await userEvent.click(
+        el.querySelector<HTMLButtonElement>('button[aria-label="New token"]')!
+      );
+    });
+    const createTokenInput2 = getDialog()?.querySelector<HTMLInputElement>(
+      'input[aria-label="New token"]'
+    );
+    await act(async () => {
+      await userEvent.type(createTokenInput2!, "Keyboard Token");
+    });
+    await pressEnterOn(createTokenInput2!);
+    expect(getDialog()).toBeNull();
+    expect(getTokenNames()).toContain("Keyboard Token");
+
+    // 2. Rename token: Enter while Cancel is focused keeps existing token name
+    await openMenuItem(
+      el,
+      'button[aria-label="Surface Card actions"]',
+      "Rename"
+    );
+    const renameTokenInput = getDialog()?.querySelector<HTMLInputElement>(
+      'input[aria-label="Rename token"]'
+    );
+    expect(renameTokenInput).not.toBeNull();
+    await act(async () => {
+      await userEvent.clear(renameTokenInput!);
+      await userEvent.type(renameTokenInput!, "Cancelled Card");
+    });
+    await pressEnterOn(getDialogButton("Cancel")!);
+    expect(getDialog()).toBeNull();
+    expect($styleSources.get().get("tok-shared")).toMatchObject({
+      name: "Surface Card",
+    });
+
+    // Rename token: Enter while input is focused submits rename
+    await openMenuItem(
+      el,
+      'button[aria-label="Surface Card actions"]',
+      "Rename"
+    );
+    const renameTokenInput2 = getDialog()?.querySelector<HTMLInputElement>(
+      'input[aria-label="Rename token"]'
+    );
+    await act(async () => {
+      await userEvent.clear(renameTokenInput2!);
+      await userEvent.type(renameTokenInput2!, "Renamed Card");
+    });
+    await pressEnterOn(renameTokenInput2!);
+    expect(getDialog()).toBeNull();
+    expect($styleSources.get().get("tok-shared")).toMatchObject({
+      name: "Renamed Card",
+    });
+  });
+
+  test("CSS variable create and rename dialogs cancel on Enter when Cancel is focused and preserve input/select/button Enter behavior", async () => {
+    seedPopulatedState();
+    const el = mountPanel({ defaultTab: "cssVariables" });
+
+    // 1. Create CSS variable: Enter while Cancel is focused closes without creating
+    await act(async () => {
+      await userEvent.click(
+        el.querySelector<HTMLButtonElement>(
+          'button[aria-label="New CSS variable"]'
+        )!
+      );
+    });
+    const nameInput =
+      getDialog()?.querySelector<HTMLInputElement>("#sm-new-var-name");
+    const valueInput =
+      getDialog()?.querySelector<HTMLInputElement>("#sm-new-var-value");
+    expect(nameInput).not.toBeNull();
+    expect(valueInput).not.toBeNull();
+    await act(async () => {
+      await userEvent.clear(nameInput!);
+      await userEvent.type(nameInput!, "--cancelled-var");
+      await userEvent.type(valueInput!, "12px");
+    });
+    await pressEnterOn(getDialogButton("Cancel")!);
+    expect(getDialog()).toBeNull();
+    expect($styles.get().has("root-local:base:--cancelled-var:")).toBe(false);
+
+    // Create CSS variable: Enter while Type select trigger is focused does not submit dialog
+    await act(async () => {
+      await userEvent.click(
+        el.querySelector<HTMLButtonElement>(
+          'button[aria-label="New CSS variable"]'
+        )!
+      );
+    });
+    const nameInputForSelect =
+      getDialog()?.querySelector<HTMLInputElement>("#sm-new-var-name");
+    const valueInputForSelect =
+      getDialog()?.querySelector<HTMLInputElement>("#sm-new-var-value");
+    await act(async () => {
+      await userEvent.clear(nameInputForSelect!);
+      await userEvent.type(nameInputForSelect!, "--select-var");
+      await userEvent.type(valueInputForSelect!, "8px");
+    });
+    const typeSelectTrigger = getDialog()?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Type"]'
+    );
+    expect(typeSelectTrigger).not.toBeNull();
+    await pressEnterOn(typeSelectTrigger!);
+    expect(getDialog()).not.toBeNull();
+    expect($styles.get().has("root-local:base:--select-var:")).toBe(false);
+    // Close open select menu (if opened), then submit via Enter on Name input
+    await act(async () => {
+      await userEvent.keyboard("{Escape}");
+    });
+    await pressEnterOn(
+      getDialog()!.querySelector<HTMLInputElement>("#sm-new-var-name")!
+    );
+    expect(getDialog()).toBeNull();
+    expect($styles.get().has("root-local:base:--select-var:")).toBe(true);
+
+    // Create CSS variable: Enter while Value input is focused submits and creates variable
+    await act(async () => {
+      await userEvent.click(
+        el.querySelector<HTMLButtonElement>(
+          'button[aria-label="New CSS variable"]'
+        )!
+      );
+    });
+    const nameInput2 =
+      getDialog()?.querySelector<HTMLInputElement>("#sm-new-var-name");
+    const valueInput2 =
+      getDialog()?.querySelector<HTMLInputElement>("#sm-new-var-value");
+    await act(async () => {
+      await userEvent.clear(nameInput2!);
+      await userEvent.type(nameInput2!, "--from-value");
+      await userEvent.type(valueInput2!, "24px");
+    });
+    await pressEnterOn(valueInput2!);
+    expect(getDialog()).toBeNull();
+    const createdFromValue = $styles.get().get("root-local:base:--from-value:");
+    expect(createdFromValue).toBeDefined();
+    expect(toValue(createdFromValue!.value)).toBe("24px");
+
+    // 2. Rename CSS variable: Enter while Cancel is focused keeps existing variable name
+    await openMenuItem(
+      el,
+      'button[aria-label="--surface-bg actions"]',
+      "Rename"
+    );
+    const renameVarInput = getDialog()?.querySelector<HTMLInputElement>(
+      'input[aria-label="Rename CSS variable"]'
+    );
+    expect(renameVarInput).not.toBeNull();
+    await act(async () => {
+      await userEvent.clear(renameVarInput!);
+      await userEvent.type(renameVarInput!, "--cancelled-bg");
+    });
+    await pressEnterOn(getDialogButton("Cancel")!);
+    expect(getDialog()).toBeNull();
+    expect($styles.get().has("root-local:base:--surface-bg:")).toBe(true);
+    expect($styles.get().has("root-local:base:--cancelled-bg:")).toBe(false);
+
+    // Rename CSS variable: Enter while input is focused submits rename
+    await openMenuItem(
+      el,
+      'button[aria-label="--surface-bg actions"]',
+      "Rename"
+    );
+    const renameVarInput2 = getDialog()?.querySelector<HTMLInputElement>(
+      'input[aria-label="Rename CSS variable"]'
+    );
+    await act(async () => {
+      await userEvent.clear(renameVarInput2!);
+      await userEvent.type(renameVarInput2!, "--canvas-bg");
+    });
+    await pressEnterOn(renameVarInput2!);
+    expect(getDialog()).toBeNull();
+    expect($styles.get().has("root-local:base:--surface-bg:")).toBe(false);
+    expect($styles.get().has("root-local:base:--canvas-bg:")).toBe(true);
+  });
 });

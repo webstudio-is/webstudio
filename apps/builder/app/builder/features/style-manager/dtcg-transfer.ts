@@ -21,6 +21,7 @@ import {
   type Styles,
 } from "@webstudio-is/sdk";
 import {
+  collectCssVariableReferences,
   extractDtcgCompositeAliases,
   extractDtcgTokenAliases,
   extractDtcgTokenPaths,
@@ -752,6 +753,126 @@ const rewriteVarReference = (
   );
 };
 
+const isThemeDeltaFromBase = (
+  entry: { outputName: string; rawCssValue: string; type?: CssVariableType },
+  baseNormalizedMap: ReadonlyMap<
+    string,
+    { cssValue: string; type?: CssVariableType }
+  >
+): boolean => {
+  const baseEntry = baseNormalizedMap.get(entry.outputName);
+  return (
+    baseEntry === undefined ||
+    baseEntry.cssValue !== entry.rawCssValue ||
+    baseEntry.type !== entry.type
+  );
+};
+
+const selectThemeContextVariables = ({
+  resolved,
+  baseNormalizedMap,
+  varyingThemeProperties,
+  renamedBaseVars,
+  retainedBaseVars,
+}: {
+  resolved: ReturnType<typeof normalizeDesignTokenImport>;
+  baseNormalizedMap: ReadonlyMap<
+    string,
+    { cssValue: string; type?: CssVariableType }
+  >;
+  varyingThemeProperties: ReadonlySet<string>;
+  renamedBaseVars: ReadonlyMap<string, string>;
+  retainedBaseVars: ReadonlyMap<
+    string,
+    { cssValue: string; type?: CssVariableType }
+  >;
+}): DtcgPlannedTheme["variables"] => {
+  const cssEntries: Array<{
+    outputName: string;
+    rawCssValue: string;
+    type?: CssVariableType;
+  }> = [];
+  const includedProperties = new Set<string>();
+  const dependentsByProperty = new Map<string, Set<string>>();
+
+  for (const entry of resolved) {
+    if (entry.target !== "css-variable") {
+      continue;
+    }
+    const rawCssValue = entry.declarations[0]?.cssValue ?? entry.cssValue;
+    const type = isStyleManagerTokenType(entry.type) ? entry.type : undefined;
+    const isDelta = isThemeDeltaFromBase(
+      { outputName: entry.outputName, rawCssValue, type },
+      baseNormalizedMap
+    );
+    const retainedBase = isDelta
+      ? undefined
+      : retainedBaseVars.get(entry.outputName);
+    const effectiveCssValue = retainedBase?.cssValue ?? rawCssValue;
+    const effectiveType = retainedBase !== undefined ? retainedBase.type : type;
+    cssEntries.push({
+      outputName: entry.outputName,
+      rawCssValue: effectiveCssValue,
+      type: effectiveType,
+    });
+
+    if (varyingThemeProperties.has(entry.outputName)) {
+      includedProperties.add(entry.outputName);
+    } else if (effectiveCssValue.includes("var(")) {
+      for (const referencedProp of collectCssVariableReferences(
+        effectiveCssValue
+      )) {
+        if (referencedProp === entry.outputName) {
+          continue;
+        }
+        let dependents = dependentsByProperty.get(referencedProp);
+        if (dependents === undefined) {
+          dependents = new Set<string>();
+          dependentsByProperty.set(referencedProp, dependents);
+        }
+        dependents.add(entry.outputName);
+      }
+    }
+  }
+
+  // CSS custom properties resolve var() references on the declaring element
+  // before inheriting. Redeclare every property that varies across sibling
+  // theme contexts plus any alias (direct, transitive, composite, or fallback)
+  // depending on them so scoped `[data-theme="..."]` sections always resolve
+  // their own values—even when nested inside another active site/ancestor theme.
+  if (includedProperties.size > 0 && dependentsByProperty.size > 0) {
+    const queue = Array.from(includedProperties);
+    for (let index = 0; index < queue.length; index++) {
+      const changedProperty = queue[index]!;
+      const dependents = dependentsByProperty.get(changedProperty);
+      if (dependents === undefined) {
+        continue;
+      }
+      for (const dependentProperty of dependents) {
+        if (includedProperties.has(dependentProperty) === false) {
+          includedProperties.add(dependentProperty);
+          queue.push(dependentProperty);
+        }
+      }
+    }
+  }
+
+  const deltaVars: DtcgPlannedTheme["variables"] = [];
+  for (const entry of cssEntries) {
+    if (includedProperties.has(entry.outputName) === false) {
+      continue;
+    }
+    const targetProperty = (renamedBaseVars.get(entry.outputName) ??
+      entry.outputName) as CustomProperty;
+    deltaVars.push({
+      property: targetProperty,
+      cssValue: rewriteVarReference(entry.rawCssValue, renamedBaseVars),
+      type: entry.type,
+    });
+  }
+  return deltaVars;
+};
+
 const planRootVariableEntries = ({
   normalized,
   existingRootVars,
@@ -763,6 +884,10 @@ const planRootVariableEntries = ({
 }): {
   planned: DtcgPlannedCssVariable[];
   renamedBySourceProperty: Map<string, string>;
+  retainedBySourceProperty: Map<
+    string,
+    { cssValue: string; type?: CssVariableType }
+  >;
 } => {
   const collision = designTokenCollisionByResolution[conflictResolution];
   const occupied = new Set<string>(existingRootVars.keys());
@@ -774,6 +899,10 @@ const planRootVariableEntries = ({
 
   const planned: DtcgPlannedCssVariable[] = [];
   const renamedBySourceProperty = new Map<string, string>();
+  const retainedBySourceProperty = new Map<
+    string,
+    { cssValue: string; type?: CssVariableType }
+  >();
   for (const entry of normalized) {
     if (entry.target !== "css-variable") {
       continue;
@@ -793,9 +922,9 @@ const planRootVariableEntries = ({
       });
       continue;
     }
+    const existingCssValue = toValue(existing.value).trim();
     const sameValue =
-      toValue(existing.value).trim() === cssValue.trim() &&
-      existing.type === type;
+      existingCssValue === cssValue.trim() && existing.type === type;
     if (sameValue) {
       planned.push({
         sourceProperty: baseName,
@@ -824,6 +953,12 @@ const planRootVariableEntries = ({
       });
       continue;
     }
+    if (collision === "skip") {
+      retainedBySourceProperty.set(baseName, {
+        cssValue: existingCssValue,
+        type: existing.type,
+      });
+    }
     planned.push({
       sourceProperty: baseName,
       property: baseName,
@@ -843,7 +978,7 @@ const planRootVariableEntries = ({
       }
     }
   }
-  return { planned, renamedBySourceProperty };
+  return { planned, renamedBySourceProperty, retainedBySourceProperty };
 };
 
 const isMatchingExistingTheme = ({
@@ -1027,6 +1162,10 @@ export const planDtcgStyleManagerImport = ({
   >();
   let baseVariables: DtcgPlannedCssVariable[] = [];
   let renamedBaseVars = new Map<string, string>();
+  let retainedBaseVars = new Map<
+    string,
+    { cssValue: string; type?: CssVariableType }
+  >();
   let baseResolutionDeferredToContexts = false;
   let baseResolutionError: string | undefined;
   let deferredBaseResolver: Record<string, unknown> | undefined;
@@ -1086,6 +1225,7 @@ export const planDtcgStyleManagerImport = ({
         });
         baseVariables = plannedBase.planned;
         renamedBaseVars = plannedBase.renamedBySourceProperty;
+        retainedBaseVars = plannedBase.retainedBySourceProperty;
       } catch (error) {
         // Valid DTCG Resolvers may place a semantic set AFTER the theme modifier
         // in resolutionOrder (referencing tokens defined inside theme contexts).
@@ -1336,6 +1476,28 @@ export const planDtcgStyleManagerImport = ({
         });
         baseVariables = plannedBase.planned;
         renamedBaseVars = plannedBase.renamedBySourceProperty;
+        retainedBaseVars = plannedBase.retainedBySourceProperty;
+      }
+    }
+
+    const varyingThemeProperties = new Set<string>();
+    for (const contextName of validSelectedContexts) {
+      for (const entry of resolvedByContext.get(contextName) ?? []) {
+        if (entry.target !== "css-variable") {
+          continue;
+        }
+        const rawCssValue = entry.declarations[0]?.cssValue ?? entry.cssValue;
+        const type = isStyleManagerTokenType(entry.type)
+          ? entry.type
+          : undefined;
+        if (
+          isThemeDeltaFromBase(
+            { outputName: entry.outputName, rawCssValue, type },
+            baseNormalizedMap
+          )
+        ) {
+          varyingThemeProperties.add(entry.outputName);
+        }
       }
     }
 
@@ -1350,31 +1512,13 @@ export const planDtcgStyleManagerImport = ({
       const invalidName = isValidStyleManagerThemeName(effectiveName) === false;
 
       const resolved = resolvedByContext.get(contextName) ?? [];
-      const deltaVars: DtcgPlannedTheme["variables"] = [];
-      for (const entry of resolved) {
-        if (entry.target !== "css-variable") {
-          continue;
-        }
-        const rawCssValue = entry.declarations[0]?.cssValue ?? entry.cssValue;
-        const type = isStyleManagerTokenType(entry.type)
-          ? entry.type
-          : undefined;
-        const baseEntry = baseNormalizedMap.get(entry.outputName);
-        if (
-          baseEntry === undefined ||
-          baseEntry.cssValue !== rawCssValue ||
-          baseEntry.type !== type
-        ) {
-          const targetProperty = (renamedBaseVars.get(entry.outputName) ??
-            entry.outputName) as CustomProperty;
-          deltaVars.push({
-            property: targetProperty,
-            cssValue: rewriteVarReference(rawCssValue, renamedBaseVars),
-            type,
-          });
-        }
-      }
-      const contextVariables = deltaVars;
+      const contextVariables = selectThemeContextVariables({
+        resolved,
+        baseNormalizedMap,
+        varyingThemeProperties,
+        renamedBaseVars,
+        retainedBaseVars,
+      });
 
       const existingTheme = existingThemesByLower.get(
         effectiveName.toLowerCase()

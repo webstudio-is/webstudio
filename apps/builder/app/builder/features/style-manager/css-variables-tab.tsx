@@ -403,13 +403,7 @@ export const CssVariablesContent = ({
           }
         }}
       >
-        <DialogContent
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              handleCreateVariable();
-            }
-          }}
-        >
+        <DialogContent>
           <DialogTitle>{STYLE_MANAGER_COPY.create.cssVariable}</DialogTitle>
           <PanelContent as={Flex} direction="column" gap="3">
             <Flex direction="column" gap="1">
@@ -424,6 +418,11 @@ export const CssVariablesContent = ({
                   setNewVarName(event.target.value);
                   setNewVarError(undefined);
                 }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    handleCreateVariable();
+                  }
+                }}
               />
             </Flex>
             <Flex direction="column" gap="1">
@@ -435,6 +434,11 @@ export const CssVariablesContent = ({
                 onChange={(event) => {
                   setNewVarValue(event.target.value);
                   setNewVarError(undefined);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    handleCreateVariable();
+                  }
                 }}
               />
             </Flex>
@@ -475,13 +479,7 @@ export const CssVariablesContent = ({
           }
         }}
       >
-        <DialogContent
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              handleRenameVariable();
-            }
-          }}
-        >
+        <DialogContent>
           <DialogTitle>Rename CSS variable</DialogTitle>
           <PanelContent as={Flex} direction="column" gap="2">
             <InputField
@@ -493,6 +491,11 @@ export const CssVariablesContent = ({
               onChange={(event) => {
                 setRenameInput(event.target.value);
                 setRenameError(undefined);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  handleRenameVariable();
+                }
               }}
             />
             {renameError && (
