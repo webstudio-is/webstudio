@@ -1882,7 +1882,7 @@ test("animation values are offered to descendants only and stop at Slots", async
   expect(values().has("$animation$group")).toBe(false);
   expect(values("target").get("$animation$group")).toStrictEqual({
     Fade: {
-      progress: undefined,
+      progress: 0,
       overallProgress: undefined,
       currentIteration: undefined,
       playState: "idle",
