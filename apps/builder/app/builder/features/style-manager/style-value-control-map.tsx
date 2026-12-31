@@ -4,7 +4,6 @@ import { matchSorter } from "match-sorter";
 import {
   toValue,
   type CssProperty,
-  type CustomProperty,
   type KeywordValue,
   type StyleValue,
   type VarValue,
@@ -23,7 +22,6 @@ import {
 } from "@webstudio-is/fonts";
 import type {
   CssVariableType,
-  Instance,
   StyleDecl,
   StyleSource,
 } from "@webstudio-is/sdk";
@@ -38,36 +36,26 @@ import {
   applyTokenStyleBlockChanges,
   clearStyleManagerPreview,
   deleteCssVariableDefinition,
-  deleteTokenStyleDecl,
   previewStyleManagerDecl,
   previewStyleManagerStyleMap,
-  setCssVariableDefinitionType,
-  setTokenStyleDecl,
   updateCssVariableDefinition,
 } from "./style-manager-actions";
 import {
   $styleManagerAvailableColorVariables,
   $styleManagerAvailableVariables,
-  $styleManagerBaseBreakpointId,
   $styleManagerCssVariables,
   $styleManagerCssVarsTextMap,
-  getCssVariableDeclaration,
-  getStyleDeclaration,
+  type StyleManagerCssVariableDefinition,
   getTokenCssStyleMap,
   resolveStyleManagerValuePreview,
 } from "./style-manager-state";
-import {
-  STYLE_MANAGER_TOKEN_TYPE_INVENTORY,
-  inferCssVariableType,
-  type OptionalStyleManagerTokenType,
-  type StyleManagerTokenType,
-} from "./token-type-inventory";
+import { validationProperties } from "./token-type-inventory";
 
 /**
  * Stable, instance-independent control contract for Style Manager token and
  * CSS variable value editors.
  */
-export type StyleValueControlProps = {
+type StyleValueControlProps = {
   /**
    * Optional CSS property context (e.g. a custom property "--brand-color" or
    * standard CSS property). Typed controls may use a canonical CSS property for
@@ -95,7 +83,7 @@ export type StyleValueControlProps = {
   onReset?: () => void;
 };
 
-export type StyleValueControlComponent = ComponentType<StyleValueControlProps>;
+type StyleValueControlComponent = ComponentType<StyleValueControlProps>;
 
 const dimensionUnitOptions: UnitOption[] = [
   { id: "px", type: "unit", label: "px" },
@@ -186,7 +174,7 @@ type GenericStyleValueControlInternalProps = StyleValueControlProps & {
  * Generic Style Value Input used when token type is unset (`undefined`) or when
  * a specialized editor is not yet available.
  */
-export const GenericStyleValueControl = ({
+const GenericStyleValueControl = ({
   property,
   defaultProperty = "--value",
   value,
@@ -231,7 +219,7 @@ export const GenericStyleValueControl = ({
   );
 };
 
-export const ColorValueControl = ({
+const ColorValueControl = ({
   value,
   computedValue,
   disabled,
@@ -270,22 +258,22 @@ export const ColorValueControl = ({
   );
 };
 
-export const DimensionValueControl = (props: StyleValueControlProps) => (
+const DimensionValueControl = (props: StyleValueControlProps) => (
   <GenericStyleValueControl
     {...props}
-    property={STYLE_MANAGER_TOKEN_TYPE_INVENTORY.dimension.validationProperty}
+    property={validationProperties.dimension}
     unitOptions={dimensionUnitOptions}
   />
 );
 
-export const DurationValueControl = ({
+const DurationValueControl = ({
   onPreview,
   onChangeComplete,
   ...props
 }: StyleValueControlProps) => (
   <GenericStyleValueControl
     {...props}
-    property={STYLE_MANAGER_TOKEN_TYPE_INVENTORY.duration.validationProperty}
+    property={validationProperties.duration}
     unitOptions={durationUnitOptions}
     onPreview={
       onPreview
@@ -301,15 +289,15 @@ export const DurationValueControl = ({
   />
 );
 
-export const NumberValueControl = (props: StyleValueControlProps) => (
+const NumberValueControl = (props: StyleValueControlProps) => (
   <GenericStyleValueControl
     {...props}
-    property={STYLE_MANAGER_TOKEN_TYPE_INVENTORY.number.validationProperty}
+    property={validationProperties.number}
     unitOptions={numberUnitOptions}
   />
 );
 
-export const CubicBezierValueControl = ({
+const CubicBezierValueControl = ({
   getOptions,
   onPreview,
   onChangeComplete,
@@ -317,7 +305,7 @@ export const CubicBezierValueControl = ({
 }: StyleValueControlProps) => (
   <GenericStyleValueControl
     {...props}
-    property={STYLE_MANAGER_TOKEN_TYPE_INVENTORY.cubicBezier.validationProperty}
+    property={validationProperties.cubicBezier}
     getOptions={
       getOptions ??
       (() => [
@@ -339,13 +327,13 @@ export const CubicBezierValueControl = ({
   />
 );
 
-export const StrokeStyleValueControl = ({
+const StrokeStyleValueControl = ({
   getOptions,
   ...props
 }: StyleValueControlProps) => (
   <GenericStyleValueControl
     {...props}
-    property={STYLE_MANAGER_TOKEN_TYPE_INVENTORY.strokeStyle.validationProperty}
+    property={validationProperties.strokeStyle}
     getOptions={
       getOptions ??
       (() => [
@@ -375,7 +363,7 @@ const matchFontFamily = (
   return matched;
 };
 
-export const FontFamilyValueControl = (props: StyleValueControlProps) => {
+const FontFamilyValueControl = (props: StyleValueControlProps) => {
   const {
     value,
     disabled,
@@ -451,7 +439,7 @@ const fontWeightLabels = new Map(
   ])
 );
 
-export const FontWeightValueControl = (props: StyleValueControlProps) => {
+const FontWeightValueControl = (props: StyleValueControlProps) => {
   const {
     value,
     disabled,
@@ -506,11 +494,11 @@ export const FontWeightValueControl = (props: StyleValueControlProps) => {
  *
  * Composite types without standalone editors yet (`border`, `transition`,
  * `shadow`, `gradient`, `typography`) map to `GenericStyleValueControl` until
- * extracted/implemented — see `STYLE_MANAGER_TOKEN_TYPE_INVENTORY` in
+ * extracted/implemented — see `validationProperties` in
  * `token-type-inventory.ts`.
  */
-export const tokenTypeControlMap: Readonly<
-  Record<StyleManagerTokenType, StyleValueControlComponent>
+const tokenTypeControlMap: Readonly<
+  Record<CssVariableType, StyleValueControlComponent>
 > = {
   color: ColorValueControl,
   dimension: DimensionValueControl,
@@ -527,305 +515,49 @@ export const tokenTypeControlMap: Readonly<
   typography: GenericStyleValueControl,
 };
 
-/**
- * Resolve the Style Manager value editor for an optional token type.
- * When `type` is unset (`undefined`), returns the generic Style Value Input.
- */
-export const getStyleValueControl = (
-  type?: OptionalStyleManagerTokenType
-): StyleValueControlComponent => {
-  if (type === undefined) {
-    return GenericStyleValueControl;
-  }
-  return tokenTypeControlMap[type];
-};
-
-export type StyleValueControlEntryProps = StyleValueControlProps & {
-  type?: OptionalStyleManagerTokenType;
-};
-
-/**
- * Entrypoint component rendering the fixed type-to-control mapping with
- * generic Style Value Input fallback when `type` is unset.
- */
-export const StyleValueControl = ({
-  type,
-  property,
-  ...props
-}: StyleValueControlEntryProps) => {
-  const Control = getStyleValueControl(type);
-  const resolvedProperty =
-    property ??
-    (type === undefined
-      ? "--value"
-      : STYLE_MANAGER_TOKEN_TYPE_INVENTORY[type].validationProperty);
-  return <Control {...props} property={resolvedProperty} />;
-};
-
-export type TokenDeclarationValueEditorProps = {
-  tokenId: StyleSource["id"];
-  property: CssProperty;
-  breakpointId?: StyleDecl["breakpointId"];
-  state?: StyleDecl["state"];
-  type?: OptionalStyleManagerTokenType;
-  disabled?: boolean;
-  id?: string;
-  "aria-label"?: string;
-};
-
-/**
- * Integrated value editor for a declaration on any Webstudio Token (including
- * locked tokens, without requiring an unlock step). Reuses existing `$styles`
- * store, `$ephemeralStyles` preview, and `designTokens.updateStyles`/
- * `designTokens.deleteStyles` runtime mutations.
- */
-export const TokenDeclarationValueEditor = ({
-  tokenId,
-  property,
-  breakpointId,
-  state,
-  type,
-  disabled,
-  id,
+export const CssVariableDefinitionValueEditor = ({
+  definition,
   "aria-label": ariaLabel,
-}: TokenDeclarationValueEditorProps) => {
-  const styles = useStore($styles);
-  const baseBreakpointId = useStore($styleManagerBaseBreakpointId);
-  const cssVariables = useStore($styleManagerCssVariables);
-  const effectiveBreakpointId = breakpointId ?? baseBreakpointId;
-
-  const declaration = getStyleDeclaration(styles, {
-    styleSourceId: tokenId,
+}: {
+  definition: StyleManagerCssVariableDefinition;
+  "aria-label": string;
+}) => {
+  const {
     property,
-    breakpointId: effectiveBreakpointId,
+    styleSourceId,
+    breakpointId,
+    instanceId,
     state,
-  });
-  const value = declaration?.value;
-  // Type metadata belongs only to CSS variable declarations (`--*`), never to tokens.
-  const effectiveType =
-    type ?? (property.startsWith("--") ? declaration?.type : undefined);
+    value,
+    type,
+  } = definition;
+  const target = { property, styleSourceId, breakpointId, instanceId, state };
+  const cssVariables = useStore($styleManagerCssVariables);
   const computedValue = useMemo(
     () => resolveStyleManagerValuePreview(value, cssVariables),
     [value, cssVariables]
   );
-
+  const Control =
+    type === undefined ? GenericStyleValueControl : tokenTypeControlMap[type];
   return (
-    <StyleValueControl
-      type={effectiveType}
+    <Control
       property={property}
       value={value}
       computedValue={computedValue}
-      disabled={disabled}
-      id={id}
       aria-label={ariaLabel}
-      onPreview={(nextValue) => {
-        previewStyleManagerDecl({
-          styleSourceId: tokenId,
-          breakpointId: effectiveBreakpointId,
-          property,
-          value: nextValue,
-          state,
-        });
-      }}
-      onChangeComplete={(nextValue) => {
-        setTokenStyleDecl({
-          tokenId,
-          property,
-          value: nextValue,
-          breakpointId: effectiveBreakpointId,
-          state,
-        });
-      }}
-      onAbort={clearStyleManagerPreview}
-      onReset={() => {
-        deleteTokenStyleDecl({
-          tokenId,
-          property,
-          breakpointId: effectiveBreakpointId,
-          state,
-        });
-      }}
-    />
-  );
-};
-
-export type UseCssVariableDefinitionEditorInput = {
-  property: CustomProperty;
-  styleSourceId: StyleSource["id"];
-  instanceId?: Instance["id"];
-  breakpointId?: StyleDecl["breakpointId"];
-  state?: StyleDecl["state"];
-};
-
-export type UseCssVariableDefinitionEditorResult = {
-  declaration: StyleDecl | undefined;
-  value: StyleValue | undefined;
-  computedValue: StyleValue | undefined;
-  /** Optional persisted type metadata on this CSS variable definition (unset => generic Style Value Input). */
-  type: CssVariableType | undefined;
-  /** Derived default type suggestion based on this definition's value/resolved value. */
-  suggestedType: CssVariableType | undefined;
-  previewValue: (nextValue: StyleValue | undefined) => void;
-  setValue: (nextValue: StyleValue) => void;
-  abortPreview: () => void;
-  resetValue: () => void;
-  /** Set a fixed type from `cssVariableTypes`, or pass `undefined`/`null` to unset back to generic input. */
-  setType: (nextType: CssVariableType | null | undefined) => void;
-  /** Persist the inferred `suggestedType` onto this CSS variable definition when available. */
-  applySuggestedType: () => void;
-};
-
-/**
- * Headless editor API connecting a persisted CSS variable definition's value,
- * optional `StyleDecl.type` metadata, and derived default `suggestedType`.
- */
-export const useCssVariableDefinitionEditor = ({
-  property,
-  styleSourceId,
-  instanceId,
-  breakpointId,
-  state,
-}: UseCssVariableDefinitionEditorInput): UseCssVariableDefinitionEditorResult => {
-  const styles = useStore($styles);
-  const baseBreakpointId = useStore($styleManagerBaseBreakpointId);
-  const cssVariables = useStore($styleManagerCssVariables);
-  const effectiveBreakpointId = breakpointId ?? baseBreakpointId;
-
-  const declaration = getCssVariableDeclaration(styles, {
-    styleSourceId,
-    property,
-    breakpointId: effectiveBreakpointId,
-    state,
-  });
-  const value = declaration?.value;
-  const computedValue = useMemo(
-    () => resolveStyleManagerValuePreview(value, cssVariables),
-    [value, cssVariables]
-  );
-  const suggestedType = useMemo(
-    () => inferCssVariableType({ value, resolvedValue: computedValue }),
-    [value, computedValue]
-  );
-
-  return {
-    declaration,
-    value,
-    computedValue,
-    type: declaration?.type,
-    suggestedType,
-    previewValue: (nextValue) => {
-      previewStyleManagerDecl({
-        styleSourceId,
-        breakpointId: effectiveBreakpointId,
-        property,
-        value: nextValue,
-        state,
-      });
-    },
-    setValue: (nextValue) => {
-      updateCssVariableDefinition({
-        property,
-        value: nextValue,
-        styleSourceId,
-        instanceId,
-        breakpointId: effectiveBreakpointId,
-        state,
-      });
-    },
-    abortPreview: clearStyleManagerPreview,
-    resetValue: () => {
-      deleteCssVariableDefinition({
-        property,
-        styleSourceId,
-        instanceId,
-        breakpointId: effectiveBreakpointId,
-        state,
-      });
-    },
-    setType: (nextType) => {
-      setCssVariableDefinitionType({
-        property,
-        styleSourceId,
-        type: nextType,
-        instanceId,
-        breakpointId: effectiveBreakpointId,
-        state,
-      });
-    },
-    applySuggestedType: () => {
-      if (suggestedType === undefined) {
-        return;
+      onPreview={(value) => previewStyleManagerDecl({ ...target, value })}
+      onChangeComplete={(value) =>
+        updateCssVariableDefinition({ ...target, value })
       }
-      setCssVariableDefinitionType({
-        property,
-        styleSourceId,
-        type: suggestedType,
-        instanceId,
-        breakpointId: effectiveBreakpointId,
-        state,
-      });
-    },
-  };
-};
-
-export type CssVariableDefinitionValueEditorProps =
-  UseCssVariableDefinitionEditorInput & {
-    /**
-     * Optional override; when omitted, uses persisted `StyleDecl.type` and falls
-     * back to the generic Style Value Input whenever `type` is unset.
-     */
-    type?: OptionalStyleManagerTokenType;
-    disabled?: boolean;
-    id?: string;
-    "aria-label"?: string;
-  };
-
-/**
- * Integrated value editor for a CSS custom property definition wherever it is
- * defined (`:root`, local instance, tag style, or locked/unlocked token).
- *
- * Uses persisted `StyleDecl.type` when set and keeps the generic Style Value
- * Input fallback when unset.
- */
-export const CssVariableDefinitionValueEditor = ({
-  property,
-  styleSourceId,
-  instanceId,
-  breakpointId,
-  state,
-  type,
-  disabled,
-  id,
-  "aria-label": ariaLabel,
-}: CssVariableDefinitionValueEditorProps) => {
-  const editor = useCssVariableDefinitionEditor({
-    property,
-    styleSourceId,
-    instanceId,
-    breakpointId,
-    state,
-  });
-
-  return (
-    <StyleValueControl
-      type={type ?? editor.type}
-      property={property}
-      value={editor.value}
-      computedValue={editor.computedValue}
-      disabled={disabled}
-      id={id}
-      aria-label={ariaLabel}
-      onPreview={editor.previewValue}
-      onChangeComplete={editor.setValue}
-      onAbort={editor.abortPreview}
-      onReset={editor.resetValue}
+      onAbort={clearStyleManagerPreview}
+      onReset={() => deleteCssVariableDefinition(target)}
     />
   );
 };
 
-export type TokenStyleBlockEditorProps = {
+type TokenStyleBlockEditorProps = {
   tokenId: StyleSource["id"];
-  breakpointId?: StyleDecl["breakpointId"];
+  breakpointId: StyleDecl["breakpointId"];
   state?: StyleDecl["state"];
 };
 
@@ -839,19 +571,17 @@ export const TokenStyleBlockEditor = ({
   state,
 }: TokenStyleBlockEditorProps) => {
   const styles = useStore($styles);
-  const baseBreakpointId = useStore($styleManagerBaseBreakpointId);
   const cssVars = useStore($styleManagerCssVarsTextMap);
   const availableVariables = useStore($styleManagerAvailableVariables);
-  const effectiveBreakpointId = breakpointId ?? baseBreakpointId;
 
   const tokenStyles = useMemo(
     () =>
       getTokenCssStyleMap(styles, {
         tokenId,
-        breakpointId: effectiveBreakpointId,
+        breakpointId,
         state,
       }),
-    [styles, tokenId, effectiveBreakpointId, state]
+    [styles, tokenId, breakpointId, state]
   );
 
   return (
@@ -863,7 +593,7 @@ export const TokenStyleBlockEditor = ({
       onApply={(nextStyles) => {
         applyTokenStyleBlockChanges({
           tokenId,
-          breakpointId: effectiveBreakpointId,
+          breakpointId,
           state,
           oldStyles: tokenStyles,
           newStyles: nextStyles,
@@ -872,7 +602,7 @@ export const TokenStyleBlockEditor = ({
       onPreview={(previewStyles) => {
         previewStyleManagerStyleMap({
           styleSourceId: tokenId,
-          breakpointId: effectiveBreakpointId,
+          breakpointId,
           state,
           styles: previewStyles,
         });

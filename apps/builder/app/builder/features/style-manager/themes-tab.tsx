@@ -15,12 +15,12 @@ import {
   RadioGroup,
   Text,
 } from "@webstudio-is/design-system";
+import type { StyleManagerThemeDeletionImpact } from "@webstudio-is/project-build/runtime";
 import { STYLE_MANAGER_COPY } from "./style-manager-copy";
 import type { StyleManagerTokenEntry } from "./style-manager-state";
 import type {
   StyleManagerGroupRecord,
   StyleManagerThemeRecord,
-  ThemeDeletionImpact,
 } from "./theme-and-group-rules";
 
 export type GroupDialogState =
@@ -47,7 +47,7 @@ export type StyleManagerOrgDialogsProps = {
   onThemeNameChange: (value: string) => void;
   onThemeDialogClose: () => void;
   onSubmitThemeDialog: () => void;
-  deletingImpact: ThemeDeletionImpact | undefined;
+  deletingImpact: StyleManagerThemeDeletionImpact | undefined;
   deleteTokensMode: "keep" | "delete";
   onDeleteTokensModeChange: (mode: "keep" | "delete") => void;
   onDeleteThemeClose: () => void;

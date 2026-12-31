@@ -26,20 +26,23 @@ import {
   theme,
 } from "@webstudio-is/design-system";
 import type { StyleSource, StyleSourceToken } from "@webstudio-is/sdk";
-import { DeleteStyleSourceDialog } from "~/builder/shared/style-source-actions";
+
+import {
+  DeleteStyleSourceDialog,
+  deleteStyleSource,
+  renameStyleSource,
+  setStyleSourceLocked,
+} from "~/builder/shared/style-source-actions";
 import { STYLE_MANAGER_COPY } from "./style-manager-copy";
 import {
   clearStyleManagerTokenStyles,
   createStyleManagerToken,
-  deleteStyleSource,
-  renameStyleSource,
-  setStyleSourceLocked,
   updateStyleManagerGroup,
   updateStyleManagerTheme,
 } from "./style-manager-actions";
 import type { StyleManagerTokenEntry } from "./style-manager-state";
 import {
-  toggleTokenGroupMembership,
+  toggleTokenMembership,
   type StyleManagerGroupRecord,
   type StyleManagerThemeRecord,
 } from "./theme-and-group-rules";
@@ -149,7 +152,7 @@ export const TokensContent = ({
   >();
 
   const handleCreateToken = () => {
-    const result = createStyleManagerToken({ name: newTokenName });
+    const result = createStyleManagerToken(newTokenName);
     if (result.error !== undefined) {
       setNewTokenError(getTokenNameValidationText(result.error));
       return;
@@ -192,7 +195,7 @@ export const TokensContent = ({
     tokenId: StyleSource["id"],
     group: StyleManagerGroupRecord
   ) => {
-    const nextTokenIds = toggleTokenGroupMembership(group, tokenId);
+    const nextTokenIds = toggleTokenMembership(group.tokenIds, tokenId);
     updateStyleManagerGroup({
       groupId: group.id,
       tokenIds: nextTokenIds,
@@ -203,10 +206,7 @@ export const TokensContent = ({
     tokenId: StyleSource["id"],
     themeItem: StyleManagerThemeRecord
   ) => {
-    const exists = themeItem.tokenIds.includes(tokenId);
-    const nextTokenIds = exists
-      ? themeItem.tokenIds.filter((id) => id !== tokenId)
-      : [...themeItem.tokenIds, tokenId];
+    const nextTokenIds = toggleTokenMembership(themeItem.tokenIds, tokenId);
     updateStyleManagerTheme({
       themeId: themeItem.id,
       tokenIds: nextTokenIds,

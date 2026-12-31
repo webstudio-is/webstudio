@@ -27,15 +27,17 @@ import {
 } from "@webstudio-is/design-system";
 import { cssVariableTypes, type CssVariableType } from "@webstudio-is/sdk";
 import type { CustomProperty } from "@webstudio-is/css-engine";
-import { DeleteCssVariableDialog } from "~/builder/shared/css-variable-utils";
+import {
+  DeleteCssVariableDialog,
+  deleteCssVariable,
+  renameCssVariable,
+} from "~/builder/shared/css-variable-utils";
 import {
   CSS_VARIABLE_TYPE_LABELS,
   STYLE_MANAGER_COPY,
 } from "./style-manager-copy";
 import {
   defineRootCssVariable,
-  deleteCssVariable,
-  renameCssVariable,
   setCssVariableDefinitionType,
 } from "./style-manager-actions";
 import type {
@@ -142,7 +144,7 @@ const CssVariableDefinitionRow = ({
                 setCssVariableDefinitionType({
                   property: definition.property,
                   styleSourceId: definition.styleSourceId,
-                  instanceId: definition.instanceIds[0],
+                  instanceId: definition.instanceId,
                   breakpointId: definition.breakpointId,
                   state: definition.state,
                   type: definition.suggestedType,
@@ -178,7 +180,7 @@ const CssVariableDefinitionRow = ({
                   setCssVariableDefinitionType({
                     property: definition.property,
                     styleSourceId: definition.styleSourceId,
-                    instanceId: definition.instanceIds[0],
+                    instanceId: definition.instanceId,
                     breakpointId: definition.breakpointId,
                     state: definition.state,
                     type: null,
@@ -195,7 +197,7 @@ const CssVariableDefinitionRow = ({
                 setCssVariableDefinitionType({
                   property: definition.property,
                   styleSourceId: definition.styleSourceId,
-                  instanceId: definition.instanceIds[0],
+                  instanceId: definition.instanceId,
                   breakpointId: definition.breakpointId,
                   state: definition.state,
                   type: resolvedType,
@@ -207,11 +209,7 @@ const CssVariableDefinitionRow = ({
 
         <Box css={{ minWidth: 0 }}>
           <CssVariableDefinitionValueEditor
-            property={definition.property}
-            styleSourceId={definition.styleSourceId}
-            instanceId={definition.instanceIds[0]}
-            breakpointId={definition.breakpointId}
-            state={definition.state}
+            definition={definition}
             aria-label={`${definition.property} (${scopeMeta}) value`}
           />
         </Box>

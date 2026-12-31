@@ -51,7 +51,7 @@ import { PagesPanel } from "~/builder/features/pages";
 import { NavigatorPanel } from "~/builder/features/navigator";
 import { AssetsPanel } from "~/builder/features/assets";
 import { MarketplacePanel } from "~/builder/features/marketplace";
-import { StyleManagerPanel } from "~/builder/features/style-manager";
+import { StyleManagerPanel } from "~/builder/features/style-manager/style-manager-panel";
 import type { SidebarPanelName } from "./types";
 
 const none = { Panel: () => null };

@@ -3,7 +3,6 @@ import {
   hyphenateProperty,
   toValue,
   toVarFallback,
-  type CssProperty,
   type CssStyleMap,
   type CustomProperty,
   type StyleValue,
@@ -14,8 +13,6 @@ import {
   ROOT_INSTANCE_ID,
   THEME_ATTRIBUTE_NAME,
   getStyleDeclKey,
-  type Breakpoint,
-  type Breakpoints,
   type CssVariableType,
   type Instance,
   type Props,
@@ -29,15 +26,13 @@ import {
 } from "@webstudio-is/sdk";
 import {
   findCssVariableUsagesByInstance,
-  getCssVariableDefinitionsByVariable,
   getReferencedCssVariables,
   getStyleSourceUsages,
-  getUnusedCssVariableNames,
+  isBaseWidthBreakpoint,
 } from "@webstudio-is/project-build/runtime";
 import {
   $breakpoints,
   $props,
-  $styleManager,
   $styleSourceSelections,
   $styleSources,
   $styles,
@@ -52,15 +47,13 @@ export type StyleManagerTokenEntry = {
   declarations: StyleDecl[];
   declarationCount: number;
   usageCount: number;
-  instanceIds: ReadonlySet<Instance["id"]>;
 };
 
 export type StyleManagerCssVariableDefinition = {
   property: CustomProperty;
   styleSourceId: StyleSource["id"];
-  styleSourceType: StyleSource["type"];
   styleSourceName: string;
-  instanceIds: ReadonlyArray<Instance["id"]>;
+  instanceId?: Instance["id"];
   isRoot: boolean;
   breakpointId: StyleDecl["breakpointId"];
   state: StyleDecl["state"];
@@ -69,18 +62,16 @@ export type StyleManagerCssVariableDefinition = {
   type: CssVariableType | undefined;
   /** Derived default type suggestion based on this definition's value. */
   suggestedType: CssVariableType | undefined;
-  locked: boolean;
 };
 
 export type StyleManagerCssVariableEntry = {
   property: CustomProperty;
   definitions: StyleManagerCssVariableDefinition[];
   usageCount: number;
-  usedByInstanceIds: ReadonlySet<Instance["id"]>;
   isUnused: boolean;
 };
 
-export const getTokenDeclarations = (
+const getTokenDeclarations = (
   styles: Iterable<StyleDecl> | Styles,
   tokenId: StyleSourceToken["id"],
   filter?: {
@@ -135,7 +126,7 @@ const getStyleSourceLabel = (styleSource: StyleSource | undefined) => {
   return styleSource.name;
 };
 
-export const buildStyleManagerTokens = ({
+const buildStyleManagerTokens = ({
   styleSources,
   styles,
   styleSourceSelections,
@@ -163,16 +154,13 @@ export const buildStyleManagerTokens = ({
       declarationsBySource.get(styleSource.id) ?? [],
       styleSource.id
     );
-    const instanceIds =
-      usagesByStyleSource.get(styleSource.id) ?? new Set<Instance["id"]>();
     tokens.push({
       id: styleSource.id,
       name: styleSource.name,
       locked: styleSource.locked === true,
       declarations,
       declarationCount: declarations.length,
-      usageCount: instanceIds.size,
-      instanceIds,
+      usageCount: usagesByStyleSource.get(styleSource.id)?.size ?? 0,
     });
   }
 
@@ -180,7 +168,7 @@ export const buildStyleManagerTokens = ({
   return tokens;
 };
 
-export const buildStyleManagerCssVariables = ({
+const buildStyleManagerCssVariables = ({
   styleSources,
   styles,
   styleSourceSelections,
@@ -191,37 +179,18 @@ export const buildStyleManagerCssVariables = ({
   styleSourceSelections: StyleSourceSelections;
   props: Props;
 }): StyleManagerCssVariableEntry[] => {
-  const instanceIdsByStyleSource = new Map<
-    StyleSource["id"],
-    Instance["id"][]
-  >();
-  for (const selection of styleSourceSelections.values()) {
-    for (const styleSourceId of selection.values) {
-      const list = instanceIdsByStyleSource.get(styleSourceId) ?? [];
-      list.push(selection.instanceId);
-      instanceIdsByStyleSource.set(styleSourceId, list);
-    }
-  }
-
-  const { counts, instances: usedByInstanceIdsMap } =
-    findCssVariableUsagesByInstance({
-      styleSourceSelections: styleSourceSelections.values(),
-      styles: styles.values(),
-      props: props.values(),
-    });
-  const definitionsByVariable = getCssVariableDefinitionsByVariable({
+  const instanceIdsByStyleSource = getStyleSourceUsages(
+    styleSourceSelections.values()
+  );
+  const { counts } = findCssVariableUsagesByInstance({
     styleSourceSelections: styleSourceSelections.values(),
     styles: styles.values(),
+    props: props.values(),
   });
   const referencedVariables = getReferencedCssVariables({
     styles: styles.values(),
     props: props.values(),
   });
-  const unusedVariables = getUnusedCssVariableNames({
-    definitionsByVariable,
-    referencedVariables,
-  });
-
   const definitionsByProperty = new Map<
     CustomProperty,
     StyleManagerCssVariableDefinition[]
@@ -232,22 +201,19 @@ export const buildStyleManagerCssVariables = ({
     }
     const property = styleDecl.property as CustomProperty;
     const styleSource = styleSources.get(styleDecl.styleSourceId);
-    const instanceIds =
-      instanceIdsByStyleSource.get(styleDecl.styleSourceId) ?? [];
+    const instanceIds = instanceIdsByStyleSource.get(styleDecl.styleSourceId);
     const definitions = definitionsByProperty.get(property) ?? [];
     definitions.push({
       property,
       styleSourceId: styleDecl.styleSourceId,
-      styleSourceType: styleSource?.type ?? "local",
       styleSourceName: getStyleSourceLabel(styleSource),
-      instanceIds,
-      isRoot: instanceIds.includes(ROOT_INSTANCE_ID),
+      instanceId: instanceIds?.values().next().value,
+      isRoot: instanceIds?.has(ROOT_INSTANCE_ID) ?? false,
       breakpointId: styleDecl.breakpointId,
       state: styleDecl.state,
       value: styleDecl.value,
       type: styleDecl.type,
       suggestedType: inferCssVariableType({ value: styleDecl.value }),
-      locked: styleSource?.type === "token" && styleSource.locked === true,
     });
     definitionsByProperty.set(property, definitions);
   }
@@ -272,18 +238,11 @@ export const buildStyleManagerCssVariables = ({
       }
       return (left.state ?? "").localeCompare(right.state ?? "");
     });
-    const usedByInstanceIds =
-      usedByInstanceIdsMap.get(property) ?? new Set<Instance["id"]>();
-    const usageCount = counts.get(property) ?? 0;
-    const isUnused =
-      unusedVariables.has(property) ||
-      referencedVariables.has(property) === false;
     entries.push({
       property,
       definitions,
-      usageCount,
-      usedByInstanceIds,
-      isUnused,
+      usageCount: counts.get(property) ?? 0,
+      isUnused: referencedVariables.has(property) === false,
     });
   }
 
@@ -365,7 +324,7 @@ export const filterStyleManagerCssVariables = (
   );
 };
 
-export const getProjectCssVariableOptions = (
+const getProjectCssVariableOptions = (
   variables: ReadonlyArray<StyleManagerCssVariableEntry>
 ): VarValue[] =>
   variables.map((variable) => ({
@@ -377,7 +336,7 @@ export const getProjectCssVariableOptions = (
         : toVarFallback(variable.definitions[0].value),
   }));
 
-export const getProjectColorCssVariableOptions = (
+const getProjectColorCssVariableOptions = (
   variables: ReadonlyArray<StyleManagerCssVariableEntry>
 ): VarValue[] =>
   variables.flatMap((entry) => {
@@ -440,38 +399,15 @@ export const $styleManagerAvailableColorVariables = computed(
   getProjectColorCssVariableOptions
 );
 
-export const getStyleManagerBaseBreakpointId = (
-  breakpoints: Breakpoints | Iterable<Breakpoint>
-): Breakpoint["id"] => {
-  const list =
-    breakpoints instanceof Map
-      ? Array.from(breakpoints.values())
-      : Array.from(breakpoints);
-  const base = list.find(
-    (breakpoint) =>
-      breakpoint.minWidth === undefined &&
-      breakpoint.maxWidth === undefined &&
-      breakpoint.condition === undefined
-  );
-  return base?.id ?? list[0]?.id ?? "base";
-};
-
 export const $styleManagerBaseBreakpointId = computed(
   $breakpoints,
-  getStyleManagerBaseBreakpointId
+  (breakpoints) => {
+    const list = Array.from(breakpoints.values());
+    return list.find(isBaseWidthBreakpoint)?.id ?? list[0]?.id ?? "base";
+  }
 );
 
-export const getStyleManagerTokenById = (
-  tokens: ReadonlyArray<StyleManagerTokenEntry>,
-  tokenId: StyleSourceToken["id"]
-) => tokens.find((token) => token.id === tokenId);
-
-export const getStyleManagerCssVariableByName = (
-  variables: ReadonlyArray<StyleManagerCssVariableEntry>,
-  property: CustomProperty
-) => variables.find((variable) => variable.property === property);
-
-export const getStyleDeclaration = (
+export const getCssVariableDeclaration = (
   styles: Styles,
   {
     styleSourceId,
@@ -480,7 +416,7 @@ export const getStyleDeclaration = (
     state,
   }: {
     styleSourceId: StyleSource["id"];
-    property: CssProperty;
+    property: CustomProperty;
     breakpointId: StyleDecl["breakpointId"];
     state?: StyleDecl["state"];
   }
@@ -493,48 +429,6 @@ export const getStyleDeclaration = (
       property: camelCaseProperty(property),
     })
   );
-
-export const getCssVariableDeclaration = (
-  styles: Styles,
-  params: {
-    styleSourceId: StyleSource["id"];
-    property: CustomProperty;
-    breakpointId: StyleDecl["breakpointId"];
-    state?: StyleDecl["state"];
-  }
-): StyleDecl | undefined => getStyleDeclaration(styles, params);
-
-export const getCssVariableDefinitionType = (
-  styles: Styles,
-  params: {
-    styleSourceId: StyleSource["id"];
-    property: CustomProperty;
-    breakpointId: StyleDecl["breakpointId"];
-    state?: StyleDecl["state"];
-  }
-): CssVariableType | undefined =>
-  getCssVariableDeclaration(styles, params)?.type;
-
-export const getTokenDeclarationValue = (
-  styles: Styles,
-  {
-    tokenId,
-    property,
-    breakpointId,
-    state,
-  }: {
-    tokenId: StyleSource["id"];
-    property: CssProperty;
-    breakpointId: StyleDecl["breakpointId"];
-    state?: StyleDecl["state"];
-  }
-): StyleValue | undefined =>
-  getStyleDeclaration(styles, {
-    styleSourceId: tokenId,
-    property,
-    breakpointId,
-    state,
-  })?.value;
 
 export const getTokenCssStyleMap = (
   styles: Styles,
@@ -594,7 +488,7 @@ export const resolveStyleManagerValuePreview = (
   return current;
 };
 
-export const getProjectCssVarsTextMap = (
+const getProjectCssVarsTextMap = (
   variables: ReadonlyArray<StyleManagerCssVariableEntry>
 ): Map<string, string> => {
   const map = new Map<string, string>();
@@ -613,31 +507,6 @@ export const getProjectCssVarsTextMap = (
 export const $styleManagerCssVarsTextMap = computed(
   $styleManagerCssVariables,
   getProjectCssVarsTextMap
-);
-
-export const $styleManagerGroups = computed(
-  $styleManager,
-  (styleManager) => styleManager.groups
-);
-
-export const $styleManagerThemes = computed(
-  $styleManager,
-  (styleManager) => styleManager.themes
-);
-
-export const $styleManagerActiveThemeId = computed(
-  $styleManager,
-  (styleManager) => styleManager.activeThemeId
-);
-
-export const $styleManagerActiveTheme = computed(
-  $styleManager,
-  (styleManager) =>
-    styleManager.activeThemeId === undefined
-      ? undefined
-      : styleManager.themes.find(
-          (theme) => theme.id === styleManager.activeThemeId
-        )
 );
 
 /**

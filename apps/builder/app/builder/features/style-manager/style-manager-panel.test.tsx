@@ -1403,4 +1403,61 @@ describe("StyleManagerPanel", () => {
     expect($styles.get().has("root-local:base:--surface-bg:")).toBe(false);
     expect($styles.get().has("root-local:base:--canvas-bg:")).toBe(true);
   });
+
+  test.each([
+    { label: "New group", invalidNames: ["", "brand"] },
+    { label: "New theme", invalidNames: ["", 'bad"theme', "DARK"] },
+  ])(
+    "$label keeps invalid submissions open without changing the project",
+    async ({ label, invalidNames }) => {
+      seedPopulatedState();
+      const before = structuredClone($styleManager.get());
+      const el = mountPanel();
+      await act(async () => {
+        await userEvent.click(
+          el.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+        );
+      });
+      const input = getDialog()!.querySelector<HTMLInputElement>(
+        `input[aria-label="${label}"]`
+      )!;
+      for (const name of invalidNames) {
+        if (name !== "") {
+          await act(async () => {
+            await userEvent.clear(input);
+            await userEvent.type(input, name);
+          });
+        }
+        await pressEnterOn(input);
+        expect(getDialog()?.contains(input)).toBe(true);
+        expect($styleManager.get()).toEqual(before);
+      }
+    }
+  );
+
+  test("applies a suggested variable type to a locked token without unlocking or attaching it", () => {
+    seedPopulatedState();
+    const declaration: StyleDecl = {
+      styleSourceId: "tok-btn",
+      breakpointId: "base",
+      property: "--gap",
+      value: { type: "unit", value: 8, unit: "px" },
+    };
+    const key = getStyleDeclKey(declaration);
+    $styles.set(new Map($styles.get()).set(key, declaration));
+    const selections = structuredClone($styleSourceSelections.get());
+    const el = mountPanel({ defaultTab: "cssVariables" });
+    const suggestion = Array.from(el.querySelectorAll("button")).find(
+      (button) => button.textContent === "Suggested: Dimension"
+    );
+    act(() => {
+      suggestion!.click();
+    });
+    expect($styles.get().get(key)).toMatchObject({
+      ...declaration,
+      type: "dimension",
+    });
+    expect($styleSources.get().get("tok-btn")).toMatchObject({ locked: true });
+    expect($styleSourceSelections.get()).toEqual(selections);
+  });
 });

@@ -33,31 +33,10 @@ import {
   $styleManagerBaseBreakpointId,
   getCssVariableDeclaration,
 } from "./style-manager-state";
-import {
-  deleteStyleSource,
-  deleteUnusedTokens,
-  deselectMatchingStyleSource,
-  renameStyleSource,
-  setStyleSourceLocked,
-} from "~/builder/shared/style-source-actions";
-import {
-  deleteCssVariable,
-  deleteUnusedCssVariables,
-  renameCssVariable,
-  validateCssVariableName,
-} from "~/builder/shared/css-variable-utils";
+import { deselectMatchingStyleSource } from "~/builder/shared/style-source-actions";
+import { validateCssVariableName } from "~/builder/shared/css-variable-utils";
 
-export {
-  deleteCssVariable,
-  deleteStyleSource,
-  deleteUnusedCssVariables,
-  deleteUnusedTokens,
-  renameCssVariable,
-  renameStyleSource,
-  setStyleSourceLocked,
-};
-
-export type CreateTokenResult =
+type CreateTokenResult =
   | { tokenId: StyleSource["id"]; error?: undefined }
   | { tokenId?: undefined; error: RenameStyleSourceError };
 
@@ -65,21 +44,7 @@ export type CreateTokenResult =
  * Create a new project-wide Webstudio Token via `designTokens.create`.
  * Does not require a selected canvas instance.
  */
-export const createStyleManagerToken = ({
-  name,
-  declarations,
-  styles,
-}: {
-  name: string;
-  declarations?: Array<{
-    property: CssProperty;
-    value: StyleValue | string;
-    breakpoint?: string;
-    state?: string;
-    type?: CssVariableType | null;
-  }>;
-  styles?: Record<string, StyleValue | string>;
-}): CreateTokenResult => {
+export const createStyleManagerToken = (name: string): CreateTokenResult => {
   const validationError = validateStyleSourceName({
     id: "",
     name,
@@ -90,15 +55,7 @@ export const createStyleManagerToken = ({
   }
   const mutation = executeRuntimeMutation({
     id: "designTokens.create",
-    input: {
-      tokens: [
-        {
-          name,
-          ...(declarations !== undefined ? { declarations } : {}),
-          ...(styles !== undefined ? { styles } : {}),
-        },
-      ],
-    },
+    input: { tokens: [{ name }] },
   });
   const tokenId = mutation?.result.tokenIds[0];
   if (typeof tokenId !== "string") {
@@ -110,21 +67,6 @@ export const createStyleManagerToken = ({
     };
   }
   return { tokenId };
-};
-
-export const deleteStyleManagerTokens = (
-  styleSourceIds: StyleSource["id"][]
-) => {
-  if (styleSourceIds.length === 0) {
-    return;
-  }
-  executeRuntimeMutation({
-    id: "styleSources.delete",
-    input: { styleSourceIds },
-  });
-  for (const styleSourceId of styleSourceIds) {
-    deselectMatchingStyleSource(styleSourceId);
-  }
 };
 
 export const clearStyleManagerTokenStyles = (
@@ -144,7 +86,7 @@ export const clearStyleManagerTokenStyles = (
  * unlock step, while preserving `token.locked` and keeping the Style Panel's
  * accidental-edit guard intact.
  */
-export const setTokenStyleDecl = ({
+const setTokenStyleDecl = ({
   tokenId,
   property,
   value,
@@ -185,7 +127,7 @@ export const setTokenStyleDecl = ({
  * Delete a declaration directly on a Webstudio Token using
  * `designTokens.deleteStyles`. Works on locked tokens without unlocking.
  */
-export const deleteTokenStyleDecl = ({
+const deleteTokenStyleDecl = ({
   tokenId,
   property,
   breakpointId,
@@ -246,81 +188,6 @@ export const previewStyleManagerDecl = ({
 
 export const clearStyleManagerPreview = () => {
   $ephemeralStyles.set([]);
-};
-
-/**
- * Batch-update declarations on a Webstudio Token (including locked tokens)
- * in a single `designTokens.updateStyles` runtime mutation.
- */
-export const setTokenStyleDecls = ({
-  tokenId,
-  updates,
-}: {
-  tokenId: StyleSource["id"];
-  updates: ReadonlyArray<{
-    property: CssProperty;
-    value: StyleValue;
-    breakpointId?: string;
-    state?: StyleDecl["state"];
-    type?: CssVariableType | null;
-  }>;
-}) => {
-  const validUpdates = updates.filter(
-    (update) => update.value.type !== "invalid"
-  );
-  if (validUpdates.length === 0) {
-    return;
-  }
-  $ephemeralStyles.set([]);
-  executeRuntimeMutation({
-    id: "designTokens.updateStyles",
-    input: {
-      designTokenId: tokenId,
-      updates: validUpdates.map((update) => ({
-        property: camelCaseProperty(update.property),
-        value: update.value,
-        ...(update.breakpointId !== undefined
-          ? { breakpoint: update.breakpointId }
-          : {}),
-        ...(update.state !== undefined ? { state: update.state } : {}),
-        ...(update.type !== undefined ? { type: update.type } : {}),
-      })),
-    },
-  });
-};
-
-/**
- * Batch-delete declarations on a Webstudio Token (including locked tokens)
- * in a single `designTokens.deleteStyles` runtime mutation.
- */
-export const deleteTokenStyleDecls = ({
-  tokenId,
-  deletions,
-}: {
-  tokenId: StyleSource["id"];
-  deletions: ReadonlyArray<{
-    property: CssProperty;
-    breakpointId?: string;
-    state?: StyleDecl["state"];
-  }>;
-}) => {
-  if (deletions.length === 0) {
-    return;
-  }
-  $ephemeralStyles.set([]);
-  executeRuntimeMutation({
-    id: "designTokens.deleteStyles",
-    input: {
-      designTokenId: tokenId,
-      deletions: deletions.map((deletion) => ({
-        property: camelCaseProperty(deletion.property),
-        ...(deletion.breakpointId !== undefined
-          ? { breakpoint: deletion.breakpointId }
-          : {}),
-        ...(deletion.state !== undefined ? { state: deletion.state } : {}),
-      })),
-    },
-  });
 };
 
 /**

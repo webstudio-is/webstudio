@@ -15,24 +15,9 @@ import {
 } from "@webstudio-is/css-engine";
 import { cssVariableTypes, type CssVariableType } from "@webstudio-is/sdk";
 
-/**
- * Fixed set of DTCG 2025.10 value types for CSS variable definitions in the
- * Webstudio Style Manager. Backed by `@webstudio-is/sdk`'s `cssVariableTypes`.
- *
- * Type metadata is optional and belongs on each CSS variable definition
- * (`StyleDecl.type` on `--*` custom properties), never on a token, group, or
- * theme. When unset (`undefined`), callers resolve the generic Style Value
- * Input (`CssValueInputContainer`).
- */
-export const styleManagerTokenTypes = cssVariableTypes;
-
-export type StyleManagerTokenType = CssVariableType;
-
-export type OptionalStyleManagerTokenType = CssVariableType | undefined;
-
 export const isStyleManagerTokenType = (
   value: unknown
-): value is StyleManagerTokenType =>
+): value is CssVariableType =>
   typeof value === "string" &&
   (cssVariableTypes as readonly string[]).includes(value);
 
@@ -213,198 +198,30 @@ export const inferCssVariableType = ({
   }
 };
 
-export type TokenTypeEditorInventoryEntry = {
-  type: StyleManagerTokenType;
-  category: "primitive" | "composite";
-  /**
-   * "specialized": Style Manager exposes a dedicated standalone control today.
-   * "fallback": Uses generic Style Value Input until a standalone specialized editor is extracted/built.
-   */
-  controlStatus: "specialized" | "fallback";
-  /**
-   * Representative CSS property used when validating/parsing typed CSS values
-   * outside a concrete declaration context (e.g. a typed CSS custom property).
-   */
-  validationProperty: CssProperty;
-  /**
-   * Existing Webstudio Builder / Design System controls or primitives on this
-   * branch, noting whether they are standalone or coupled to Style Panel
-   * instance selection (`useComputedStyleDecl` / `setProperty`).
-   */
-  existingControls: readonly string[];
-  /**
-   * Remaining specialized editor work for this type, if any.
-   */
-  missingEditor?: string;
-};
-
 /**
- * TODO(#6749): Token type, existing control, and missing specialized editor inventory.
+ * TODO(#6749) Keep this editor inventory in sync with tokenTypeControlMap.
+ * Color uses ColorPickerControl, fontFamily uses Combobox and project fonts,
+ * and fontWeight uses Select. Dimension, duration and number configure
+ * CssValueInputContainer. CubicBezier and strokeStyle offer CSS keywords
+ * but still need a visual curve editor and SVG dash/line-cap support.
  *
- * Keep this inventory synchronized with `tokenTypeControlMap` in
- * `style-value-control-map.tsx` as standalone editors are extracted or added.
- *
- * Summary of current gaps:
- * - Standalone controls available now:
- *   `color` (ColorPickerControl), `dimension`, `duration`, `number`
- *   (configured CssValueInputContainer), `fontFamily` (Combobox + font assets),
- *   `fontWeight` (Select + @webstudio-is/fonts),
- *   `strokeStyle` (configured CssValueInputContainer with CSS keywords; SVG object form falls back),
- *   `cubicBezier` (configured CssValueInputContainer with easing keywords; visual curve editor missing).
- * - Existing Style Panel controls coupled to `$selectedInstance` / `$selectedStyleSource`
- *   that need standalone value/onChange extraction:
- *   `shadow` (ShadowContent still reads useReadonly/resetEphemeralStyles; multi-shadow list in BoxShadows),
- *   `gradient` (BackgroundGradient wraps standalone Design System GradientPicker),
- *   `border` (BorderColor/BorderWidth/BorderStyle write separate longhands),
- *   `transition` (TransitionContent writes 5 repeated longhands),
- *   `typography` (Typography section writes separate font/text properties).
- * - Missing specialized editors (no visual editor exists yet in Builder or Design System):
- *   `cubicBezier` (no visual curve editor; TransitionContent uses text/keyword CssValueInput),
- *   `strokeStyle` SVG object form (`{ dashArray, lineCap }`),
- *   standalone composite editors for `border`, `transition`, `shadow` (multi-layer), `gradient`, and `typography`.
+ * Composite types use the generic input until standalone controls exist.
+ * ShadowContent and BoxShadows depend on the style panel. BackgroundGradient
+ * wraps GradientPicker with layer state. Borders, TransitionContent and
+ * Typography edit separate longhands and need single-value adapters.
  */
-export const STYLE_MANAGER_TOKEN_TYPE_INVENTORY: Readonly<
-  Record<StyleManagerTokenType, TokenTypeEditorInventoryEntry>
-> = {
-  color: {
-    type: "color",
-    category: "primitive",
-    controlStatus: "specialized",
-    validationProperty: "color",
-    existingControls: [
-      "apps/builder/app/builder/features/style-panel/shared/color-picker.tsx (ColorPickerControl - standalone)",
-      "packages/design-system/src/components/color-picker.tsx (ColorPicker - standalone)",
-      "apps/builder/app/builder/features/style-panel/controls/color/color-control.tsx (ColorControl - coupled to selected instance)",
-    ],
-  },
-  dimension: {
-    type: "dimension",
-    category: "primitive",
-    controlStatus: "specialized",
-    validationProperty: "margin-top",
-    existingControls: [
-      "apps/builder/app/builder/features/style-panel/shared/css-value-input/css-value-input-container.tsx (CssValueInputContainer - standalone)",
-      "apps/builder/app/builder/features/style-panel/shared/css-value-input/unit-select-options.ts (length unit options)",
-    ],
-  },
-  fontFamily: {
-    type: "fontFamily",
-    category: "primitive",
-    controlStatus: "specialized",
-    validationProperty: "font-family",
-    existingControls: [
-      "apps/builder/app/builder/shared/fonts-manager/fonts-manager.tsx (FontsManager - standalone)",
-      "apps/builder/app/builder/features/style-panel/controls/font-family/font-family-control.tsx (FontFamilyControl - coupled to useComputedStyleDecl/setProperty)",
-    ],
-    missingEditor:
-      "Standalone FontFamilyValueControl supports project fonts and fallback keywords; attach FontsManager upload trigger once UI copy/icons are approved.",
-  },
-  fontWeight: {
-    type: "fontWeight",
-    category: "primitive",
-    controlStatus: "specialized",
-    validationProperty: "font-weight",
-    existingControls: [
-      "packages/fonts/src/font-weights.ts (fontWeights, fontWeightNames)",
-      "apps/builder/app/builder/features/style-panel/controls/font-weight/font-weight-control.tsx (FontWeightControl - coupled to useComputedStyles and canvasApi.detectSupportedFontWeights)",
-    ],
-  },
-  duration: {
-    type: "duration",
-    category: "primitive",
-    controlStatus: "specialized",
-    validationProperty: "transition-duration",
-    existingControls: [
-      "apps/builder/app/builder/features/style-panel/shared/css-value-input/css-value-input-container.tsx (CssValueInputContainer - standalone)",
-      "apps/builder/app/builder/features/style-panel/sections/transitions/transition-content.tsx (uses CssValueInputContainer for transition-duration/delay)",
-    ],
-  },
-  cubicBezier: {
-    type: "cubicBezier",
-    category: "primitive",
-    controlStatus: "fallback",
-    validationProperty: "transition-timing-function",
-    existingControls: [
-      "apps/builder/app/builder/features/style-panel/sections/transitions/transition-content.tsx (CssValueInputContainer with easing keyword presets)",
-    ],
-    missingEditor:
-      "No visual cubic-bezier curve editor exists in Builder or Design System; currently uses generic Style Value Input with timing-function keywords.",
-  },
-  number: {
-    type: "number",
-    category: "primitive",
-    controlStatus: "specialized",
-    validationProperty: "--number",
-    existingControls: [
-      "apps/builder/app/builder/features/style-panel/shared/css-value-input/css-value-input-container.tsx (CssValueInputContainer - standalone)",
-    ],
-  },
-  strokeStyle: {
-    type: "strokeStyle",
-    category: "primitive",
-    controlStatus: "specialized",
-    validationProperty: "border-top-style",
-    existingControls: [
-      "apps/builder/app/builder/features/style-panel/sections/borders/border-style.tsx (BorderStyle - coupled ToggleGroupControl with 4 CSS keywords)",
-    ],
-    missingEditor:
-      "CSS keyword stroke styles are supported; DTCG SVG object form ({ dashArray, lineCap }) has no dedicated editor and falls back to generic Style Value Input.",
-  },
-  border: {
-    type: "border",
-    category: "composite",
-    controlStatus: "fallback",
-    validationProperty: "--border",
-    existingControls: [
-      "apps/builder/app/builder/features/style-panel/sections/borders/borders.tsx (coupled to border-*-width/style/color longhands)",
-    ],
-    missingEditor:
-      "No standalone composite border editor ({ color, width, style }) decoupled from instance longhand properties.",
-  },
-  transition: {
-    type: "transition",
-    category: "composite",
-    controlStatus: "fallback",
-    validationProperty: "--transition",
-    existingControls: [
-      "apps/builder/app/builder/features/style-panel/sections/transitions/transition-content.tsx (coupled to repeated longhand transition-* properties)",
-    ],
-    missingEditor:
-      "No standalone composite transition editor ({ duration, delay, timingFunction }) decoupled from instance repeated styles.",
-  },
-  shadow: {
-    type: "shadow",
-    category: "composite",
-    controlStatus: "fallback",
-    validationProperty: "box-shadow",
-    existingControls: [
-      "apps/builder/app/builder/features/style-panel/shared/shadow-content.tsx (ShadowContent - partially standalone, still uses useReadonly and resetEphemeralStyles)",
-      "apps/builder/app/builder/features/style-panel/sections/box-shadows/box-shadows.tsx (BoxShadows - coupled multi-layer list)",
-    ],
-    missingEditor:
-      "Decouple ShadowContent from useReadonly/resetEphemeralStyles and add standalone multi-shadow list support.",
-  },
-  gradient: {
-    type: "gradient",
-    category: "composite",
-    controlStatus: "fallback",
-    validationProperty: "background-image",
-    existingControls: [
-      "packages/design-system/src/components/gradient-picker.tsx (GradientPicker - standalone)",
-      "apps/builder/app/builder/features/style-panel/sections/backgrounds/background-gradient.tsx (BackgroundGradient - coupled to background-image repeated-style)",
-    ],
-    missingEditor:
-      "Extract a standalone gradient stop editor around Design System GradientPicker decoupled from background-image repeated layers.",
-  },
-  typography: {
-    type: "typography",
-    category: "composite",
-    controlStatus: "fallback",
-    validationProperty: "--typography",
-    existingControls: [
-      "apps/builder/app/builder/features/style-panel/sections/typography/typography.tsx (coupled to separate font-* / line-height / letter-spacing controls)",
-    ],
-    missingEditor:
-      "No standalone composite typography editor ({ fontFamily, fontSize, fontWeight, letterSpacing, lineHeight }).",
-  },
-};
+export const validationProperties = {
+  color: "color",
+  dimension: "margin-top",
+  fontFamily: "font-family",
+  fontWeight: "font-weight",
+  duration: "transition-duration",
+  cubicBezier: "transition-timing-function",
+  number: "--number",
+  strokeStyle: "border-top-style",
+  border: "--border",
+  transition: "--transition",
+  shadow: "box-shadow",
+  gradient: "background-image",
+  typography: "--typography",
+} as const satisfies Record<CssVariableType, CssProperty>;

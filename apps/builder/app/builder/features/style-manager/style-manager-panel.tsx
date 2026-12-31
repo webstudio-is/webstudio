@@ -25,11 +25,21 @@ import {
   theme,
 } from "@webstudio-is/design-system";
 import { EllipsesIcon, PlusIcon } from "@webstudio-is/icons";
+import { THEME_ATTRIBUTE_NAME } from "@webstudio-is/sdk";
+import {
+  analyzeStyleManagerThemeDeletion,
+  validateStyleManagerGroupName,
+  validateStyleManagerThemeName,
+} from "@webstudio-is/project-build/runtime";
 import {
   $selectedInstance,
   $selectedInstanceSelector,
 } from "~/shared/nano-states";
-import { $props } from "~/shared/sync/data-stores";
+import {
+  $props,
+  $styleManager,
+  $styleSourceSelections,
+} from "~/shared/sync/data-stores";
 import { CssVariablesContent } from "./css-variables-tab";
 import { DtcgExportDialog, DtcgImportDialog } from "./dtcg-transfer-dialogs";
 import {
@@ -47,15 +57,16 @@ import {
   type StyleManagerView,
 } from "./style-manager-sidebar";
 import {
+  $styleManagerBaseBreakpointId,
+  $styleManagerCssVariables,
+  $styleManagerTokens,
+  filterStyleManagerCssVariables,
+  getThemeForInstance,
   filterStyleManagerTokens,
   getInheritedThemeForSelector,
 } from "./style-manager-state";
 import {
-  THEME_ATTRIBUTE_NAME,
-  getTokensInGroup,
-  getUngroupedTokens,
-  validateGroupName,
-  validateThemeName,
+  buildTokenMembershipMap,
   type StyleManagerGroupRecord,
   type StyleManagerThemeRecord,
 } from "./theme-and-group-rules";
@@ -65,9 +76,7 @@ import {
   type ThemeDialogState,
 } from "./themes-tab";
 import { TokensContent } from "./tokens-tab";
-import { useStyleManagerController } from "./use-style-manager-controller";
 
-export type { StyleManagerView } from "./style-manager-sidebar";
 export type StyleManagerTab = "tokens" | "cssVariables" | "themes";
 
 const COMPACT_WIDTH_THRESHOLD = 448;
@@ -89,7 +98,7 @@ export type StyleManagerPanelProps = {
 };
 
 const getGroupValidationText = (
-  error: ReturnType<typeof validateGroupName>
+  error: ReturnType<typeof validateStyleManagerGroupName>
 ): string | undefined => {
   if (error === undefined) {
     return undefined;
@@ -100,7 +109,7 @@ const getGroupValidationText = (
 };
 
 const getThemeValidationText = (
-  error: ReturnType<typeof validateThemeName>
+  error: ReturnType<typeof validateStyleManagerThemeName>
 ): string | undefined => {
   if (error === undefined) {
     return undefined;
@@ -153,13 +162,36 @@ export const StyleManagerPanel = ({
   initialImportDocument,
   initialImportDocuments,
 }: StyleManagerPanelProps) => {
-  const controller = useStyleManagerController({ initialSearchQuery });
+  const tokens = useStore($styleManagerTokens);
+  const cssVariables = useStore($styleManagerCssVariables);
+  const baseBreakpointId = useStore($styleManagerBaseBreakpointId);
+  const { groups, themes, activeThemeId } = useStore($styleManager);
+  const styleSourceSelections = useStore($styleSourceSelections);
+  const [searchQuery, setSearchQuery] = useState(initialSearchQuery);
+  const [selectedTokenId, selectToken] = useState<string>();
+  const groupsByTokenId = useMemo(
+    () => buildTokenMembershipMap(groups),
+    [groups]
+  );
+  const themesByTokenId = useMemo(
+    () => buildTokenMembershipMap(themes),
+    [themes]
+  );
+  const filteredCssVariables = useMemo(
+    () => filterStyleManagerCssVariables(cssVariables, searchQuery),
+    [cssVariables, searchQuery]
+  );
   const props = useStore($props);
   const selectedInstance = useStore($selectedInstance);
   const selectedInstanceSelector = useStore($selectedInstanceSelector);
   const selectedInstanceTheme =
     selectedInstance !== undefined
-      ? controller.getInstanceActiveTheme(selectedInstance.id)
+      ? getThemeForInstance({
+          props,
+          themes,
+          activeThemeId,
+          instanceId: selectedInstance.id,
+        })
       : undefined;
   const inheritedElementTheme = useMemo(
     () =>
@@ -168,16 +200,10 @@ export const StyleManagerPanel = ({
         : getInheritedThemeForSelector({
             selector: selectedInstanceSelector,
             props,
-            themes: controller.themes,
-            activeThemeId: controller.activeThemeId,
+            themes,
+            activeThemeId,
           }),
-    [
-      selectedInstance,
-      selectedInstanceSelector,
-      props,
-      controller.themes,
-      controller.activeThemeId,
-    ]
+    [selectedInstance, selectedInstanceSelector, props, themes, activeThemeId]
   );
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -191,7 +217,7 @@ export const StyleManagerPanel = ({
       defaultView,
       defaultTab,
       initialDeleteThemeId,
-      themes: controller.themes,
+      themes,
     })
   );
   const [searchScope, setSearchScope] = useState<"all" | "activeView">("all");
@@ -247,20 +273,18 @@ export const StyleManagerPanel = ({
   const sidebarWidth =
     panelWidth >= WIDE_SIDEBAR_THRESHOLD || panelWidth === 0 ? 212 : 188;
 
-  const normalizedQuery = controller.searchQuery.trim().toLowerCase();
+  const normalizedQuery = searchQuery.trim().toLowerCase();
   const isSearching = normalizedQuery.length > 0;
   const isGlobalSearchResultsActive = isSearching && searchScope === "all";
 
   // Resolve view safely if the active group or theme was deleted.
   const activeGroup =
     activeView.type === "group"
-      ? controller.groups.find((group) => group.id === activeView.groupId)
+      ? groups.find((group) => group.id === activeView.groupId)
       : undefined;
   const activeThemeRecord =
     activeView.type === "theme"
-      ? controller.themes.find(
-          (themeItem) => themeItem.id === activeView.themeId
-        )
+      ? themes.find((themeItem) => themeItem.id === activeView.themeId)
       : undefined;
 
   const resolvedView: StyleManagerView = useMemo(() => {
@@ -274,112 +298,102 @@ export const StyleManagerPanel = ({
   }, [activeView, activeGroup, activeThemeRecord]);
 
   const tokenIdSet = useMemo(
-    () => new Set(controller.tokens.map((token) => token.id)),
-    [controller.tokens]
+    () => new Set(tokens.map((token) => token.id)),
+    [tokens]
   );
 
-  const ungroupedTokens = useMemo(
-    () => getUngroupedTokens(controller.groups, controller.tokens),
-    [controller.groups, controller.tokens]
-  );
-
+  const resolvedTokenId =
+    selectedTokenId !== undefined && tokenIdSet.has(selectedTokenId)
+      ? selectedTokenId
+      : undefined;
   const matchingTokens = useMemo(
-    () => filterStyleManagerTokens(controller.tokens, controller.searchQuery),
-    [controller.tokens, controller.searchQuery]
+    () => filterStyleManagerTokens(tokens, searchQuery),
+    [tokens, searchQuery]
   );
 
   const matchingUngroupedTokens = useMemo(
-    () => filterStyleManagerTokens(ungroupedTokens, controller.searchQuery),
-    [ungroupedTokens, controller.searchQuery]
+    () =>
+      matchingTokens.filter((token) => groupsByTokenId.has(token.id) === false),
+    [matchingTokens, groupsByTokenId]
   );
 
   const matchingGroups = useMemo(
     () =>
       isSearching
-        ? controller.groups.filter((group) =>
+        ? groups.filter((group) =>
             group.name.toLowerCase().includes(normalizedQuery)
           )
-        : controller.groups,
-    [controller.groups, isSearching, normalizedQuery]
+        : groups,
+    [groups, isSearching, normalizedQuery]
   );
 
   const matchingThemes = useMemo(
     () =>
       isSearching
-        ? controller.themes.filter((themeItem) =>
+        ? themes.filter((themeItem) =>
             themeItem.name.toLowerCase().includes(normalizedQuery)
           )
-        : controller.themes,
-    [controller.themes, isSearching, normalizedQuery]
+        : themes,
+    [themes, isSearching, normalizedQuery]
   );
 
   const groupCountsById = useMemo(() => {
     const map = new Map<string, number>();
-    for (const group of controller.groups) {
+    for (const group of groups) {
       map.set(
         group.id,
         group.tokenIds.filter((id) => tokenIdSet.has(id)).length
       );
     }
     return map;
-  }, [controller.groups, tokenIdSet]);
+  }, [groups, tokenIdSet]);
 
   const themeCountsById = useMemo(() => {
     const map = new Map<string, number>();
-    for (const themeItem of controller.themes) {
+    for (const themeItem of themes) {
       map.set(
         themeItem.id,
         themeItem.tokenIds.filter((id) => tokenIdSet.has(id)).length
       );
     }
     return map;
-  }, [controller.themes, tokenIdSet]);
+  }, [themes, tokenIdSet]);
 
-  const scopedTokens = useMemo(() => {
-    if (resolvedView.type === "allTokens") {
-      return controller.tokens;
-    }
+  const visibleTokens = useMemo(() => {
     if (resolvedView.type === "ungrouped") {
-      return ungroupedTokens;
+      return matchingUngroupedTokens;
     }
-    if (resolvedView.type === "group") {
-      return getTokensInGroup(
-        resolvedView.groupId,
-        controller.groups,
-        controller.tokens
-      );
+    const scope = activeGroup ?? activeThemeRecord;
+    if (scope === undefined) {
+      return matchingTokens;
     }
-    if (resolvedView.type === "theme" && activeThemeRecord !== undefined) {
-      const themeTokenIds = new Set(activeThemeRecord.tokenIds);
-      return controller.tokens.filter((token) => themeTokenIds.has(token.id));
-    }
-    return controller.tokens;
+    const memberIds = new Set(scope.tokenIds);
+    return matchingTokens.filter((token) => memberIds.has(token.id));
   }, [
     resolvedView,
-    controller.tokens,
-    controller.groups,
-    ungroupedTokens,
+    activeGroup,
     activeThemeRecord,
+    matchingTokens,
+    matchingUngroupedTokens,
   ]);
-
-  const visibleTokens = useMemo(
-    () => filterStyleManagerTokens(scopedTokens, controller.searchQuery),
-    [scopedTokens, controller.searchQuery]
-  );
 
   const totalSearchMatches =
     matchingGroups.length +
     matchingThemes.length +
     matchingTokens.length +
-    controller.filteredCssVariables.length;
+    filteredCssVariables.length;
 
   const deletingImpact =
     deletingThemeId !== undefined
-      ? controller.getThemeDeletionImpact(deletingThemeId)
+      ? analyzeStyleManagerThemeDeletion({
+          themeId: deletingThemeId,
+          themes,
+          styleSourceSelections: styleSourceSelections.values(),
+        })
       : undefined;
 
   const handleSearchQueryChange = (query: string) => {
-    controller.setSearchQuery(query);
+    setSearchQuery(query);
     setSearchScope("all");
   };
 
@@ -388,7 +402,7 @@ export const StyleManagerPanel = ({
     if (view.type === "group" || view.type === "theme") {
       // Jumping into a matched group or theme clears search so all its tokens are visible.
       if (isSearching) {
-        controller.setSearchQuery("");
+        setSearchQuery("");
       }
       setSearchScope("all");
     } else if (isSearching) {
@@ -423,11 +437,11 @@ export const StyleManagerPanel = ({
     if (groupDialog === undefined) {
       return;
     }
-    const validationError = validateGroupName({
+    const validationError = validateStyleManagerGroupName({
       name: groupNameInput,
       currentGroupId:
         groupDialog.mode === "rename" ? groupDialog.group.id : undefined,
-      groups: controller.groups,
+      groups,
     });
     if (validationError !== undefined) {
       setGroupNameError(getGroupValidationText(validationError));
@@ -437,7 +451,7 @@ export const StyleManagerPanel = ({
       const created = createStyleManagerGroup({ name: groupNameInput });
       if (created?.groupId !== undefined) {
         setActiveView({ type: "group", groupId: created.groupId });
-        controller.setSearchQuery("");
+        setSearchQuery("");
         setSearchScope("all");
         if (isCompact) {
           setCompactSidebarOpen(false);
@@ -475,11 +489,11 @@ export const StyleManagerPanel = ({
     if (themeDialog === undefined) {
       return;
     }
-    const validationError = validateThemeName({
+    const validationError = validateStyleManagerThemeName({
       name: themeNameInput,
       currentThemeId:
         themeDialog.mode === "rename" ? themeDialog.theme.id : undefined,
-      themes: controller.themes,
+      themes,
     });
     if (validationError !== undefined) {
       setThemeNameError(getThemeValidationText(validationError));
@@ -489,7 +503,7 @@ export const StyleManagerPanel = ({
       const created = createStyleManagerTheme({ name: themeNameInput });
       if (created?.themeId !== undefined) {
         setActiveView({ type: "theme", themeId: created.themeId });
-        controller.setSearchQuery("");
+        setSearchQuery("");
         setSearchScope("all");
         if (isCompact) {
           setCompactSidebarOpen(false);
@@ -543,12 +557,11 @@ export const StyleManagerPanel = ({
 
   const currentViewCount =
     resolvedView.type === "cssVariables"
-      ? controller.filteredCssVariables.length
+      ? filteredCssVariables.length
       : visibleTokens.length;
 
   const isActiveThemeSiteActive =
-    activeThemeRecord !== undefined &&
-    controller.activeThemeId === activeThemeRecord.id;
+    activeThemeRecord !== undefined && activeThemeId === activeThemeRecord.id;
 
   const showSidebar = isCompact === false || compactSidebarOpen;
   const showMainContent = isCompact === false || compactSidebarOpen === false;
@@ -749,31 +762,21 @@ export const StyleManagerPanel = ({
             id="style-manager-sidebar"
             compact={isCompact}
             width={sidebarWidth}
-            searchQuery={controller.searchQuery}
+            searchQuery={searchQuery}
             onSearchQueryChange={handleSearchQueryChange}
             isGlobalSearchResultsActive={isGlobalSearchResultsActive}
             activeView={resolvedView}
             onSelectView={handleSelectView}
-            allTokensCount={
-              isSearching ? matchingTokens.length : controller.tokens.length
-            }
-            ungroupedTokensCount={
-              isSearching
-                ? matchingUngroupedTokens.length
-                : ungroupedTokens.length
-            }
-            cssVariablesCount={
-              isSearching
-                ? controller.filteredCssVariables.length
-                : controller.cssVariables.length
-            }
+            allTokensCount={matchingTokens.length}
+            ungroupedTokensCount={matchingUngroupedTokens.length}
+            cssVariablesCount={filteredCssVariables.length}
             groups={matchingGroups}
-            totalGroupsCount={controller.groups.length}
+            totalGroupsCount={groups.length}
             groupCountsById={groupCountsById}
             themes={matchingThemes}
-            allThemes={controller.themes}
+            allThemes={themes}
             themeCountsById={themeCountsById}
-            activeThemeId={controller.activeThemeId}
+            activeThemeId={activeThemeId}
             selectedInstance={selectedInstance}
             selectedInstanceTheme={selectedInstanceTheme}
             inheritedElementTheme={inheritedElementTheme}
@@ -839,7 +842,7 @@ export const StyleManagerPanel = ({
                     </Flex>
                     <SearchField
                       placeholder={STYLE_MANAGER_COPY.searchPlaceholder}
-                      value={controller.searchQuery}
+                      value={searchQuery}
                       onChange={(event) =>
                         handleSearchQueryChange(event.target.value)
                       }
@@ -928,7 +931,7 @@ export const StyleManagerPanel = ({
                               <InsetList css={{ padding: 0 }}>
                                 {matchingThemes.map((themeItem, index) => {
                                   const isSiteActive =
-                                    controller.activeThemeId === themeItem.id;
+                                    activeThemeId === themeItem.id;
                                   return (
                                     <ListItem
                                       key={themeItem.id}
@@ -1007,33 +1010,31 @@ export const StyleManagerPanel = ({
                             </Text>
                             <TokensContent
                               embedded
-                              baseBreakpointId={controller.baseBreakpointId}
-                              allTokens={controller.tokens}
+                              baseBreakpointId={baseBreakpointId}
+                              allTokens={tokens}
                               filteredTokens={matchingTokens}
-                              groups={controller.groups}
-                              themes={controller.themes}
-                              groupsByTokenId={controller.groupsByTokenId}
-                              themesByTokenId={controller.themesByTokenId}
-                              selectedTokenId={controller.selectedTokenId}
-                              onSelectToken={controller.selectToken}
+                              groups={groups}
+                              themes={themes}
+                              groupsByTokenId={groupsByTokenId}
+                              themesByTokenId={themesByTokenId}
+                              selectedTokenId={resolvedTokenId}
+                              onSelectToken={selectToken}
                               createTokenOpen={createTokenOpen}
                               onCreateTokenOpenChange={setCreateTokenOpen}
                             />
                           </Flex>
                         )}
 
-                        {controller.filteredCssVariables.length > 0 && (
+                        {filteredCssVariables.length > 0 && (
                           <Flex direction="column" gap="2">
                             <Text variant="titles">
                               {STYLE_MANAGER_COPY.tabs.cssVariables} (
-                              {controller.filteredCssVariables.length})
+                              {filteredCssVariables.length})
                             </Text>
                             <CssVariablesContent
                               embedded
-                              baseBreakpointId={controller.baseBreakpointId}
-                              filteredCssVariables={
-                                controller.filteredCssVariables
-                              }
+                              baseBreakpointId={baseBreakpointId}
+                              filteredCssVariables={filteredCssVariables}
                               createOpen={createCssVarOpen}
                               onCreateOpenChange={setCreateCssVarOpen}
                             />
@@ -1099,7 +1100,7 @@ export const StyleManagerPanel = ({
                   {isCompact && isSearching && (
                     <SearchField
                       placeholder={STYLE_MANAGER_COPY.searchPlaceholder}
-                      value={controller.searchQuery}
+                      value={searchQuery}
                       onChange={(event) =>
                         handleSearchQueryChange(event.target.value)
                       }
@@ -1110,24 +1111,24 @@ export const StyleManagerPanel = ({
 
                 {resolvedView.type === "cssVariables" ? (
                   <CssVariablesContent
-                    baseBreakpointId={controller.baseBreakpointId}
-                    filteredCssVariables={controller.filteredCssVariables}
+                    baseBreakpointId={baseBreakpointId}
+                    filteredCssVariables={filteredCssVariables}
                     createOpen={createCssVarOpen}
                     onCreateOpenChange={setCreateCssVarOpen}
                   />
                 ) : (
                   <TokensContent
-                    baseBreakpointId={controller.baseBreakpointId}
-                    allTokens={controller.tokens}
+                    baseBreakpointId={baseBreakpointId}
+                    allTokens={tokens}
                     filteredTokens={visibleTokens}
-                    groups={controller.groups}
-                    themes={controller.themes}
-                    groupsByTokenId={controller.groupsByTokenId}
-                    themesByTokenId={controller.themesByTokenId}
+                    groups={groups}
+                    themes={themes}
+                    groupsByTokenId={groupsByTokenId}
+                    themesByTokenId={themesByTokenId}
                     activeGroup={activeGroup}
                     activeTheme={activeThemeRecord}
-                    selectedTokenId={controller.selectedTokenId}
-                    onSelectToken={controller.selectToken}
+                    selectedTokenId={resolvedTokenId}
+                    onSelectToken={selectToken}
                     createTokenOpen={createTokenOpen}
                     onCreateTokenOpenChange={setCreateTokenOpen}
                   />
@@ -1139,7 +1140,7 @@ export const StyleManagerPanel = ({
       </Flex>
 
       <StyleManagerOrgDialogs
-        tokens={controller.tokens}
+        tokens={tokens}
         groupDialog={groupDialog}
         groupNameInput={groupNameInput}
         groupNameError={groupNameError}
