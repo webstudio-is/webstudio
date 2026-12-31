@@ -156,10 +156,6 @@
 [text-animation.md](text-animation.md)
 {% endcontent-ref %}
 
-{% content-ref url="video-animation.md" %}
-[Video Animation (deprecated)](video-animation.md)
-{% endcontent-ref %}
-
 {% content-ref url="stagger-animation.md" %}
 [stagger-animation.md](stagger-animation.md)
 {% endcontent-ref %}

@@ -1,4 +1,8 @@
-# Shader
+---
+description: Create animated visual effects with presets or custom shaders.
+---
+
+# 🌈 Shader
 
 Use **Shader** to draw a moving gradient, add a texture or distort an image. Start with a preset or supply a fragment shader, a small program that calculates the color of each pixel.
 
@@ -8,6 +12,8 @@ Use **Shader** to draw a moving gradient, add a texture or distort an image. Sta
 2. Open **Shader** in Settings. Hover over a preset to preview it, then select it to keep it. Try **Gem Smoke**.
 3. Open **Parameters**. Drag left or right across a number field to adjust it, or type a value. Use the up and down arrow keys for one step or hold Shift for ten steps.
 4. Under **Colors**, select a color to edit it. For presets with an adjustable palette, add, remove or drag colors to reorder them. Each color keeps its bindings when you move it.
+
+<figure><picture><source srcset="../../.gitbook/assets/shader-parameters-dark.jpg" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/shader-parameters-light.jpg" alt="The Parameters panel for Liquid Metal shows color, image, contour, distortion, and other controls." width="240"></picture></figure>
 
 Set **Speed** to `0` to hold a still image. For a preset that uses time, set **Frame** to `1500` to see the effect at 1.5 seconds. Set **Speed** to `1` for normal playback. Image effects also let you choose a source image in **Parameters**.
 
