@@ -1,5 +1,11 @@
 import { expect, test } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import { ReactSdkContext, defaultReactSdkContext } from "./context";
+import {
+  markServerCanonicalRendered,
+  PageSettingsCanonicalLink,
+} from "./page-settings-canonical-link";
+import { PageSettingsTitle } from "./page-settings-title";
 import { PageSettingsMeta } from "./page-settings-meta";
 
 test("custom Open Graph metadata replaces defaults without removing other custom values", () => {
@@ -34,4 +40,20 @@ test("custom Open Graph metadata replaces defaults without removing other custom
   expect(html).not.toContain("default.png");
   expect(html.match(/property="og:image"/g)).toHaveLength(2);
   expect(html).toContain('name="description" content="Page description"');
+});
+
+test("server canonical overrides stay scoped to the page that rendered them", () => {
+  const page = { ...defaultReactSdkContext };
+  markServerCanonicalRendered(page);
+  const render = (context: typeof page) =>
+    renderToStaticMarkup(
+      <ReactSdkContext.Provider value={context}>
+        <PageSettingsTitle>Article</PageSettingsTitle>
+        <PageSettingsCanonicalLink href="/article" />
+      </ReactSdkContext.Provider>
+    );
+  expect(render(page)).toBe("<title>Article</title>");
+  expect(render({ ...defaultReactSdkContext })).toContain(
+    'rel="canonical" href="/article"'
+  );
 });
