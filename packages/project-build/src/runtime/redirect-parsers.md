@@ -528,7 +528,7 @@ From `@webstudio-is/design-system`:
 - `Button`, `Text`, `Flex`, `Grid`, `Box`
 - `TextArea` (for paste input)
 - `RadioGroup` (for merge options)
-- `ScrollArea` (for preview list)
+- `Box` with native scrolling (for preview list)
 - `PanelBanner` (for warnings/errors)
 
 ### Acceptance Criteria

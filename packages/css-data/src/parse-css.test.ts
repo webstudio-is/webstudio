@@ -1,13 +1,25 @@
 import { describe, expect, test } from "vitest";
+import * as csstree from "css-tree";
 import {
+  analyzeCssKeyframes,
   camelCaseProperty,
+  combineAllMediaBreakpoints,
+  equalNormalizedMedia,
   hasUnsupportedCssTemplateRules,
   hasCssSyntaxError,
   isBareCssStylesheet,
+  isExtractableCssRuleMediaPrelude,
+  normalizeMediaCondition,
+  normalizeMediaOptions,
+  parseAllMediaPrelude,
   parseClassBasedSelector,
   parseCss,
+  parseCssAst,
+  parseCssKeyframes,
   parseSingleCssDeclaration,
   parseMediaQuery,
+  parseMediaQueryToBreakpointOptions,
+  parseTemplateSelector,
 } from "./parse-css";
 import { propertyVarTestFixtures } from "./__generated__/property-var-test-fixtures";
 
@@ -27,6 +39,14 @@ test("single declaration parser rejects recovered syntax errors", () => {
   expect(
     parseSingleCssDeclaration("color:rgb(1, 2, 3", "color").errors.length
   ).toBeGreaterThan(0);
+});
+
+test("rejects non-standard :local() keyframe syntax", () => {
+  const css =
+    "@keyframes :local(fade-in) { from { opacity: 0; } to { opacity: 1; } }";
+
+  expect(hasCssSyntaxError(css)).toBe(true);
+  expect(parseCssKeyframes(css, new Map())).toEqual([]);
 });
 
 test.each([
@@ -167,6 +187,19 @@ describe("Parse CSS", () => {
       hasUnsupportedCssTemplateRules(
         "@keyframes fade { from { opacity: 0 } to { opacity: 1 } }"
       )
+    ).toBe(false);
+    expect(
+      hasUnsupportedCssTemplateRules(
+        "@media (min-width: 768px) { @keyframes fade { from { opacity: 0 } } }"
+      )
+    ).toBe(false);
+    expect(
+      hasUnsupportedCssTemplateRules(
+        "@keyframes 123bad { from { opacity: 0 } }"
+      )
+    ).toBe(true);
+    expect(
+      hasUnsupportedCssTemplateRules("@keyframes fade { .bad { opacity: 0 } }")
     ).toBe(true);
     expect(
       hasUnsupportedCssTemplateRules(
@@ -174,10 +207,54 @@ describe("Parse CSS", () => {
       )
     ).toBe(true);
     expect(
-      hasUnsupportedCssTemplateRules(
-        "@media (min-width: 768px) { @keyframes fade { from { opacity: 0 } } }"
-      )
+      hasUnsupportedCssTemplateRules("@supports (display: grid) { color: red }")
     ).toBe(true);
+    expect(
+      hasUnsupportedCssTemplateRules('@import "https://example.com/a.css";')
+    ).toBe(true);
+  });
+
+  test("preserves declarations following @keyframes inside a rule without leaking stop custom properties", () => {
+    expect(
+      parseCss(
+        ".styles { --op: 1; @keyframes fade { from { --op: 0; opacity: var(--op); } to { opacity: 1; } } animation-name: fade; border-color: rgb(0 0 0 / var(--op)); }",
+        new Map()
+      ).styles
+    ).toEqual(
+      expect.arrayContaining([
+        {
+          selector: ".styles",
+          property: "animation-name",
+          value: { type: "unparsed", value: "fade" },
+        },
+        {
+          selector: ".styles",
+          property: "border-top-color",
+          value: {
+            type: "color",
+            colorSpace: "srgb",
+            components: [0, 0, 0],
+            alpha: 1,
+          },
+        },
+      ])
+    );
+  });
+
+  test("normalizes case-insensitive @media only screen and px width units", () => {
+    expect(
+      parseCss(
+        ".styles { @media only screen and (MAX-WIDTH: 767PX) { color: blue; } }",
+        new Map()
+      ).styles
+    ).toEqual([
+      {
+        breakpoint: "(max-width:767px)",
+        selector: ".styles",
+        property: "color",
+        value: { type: "keyword", value: "blue" },
+      },
+    ]);
   });
 
   test("longhand property name with keyword value", () => {
@@ -2082,6 +2159,24 @@ test("transition with unresolved vars keeps the authored shorthand", () => {
   ]);
 });
 
+test("animation with unresolved vars keeps the authored shorthand", () => {
+  const result = parseCss(
+    ".box { animation: pendulum var(--time-1) ease-in-out infinite; }",
+    new Map()
+  );
+
+  expect(result.errors).toEqual([]);
+  expect(result.styles).toEqual([
+    expect.objectContaining({
+      property: "animation",
+      value: {
+        type: "unparsed",
+        value: "pendulum var(--time-1) ease-in-out infinite",
+      },
+    }),
+  ]);
+});
+
 // ─── Comprehensive var() substitution in shorthands ───────────────────────────
 
 const u = (value: number, unit: string) =>
@@ -2878,6 +2973,475 @@ describe("parseCss — external cssVars parameter", () => {
     );
   });
 
+  test("preserveShorthandVariables preserves authored var() shorthands without corruption", () => {
+    // Multi-var ambiguous shorthand keeps original shorthand (same-rule or external)
+    for (const css of [
+      `.x { --w: 2px; --c: red; border: var(--w) solid var(--c); }`,
+      `.x { --w: 2px; border: var(--w) solid var(--c); }`,
+      `.x { border: var(--w) solid var(--c); }`,
+    ]) {
+      const parsed = parseCss(css, new Map(), undefined, {
+        preserveShorthandVariables: true,
+      });
+      expect(parsed.errors, css).toEqual([]);
+      expect(
+        parsed.styles.find((d) => String(d.property) === "border")?.value,
+        css
+      ).toEqual({ type: "unparsed", value: "var(--w) solid var(--c)" });
+      expect(
+        parsed.styles.some((d) => d.property.startsWith("border-top-")),
+        css
+      ).toBe(false);
+    }
+
+    // Unambiguous single-missing-slot border with nested var() fallback expands cleanly
+    const withFallback = parseCss(
+      `.x { --c: red; border: 1px solid var(--c, var(--fallback)); }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(withFallback.errors).toEqual([]);
+    for (const side of ["top", "right", "bottom", "left"]) {
+      expect(
+        withFallback.styles.find((d) => d.property === `border-${side}-width`)
+          ?.value
+      ).toEqual({ type: "unit", value: 1, unit: "px" });
+      expect(
+        withFallback.styles.find((d) => d.property === `border-${side}-style`)
+          ?.value
+      ).toEqual({ type: "keyword", value: "solid" });
+      expect(
+        withFallback.styles.find((d) => d.property === `border-${side}-color`)
+          ?.value
+      ).toEqual({
+        type: "var",
+        value: "c",
+        fallback: { type: "unparsed", value: "var(--fallback)" },
+      });
+    }
+
+    // Positional padding with identical resolved values preserves distinct vars per axis
+    const sameValueVars = parseCss(
+      `.x { --py: 10px; --px: 10px; padding: var(--py) var(--px); }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(sameValueVars.errors).toEqual([]);
+    expect(
+      sameValueVars.styles.find((d) => d.property === "padding-top")?.value
+    ).toEqual({ type: "var", value: "py" });
+    expect(
+      sameValueVars.styles.find((d) => d.property === "padding-bottom")?.value
+    ).toEqual({ type: "var", value: "py" });
+    expect(
+      sameValueVars.styles.find((d) => d.property === "padding-right")?.value
+    ).toEqual({ type: "var", value: "px" });
+    expect(
+      sameValueVars.styles.find((d) => d.property === "padding-left")?.value
+    ).toEqual({ type: "var", value: "px" });
+
+    // Multi-token single var on a box shorthand keeps original shorthand
+    const multiTokenPadding = parseCss(
+      `.x { --space: 10px 20px; padding: var(--space); }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(multiTokenPadding.errors).toEqual([]);
+    expect(
+      multiTokenPadding.styles.find((d) => String(d.property) === "padding")
+        ?.value
+    ).toEqual({ type: "unparsed", value: "var(--space)" });
+
+    // Finding 1: background gradient shorthand with var() never writes the entire
+    // shorthand into background-image
+    const bgGradient = parseCss(
+      `.x { --a: red; --b: blue; background: linear-gradient(var(--a), var(--b)) center / cover no-repeat; }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(bgGradient.errors).toEqual([]);
+    expect(
+      bgGradient.styles.find((d) => String(d.property) === "background")?.value
+    ).toEqual({
+      type: "unparsed",
+      value: "linear-gradient(var(--a),var(--b)) center/cover no-repeat",
+    });
+    expect(
+      bgGradient.styles.find((d) => d.property === "background-image")
+    ).toBeUndefined();
+
+    // Finding 2: multiple var()s targeting one longhand preserve every var reference
+    const borderRadius = parseCss(
+      `.x { --rx: 4px; --ry: 8px; border-radius: var(--rx) / var(--ry); }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(borderRadius.errors).toEqual([]);
+    for (const corner of [
+      "top-left",
+      "top-right",
+      "bottom-right",
+      "bottom-left",
+    ]) {
+      expect(
+        borderRadius.styles.find(
+          (d) => d.property === `border-${corner}-radius`
+        )?.value
+      ).toEqual({
+        type: "tuple",
+        value: [
+          { type: "var", value: "rx" },
+          { type: "var", value: "ry" },
+        ],
+      });
+    }
+
+    const multiAnimation = parseCss(
+      `.x { --d1: 1s; --d2: 2s; animation: fade var(--d1), slide var(--d2); }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(multiAnimation.errors).toEqual([]);
+    expect(
+      multiAnimation.styles.find((d) => String(d.property) === "animation")
+        ?.value
+    ).toEqual({
+      type: "unparsed",
+      value: "fade var(--d1),slide var(--d2)",
+    });
+
+    const multiTransition = parseCss(
+      `.x { --d1: 150ms; --d2: 300ms; transition: opacity var(--d1), transform var(--d2); }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(multiTransition.errors).toEqual([]);
+    expect(
+      multiTransition.styles.find((d) => String(d.property) === "transition")
+        ?.value
+    ).toEqual({
+      type: "unparsed",
+      value: "opacity var(--d1),transform var(--d2)",
+    });
+
+    const multiBgSize = parseCss(
+      `.x { --w: 100px; --h: 50px; background: url(a.png) center / var(--w) var(--h) no-repeat; }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(multiBgSize.errors).toEqual([]);
+    expect(
+      multiBgSize.styles.find((d) => String(d.property) === "background")?.value
+    ).toEqual({
+      type: "unparsed",
+      value: "url(a.png)center/var(--w) var(--h) no-repeat",
+    });
+
+    // Finding 3: keyword-valued vars never corrupt sibling or default-reset longhands
+    const marginAuto = parseCss(
+      `.x { --y: auto; margin: var(--y) auto; }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(marginAuto.errors).toEqual([]);
+    expect(
+      marginAuto.styles.find((d) => d.property === "margin-top")?.value
+    ).toEqual({ type: "var", value: "y" });
+    expect(
+      marginAuto.styles.find((d) => d.property === "margin-right")?.value
+    ).toEqual({ type: "keyword", value: "auto" });
+    expect(
+      marginAuto.styles.find((d) => d.property === "margin-bottom")?.value
+    ).toEqual({ type: "var", value: "y" });
+    expect(
+      marginAuto.styles.find((d) => d.property === "margin-left")?.value
+    ).toEqual({ type: "keyword", value: "auto" });
+
+    const insetAuto = parseCss(
+      `.x { --y: auto; inset: var(--y) auto; }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(insetAuto.errors).toEqual([]);
+    expect(insetAuto.styles.find((d) => d.property === "top")?.value).toEqual({
+      type: "var",
+      value: "y",
+    });
+    expect(insetAuto.styles.find((d) => d.property === "right")?.value).toEqual(
+      { type: "keyword", value: "auto" }
+    );
+    expect(
+      insetAuto.styles.find((d) => d.property === "bottom")?.value
+    ).toEqual({ type: "var", value: "y" });
+    expect(insetAuto.styles.find((d) => d.property === "left")?.value).toEqual({
+      type: "keyword",
+      value: "auto",
+    });
+
+    const placeItemsCenter = parseCss(
+      `.x { --align: center; place-items: var(--align) center; }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(placeItemsCenter.errors).toEqual([]);
+    expect(
+      placeItemsCenter.styles.find((d) => d.property === "align-items")?.value
+    ).toEqual({ type: "var", value: "align" });
+    expect(
+      placeItemsCenter.styles.find((d) => d.property === "justify-items")?.value
+    ).toEqual({ type: "keyword", value: "center" });
+
+    const animationNormal = parseCss(
+      `.x { --dir: normal; animation: var(--dir) 1s fade; }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(animationNormal.errors).toEqual([]);
+    expect(
+      animationNormal.styles.find((d) => String(d.property) === "animation")
+        ?.value
+    ).toEqual({ type: "unparsed", value: "var(--dir) 1s fade" });
+    expect(
+      animationNormal.styles.find((d) => d.property === "animation-range-start")
+    ).toBeUndefined();
+    expect(
+      animationNormal.styles.find((d) => d.property === "animation-range-end")
+    ).toBeUndefined();
+
+    // Unclosed var() / unterminated string inside shorthand is not silently accepted
+    const unclosedVar = parseCss(
+      `.x { border: 1px solid var(--c }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(
+      unclosedVar.styles.length === 0 ||
+        unclosedVar.styles.some((d) => d.value.type === "invalid")
+    ).toBe(true);
+
+    const badStringVar = parseCss(
+      `.x { border: 1px solid var(--c, "unterminated\n"); }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(badStringVar.styles.some((d) => d.value.type === "invalid")).toBe(
+      true
+    );
+  });
+
+  test("preserveShorthandVariables preserves multi-token shorthands when any top-level var() resolves to zero, multiple, or slash tokens", () => {
+    const cases: Array<{
+      label: string;
+      css: string;
+      cssVars?: Map<string, string>;
+      property: string;
+      expectedValue: string;
+      forbiddenPrefix: string;
+    }> = [
+      {
+        label: "padding with multi-token var",
+        css: `.x { --pair: 10px 20px; padding: var(--pair) 30px; }`,
+        property: "padding",
+        expectedValue: "var(--pair) 30px",
+        forbiddenPrefix: "padding-",
+      },
+      {
+        label: "margin with multi-token var",
+        css: `.x { --pair: 4px 8px; margin: 2px var(--pair); }`,
+        property: "margin",
+        expectedValue: "2px var(--pair)",
+        forbiddenPrefix: "margin-",
+      },
+      {
+        label: "padding with empty same-rule custom property",
+        css: `.x { --empty: ; padding: var(--empty) 10px; }`,
+        property: "padding",
+        expectedValue: "var(--empty) 10px",
+        forbiddenPrefix: "padding-",
+      },
+      {
+        label: "margin with empty external custom property",
+        css: `.x { margin: var(--empty) 10px; }`,
+        cssVars: new Map([["--empty", ""]]),
+        property: "margin",
+        expectedValue: "var(--empty) 10px",
+        forbiddenPrefix: "margin-",
+      },
+      {
+        label: "border-radius with slash-containing multi-token var",
+        css: `.x { --radii: 4px / 8px; border-radius: var(--radii) 12px; }`,
+        property: "border-radius",
+        expectedValue: "var(--radii) 12px",
+        forbiddenPrefix: "border-top-left-radius",
+      },
+      {
+        label: "border-radius with standalone slash var",
+        css: `.x { --slash: /; border-radius: 4px var(--slash) 8px; }`,
+        property: "border-radius",
+        expectedValue: "4px var(--slash) 8px",
+        forbiddenPrefix: "border-top-left-radius",
+      },
+      {
+        label: "padding with multi-token inline fallback",
+        css: `.x { padding: var(--missing, 10px 20px) 30px; }`,
+        property: "padding",
+        expectedValue: "var(--missing, 10px 20px) 30px",
+        forbiddenPrefix: "padding-",
+      },
+      {
+        label: "padding with empty inline fallback",
+        css: `.x { padding: var(--missing, ) 10px; }`,
+        property: "padding",
+        expectedValue: "var(--missing, ) 10px",
+        forbiddenPrefix: "padding-",
+      },
+      {
+        label: "border-radius with slash inline fallback",
+        css: `.x { border-radius: 4px var(--missing, / 8px); }`,
+        property: "border-radius",
+        expectedValue: "4px var(--missing, / 8px)",
+        forbiddenPrefix: "border-top-left-radius",
+      },
+      {
+        label: "padding with uppercase VAR() and multi-token value",
+        css: `.x { --pair: 10px 20px; padding: VAR(--pair) 30px; }`,
+        property: "padding",
+        expectedValue: "VAR(--pair) 30px",
+        forbiddenPrefix: "padding-",
+      },
+      {
+        label: "padding with uppercase VAR() fallback containing var()",
+        css: `.x { --pair: 10px 20px; padding: VAR(--pair, var(--fallback)); }`,
+        property: "padding",
+        expectedValue: "VAR(--pair, var(--fallback))",
+        forbiddenPrefix: "padding-",
+      },
+      {
+        label: "margin with transitive uppercase VAR()",
+        css: `.x { --a: VAR(--b); --b: 10px 20px; margin: var(--a) 30px; }`,
+        property: "margin",
+        expectedValue: "var(--a) 30px",
+        forbiddenPrefix: "margin-",
+      },
+      {
+        label: "padding with partially resolved multi-token var()",
+        css: `.x { --a: 10px var(--missing); padding: var(--a); }`,
+        property: "padding",
+        expectedValue: "var(--a)",
+        forbiddenPrefix: "padding-",
+      },
+      {
+        label:
+          "padding with partially resolved multi-token var() and sibling token",
+        css: `.x { --a: var(--missing) 20px; padding: var(--a) 30px; }`,
+        property: "padding",
+        expectedValue: "var(--a) 30px",
+        forbiddenPrefix: "padding-",
+      },
+      {
+        label: "border-radius with partially resolved slash var()",
+        css: `.x { --a: var(--missing) / 20px; border-radius: 4px var(--a); }`,
+        property: "border-radius",
+        expectedValue: "4px var(--a)",
+        forbiddenPrefix: "border-top-left-radius",
+      },
+      {
+        label: "padding with nested fallback alias partially resolving",
+        css: `.x { --a: 10px var(--missing); padding: var(--outer, var(--a)) 30px; }`,
+        property: "padding",
+        expectedValue: "var(--outer, var(--a)) 30px",
+        forbiddenPrefix: "padding-",
+      },
+      {
+        label:
+          "border-radius with nested fallback alias partially resolving to slash",
+        css: `.x { --a: var(--missing) / 20px; border-radius: 4px var(--outer, var(--a)); }`,
+        property: "border-radius",
+        expectedValue: "4px var(--outer, var(--a))",
+        forbiddenPrefix: "border-top-left-radius",
+      },
+      {
+        label: "padding with transitive nested fallback alias",
+        css: `.x { --outer: var(--inner, var(--a)); --a: 10px var(--missing); padding: var(--outer); }`,
+        property: "padding",
+        expectedValue: "var(--outer)",
+        forbiddenPrefix: "padding-",
+      },
+    ];
+
+    for (const {
+      label,
+      css,
+      cssVars = new Map(),
+      property,
+      expectedValue,
+      forbiddenPrefix,
+    } of cases) {
+      const parsed = parseCss(css, cssVars, undefined, {
+        preserveShorthandVariables: true,
+      });
+      expect(parsed.errors, label).toEqual([]);
+      expect(
+        parsed.styles.find((d) => String(d.property) === property)?.value,
+        label
+      ).toEqual({ type: "unparsed", value: expectedValue });
+      expect(
+        parsed.styles.some((d) => d.property.startsWith(forbiddenPrefix)),
+        label
+      ).toBe(false);
+    }
+
+    // Simple unknown external variable remains exact single token and expands safely
+    const unknownExternal = parseCss(
+      `.x { padding: var(--missing); }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(unknownExternal.errors).toEqual([]);
+    expect(
+      unknownExternal.styles.find((d) => String(d.property) === "padding")
+    ).toBeUndefined();
+    for (const side of ["top", "right", "bottom", "left"]) {
+      expect(
+        unknownExternal.styles.find((d) => d.property === `padding-${side}`)
+          ?.value
+      ).toEqual({ type: "var", value: "missing" });
+    }
+  });
+
+  test("parseCss marks duplicate-token border side and outline shorthands invalid", () => {
+    for (const [property, value] of [
+      ["border-top", "1px 2px solid red"],
+      ["border-top", "1px solid dashed red"],
+      ["border-top", "1px solid red blue"],
+      ["outline", "1px 2px solid red"],
+    ] as const) {
+      const parsed = parseCss(`.x { ${property}: ${value}; }`, new Map());
+      expect(parsed.styles, `${property}: ${value}`).toEqual([
+        {
+          selector: ".x",
+          property,
+          value: { type: "invalid", value },
+        },
+      ]);
+    }
+  });
+
   const unsupportedFixtures = propertyVarTestFixtures.filter(
     (fixture) => fixture.cases.length === 0
   );
@@ -2992,8 +3556,41 @@ describe("parseMediaQuery", () => {
     expect(
       parseMediaQuery(`(orientation: portrait) and (hover: hover)`)
     ).toEqual({
-      condition: "orientation:portrait and hover:hover",
+      condition: "(orientation:portrait) and (hover:hover)",
     });
+  });
+
+  test("rejects negated, disjunctive, non-screen/all, and range media queries", () => {
+    expect(
+      parseMediaQuery(`not (prefers-reduced-motion: reduce)`)
+    ).toBeUndefined();
+    expect(
+      parseMediaQuery(`not screen and (min-width: 768px)`)
+    ).toBeUndefined();
+    expect(
+      parseMediaQuery(`(prefers-reduced-motion: reduce) or (hover: hover)`)
+    ).toBeUndefined();
+    expect(parseMediaQuery(`print and (min-width: 768px)`)).toBeUndefined();
+    expect(parseMediaQuery(`speech and (min-width: 768px)`)).toBeUndefined();
+    expect(parseMediaQuery(`(width >= 768px)`)).toBeUndefined();
+  });
+
+  test("isExtractableCssRuleMediaPrelude rejects negated and disjunctive media rules", () => {
+    for (const css of [
+      "@media not (prefers-reduced-motion: reduce) { .box { opacity: 1; } }",
+      "@media not screen and (min-width: 768px) { .box { opacity: 1; } }",
+      "@media (prefers-reduced-motion: reduce) or (hover: hover) { .box { opacity: 1; } }",
+      "@media speech and (min-width: 768px) { .box { opacity: 1; } }",
+    ]) {
+      const ast = parseCssAst(css);
+      let prelude: csstree.Atrule["prelude"] = null;
+      csstree.walk(ast!, (node) => {
+        if (node.type === "Atrule" && node.name === "media") {
+          prelude = node.prelude;
+        }
+      });
+      expect(isExtractableCssRuleMediaPrelude(prelude), css).toBe(false);
+    }
   });
 
   test("prefers-color-scheme dark", () => {
@@ -3093,11 +3690,500 @@ describe("parseMediaQuery", () => {
   test("returns undefined for non-px units", () => {
     expect(parseMediaQuery(`(min-width: 40rem)`)).toBeUndefined();
     expect(parseMediaQuery(`(min-width: 50em)`)).toBeUndefined();
+    expect(
+      parseMediaQuery(`(min-width: 50rem) and (max-width: 768px)`)
+    ).toBeUndefined();
+    expect(
+      parseMediaQuery(`(min-width) and (max-width: 768px)`)
+    ).toBeUndefined();
+  });
+
+  test("intersects duplicate min-width and max-width constraints to the tighter bound", () => {
+    expect(
+      parseMediaQuery(`(min-width: 800px) and (min-width: 600px)`)
+    ).toEqual({ minWidth: 800 });
+    expect(
+      parseMediaQuery(`(max-width: 600px) and (max-width: 800px)`)
+    ).toEqual({ maxWidth: 600 });
+    expect(
+      parseMediaQuery(
+        `(min-width: 800px) and (min-width: 600px) and (hover: hover)`
+      )
+    ).toEqual({ minWidth: 800, condition: "hover:hover" });
+    expect(
+      parseMediaQuery(
+        `(max-width: 600px) and (max-width: 800px) and (hover: hover)`
+      )
+    ).toEqual({ maxWidth: 600, condition: "hover:hover" });
+  });
+
+  test("canonicalizes feature casing, units, and ratio whitespace", () => {
+    expect(parseMediaQuery(`(PREFERS-REDUCED-MOTION: REDUCE)`)).toEqual({
+      condition: "prefers-reduced-motion:reduce",
+    });
+    expect(parseMediaQuery(`(ASPECT-RATIO: 16 / 9)`)).toEqual({
+      condition: "aspect-ratio:16/9",
+    });
+    expect(
+      parseMediaQuery(`(MIN-WIDTH: 40EM)`, { preserveNonPixelWidth: true })
+    ).toEqual({
+      condition: "min-width:40em",
+    });
   });
 
   test("returns undefined for media types without features", () => {
     expect(parseMediaQuery(`print`)).toBeUndefined();
     expect(parseMediaQuery(`screen`)).toBeUndefined();
+  });
+});
+
+describe("normalizeMediaCondition and parseAllMediaPrelude", () => {
+  const getMediaPrelude = (css: string): csstree.Atrule["prelude"] => {
+    const ast = parseCssAst(css);
+    let prelude: csstree.Atrule["prelude"] = null;
+    csstree.walk(ast!, (node) => {
+      if (node.type === "Atrule" && node.name.toLowerCase() === "media") {
+        prelude = node.prelude;
+      }
+    });
+    return prelude;
+  };
+
+  test("normalizes single, parenthesized, compound, and list media conditions without mangling non-and queries", () => {
+    expect(normalizeMediaCondition(undefined)).toBeUndefined();
+    expect(normalizeMediaCondition("   ")).toBe("");
+    expect(normalizeMediaCondition("  prefers-reduced-motion : reduce  ")).toBe(
+      "prefers-reduced-motion:reduce"
+    );
+    expect(normalizeMediaCondition("(prefers-reduced-motion: reduce)")).toBe(
+      "prefers-reduced-motion:reduce"
+    );
+    expect(normalizeMediaCondition("(PREFERS-REDUCED-MOTION: REDUCE)")).toBe(
+      "prefers-reduced-motion:reduce"
+    );
+    expect(
+      normalizeMediaCondition(
+        "(min-width: 768px) and (prefers-color-scheme: dark)"
+      )
+    ).toBe("(min-width:768px) and (prefers-color-scheme:dark)");
+    expect(
+      normalizeMediaCondition(
+        "(prefers-color-scheme: dark) and (min-width: 768px)"
+      )
+    ).toBe("(min-width:768px) and (prefers-color-scheme:dark)");
+    expect(
+      normalizeMediaCondition(
+        "  min-width: 768px   and   prefers-color-scheme : dark  "
+      )
+    ).toBe("(min-width:768px) and (prefers-color-scheme:dark)");
+    expect(
+      normalizeMediaCondition("(prefers-color-scheme: dark) and (hover: hover)")
+    ).toBe("(prefers-color-scheme:dark) and (hover:hover)");
+    expect(
+      normalizeMediaCondition("not (prefers-reduced-motion: reduce)")
+    ).toBe("not (prefers-reduced-motion:reduce)");
+    expect(
+      normalizeMediaCondition("NOT (PREFERS-REDUCED-MOTION: REDUCE)")
+    ).toBe("not (prefers-reduced-motion:reduce)");
+    expect(
+      normalizeMediaCondition(
+        "(prefers-reduced-motion: reduce), (prefers-color-scheme: dark)"
+      )
+    ).toBe("(prefers-reduced-motion:reduce), (prefers-color-scheme:dark)");
+    expect(
+      normalizeMediaCondition(
+        "(prefers-reduced-motion:reduce),(prefers-color-scheme:dark)"
+      )
+    ).toBe("(prefers-reduced-motion:reduce), (prefers-color-scheme:dark)");
+    expect(
+      normalizeMediaCondition(
+        "(prefers-reduced-motion: reduce) or (prefers-color-scheme: dark)"
+      )
+    ).toBe("(prefers-reduced-motion:reduce) or (prefers-color-scheme:dark)");
+    expect(normalizeMediaCondition("width >= 600px")).toBe("width>=600px");
+    expect(normalizeMediaCondition("(width >= 600px)")).toBe("width>=600px");
+    expect(normalizeMediaCondition("(WIDTH >= 40EM)")).toBe("width>=40em");
+    expect(
+      normalizeMediaCondition(
+        "(width >= 40em) and (prefers-reduced-motion: reduce)"
+      )
+    ).toBe("(width>=40em) and (prefers-reduced-motion:reduce)");
+    expect(normalizeMediaCondition("screen and ((a: 1) or (b: 2))")).toBe(
+      "screen and ((a:1) or (b:2))"
+    );
+    expect(normalizeMediaCondition("not screen and ((a: 1) or (b: 2))")).toBe(
+      "not screen and ((a:1) or (b:2))"
+    );
+    expect(normalizeMediaCondition("screen and (not (a: 1))")).toBe(
+      "screen and (not (a:1))"
+    );
+    expect(normalizeMediaCondition("(MIN-WIDTH: 40EM)")).toBe("min-width:40em");
+    expect(normalizeMediaCondition("  min-width : 40EM  ")).toBe(
+      "min-width:40em"
+    );
+    expect(
+      normalizeMediaCondition("(MIN-WIDTH: 40EM) and (ASPECT-RATIO: 16 / 9)")
+    ).toBe("(min-width:40em) and (aspect-ratio:16/9)");
+    expect(
+      normalizeMediaCondition("(MIN-WIDTH: 600PX),(ASPECT-RATIO: 16 / 9)")
+    ).toBe("(min-width:600px), (aspect-ratio:16/9)");
+    expect(
+      normalizeMediaCondition(
+        "all and (min-width: 600px) and (orientation: landscape)"
+      )
+    ).toBe("(min-width:600px) and (orientation:landscape)");
+    expect(
+      normalizeMediaCondition(
+        "(min-width: 800px) and (min-width: 600px) and (aspect-ratio: 16 / 9)"
+      )
+    ).toBe("(min-width:800px) and (aspect-ratio:16/9)");
+    expect(
+      normalizeMediaCondition(
+        "(max-width: 600px) and (max-width: 800px) and (aspect-ratio: 16 / 9)"
+      )
+    ).toBe("(max-width:600px) and (aspect-ratio:16/9)");
+
+    expect(
+      parseMediaQueryToBreakpointOptions(
+        "(min-width: 768px) and (prefers-color-scheme: dark)"
+      )
+    ).toEqual({
+      condition: "(min-width:768px) and (prefers-color-scheme:dark)",
+    });
+    expect(
+      parseMediaQueryToBreakpointOptions("(prefers-reduced-motion: reduce)")
+    ).toEqual({
+      condition: "prefers-reduced-motion:reduce",
+    });
+    expect(parseMediaQueryToBreakpointOptions("(min-width: 768px)")).toEqual({
+      minWidth: 768,
+    });
+    expect(
+      parseMediaQueryToBreakpointOptions(
+        "(min-width: 800px) and (min-width: 600px)"
+      )
+    ).toEqual({ minWidth: 800 });
+    expect(
+      parseMediaQueryToBreakpointOptions(
+        "(max-width: 600px) and (max-width: 800px)"
+      )
+    ).toEqual({ maxWidth: 600 });
+    expect(
+      parseMediaQueryToBreakpointOptions(
+        "(min-width: 800px) and (min-width: 600px) and (hover: hover)"
+      )
+    ).toEqual({ condition: "(min-width:800px) and (hover:hover)" });
+    expect(
+      parseMediaQueryToBreakpointOptions(
+        "(max-width: 600px) and (max-width: 800px) and (hover: hover)"
+      )
+    ).toEqual({ condition: "(max-width:600px) and (hover:hover)" });
+  });
+
+  test("validates and extracts all-targeted @media preludes directly from AST without mutating caller AST", () => {
+    const uppercasePrelude = getMediaPrelude(
+      "@media ALL and (MIN-WIDTH: 600PX) { .a { color: red; } }"
+    );
+    const before = csstree.generate(uppercasePrelude!);
+    expect(parseAllMediaPrelude(uppercasePrelude)).toEqual({
+      valid: true,
+      breakpoint: "(min-width:600px)",
+      media: { minWidth: 600 },
+    });
+    expect(csstree.generate(uppercasePrelude!)).toBe(before);
+
+    expect(
+      parseAllMediaPrelude(getMediaPrelude("@media all { .a { color: red; } }"))
+    ).toEqual({ valid: true });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude(
+          "@media (max-width: 1024px) and (min-width: 768px) { .a { color: red; } }"
+        )
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "(max-width:1024px) and (min-width:768px)",
+      media: { minWidth: 768, maxWidth: 1024 },
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude("@media (WIDTH >= 40EM) { .a { color: red; } }")
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "(width>=40em)",
+      media: { condition: "width>=40em" },
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude(
+          "@media all and ((min-width: 600px) or (max-width: 400px)) { .a { color: red; } }"
+        )
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "((min-width:600px) or (max-width:400px))",
+      media: { condition: "((min-width:600px) or (max-width:400px))" },
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude(
+          "@media (min-width: 600px), (orientation: landscape) { .a { color: red; } }"
+        )
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "(min-width:600px),(orientation:landscape)",
+      media: { condition: "(min-width:600px),(orientation:landscape)" },
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude(
+          "@media (min-width: 800px) and (min-width: 600px) { .a { color: red; } }"
+        )
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "(min-width:800px) and (min-width:600px)",
+      media: { condition: "(min-width:800px) and (min-width:600px)" },
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude("@media (min-width: 40em) { .a { color: red; } }")
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "(min-width:40em)",
+      media: { condition: "min-width:40em" },
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude("@media ((hover: hover)) { .a { color: red; } }")
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "((hover:hover))",
+      media: { condition: "((hover:hover))" },
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude(
+          "@media not (prefers-reduced-motion: reduce) { .a { color: red; } }"
+        )
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "not (prefers-reduced-motion:reduce)",
+      media: { condition: "not (prefers-reduced-motion:reduce)" },
+    });
+  });
+
+  test("preserves condition instead of invalid or non-finite minWidth/maxWidth pairs", () => {
+    expect(parseMediaQuery("(min-width: 1e999px)")).toBeUndefined();
+    expect(
+      parseMediaQueryToBreakpointOptions(
+        "(min-width: 800px) and (max-width: 600px)"
+      )
+    ).toEqual({
+      condition: "(min-width:800px) and (max-width:600px)",
+    });
+    expect(
+      parseMediaQueryToBreakpointOptions(
+        "(min-width: 600px) and (max-width: 600px)"
+      )
+    ).toEqual({
+      condition: "(min-width:600px) and (max-width:600px)",
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude(
+          "@media (min-width: 800px) and (max-width: 600px) { .a { color: red; } }"
+        )
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "(min-width:800px) and (max-width:600px)",
+      media: { condition: "(min-width:800px) and (max-width:600px)" },
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude(
+          "@media (min-width: 600px) and (max-width: 600px) { .a { color: red; } }"
+        )
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "(min-width:600px) and (max-width:600px)",
+      media: { condition: "(min-width:600px) and (max-width:600px)" },
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude("@media (min-width: 1e999px) { .a { color: red; } }")
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "(min-width:1e999px)",
+      media: { condition: "min-width:1e999px" },
+    });
+  });
+
+  test("preserves parentheses for boolean media features colliding with standard media types", () => {
+    for (const mediaType of ["all", "screen", "print", "speech"]) {
+      expect(
+        parseAllMediaPrelude(
+          getMediaPrelude(`@media (${mediaType}) { .a { color: red; } }`)
+        ),
+        mediaType
+      ).toEqual({
+        valid: true,
+        breakpoint: `(${mediaType})`,
+        media: { condition: `(${mediaType})` },
+      });
+      expect(parseMediaQuery(`(${mediaType})`), mediaType).toEqual({
+        condition: `(${mediaType})`,
+      });
+      expect(normalizeMediaCondition(`(${mediaType})`), mediaType).toBe(
+        `(${mediaType})`
+      );
+      expect(normalizeMediaCondition(mediaType), mediaType).toBe(mediaType);
+    }
+  });
+
+  test("canonicalizes breakpoint strings identically across parseAllMediaPrelude, parseCss, and analyzeCssKeyframes", () => {
+    for (const { query, expected } of [
+      {
+        query: "(PREFERS-REDUCED-MOTION: REDUCE)",
+        expected: "(prefers-reduced-motion:reduce)",
+      },
+      {
+        query: "(MIN-WIDTH: 40EM)",
+        expected: "(min-width:40em)",
+      },
+      {
+        query: "(WIDTH >= 40EM)",
+        expected: "(width>=40em)",
+      },
+      {
+        query: "NOT (PREFERS-REDUCED-MOTION: REDUCE)",
+        expected: "not (prefers-reduced-motion:reduce)",
+      },
+      {
+        query: "(min-width: 600px) AND (max-width: 800px)",
+        expected: "(min-width:600px) and (max-width:800px)",
+      },
+      {
+        query: "(min-width: CALC(400PX + 200PX))",
+        expected: "(min-width:calc(400px + 200px))",
+      },
+    ]) {
+      const css = `@media ${query} {
+        .a { animation-name: pulse; }
+        @keyframes pulse { from { opacity: 0; } to { opacity: 1; } }
+      }`;
+      const ast = parseCssAst(css)!;
+      const preludeResult = parseAllMediaPrelude(getMediaPrelude(css));
+      expect(preludeResult.valid, query).toBe(true);
+      if (preludeResult.valid) {
+        expect(preludeResult.breakpoint, query).toBe(expected);
+      }
+      const parsedCss = parseCss(css, new Map(), ast, {
+        preserveNonPixelWidth: true,
+      });
+      expect(parsedCss.styles[0]?.breakpoint, query).toBe(expected);
+      const analyzed = analyzeCssKeyframes(
+        css,
+        new Map(),
+        { preserveNonPixelWidth: true, strictMedia: false },
+        ast
+      );
+      expect(analyzed.keyframes[0]?.breakpoint, query).toBe(expected);
+    }
+
+    const merged = parseCss(
+      `
+      @media (PREFERS-REDUCED-MOTION: REDUCE) { .a { color: red; } }
+      @media (prefers-reduced-motion: reduce) { .a { color: blue; } }
+    `,
+      new Map(),
+      undefined,
+      { preserveNonPixelWidth: true }
+    );
+    expect(merged.styles).toHaveLength(1);
+    expect(merged.styles[0]).toMatchObject({
+      breakpoint: "(prefers-reduced-motion:reduce)",
+      property: "color",
+      value: { type: "keyword", value: "blue" },
+    });
+  });
+
+  test("combines stacked all-targeted breakpoints while rejecting invalid or precedence-changing combinations", () => {
+    expect(combineAllMediaBreakpoints([])).toEqual({ valid: true });
+    expect(combineAllMediaBreakpoints(["(min-width:600px)"])).toEqual({
+      valid: true,
+      breakpoint: "(min-width:600px)",
+      media: { minWidth: 600 },
+    });
+    expect(
+      combineAllMediaBreakpoints(["(min-width:600px)", "(max-width:800px)"])
+    ).toEqual({
+      valid: true,
+      breakpoint: "(min-width:600px) and (max-width:800px)",
+      media: { minWidth: 600, maxWidth: 800 },
+    });
+    expect(
+      combineAllMediaBreakpoints(["(min-width:800px)", "(max-width:600px)"])
+    ).toEqual({
+      valid: true,
+      breakpoint: "(min-width:800px) and (max-width:600px)",
+      media: { condition: "(min-width:800px) and (max-width:600px)" },
+    });
+    expect(
+      combineAllMediaBreakpoints([
+        "(min-width:600px)",
+        "((max-width:400px) or (hover:hover))",
+      ])
+    ).toEqual({
+      valid: true,
+      breakpoint: "(min-width:600px) and ((max-width:400px) or (hover:hover))",
+      media: {
+        condition: "(min-width:600px) and ((max-width:400px) or (hover:hover))",
+      },
+    });
+    for (const invalidStack of [
+      ["(min-width:600px)", "(orientation:landscape),(hover:hover)"],
+      ["(min-width:600px)", "(max-width:400px) or (hover:hover)"],
+      ["(min-width:600px)", "not (hover:hover)"],
+      ["not (hover:hover)", "(min-width:600px)"],
+    ]) {
+      expect(
+        combineAllMediaBreakpoints(invalidStack),
+        invalidStack.join(" && ")
+      ).toEqual({ valid: false });
+    }
+  });
+
+  test("rejects malformed or non-all @media preludes in parseAllMediaPrelude", () => {
+    for (const css of [
+      "@media { .a { color: red; } }",
+      "@media screen and (min-width: 600px) { .a { color: red; } }",
+      "@media print { .a { color: red; } }",
+      "@media only all and (min-width: 600px) { .a { color: red; } }",
+      "@media not all and (min-width: 600px) { .a { color: red; } }",
+      "@media all, (min-width: 600px) { .a { color: red; } }",
+      "@media (a: 1) and (b: 2) or (c: 3) { .a { color: red; } }",
+      "@media all and (a: 1) or (b: 2) { .a { color: red; } }",
+      "@media not (a: 1) and (b: 2) { .a { color: red; } }",
+      "@media (a: 1) (b: 2) { .a { color: red; } }",
+      "@media (a: 1), { .a { color: red; } }",
+      "@media (width >> 600px) { .a { color: red; } }",
+      "@media (prefers-color-scheme:) { .a { color: red; } }",
+      "@media (foo bar) { .a { color: red; } }",
+    ]) {
+      expect(parseAllMediaPrelude(getMediaPrelude(css)), css).toEqual({
+        valid: false,
+      });
+    }
   });
 });
 
@@ -3341,4 +4427,204 @@ describe("parseClassBasedSelector", () => {
   test("rejects attribute selector in ancestor: .card[disabled] .title", () => {
     expect(parseClassBasedSelector(".card[disabled] .title")).toBeUndefined();
   });
+});
+
+test("parse compound nested state selectors and comma lists inside @media", () => {
+  expect(
+    parseCss(
+      `.styles {
+        @media (prefers-reduced-motion: reduce) {
+          &[data-state="open"][data-side="top"],
+          &[data-state="closed"]:hover,
+          &[data-state="closed"]::before {
+            animation-name: none;
+          }
+        }
+      }`,
+      new Map()
+    ).styles
+  ).toEqual([
+    {
+      breakpoint: "(prefers-reduced-motion:reduce)",
+      selector: "",
+      state: '[data-state="open"][data-side="top"]',
+      property: "animation-name",
+      value: { type: "keyword", value: "none" },
+    },
+    {
+      breakpoint: "(prefers-reduced-motion:reduce)",
+      selector: "",
+      state: '[data-state="closed"]:hover',
+      property: "animation-name",
+      value: { type: "keyword", value: "none" },
+    },
+    {
+      breakpoint: "(prefers-reduced-motion:reduce)",
+      selector: "",
+      state: '[data-state="closed"]::before',
+      property: "animation-name",
+      value: { type: "keyword", value: "none" },
+    },
+  ]);
+});
+
+test("parseTemplateSelector preserves state for non-& pseudo-element selectors", () => {
+  expect(
+    parseCss(
+      `::before { content: ""; }
+      .card::backdrop { opacity: 0.5; }
+      :hover::after { color: red; }`,
+      new Map(),
+      undefined,
+      { parseSelector: parseTemplateSelector }
+    ).styles
+  ).toEqual([
+    {
+      breakpoint: undefined,
+      selector: "",
+      state: "::before",
+      property: "content",
+      value: { type: "unparsed", value: '""' },
+    },
+    {
+      breakpoint: undefined,
+      selector: ".card",
+      state: "::backdrop",
+      property: "opacity",
+      value: { type: "unit", unit: "number", value: 0.5 },
+    },
+    {
+      breakpoint: undefined,
+      selector: ":hover",
+      state: "::after",
+      property: "color",
+      value: { type: "keyword", value: "red" },
+    },
+  ]);
+});
+
+describe("fallbackless var collector in shorthand preservation", () => {
+  test("maps unresolved fallbackless vars via placeholder inference, preserves first-seen traversal order, and reports diagnostics", () => {
+    const outlineResult = parseCss(
+      ".card { outline: var(--outline-width) var(--outline-style) var(--outline-color); }",
+      new Map()
+    );
+    expect(outlineResult.styles).toEqual(
+      expect.arrayContaining([
+        prop("outline-width", { type: "var", value: "outline-width" }),
+        prop("outline-style", { type: "var", value: "outline-style" }),
+        prop("outline-color", { type: "var", value: "outline-color" }),
+      ])
+    );
+    expect(outlineResult.errors).toEqual([
+      '"outline" was not applied because --outline-width could not be resolved',
+      '"outline" was not applied because --outline-style could not be resolved',
+      '"outline" was not applied because --outline-color could not be resolved',
+    ]);
+
+    // Whole-value single fallbackless var assigns that var to all expanded longhands
+    const wholeVarResult = parseCss(
+      ".card { border: var(--card-border); }",
+      new Map()
+    );
+    expect(wholeVarResult.styles.length).toBeGreaterThan(0);
+    expect(
+      wholeVarResult.styles.every(
+        (decl) =>
+          decl.value.type === "var" && decl.value.value === "card-border"
+      )
+    ).toBe(true);
+    expect(wholeVarResult.errors).toEqual([
+      '"border" was not applied because --card-border could not be resolved',
+    ]);
+
+    // Unmappable multi-var shorthand preserves the FIRST var in traversal order
+    const traversalOrderResult = parseCss(
+      ".card { border: var(--first-token) var(--second-token) var(--first-token); }",
+      new Map()
+    );
+    expect(traversalOrderResult.styles.length).toBeGreaterThan(0);
+    expect(
+      traversalOrderResult.styles.every(
+        (decl) =>
+          decl.value.type === "var" && decl.value.value === "first-token"
+      )
+    ).toBe(true);
+  });
+
+  test("rejects shorthands containing unresolved fallbacks or malformed var() while keeping transition/animation exclusions", () => {
+    const mixedFallback = parseCss(
+      ".card { border: var(--w) var(--c, var(--missing)); }",
+      new Map()
+    );
+    expect(mixedFallback.styles).toEqual([]);
+    expect(mixedFallback.errors).toEqual([
+      '"border" was not applied because --w could not be resolved',
+      '"border" was not applied because --c could not be resolved',
+    ]);
+
+    const malformedVar = parseCss(
+      ".card { border: var(invalid) var(--ok); }",
+      new Map()
+    );
+    expect(malformedVar.styles).toEqual([]);
+    expect(malformedVar.errors).toEqual([
+      '"border" was not applied because --ok could not be resolved',
+    ]);
+
+    const transitionExcluded = parseCss(
+      ".card { transition: opacity var(--t, var(--missing)) ease; animation: spin var(--d, var(--missing)); }",
+      new Map()
+    );
+    expect(transitionExcluded.errors).toEqual([]);
+    expect(transitionExcluded.styles).toEqual([
+      expect.objectContaining({
+        property: "transition",
+        value: {
+          type: "unparsed",
+          value: "opacity var(--t, var(--missing)) ease",
+        },
+      }),
+      expect.objectContaining({
+        property: "animation",
+        value: {
+          type: "unparsed",
+          value: "spin var(--d, var(--missing))",
+        },
+      }),
+    ]);
+  });
+});
+
+test("normalizes and compares media options across equivalent condition formatting", () => {
+  expect(
+    normalizeMediaOptions({
+      minWidth: 768,
+      condition: "  PREFERS-REDUCED-MOTION :  reduce  ",
+    })
+  ).toEqual({
+    minWidth: 768,
+    condition: "prefers-reduced-motion:reduce",
+  });
+
+  expect(
+    equalNormalizedMedia(
+      { maxWidth: 991, condition: "(prefers-reduced-motion:reduce)" },
+      { maxWidth: 991, condition: "prefers-reduced-motion: reduce" }
+    )
+  ).toBe(true);
+
+  expect(
+    equalNormalizedMedia(
+      { maxWidth: 991, condition: "prefers-reduced-motion: reduce" },
+      { maxWidth: 991, condition: "prefers-reduced-motion: no-preference" }
+    )
+  ).toBe(false);
+
+  expect(
+    equalNormalizedMedia(
+      { minWidth: 768 },
+      { minWidth: 768, condition: undefined }
+    )
+  ).toBe(true);
 });

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { computed } from "nanostores";
 import { useStore } from "@nanostores/react";
+import { ChevronRightIcon } from "@webstudio-is/icons";
 import { Button, Flex, FloatingPanel } from "@webstudio-is/design-system";
 import {
   acceptToMimeCategories,
@@ -51,13 +52,15 @@ export const SelectAsset = ({
   return (
     <Flex gap={2} css={{ flex: 1 }} align="center">
       <FloatingPanel
+        placement="bottom-within"
         open={open}
         onOpenChange={setOpen}
         title={title ?? (acceptsImages ? "Images" : "Assets")}
         titleSuffix={
-          acceptsImages ? (
-            <AssetUpload type="image" accept={accept} />
-          ) : undefined
+          <AssetUpload
+            type={acceptsImages ? "image" : "file"}
+            accept={accept}
+          />
         }
         content={
           <AssetManager
@@ -69,7 +72,11 @@ export const SelectAsset = ({
           />
         }
       >
-        <Button css={{ flex: 1 }} disabled={disabled}>
+        <Button
+          css={{ flex: 1 }}
+          disabled={disabled}
+          suffix={<ChevronRightIcon aria-hidden />}
+        >
           {triggerLabel ?? (asset ? formatAssetName(asset) : "Choose source")}
         </Button>
       </FloatingPanel>

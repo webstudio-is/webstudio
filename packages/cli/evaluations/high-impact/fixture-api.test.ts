@@ -95,7 +95,9 @@ describe("high-impact fixture API", () => {
         [cli, command, JSON.stringify(input)],
         { cwd: projectDirectory, env }
       );
-      expect(JSON.parse(result.stdout)).toMatchObject({ ok: true });
+      const output = JSON.parse(result.stdout);
+      expect(output).toMatchObject({ ok: true });
+      return output.data;
     };
     try {
       await execFileAsync(
@@ -120,8 +122,28 @@ describe("high-impact fixture API", () => {
           draft: false,
         },
       });
-      await run("reload-content-block-source", occurrence);
-      await run("inspect-content-block-source", occurrence);
+      const reloadAndInspect = async () => {
+        const calls = [
+          { tool: "reload-content-block-source", input: occurrence },
+          { tool: "inspect-content-block-source", input: occurrence },
+        ];
+        const { stdout } = await execFileAsync(
+          process.execPath,
+          [cli, "mcp", "run", JSON.stringify(calls)],
+          { cwd: projectDirectory, env }
+        );
+        const output = JSON.parse(stdout);
+        expect(output).toMatchObject({
+          ok: true,
+          data: { results: calls.map(({ tool }) => ({ tool, ok: true })) },
+        });
+        return output.data.results[1].structuredContent.data;
+      };
+      const { documentParameter } = await reloadAndInspect();
+      expect(documentParameter).toEqual({
+        name: "document",
+        scopeInstanceId: occurrence.blockInstanceId,
+      });
       const document = await parseMarkdownDocumentSource({
         source: api.getAssetSource("article-file")!,
       });
@@ -148,11 +170,26 @@ describe("high-impact fixture API", () => {
           headerIds.has(instance.id)
         )
       );
+      await run("update-text", {
+        instanceId: "article-author",
+        childIndex: 0,
+        mode: "expression",
+        expressionBindingMode: "readwrite",
+        text: `${documentParameter.name}.frontmatter.author.name`,
+      });
+      const inspected = await reloadAndInspect();
+      expect(inspected.readwriteTextBindings).toEqual([
+        {
+          instanceId: "article-author",
+          childIndex: 0,
+          frontmatterPath: ["author", "name"],
+        },
+      ]);
     } finally {
       await api.close();
       await rm(directory, { recursive: true, force: true });
     }
-  }, 60_000);
+  }, 120_000);
   test("persists MDX source revisions and rejects stale writes through the real client", async () => {
     const api = await startHighImpactFixtureApi(mdxArticleFixture);
     try {

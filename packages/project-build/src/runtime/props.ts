@@ -1,8 +1,18 @@
 import { z } from "zod";
-import { parseCssValue } from "@webstudio-is/css-data";
+import { ariaAttributes, attributesByTag } from "@webstudio-is/html-data";
+import {
+  reactPropsToStandardAttributes,
+  showAttribute,
+} from "@webstudio-is/react-sdk";
+import {
+  isValidSingleEasingValue,
+  parseCssValue,
+} from "@webstudio-is/css-data";
 import { getExpressionValueKind } from "@webstudio-is/expression";
 import {
   acceptToMimePatterns,
+  isAnimationVariableId,
+  decodeDataVariableId,
   doesAssetMatchMimePatterns,
   blockComponent,
   contentBlockSourceProp,
@@ -10,26 +20,44 @@ import {
   findWritableContentBlockDocumentBindings,
   getExpressionBindingError,
   expressionBindingMode,
+  type Instances,
+  type Props,
+  type AnimationAction,
   type Asset,
   prop as propSchema,
   type Instance,
   type Prop,
   type PropMeta,
+  type WsComponentMeta,
 } from "@webstudio-is/sdk";
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
-import { validateJsonLd } from "@webstudio-is/sdk/runtime";
+import {
+  findDuplicateAnimationName,
+  getObjectPropRow,
+  getObjectPropPath,
+  resolveAnimationIterations,
+  validateJsonLd,
+} from "@webstudio-is/sdk/runtime";
 import type { BuilderState } from "../state/builder-state";
-import { throwBuilderRuntimeError } from "./errors";
+import type { BuilderPatchChange } from "../contracts/patch";
+import {
+  throwBuilderRuntimeError,
+  throwBuilderValidationError,
+  type SemanticValidationIssue,
+} from "./errors";
+import { getElementContentModel } from "./content-model";
 import { replaceTextValue } from "./text-replacement";
 import {
   addExpressionValidationIssues,
   getExpressionErrorMessages,
-  getExpressionErrors,
   unsupportedReadwriteExpressionError,
 } from "./expression-validation";
 import { runtimeGeneratedIdInput } from "./generated-id-input";
 import { validateHtmlEmbedCode } from "./html-embed";
 import { createRuntimeMutation } from "./mutation";
+import { keyframesRenameInput } from "./style-utils";
+import { findProp } from "./prop-utils";
+import { updateAnimationConsumers } from "./animation-selection";
 import { isDynamicPropType } from "./accessibility-analysis";
 
 export const showAttributeMeta: PropMeta = {
@@ -42,16 +70,103 @@ export const showAttributeMeta: PropMeta = {
     "Removes the instance from the DOM. Breakpoints have no effect on this setting.",
 };
 
-export const findProp = (
-  props: Iterable<Prop>,
-  instanceId: Instance["id"],
-  name: Prop["name"]
+type Attribute = (typeof ariaAttributes)[number] & { defaultValue?: string };
+
+const attributeToMeta = (attribute: Attribute): PropMeta => {
+  const required = attribute.required ?? false;
+  const description = attribute.description;
+  if (attribute.type === "select") {
+    const options = attribute.options ?? [];
+    return {
+      type: "string",
+      control: options.length > 3 ? "select" : "radio",
+      required,
+      options,
+      description,
+      defaultValue: attribute.defaultValue,
+    };
+  }
+  if (attribute.type === "url") {
+    return { type: "string", control: "url", required, description };
+  }
+  if (attribute.type === "string") {
+    return { type: "string", control: "text", required, description };
+  }
+  if (attribute.type === "number") {
+    return { type: "number", control: "number", required, description };
+  }
+  if (attribute.type === "boolean") {
+    return { type: "boolean", control: "boolean", required, description };
+  }
+  attribute.type satisfies never;
+  throw Error("impossible case");
+};
+
+export const getInitialPropNames = (
+  meta: WsComponentMeta | undefined,
+  instancePropsMetas: Map<string, PropMeta>
 ) => {
-  for (const prop of props) {
-    if (prop.instanceId === instanceId && prop.name === name) {
-      return prop;
+  const initialPropNames = new Set<string>();
+  for (const propName of meta?.initialProps ?? []) {
+    const htmlName = reactPropsToStandardAttributes[propName];
+    initialPropNames.add(
+      htmlName && instancePropsMetas.has(htmlName) ? htmlName : propName
+    );
+  }
+  for (const [propName, propMeta] of instancePropsMetas) {
+    if (propName !== showAttribute && propMeta.required) {
+      initialPropNames.add(propName);
     }
   }
+  return initialPropNames;
+};
+
+export const getInstancePropsMetas = (
+  meta: WsComponentMeta | undefined,
+  tag: string | undefined,
+  contentModePropNames: Set<string> | undefined
+): Map<string, PropMeta> => {
+  const propsMetas = new Map<Prop["name"], PropMeta>();
+  const addAttributes = (attributes: readonly Attribute[] | undefined) => {
+    if (attributes === undefined) {
+      return;
+    }
+    for (const attribute of [...attributes].reverse()) {
+      const propMeta = attributeToMeta(attribute);
+      propsMetas.set(
+        attribute.name,
+        contentModePropNames?.has(attribute.name)
+          ? { ...propMeta, contentMode: true }
+          : propMeta
+      );
+    }
+  };
+
+  // Build from lowest to highest precedence, then reverse for display order.
+  const element = getElementContentModel(tag);
+  if (tag && element && meta?.htmlAttributes !== "hide") {
+    if (element.categories.includes("html-element")) {
+      addAttributes(ariaAttributes);
+      addAttributes(attributesByTag["*"]);
+    }
+    addAttributes(attributesByTag[tag]);
+  }
+  for (const [name, propMeta] of Object.entries(meta?.props ?? {}).reverse()) {
+    // Component props take precedence over their equivalent HTML attributes.
+    const htmlName = reactPropsToStandardAttributes[name];
+    const description = propsMetas.get(htmlName ?? name)?.description;
+    if (htmlName) {
+      propsMetas.delete(htmlName);
+    }
+    propsMetas.set(
+      name,
+      description && !propMeta.description
+        ? { ...propMeta, description }
+        : propMeta
+    );
+  }
+  propsMetas.set(showAttribute, showAttributeMeta);
+  return new Map(Array.from(propsMetas.entries()).reverse());
 };
 
 export const createPropValue = ({
@@ -138,6 +253,9 @@ export const listPropExpressions = ({
   }));
 };
 
+export const isReadOnlyBindingVariable = (identifier: string) =>
+  isAnimationVariableId(decodeDataVariableId(identifier));
+
 export const getPropValueErrors = ({
   type,
   value,
@@ -153,6 +271,7 @@ export const getPropValueErrors = ({
         getExpressionErrorMessages({
           expression,
           allowAssignment,
+          isReadOnly: isReadOnlyBindingVariable,
           availableVariables: new Set(variables),
         })
     );
@@ -163,7 +282,10 @@ export const getPropValueErrors = ({
   });
   return [
     ...(bindingError === undefined ? [] : [bindingError]),
-    ...getExpressionErrors(String(value)),
+    ...getExpressionErrorMessages({
+      expression: String(value),
+      isReadOnly: isReadOnlyBindingVariable,
+    }),
   ];
 };
 
@@ -188,7 +310,12 @@ const propValueBaseInput = {
   required: z.boolean().optional(),
 };
 
-const animationActionInput = createAnimationActionInput({ parseCssValue });
+const animationActionInput = createAnimationActionInput({
+  parseCssValue,
+  // Updates compare against the stored action so legacy values can move with their rows.
+  deferIterationValidation: true,
+  deferNameValidation: true,
+});
 
 const propValueInputVariants = [
   z.object({
@@ -266,22 +393,44 @@ const propValueInputVariants = [
   z.object({
     ...propValueBaseInput,
     type: z.literal("animationAction"),
+    rename: keyframesRenameInput.optional(),
     value: animationActionInput.describe(
       "Animation action payload. Keyframe styles accept CSS strings or Webstudio style data; omitted timing defaults to an empty options object."
     ),
   }),
 ] as const;
 
-export const propValueInput = z
-  .discriminatedUnion("type", propValueInputVariants)
-  .describe(
-    'Direct prop value update. Match value to type: use type "string" for fixed text attributes such as placeholder, aria-label, alt, id, class, href, and title; use bind-props for dynamic expressions/resources/actions.'
-  )
-  .superRefine((value, context) => {
+const validatePropExpressions = (
+  value:
+    | Parameters<typeof getPropValueErrors>[0]
+    | { type: "animationTimeline" },
+  context: z.RefinementCtx
+) => {
+  if (value.type !== "animationTimeline") {
     addExpressionValidationIssues(context, getPropValueErrors(value), [
       "value",
     ]);
-  });
+  }
+};
+
+export const propValueInput = z
+  .discriminatedUnion("type", propValueInputVariants)
+  .superRefine(validatePropExpressions);
+
+const propUpdateInput = z
+  .discriminatedUnion("type", [
+    ...propValueInputVariants,
+    z.strictObject({
+      instanceId: propValueBaseInput.instanceId,
+      name: z.literal("action"),
+      type: z.literal("animationTimeline"),
+      value: z.enum(["view", "scroll"]),
+    }),
+  ])
+  .describe(
+    'Direct prop value update. Match value to type: use type "string" for fixed text attributes such as placeholder, aria-label, alt, id, class, href, and title; use bind-props for dynamic expressions/resources/actions.'
+  )
+  .superRefine(validatePropExpressions);
 
 export const dataPropBindingInput = z.discriminatedUnion("type", [
   z.object({
@@ -351,7 +500,7 @@ export const propBindingInput = z
 
 export const propUpdatesInput = z.object({
   updates: z
-    .array(propValueInput)
+    .array(propUpdateInput)
     .min(1)
     .describe(
       'Atomic batch of direct prop updates. Every item must be valid or the batch is rejected; split unrelated updates into smaller batches if you want easier recovery. For textarea placeholder use { "name": "placeholder", "type": "string", "value": "..." }.'
@@ -608,21 +757,84 @@ export const clonePropForInstance = ({
   instanceId,
 });
 
+// Older projects can store duplicate props. Rendering uses the last value.
+const getPreviousProp = (
+  props: Iterable<Prop>,
+  instanceId: string,
+  name: string
+) => {
+  let result: Prop | undefined;
+  for (const prop of props) {
+    if (prop.instanceId === instanceId && prop.name === name) {
+      result = prop;
+    }
+  }
+  return result;
+};
+
+// A source replacement can supply new Alt explicitly or derive it from
+// the selected asset. Otherwise no Alt from the previous source should remain.
+const getStaleAltRemovals = (
+  instances: Instances,
+  props: Iterable<Prop>,
+  updates: readonly Pick<Prop, "instanceId" | "name">[]
+) => {
+  const changed = new Set<string>();
+  for (const { instanceId, name } of updates) {
+    if (name !== "src") {
+      continue;
+    }
+    const component = instances.get(instanceId)?.component;
+    if (component && getMediaAssetPropNames(component).includes("alt")) {
+      changed.add(instanceId);
+    }
+  }
+  for (const { instanceId, name } of updates) {
+    if (name === "alt") {
+      changed.delete(instanceId);
+    }
+  }
+  if (changed.size === 0) {
+    return [];
+  }
+  return Array.from(props).flatMap(({ id, instanceId, name }) =>
+    name === "alt" && changed.has(instanceId)
+      ? [{ op: "remove" as const, path: [id] }]
+      : []
+  );
+};
+
 export const createPropUpsertPayload = ({
+  instances,
   props,
   nextProps,
 }: {
+  instances: Instances;
   props: Iterable<Prop>;
   nextProps: Prop[];
 }) => {
   const existingProps = Array.from(props);
+  assertObjectProps({
+    instances,
+    props: new Map(existingProps.map((prop) => [prop.id, prop])),
+    nextProps,
+  });
   const removedPropIds = new Set<Prop["id"]>();
+  const mediaUpdates: Prop[] = [];
   const patches = nextProps.flatMap((nextProp) => {
     const existing =
       existingProps.find((prop) => prop.id === nextProp.id) ??
       findProp(existingProps, nextProp.instanceId, nextProp.name);
     const prop =
       existing === undefined ? nextProp : { ...nextProp, id: existing.id };
+    if (prop.name === "src") {
+      const previous = getPreviousProp(existingProps, prop.instanceId, "src");
+      if (previous?.type !== prop.type || previous.value !== prop.value) {
+        mediaUpdates.push(prop);
+      }
+    } else if (prop.name === "alt") {
+      mediaUpdates.push(prop);
+    }
     const duplicateRemovals = existingProps
       .filter((existingProp) => existingProp.id !== prop.id)
       .filter((existingProp) => existingProp.instanceId === prop.instanceId)
@@ -648,6 +860,7 @@ export const createPropUpsertPayload = ({
       },
     ];
   });
+  patches.push(...getStaleAltRemovals(instances, existingProps, mediaUpdates));
   return {
     propIds: patches.flatMap((patch) =>
       patch.op === "remove" ? [] : [String(patch.path[0])]
@@ -659,8 +872,15 @@ export const createPropUpsertPayload = ({
 
 export const getMediaAssetPropNames = (
   component: Instance["component"]
-): readonly string[] =>
-  component === "Image" ? ["width", "height", "alt"] : [];
+): readonly string[] => {
+  if (component === "Image") {
+    return ["width", "height", "alt"];
+  }
+  const props = componentMetas.get(component)?.props;
+  return props?.src?.control === "file" && props.alt?.control === "text"
+    ? ["alt"]
+    : [];
+};
 
 export const getPropAssetError = ({
   instance,
@@ -677,7 +897,8 @@ export const getPropAssetError = ({
   }
   const meta = componentMetas.get(instance.component)?.props?.[prop.name];
   if (
-    (getMediaAssetPropNames(instance.component).includes(prop.name) &&
+    (instance.component === "Image" &&
+      getMediaAssetPropNames(instance.component).includes(prop.name) &&
       asset.type !== "image") ||
     (meta?.control === "file" &&
       !doesAssetMatchMimePatterns(
@@ -703,11 +924,11 @@ export const getPropIdsToDelete = ({
   if (prop) {
     propIds.add(prop.id);
   }
-  if (instanceComponent === "Image" && propName === "src") {
-    for (const name of ["width", "height"]) {
-      const sizeProp = instanceProps.get(name);
-      if (sizeProp) {
-        propIds.add(sizeProp.id);
+  if (instanceComponent && propName === "src" && prop) {
+    for (const name of getMediaAssetPropNames(instanceComponent)) {
+      const metadata = instanceProps.get(name);
+      if (metadata) {
+        propIds.add(metadata.id);
       }
     }
   }
@@ -724,9 +945,11 @@ export const getPropDeletePlan = ({
   propName: Prop["name"];
 }) => {
   const instanceProps = new Map<Prop["name"], Prop>();
+  const propById = new Map<Prop["id"], Prop>();
   for (const prop of props) {
     if (prop.instanceId === instance.id) {
       instanceProps.set(prop.name, prop);
+      propById.set(prop.id, prop);
     }
   }
   const propIds = getPropIdsToDelete({
@@ -734,13 +957,21 @@ export const getPropDeletePlan = ({
     instanceProps,
     propName,
   });
-  const propById = new Map(
-    Array.from(instanceProps.values(), (prop) => [prop.id, prop])
-  );
+  const resetSource =
+    propName === "src" &&
+    instanceProps.has("src") &&
+    getMediaAssetPropNames(instance.component).includes("alt");
   const resourceIds = new Set<string>();
-  for (const propId of propIds) {
-    const prop = propById.get(propId);
-    if (prop?.type === "resource") {
+  for (const prop of propById.values()) {
+    if (resetSource && (prop.name === "src" || prop.name === "alt")) {
+      // Remove shadowed copies too. Dropping Alt implicitly must not
+      // delete a resource another prop can still reference.
+      propIds.add(prop.id);
+      if (prop.name === "alt") {
+        continue;
+      }
+    }
+    if (propIds.has(prop.id) && prop.type === "resource") {
       resourceIds.add(prop.value);
     }
   }
@@ -910,6 +1141,188 @@ const assertReadwritePropBindingsSupported = ({
   }
 };
 
+const getObjectPropConflicts = (
+  props: Iterable<Prop>,
+  namespace: string,
+  metas: [string, PropMeta][]
+) => {
+  const rows = new Map<string, { path?: string[]; hasValue: boolean }>();
+  let rootValue = false;
+  for (const prop of props) {
+    if (prop.name === namespace) {
+      rootValue = true;
+      continue;
+    }
+    const row = getObjectPropRow(prop.name, metas);
+    if (row?.namespace !== namespace) {
+      continue;
+    }
+    const entry = rows.get(row.prefix) ?? { hasValue: false };
+    if (
+      row.field === "path" &&
+      (prop.type === "string[]" || prop.type === "json")
+    ) {
+      entry.path = getObjectPropPath(prop.value);
+    } else if (row.field !== "path" && row.field !== "object") {
+      entry.hasValue = true;
+    }
+    rows.set(row.prefix, entry);
+  }
+  const configured = [...rows].filter(([, row]) => row.path?.length);
+  const conflicts = new Map<
+    string,
+    { first: string; second: string; parent?: string }
+  >();
+  const record = (a: string, b: string, parent?: string) =>
+    conflicts.set(JSON.stringify([namespace, ...[a, b].sort()]), {
+      first: a,
+      second: b,
+      parent,
+    });
+  for (const [prefix] of configured) {
+    if (rootValue) {
+      record("", prefix, "");
+    }
+  }
+  for (let i = 0; i < configured.length; i++) {
+    const [leftId, left] = configured[i];
+    for (let j = i + 1; j < configured.length; j++) {
+      const [rightId, right] = configured[j];
+      const a = left.path!;
+      const b = right.path!;
+      const shared = a
+        .slice(0, Math.min(a.length, b.length))
+        .every((part, index) => part === b[index]);
+      if (
+        shared &&
+        (a.length === b.length ||
+          (a.length < b.length ? left.hasValue : right.hasValue))
+      ) {
+        record(
+          leftId,
+          rightId,
+          a.length === b.length
+            ? undefined
+            : a.length < b.length
+              ? leftId
+              : rightId
+        );
+      }
+    }
+  }
+  return conflicts;
+};
+
+export const assertObjectProps = ({
+  instances,
+  props,
+  nextProps,
+}: {
+  instances: Instances;
+  props: Props;
+  nextProps: readonly Prop[];
+}) => {
+  assertObjectPropStructure(instances, nextProps);
+  const affected = new Set(nextProps.map((prop) => prop.instanceId));
+  for (const instanceId of affected) {
+    const instance = instances.get(instanceId);
+    const meta = instance && componentMetas.get(instance.component);
+    const allMetas = Object.entries(meta?.props ?? {});
+    const objectMetas = allMetas.filter(
+      ([, item]) => item.control === "object"
+    );
+    if (objectMetas.length === 0) {
+      continue;
+    }
+    const before = [...props.values()].filter(
+      (prop) => prop.instanceId === instanceId
+    );
+    const after = new Map(before.map((prop) => [prop.name, prop]));
+    for (const prop of nextProps) {
+      if (prop.instanceId === instanceId) {
+        after.set(prop.name, prop);
+      }
+    }
+    for (const [namespace] of objectMetas) {
+      const existing = getObjectPropConflicts(before, namespace, allMetas);
+      const next = getObjectPropConflicts(after.values(), namespace, allMetas);
+      const conflict = [...next].find(([key, { first, second, parent }]) => {
+        if (!existing.has(key)) {
+          return true;
+        }
+        const blocked =
+          parent === undefined
+            ? [first, second]
+            : [parent === first ? second : first];
+        return nextProps.some((prop) => {
+          if (prop.instanceId !== instanceId) {
+            return false;
+          }
+          const row = getObjectPropRow(prop.name, allMetas);
+          return row?.namespace === namespace && blocked.includes(row.prefix);
+        });
+      });
+      if (conflict) {
+        const { parent } = conflict[1];
+        const parentName = parent === "" ? namespace : `${parent}value`;
+        const bindingParent =
+          parent !== undefined &&
+          nextProps.some(
+            (prop) =>
+              prop.instanceId === instanceId &&
+              prop.name === parentName &&
+              prop.type === "expression"
+          );
+        const message = bindingParent
+          ? "Remove the child property settings before binding this object."
+          : "This property overlaps an existing property. Remove the existing setting first.";
+        return throwBuilderValidationError(message, [
+          {
+            code: "NESTED_PROPERTY_CONFLICT",
+            path: [],
+            message,
+            constraint: "NESTED_PROPERTY_CONFLICT",
+          },
+        ]);
+      }
+    }
+  }
+};
+
+const assertObjectPropStructure = (
+  instances: Instances,
+  nextProps: readonly Prop[]
+) => {
+  for (const prop of nextProps) {
+    const component = instances.get(prop.instanceId)?.component;
+    const props = component ? componentMetas.get(component)?.props : undefined;
+    const field = getObjectPropRow(
+      prop.name,
+      Object.entries(props ?? {})
+    )?.field;
+    if (
+      (field === "path" &&
+        !(
+          (prop.type === "string[]" || prop.type === "json") &&
+          getObjectPropPath(prop.value) !== undefined
+        )) ||
+      (field === "object" && prop.type !== "boolean")
+    ) {
+      return throwBuilderValidationError(
+        "Object property paths must be fixed values.",
+        [
+          {
+            code: "INVALID_OBJECT_PROPERTY_PATH",
+            path: [],
+            message: "Object property paths must be fixed values.",
+            constraint: "INVALID_OBJECT_PROPERTY_PATH",
+          },
+        ]
+      );
+    }
+  }
+};
+
 const assertGenericPropMutationAllowed = (
   instance: Instance,
   name: Prop["name"]
@@ -953,6 +1366,181 @@ const getJsonLdCodeErrors = (instance: Instance, update: PropValueInput) => {
     .map(({ path, message }) => `JSON-LD ${path}: ${message}`);
 };
 
+export const changeAnimationType = <T extends AnimationAction["type"]>(
+  value: AnimationAction,
+  type: T
+) => {
+  const { axis, isPinned, debug } = value;
+  const animations = value.animations.map(({ timing, ...animation }) => {
+    const { rangeStart: _start, rangeEnd: _end, ...sharedTiming } = timing;
+    return { ...animation, timing: sharedTiming };
+  });
+  return {
+    type,
+    ...(axis === undefined ? {} : { axis }),
+    ...(isPinned === undefined ? {} : { isPinned }),
+    ...(debug === undefined ? {} : { debug }),
+    animations,
+  };
+};
+
+const getAnimationActionIssues = ({
+  next,
+  existing,
+  updateIndex,
+}: {
+  next: AnimationAction;
+  existing: AnimationAction | undefined;
+  updateIndex: number;
+}): SemanticValidationIssue[] => {
+  const collectChanges = <T extends number | string>() => {
+    const displaced = new Map<T, number>();
+    const changed: Array<{ value: T; path: string[] }> = [];
+    return {
+      record({
+        oldValue,
+        value,
+        path,
+        transferOld = true,
+      }: {
+        oldValue: T | undefined;
+        value: T | undefined;
+        path: string[];
+        transferOld?: boolean;
+      }) {
+        if (oldValue === value) {
+          return;
+        }
+        if (transferOld && oldValue !== undefined) {
+          displaced.set(oldValue, (displaced.get(oldValue) ?? 0) + 1);
+        }
+        if (value !== undefined) {
+          changed.push({ value, path });
+        }
+      },
+      added() {
+        return changed.filter(({ value }) => {
+          const count = displaced.get(value) ?? 0;
+          if (!count) {
+            return true;
+          }
+          displaced.set(value, count - 1);
+          return false;
+        });
+      },
+    };
+  };
+
+  const timingCollector = collectChanges<string>();
+  const stopCollector = collectChanges<string>();
+  const iterationsCollector = collectChanges<number | "infinite">();
+  // Reserve existing fixed-duration loops before matching legacy timeline values.
+  // Removing Duration can retain a loop, adding a fixed loop cannot consume a legacy one.
+  let fixedLoops = next.animations.filter(
+    ({ timing }) =>
+      timing.iterations === "infinite" && timing.duration !== undefined
+  ).length;
+  const existingAnimations = existing?.animations ?? [];
+  const animationCount = Math.max(
+    existingAnimations.length,
+    next.animations.length
+  );
+
+  for (
+    let animationIndex = 0;
+    animationIndex < animationCount;
+    animationIndex += 1
+  ) {
+    const prevAnimation = existingAnimations[animationIndex];
+    const nextAnimation = next.animations[animationIndex];
+    const timingPath = [String(animationIndex), "timing"];
+    timingCollector.record({
+      oldValue: prevAnimation?.timing.easing?.trim(),
+      value: nextAnimation?.timing.easing,
+      path: [...timingPath, "easing"],
+    });
+    const timing = nextAnimation?.timing;
+    const previous = prevAnimation?.timing;
+    let oldValue = previous?.iterations;
+    if (
+      oldValue === "infinite" &&
+      previous?.duration !== undefined &&
+      fixedLoops > 0
+    ) {
+      fixedLoops--;
+      oldValue = undefined;
+    }
+    iterationsCollector.record({
+      oldValue,
+      value:
+        resolveAnimationIterations(
+          timing?.iterations,
+          timing?.duration !== undefined
+        ) === undefined
+          ? timing?.iterations
+          : undefined,
+      path: [...timingPath, "iterations"],
+    });
+    const prevKeyframes = prevAnimation?.keyframes ?? [];
+    const nextKeyframes = nextAnimation?.keyframes ?? [];
+    const prevLastIndex = prevKeyframes.length - 1;
+    const nextLastIndex = nextKeyframes.length - 1;
+    const stopCount = Math.max(prevLastIndex, nextLastIndex);
+    for (let keyframeIndex = 0; keyframeIndex < stopCount; keyframeIndex += 1) {
+      stopCollector.record({
+        oldValue: prevKeyframes[keyframeIndex]?.easing?.trim(),
+        value:
+          keyframeIndex < nextLastIndex
+            ? nextKeyframes[keyframeIndex]?.easing
+            : undefined,
+        path: [
+          String(animationIndex),
+          "keyframes",
+          String(keyframeIndex),
+          "easing",
+        ],
+        transferOld: keyframeIndex < prevLastIndex,
+      });
+    }
+  }
+  const prefix = ["updates", String(updateIndex), "value", "animations"];
+  const issues: SemanticValidationIssue[] = [];
+  const duplicate = findDuplicateAnimationName(
+    next.animations,
+    existingAnimations
+  );
+  if (duplicate) {
+    issues.push({
+      code: "DUPLICATE_ANIMATION_NAME",
+      path: [...prefix, String(duplicate.index), "name"],
+      message: duplicate.message,
+      constraint: "unique_animation_name",
+    });
+  }
+  for (const { value, path } of [
+    ...timingCollector.added(),
+    ...stopCollector.added(),
+  ]) {
+    if (!isValidSingleEasingValue(value)) {
+      issues.push({
+        code: "INVALID_EASING",
+        path: [...prefix, ...path],
+        message: `Invalid CSS easing value "${value}"`,
+        constraint: "valid_css_easing",
+      });
+    }
+  }
+  for (const { path } of iterationsCollector.added()) {
+    issues.push({
+      code: "INVALID_ITERATIONS",
+      path: [...prefix, ...path],
+      message: "Operation input is invalid.",
+      constraint: "valid_animation_iterations",
+    });
+  }
+  return issues;
+};
+
 export const updateProps = (
   state: Pick<BuilderState, "instances" | "props" | "assets">,
   input: z.infer<typeof propUpdatesInput>,
@@ -966,10 +1554,38 @@ export const updateProps = (
     updatesByProp.set(key, update);
   }
   const updates = [...updatesByProp.values()];
-  const nextProps = updates.map((update) => {
+  const nextProps = updates.map((update, updateIndex) => {
     assertRuntimeInstance(instances, update.instanceId);
     const instance = instances.get(update.instanceId)!;
     assertGenericPropMutationAllowed(instance, update.name);
+    if (update.type === "animationTimeline") {
+      const existing = getPreviousProp(
+        props.values(),
+        update.instanceId,
+        update.name
+      );
+      if (
+        componentMetas.get(instance.component)?.props?.action?.control !==
+          "animationAction" ||
+        (existing && existing.type !== "animationAction")
+      ) {
+        return throwBuilderRuntimeError(
+          "INVALID_INPUT",
+          "Operation input is invalid."
+        );
+      }
+      const current = existing?.value ?? { type: "view", animations: [] };
+      return createPropValue({
+        ...update,
+        id: existing?.id ?? context.createId(),
+        required: existing?.required,
+        type: "animationAction",
+        value:
+          current.type === update.value
+            ? current
+            : changeAnimationType(current, update.value),
+      });
+    }
     const assetError = getPropAssetError({
       instance,
       prop: update,
@@ -988,6 +1604,20 @@ export const updateProps = (
       return throwPropErrors(codeErrors);
     }
     const existing = findProp(props.values(), update.instanceId, update.name);
+    if (update.type === "animationAction") {
+      const animationIssues = getAnimationActionIssues({
+        next: update.value,
+        existing:
+          existing?.type === "animationAction" ? existing.value : undefined,
+        updateIndex,
+      });
+      if (animationIssues.length > 0) {
+        return throwBuilderValidationError(
+          animationIssues[0].message,
+          animationIssues
+        );
+      }
+    }
     const nextProp = createValidatedPropValueFromInput(
       { ...update, propId: update.propId ?? existing?.id },
       context.createId
@@ -997,22 +1627,40 @@ export const updateProps = (
     }
     return nextProp.prop;
   });
-  for (const source of [...nextProps]) {
+  const changedInstances: Instances = new Map();
+  for (const [index, source] of [...nextProps].entries()) {
+    if (source.type === "animationAction") {
+      const update = updates[index];
+      updateAnimationConsumers({
+        action: source,
+        changedInstances,
+        instances,
+        props,
+        nextProps,
+        rename: update.type === "animationAction" ? update.rename : undefined,
+      });
+      continue;
+    }
     const instance = instances.get(source.instanceId)!;
     const asset =
       source.type === "asset" ? state.assets?.get(source.value) : undefined;
     if (
       source.name !== "src" ||
       source.type !== "asset" ||
-      (asset !== undefined && asset.type !== "image") ||
-      isDynamicPropType(findProp(props.values(), instance.id, "src")?.type)
+      (instance.component === "Image" &&
+        asset !== undefined &&
+        asset.type !== "image")
     ) {
       continue;
     }
+    const previous = getPreviousProp(props.values(), instance.id, "src");
     for (const name of getMediaAssetPropNames(instance.component)) {
       const existing = findProp(props.values(), instance.id, name);
       if (
-        isDynamicPropType(existing?.type) ||
+        (name === "alt"
+          ? previous?.type === source.type && previous.value === source.value
+          : isDynamicPropType(previous?.type) ||
+            isDynamicPropType(existing?.type)) ||
         findProp(nextProps, instance.id, name)
       ) {
         continue;
@@ -1030,14 +1678,28 @@ export const updateProps = (
     }
   }
   assertReadwritePropBindingsSupported({ instances, props, nextProps });
-  const { payload, propIds } = createPropUpsertPayload({
+  const { payload: propChanges, propIds } = createPropUpsertPayload({
+    instances,
     props: props.values(),
     nextProps,
   });
+  const payload: BuilderPatchChange[] = propChanges;
+  if (changedInstances.size) {
+    payload.push({
+      namespace: "instances",
+      patches: Array.from(changedInstances, ([id, value]) => ({
+        op: "replace" as const,
+        path: [id],
+        value,
+      })),
+    });
+  }
   return createRuntimeMutation({
     payload,
     result: { propIds },
-    invalidatesNamespaces: ["props"],
+    invalidatesNamespaces: changedInstances.size
+      ? ["props", "instances"]
+      : ["props"],
   });
 };
 
@@ -1112,15 +1774,37 @@ export const replacePropText = (
       invalidatesNamespaces: [],
     });
   }
+  const nextProps = matches.map(({ propId, after }) => ({
+    ...props.get(propId)!,
+    value: after,
+  })) as Prop[];
+  assertObjectProps({ instances, props, nextProps });
+  const derived = createPropUpsertPayload({
+    instances,
+    props: props.values(),
+    nextProps: nextProps.slice(matches.length),
+  });
   return createRuntimeMutation({
     payload: [
       {
         namespace: "props",
-        patches: matches.map(({ propId, after }) => ({
-          op: "replace" as const,
-          path: [propId, "value"],
-          value: after,
-        })),
+        patches: [
+          ...matches.map(({ propId, after }) => ({
+            op: "replace" as const,
+            path: [propId, "value"],
+            value: after,
+          })),
+          ...(derived.payload[0]?.patches ?? []),
+          ...getStaleAltRemovals(
+            instances,
+            props.values(),
+            matches.filter(
+              ({ propId, instanceId, name }) =>
+                (name !== "src" && name !== "alt") ||
+                getPreviousProp(props.values(), instanceId, name)?.id === propId
+            )
+          ),
+        ],
       },
     ],
     result,
@@ -1150,6 +1834,7 @@ export const bindProps = (
   });
   assertReadwritePropBindingsSupported({ instances, props, nextProps });
   const { payload, propIds } = createPropUpsertPayload({
+    instances,
     props: props.values(),
     nextProps,
   });

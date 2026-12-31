@@ -324,6 +324,39 @@ describe("build import helpers", () => {
       })
     ).toThrow();
 
+    const nonRootKeyframesData = createData();
+    nonRootKeyframesData.build.styles = [
+      [
+        "source-1:base:@keyframes fade:",
+        {
+          styleSourceId: "source-1",
+          breakpointId: "base",
+          property: "@keyframes fade",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+              },
+              {
+                offset: 1,
+                styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+              },
+            ],
+          },
+        },
+      ],
+    ];
+    expect(() =>
+      createBuildImportUpdate({
+        data: nonRootKeyframesData,
+        lastTransactionId: "import-tx",
+        updatedAt: "2024-02-01T00:00:00.000Z",
+        version: 4,
+      })
+    ).toThrow("Global keyframes can only be defined on Global Root");
+
     const calls: string[] = [];
     await expect(
       importPublishedProjectBundle(

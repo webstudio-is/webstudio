@@ -10,6 +10,7 @@ import {
 import { mergeRefs } from "@react-aria/utils";
 import { ChevronRightIcon } from "@webstudio-is/icons";
 import { rawTheme, styled } from "../stitches.config";
+import { withFloatingSurface } from "./floating-surface";
 import { focusFirstCollectionItem } from "../utilities";
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 import {
@@ -31,7 +32,7 @@ export const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger;
 export const DropdownMenuSub = DropdownMenuPrimitive.Sub;
 
 const DropdownMenuContentStyled = styled(
-  DropdownMenuPrimitive.Content,
+  withFloatingSurface(DropdownMenuPrimitive.Content),
   menuCss
 );
 export const DropdownMenuContent = forwardRef<
@@ -58,7 +59,10 @@ export const DropdownMenuContent = forwardRef<
 });
 DropdownMenuContent.displayName = "DropdownMenuContent";
 
-const SubContentStyled = styled(DropdownMenuPrimitive.SubContent, subMenuCss);
+const SubContentStyled = styled(
+  withFloatingSurface(DropdownMenuPrimitive.SubContent),
+  subMenuCss
+);
 export const DropdownMenuSubContent = forwardRef<
   ElementRef<typeof SubContentStyled>,
   ComponentProps<typeof SubContentStyled>

@@ -22,7 +22,7 @@ import { dashboardProjectRouter } from "@webstudio-is/dashboard/index.server";
 import { builderUrl, isDashboard, loginPath } from "~/shared/router-utils";
 import { getSetting, setSetting } from "~/builder/shared/client-settings";
 import env from "~/env/env.server";
-import { ClientOnly } from "~/shared/client-only";
+import { ClientOnly } from "@webstudio-is/react-sdk/runtime";
 import { preventCrossOriginCookie } from "~/services/no-cross-origin-cookie";
 import { allowedDestinations } from "~/services/destinations.server";
 import { redirect } from "~/services/no-store-redirect";

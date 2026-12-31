@@ -885,3 +885,86 @@ test("parse color", () => {
     value: "linear-gradient(red, blue)",
   });
 });
+
+describe("kebabCase keyword fallback boundaries", () => {
+  test("preserves legitimate camelCase and space-separated keyword normalization", () => {
+    expect(
+      parseIntermediateOrInvalidValue("box-sizing", {
+        type: "intermediate",
+        value: "Border Box",
+      })
+    ).toEqual({ type: "keyword", value: "border-box" });
+    expect(
+      parseIntermediateOrInvalidValue("animation-timing-function", {
+        type: "intermediate",
+        value: "easeOut",
+      })
+    ).toEqual({ type: "keyword", value: "ease-out" });
+    expect(
+      parseIntermediateOrInvalidValue("animation-timing-function", {
+        type: "intermediate",
+        value: "Ease In Out",
+      })
+    ).toEqual({ type: "keyword", value: "ease-in-out" });
+    expect(
+      parseIntermediateOrInvalidValue("transform-style", {
+        type: "intermediate",
+        value: "Preserve 3d",
+      })
+    ).toEqual({ type: "keyword", value: "preserve-3d" });
+    expect(
+      parseIntermediateOrInvalidValue("transform-style", {
+        type: "intermediate",
+        value: "preserve 3d",
+      })
+    ).toEqual({ type: "keyword", value: "preserve-3d" });
+  });
+
+  test("does not coerce malformed syntax into valid keywords via kebabCase", () => {
+    for (const input of [
+      "linear()",
+      "linear(,)",
+      "ease,",
+      "ease, out",
+      "--ease",
+      "-ease",
+      "3d preserve",
+      "1ease",
+      "(ease)",
+      '"ease"',
+      "ease /*",
+      "ease /*/",
+      "ease-",
+      "ease--out",
+      "ease - out",
+    ]) {
+      expect(
+        parseIntermediateOrInvalidValue("animation-timing-function", {
+          type: "intermediate",
+          value: input,
+        }),
+        input
+      ).toEqual({
+        type: "invalid",
+        value: input,
+      });
+    }
+    for (const input of [
+      "3d preserve",
+      "-preserve-3d",
+      "preserve_3d",
+      "preserve 3d-",
+    ]) {
+      expect(
+        parseIntermediateOrInvalidValue("transform-style", {
+          type: "intermediate",
+          value: input,
+        }),
+        input
+      ).toEqual({
+        type: "invalid",
+        value: input,
+      });
+    }
+  });
+});

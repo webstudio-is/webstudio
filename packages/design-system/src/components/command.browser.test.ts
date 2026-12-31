@@ -157,3 +157,37 @@ test("command panels and selected items follow surface elevation", () => {
     ).toBeGreaterThanOrEqual(4.5);
   }
 });
+
+test("changing search resets the command list without moving focus", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  act(() => {
+    root?.render(
+      createElement(
+        Command,
+        { shouldFilter: false },
+        createElement(CommandInput),
+        createElement(
+          CommandList,
+          null,
+          createElement("div", { style: { height: 800 } })
+        )
+      )
+    );
+  });
+  const list = container.querySelector<HTMLElement>("[cmdk-list]")!;
+  const input = container.querySelector("input")!;
+  list.scrollTop = 100;
+  expect(list.scrollTop).toBeGreaterThan(0);
+  act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value"
+    )!.set!.call(input, "a");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await new Promise(requestAnimationFrame);
+  expect(list.scrollTop).toBe(0);
+  expect(document.activeElement).toBe(input);
+});

@@ -3,7 +3,7 @@ import {
   ContextMenu,
   ContextMenuTrigger,
   Flex,
-  ScrollAreaNative,
+  Box,
   Separator,
   SmallIconButton,
   Text,
@@ -95,9 +95,8 @@ export const AssetFolderBreadcrumbs = ({
             { visibility: "visible" },
         }}
       >
-        <ScrollAreaNative
+        <Box
           css={{
-            minWidth: 0,
             flexGrow: 1,
             overflowX: "auto",
             overflowY: "hidden",
@@ -191,7 +190,7 @@ export const AssetFolderBreadcrumbs = ({
               </Flex>
             )}
           </Flex>
-        </ScrollAreaNative>
+        </Box>
         <Flex
           data-copy-asset-path=""
           shrink={false}

@@ -47,16 +47,18 @@ export type AgentEvaluationResult = {
 };
 
 const fixtureToolNames = {
-  "managed-form-authoring-v1": [
+  "managed-form-authoring-v2": [
     "meta.guide",
     "meta.get-more-tools",
     "components.search",
     "templates.get",
+    "list-pages",
     "create-page",
     "insert-component",
     "insert-fragment",
     "list-instances",
     "inspect-instance",
+    "set-text-content",
     "update-text",
     "update-styles",
     "audit",
@@ -76,16 +78,19 @@ const fixtureToolNames = {
     "update-props",
     "forms.simulate-submission",
   ],
-  "form-modes-authoring-v1": [
+  "form-modes-authoring-v2": [
     "meta.guide",
     "meta.get-more-tools",
     "components.search",
     "templates.get",
+    "list-pages",
     "create-page",
     "insert-component",
     "list-instances",
     "inspect-instance",
+    "set-instance-label",
     "update-props",
+    "set-text-content",
     "update-text",
     "update-styles",
     "audit",
@@ -182,7 +187,7 @@ export const createMinimalAgentTask = (
     fixture.id === "markdown-blog-v1" ||
     fixture.id === "markdown-references-discovery-v1";
   const isMdxArticleFixture = fixture.id === "mdx-article-editing-v1";
-  const isManagedFormFixture = fixture.id === "managed-form-authoring-v1";
+  const isManagedFormFixture = fixture.id === "managed-form-authoring-v2";
   const isRuntimeFormFixture = fixture.id === "managed-form-runtime-v1";
   return {
     schemaVersion: 2,
@@ -194,7 +199,10 @@ export const createMinimalAgentTask = (
       : { inputs: fixture.agent.inputs }),
     guidance: {
       tool: "meta.guide",
-      arguments: fixture.agent.guidance,
+      arguments: {
+        taskScope: "focused-page-change",
+        ...fixture.agent.guidance,
+      },
       argumentBindings: { brief: "objective" },
       calls: 1,
       followReturnedWorkflow: true,

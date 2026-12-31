@@ -56,10 +56,13 @@ export const BreakpointsMenu = ({
       <DropdownMenuContent css={{ width: theme.spacing[30] }}>
         {grouped.widthBased.map((breakpoint) => {
           let description = "All sizes";
-          if (breakpoint.minWidth !== undefined) {
-            description = `≥ ${breakpoint.minWidth} PX`;
-          } else if (breakpoint.maxWidth !== undefined) {
-            description = `≤ ${breakpoint.maxWidth} PX`;
+          const { minWidth, maxWidth } = breakpoint;
+          if (minWidth !== undefined && maxWidth !== undefined) {
+            description = `${minWidth}–${maxWidth} PX`;
+          } else if (minWidth !== undefined) {
+            description = `≥ ${minWidth} PX`;
+          } else if (maxWidth !== undefined) {
+            description = `≤ ${maxWidth} PX`;
           }
           return (
             <DropdownMenuCheckboxItem
@@ -74,7 +77,7 @@ export const BreakpointsMenu = ({
                 <Text truncate css={{ flexBasis: "50%" }}>
                   {breakpoint.label}
                 </Text>
-                <Text color="subtle" truncate>
+                <Text color="subtle" css={{ flexShrink: 0 }}>
                   {description}
                 </Text>
               </Flex>

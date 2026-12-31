@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { css, renderTemplate, ws } from "@webstudio-is/template";
+import { css, renderTemplate, token, ws } from "@webstudio-is/template";
 import { __testing__, generateFragmentFromTailwind } from "./tailwind";
 
 const { normalizeUnoCssForWebstudio } = __testing__;
@@ -1306,4 +1306,21 @@ test("keep typed arbitrary var border color utility", async () => {
   expect(getBaseStyleValue(fragment, "borderTopColor")).toEqual(
     expect.objectContaining({ type: "var", value: "border-color" })
   );
+});
+
+test("attaches Tailwind local styles when an element already has a token", async () => {
+  const fragment = await generateFragmentFromTailwind(
+    renderTemplate(
+      <ws.element ws:tag="div" ws:tokens={[token("existing")]} class="m-2" />
+    )
+  );
+  const margin = fragment.styles.find(
+    (style) => style.property === "marginTop"
+  );
+  expect(margin).toBeDefined();
+  expect(
+    fragment.styleSourceSelections.some((selection) =>
+      selection.values.includes(margin!.styleSourceId)
+    )
+  ).toBe(true);
 });

@@ -783,10 +783,8 @@ describe("project-queue", () => {
     });
 
     test("partial response sets fatal status", async () => {
-      vi.stubGlobal(
-        "confirm",
-        vi.fn(() => false)
-      );
+      const confirmSpy = vi.fn(() => false);
+      vi.stubGlobal("confirm", confirmSpy);
 
       const acceptedCompletion = vi.fn();
       const failedCompletion = vi.fn();
@@ -805,7 +803,7 @@ describe("project-queue", () => {
             seq: 1,
             transactionId: "tx-failed",
             status: "failed",
-            errors: "Patch failed",
+            errors: "Global keyframes can only be defined on Global Root",
           },
         ],
       });
@@ -826,12 +824,31 @@ describe("project-queue", () => {
       await vi.advanceTimersByTimeAsync(NEW_ENTRIES_INTERVAL * 3);
       await flush();
 
+      expect(confirmSpy).not.toHaveBeenCalled();
       expect($syncStatus.get()).toEqual({
         status: "fatal",
-        error: "Patch failed",
+        error: "Global keyframes can only be defined on Global Root",
       });
       expect(acceptedCompletion).toHaveBeenCalledWith(true);
       expect(failedCompletion).toHaveBeenCalledWith(false);
+      expect(mockToastError).toHaveBeenCalledWith(
+        "Synchronization has been paused. Please reload to continue.",
+        {
+          duration: Number.POSITIVE_INFINITY,
+          copyText: "Global keyframes can only be defined on Global Root",
+        }
+      );
+
+      // Polling stopped: later queued edits are not sent.
+      mockBuildPatch.mockClear();
+      commandQueue.enqueue({
+        type: "transactions",
+        projectId: "p1",
+        transactions: [makeTx("tx-after-fatal")],
+      });
+      await vi.advanceTimersByTimeAsync(NEW_ENTRIES_INTERVAL * 3);
+      await flush();
+      expect(mockBuildPatch).not.toHaveBeenCalled();
 
       vi.unstubAllGlobals();
     });

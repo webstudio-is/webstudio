@@ -1,5 +1,5 @@
 import { insertWebstudioComponentAt } from "~/shared/instance-utils/insert";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { matchSorter } from "match-sorter";
 import { computed } from "nanostores";
 import { useStore } from "@nanostores/react";
@@ -14,7 +14,6 @@ import {
   theme,
   Flex,
   ComponentCard,
-  ScrollArea,
   List,
   ListItem,
   SearchField,
@@ -116,10 +115,24 @@ export const ComponentsPanel = ({
   onClose: () => void;
 }) => {
   const [selectedComponent, setSelectedComponent] = useState<string>();
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const handleInsert = async (component: string) => {
-    await insertWebstudioComponentAt(component);
-    onClose();
+    try {
+      const inserted = await insertWebstudioComponentAt(component);
+      if (inserted && isMountedRef.current) {
+        onClose();
+      }
+    } catch (error) {
+      console.error(error);
+    }
   };
 
   const resetSelectedComponent = () => {
@@ -183,7 +196,7 @@ export const ComponentsPanel = ({
       </PanelContent>
       <Separator />
 
-      <ScrollArea ref={draggableContainerRef}>
+      <Box ref={draggableContainerRef} css={{ overflow: "hidden auto" }}>
         {groups.map((group) => (
           <CollapsibleSection
             label={titleCase(group.category)}
@@ -240,7 +253,7 @@ export const ComponentsPanel = ({
             </List>
           </CollapsibleSection>
         ))}
-      </ScrollArea>
+      </Box>
     </>
   );
 };

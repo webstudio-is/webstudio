@@ -68,6 +68,7 @@ const code = z.object({
     z.literal("html"),
     z.literal("json"),
     z.literal("markdown"),
+    z.literal("glsl"),
   ]),
   defaultValue: z.string().optional(),
 });
@@ -222,7 +223,7 @@ const animationAction = z.object({
   defaultValue: z.undefined().optional(),
 });
 
-export const propMeta = z.union([
+const scalarPropMeta = z.union([
   tag,
   number,
   range,
@@ -250,4 +251,27 @@ export const propMeta = z.union([
   animationAction,
 ]);
 
-export type PropMeta = z.infer<typeof propMeta>;
+// Object metadata describes the editor. Each authored leaf remains an ordinary Prop.
+const objectMeta = z.object({
+  ...common,
+  type: z.literal("object"),
+  control: z.literal("object"),
+  defaultValue: z.undefined().optional(),
+});
+export type PropMeta =
+  | z.infer<typeof scalarPropMeta>
+  | (z.infer<typeof objectMeta> & { properties: Record<string, PropMeta> });
+export const propMeta: z.ZodType<PropMeta> = z.union([
+  scalarPropMeta,
+  objectMeta.extend({
+    // z.record drops "__proto__". Validate entries and reconstruct own keys.
+    properties: z
+      .custom<Record<string, unknown>>(
+        (value) =>
+          typeof value === "object" && value !== null && !Array.isArray(value)
+      )
+      .transform((value) => Object.entries(value))
+      .pipe(z.array(z.tuple([z.string(), z.lazy(() => propMeta)])))
+      .transform((entries) => Object.fromEntries(entries)),
+  }),
+]);

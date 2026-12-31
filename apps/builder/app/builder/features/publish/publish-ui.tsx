@@ -22,7 +22,7 @@ import {
   Text,
   InputField,
   Separator,
-  ScrollArea,
+  Box,
   rawTheme,
   Select,
   theme,
@@ -921,8 +921,8 @@ export const Content = (props: {
       >
         Publish
       </PopoverTitle>
-      <form>
-        <ScrollArea>
+      <Flex as="form" direction="column" css={{ overflow: "hidden auto" }}>
+        <Box css={{ overflow: "hidden auto", minHeight: theme.spacing[15] }}>
           <RadioGroup name="publishDomain">
             <ChangeProjectDomain
               refresh={refreshProject}
@@ -950,11 +950,11 @@ export const Content = (props: {
               sessionPublishes={props.flow.publishes}
             />
           </RadioGroup>
-        </ScrollArea>
+        </Box>
         <Flex direction="column" justify="end" css={{ height: 0 }}>
           <Separator />
         </Flex>
-        <PanelContent as={Flex} direction="column" gap="2">
+        <PanelContent as={Flex} direction="column" gap="2" shrink={false}>
           <AddDomain
             projectId={props.projectId}
             isOpen={isAddingDomain}
@@ -985,7 +985,7 @@ export const Content = (props: {
             flow={props.flow}
           />
         </PanelContent>
-      </form>
+      </Flex>
     </>
   );
 };

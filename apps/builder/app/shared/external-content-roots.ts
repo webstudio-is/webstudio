@@ -43,6 +43,7 @@ import {
 } from "@webstudio-is/project-build/runtime";
 import {
   blockTemplateComponent,
+  ROOT_INSTANCE_ID,
   createAssetContentRevision,
   createAssetFolderHierarchy,
   formatAssetName,
@@ -412,7 +413,8 @@ const getTemplateSnapshot = (entry: RootEntry) => {
         });
   const templateFragment = mergeWebstudioFragments(
     templateContainers.map(({ id }) => id),
-    templateContainers.map(({ id }) => extractWebstudioFragment(data, id))
+    templateContainers.map(({ id }) => extractWebstudioFragment(data, id)),
+    data.styleSourceSelections.get(ROOT_INSTANCE_ID)?.values
   );
   return {
     containerIds: templateContainers.map(({ id }) => id),
@@ -1041,7 +1043,8 @@ const extractRootFragment = ({
   );
   const fragment = mergeWebstudioFragments(
     rootIds,
-    rootIds.map((id) => extractWebstudioFragment(data, id))
+    rootIds.map((id) => extractWebstudioFragment(data, id)),
+    data.styleSourceSelections.get(ROOT_INSTANCE_ID)?.values
   );
   return {
     ...fragment,

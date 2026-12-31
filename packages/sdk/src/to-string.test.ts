@@ -90,3 +90,12 @@ test("leaves PromiseLike properties unwrapped while preserving proxy semantics f
   expect(String(proxied.nested)).toBe('{"a":1}');
   expect(proxied.throwingThen.label).toBe("safe");
 });
+
+test("preserves an own toString field and filters implicit JSON conversion", () => {
+  const proxy = createJsonStringifyProxy(
+    { toString: { progress: 0.5 }, secret: "hidden" },
+    { excludeKeys: ["secret"] }
+  );
+  expect(proxy.toString.progress).toBe(0.5);
+  expect(proxy + "").toBe('{"toString":{"progress":0.5}}');
+});

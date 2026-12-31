@@ -13,9 +13,12 @@ const rootDir = ["..", "../..", "../../.."]
   .find((dir) => existsSync(path.join(dir, ".git")));
 
 const hasPrivateFolders =
-  fg.sync([path.join(rootDir ?? "", "packages/*/private-src/*")], {
-    ignore: ["**/node_modules/**"],
-  }).length > 0;
+  fg.sync(
+    [path.join(rootDir ?? "", "packages/sdk-components-*/src/runtime/*")],
+    {
+      ignore: ["**/node_modules/**"],
+    }
+  ).length > 0;
 
 const conditions = hasPrivateFolders
   ? ["webstudio-private", "webstudio"]

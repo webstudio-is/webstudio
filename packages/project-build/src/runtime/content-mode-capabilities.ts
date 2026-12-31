@@ -16,7 +16,13 @@ import {
   type Styles,
   type WsComponentMeta,
 } from "@webstudio-is/sdk";
-import { findProp, getMediaAssetPropNames } from "./props";
+import {
+  getObjectPropOwner,
+  getObjectPropRow,
+  getObjectPropPath,
+} from "@webstudio-is/sdk/runtime";
+import { getMediaAssetPropNames } from "./props";
+import { findProp } from "./prop-utils";
 
 export type ContentModeCapabilities = {
   assetFolders?: Map<string, AssetFolder>;
@@ -166,15 +172,49 @@ const getInstancePropMetas = ({
   capabilities,
   instance,
   propName,
+  props = capabilities.props,
 }: {
   capabilities: ContentModeCapabilities;
   instance: Instance;
   propName: Prop["name"];
+  props?: Props;
 }) => {
   const propMetas: PropMeta[] = [];
-  const propMeta = capabilities.metas.get(instance.component)?.props?.[
-    propName
-  ];
+  const declared = capabilities.metas.get(instance.component)?.props;
+  const propMeta = declared?.[propName];
+  if (declared && !propMeta && propName.endsWith("-value")) {
+    const metas = Object.entries(declared);
+    const row = getObjectPropRow(propName, metas);
+    if (row) {
+      let meta = declared[row.namespace];
+      if (meta.control !== "object") {
+        return [];
+      }
+      const field = findProp(props.values(), instance.id, row.prefix + "path");
+      if (
+        !field ||
+        field.type === "expression" ||
+        getObjectPropOwner(field.name, metas) !== row.namespace
+      ) {
+        return [];
+      }
+      const path = getObjectPropPath(field.value);
+      if (!path?.length) {
+        return [];
+      }
+      for (const key of path) {
+        if (
+          meta.control !== "object" ||
+          meta.contentMode === false ||
+          !Object.hasOwn(meta.properties, key)
+        ) {
+          return [];
+        }
+        meta = meta.properties[key];
+      }
+      return [meta];
+    }
+  }
   if (propMeta !== undefined) {
     propMetas.push(propMeta);
   }
@@ -277,6 +317,7 @@ export const getContentModePropEligibility = ({
     capabilities,
     instance,
     propName: prop.name,
+    props,
   });
   const contentModePropMeta = propMetas.find(
     (propMeta) => propMeta.contentMode === true

@@ -19,6 +19,7 @@ export const propsDialogTitle: Record<string, PropMeta> = {
     control: "select",
     type: "string",
     options: ["h2", "h3", "h1", "h4", "h5", "h6"],
+    description: "Choose the heading level for the dialog title.",
   },
 };
 export const propsDialogDescription: Record<string, PropMeta> = {};

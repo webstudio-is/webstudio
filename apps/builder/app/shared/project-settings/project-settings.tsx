@@ -6,7 +6,7 @@ import {
   DialogTitle,
   Grid,
   theme,
-  ScrollAreaNative,
+  Box,
   Flex,
   List,
   ListItem,
@@ -115,7 +115,7 @@ export const ProjectSettingsDialog = ({
                 })}
               </InsetList>
             </List>
-            <ScrollAreaNative css={{ width: "100%" }}>
+            <Box css={{ overflow: "auto", width: "100%" }}>
               {status === "loading" ? (
                 <Flex justify="center" align="center" css={{ minHeight: 400 }}>
                   <SpinnerIcon size={rawTheme.spacing[15]} />
@@ -133,7 +133,7 @@ export const ProjectSettingsDialog = ({
                   )}
                 </Grid>
               )}
-            </ScrollAreaNative>
+            </Box>
           </Flex>
           {/* Title is at the end intentionally,
            * to make the close button last in the tab order

@@ -52,7 +52,7 @@ export const InlineCode = () => (
       declarations={localDeclarations}
       sourceDeclarations={inheritedDeclarations}
       readonly={false}
-      onApply={() => {}}
+      onApplyDocument={() => {}}
     />
   </Box>
 );
@@ -64,7 +64,7 @@ export const CenteredCode = () => (
     readonly={false}
     open
     onOpenChange={() => {}}
-    onApply={() => {}}
+    onApplyDocument={() => {}}
   />
 );
 
@@ -78,7 +78,7 @@ export const EditableCode = () => {
       declarations={declarations}
       sourceDeclarations={inheritedDeclarations}
       readonly={false}
-      onApply={({ oldStyles, newStyles, canDelete }) => {
+      onApplyDocument={({ styles: { oldStyles, newStyles, canDelete } }) => {
         const styles = new Map(oldStyles);
         if (canDelete) {
           for (const property of oldStyles.keys()) {
@@ -93,7 +93,7 @@ export const EditableCode = () => {
         setDeclarations(
           Array.from(styles, ([property, value]) => ({ property, value }))
         );
-        return styles;
+        return { appliedStyles: styles };
       }}
     />
   );

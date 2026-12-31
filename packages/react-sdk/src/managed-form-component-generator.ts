@@ -65,5 +65,9 @@ export const generateManagedFormJsxChildren = (
 };
 
 export const generateManagedFormComponent = (
-  options: Omit<Parameters<typeof generateWebstudioComponent>[0], "policy">
-) => generateWebstudioComponent({ ...options, policy: managedFormPolicy });
+  options: Parameters<typeof generateWebstudioComponent>[0]
+) =>
+  generateWebstudioComponent({
+    ...options,
+    policy: { ...managedFormPolicy, ...options.policy },
+  });

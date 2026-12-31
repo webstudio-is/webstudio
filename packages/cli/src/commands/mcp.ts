@@ -31,6 +31,7 @@ import {
   createProjectSessionMcpCore,
   createMcpStdioTransport,
   isReadOnlyProjectSessionMcpToolCall,
+  issueFixContributionGuidance,
 } from "@webstudio-is/project-build/mcp";
 import {
   getProjectBasicAuthCredentials,
@@ -79,6 +80,7 @@ import { matchPathnameRoutes } from "@webstudio-is/wsauth";
 import { prepareMcpStyleSourcePasteData } from "./mcp-style-source-transfer";
 import { fontMetaUpdate } from "@webstudio-is/fonts";
 import { resolveApiConnection } from "../api-connection";
+import { createComponentOptionsResolver } from "./mcp-component-options";
 import {
   getCliErrorIssues,
   getCliErrorMessage,
@@ -1353,7 +1355,12 @@ export const mcpOptions = (yargs: CommonYargsArgv) =>
       "MCP tool: meta.guide",
       "Ask for the recommended workflow and relevant tools"
     )
-    .epilogue(readCliDoc("mcp-startup-epilogue"));
+    .epilogue(
+      [
+        readCliDoc("mcp-startup-epilogue").trim(),
+        issueFixContributionGuidance,
+      ].join("\n\n")
+    );
 
 const mcpListToolsOptions = (yargs: CommonYargsArgv) =>
   yargs.option("json", {
@@ -2545,6 +2552,7 @@ const createCliMcpHost = async ({
       previewFreshness.markStale();
       return { imported: true as const };
     },
+    resolveComponentOptions: createComponentOptionsResolver(apiConnection),
     async downloadAsset(input) {
       const asset = await getMcpDownloadAsset(session, input.assetId);
       const localPath = getLocalAssetPath(asset.name, input.assetsDir);

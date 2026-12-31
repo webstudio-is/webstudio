@@ -568,6 +568,24 @@ test("validates react style object input", () => {
   expect(() =>
     renderTemplate(<Body style={{ color: false as never }}></Body>)
   ).toThrow('Invalid style prop "color"');
+  expect(() =>
+    renderTemplate(
+      <Body style={{ "@keyframes fadeIn": "0% { opacity: 0; }" }}></Body>
+    )
+  ).toThrow('Invalid style prop "@keyframes fadeIn"');
+  expect(() =>
+    renderTemplate(<Body style={{ "@keyframes fadeIn": undefined }}></Body>)
+  ).toThrow('Invalid style prop "@keyframes fadeIn"');
+  expect(() =>
+    renderTemplate(
+      <Body
+        style={{
+          color:
+            "red; @keyframes spin { from { opacity: 0; } to { opacity: 1; } }",
+        }}
+      ></Body>
+    )
+  ).toThrow('Invalid style prop "color"');
 });
 
 test("generate local styles with states", () => {
@@ -887,6 +905,104 @@ test("generate breakpoints", () => {
       value: { type: "keyword", value: "blue" },
     },
   ]);
+});
+
+test.each([
+  { id: "0", label: "Base" },
+  { id: "base", label: "Motion", condition: "prefers-reduced-motion:reduce" },
+])(
+  "keeps supplied breakpoint $id distinct from newly created media",
+  (initial) => {
+    const { breakpoints, styles } = renderTemplate(
+      <Body
+        ws:style={css`
+          color: red;
+          @media (prefers-reduced-motion: reduce) {
+            color: blue;
+          }
+        `}
+      />,
+      undefined,
+      [initial]
+    );
+    expect(breakpoints).toHaveLength(2);
+    expect(breakpoints[0]).toEqual(initial);
+    expect(new Set(breakpoints.map(({ id }) => id)).size).toBe(2);
+    expect(
+      styles.map(
+        ({ breakpointId }) =>
+          breakpoints.find(({ id }) => id === breakpointId)?.condition
+      )
+    ).toEqual([undefined, "prefers-reduced-motion:reduce"]);
+  }
+);
+
+test("keeps condition-only media queries and the base breakpoint distinct", () => {
+  const { breakpoints, styles } = renderTemplate(
+    <Body
+      ws:style={css`
+        @media (prefers-color-scheme: dark) {
+          color: white;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          color: gray;
+        }
+        color: black;
+      `}
+    />
+  );
+
+  expect(breakpoints).toEqual([
+    {
+      id: "0",
+      label: "prefers-color-scheme:dark",
+      condition: "prefers-color-scheme:dark",
+    },
+    {
+      id: "1",
+      label: "prefers-reduced-motion:reduce",
+      condition: "prefers-reduced-motion:reduce",
+    },
+    { id: "base", label: "" },
+  ]);
+  expect(
+    styles.map(({ breakpointId, value }) => [breakpointId, value])
+  ).toEqual([
+    ["0", { type: "keyword", value: "white" }],
+    ["1", { type: "keyword", value: "gray" }],
+    ["base", { type: "keyword", value: "black" }],
+  ]);
+});
+
+test("parenthesizes compound @media conditions and does not invert negated @media rules", () => {
+  const { breakpoints, styles } = renderTemplate(
+    <Body
+      ws:style={css`
+        @media (prefers-color-scheme: dark) and (prefers-reduced-motion: reduce) {
+          color: gray;
+        }
+        @media not (prefers-reduced-motion: reduce) {
+          color: blue;
+        }
+        color: black;
+      `}
+    />
+  );
+
+  expect(breakpoints).toEqual([
+    {
+      id: "0",
+      label: "(prefers-color-scheme:dark) and (prefers-reduced-motion:reduce)",
+      condition:
+        "(prefers-color-scheme:dark) and (prefers-reduced-motion:reduce)",
+    },
+    { id: "base", label: "" },
+  ]);
+  expect(
+    styles.some(
+      (style) => style.value.type === "keyword" && style.value.value === "blue"
+    )
+  ).toBe(false);
 });
 
 test("render variable used in prop expression", () => {
@@ -1395,5 +1511,338 @@ test("render camel-cased ws component as canonical kebab-case", () => {
       component: "ws:block-template",
       children: [],
     },
+  ]);
+});
+
+test("hoists authored @keyframes onto Global Root local style source with literal CSS names and preserves animation-name references", () => {
+  const sharedPanelStyle = css`
+    &[data-state="open"] {
+      animation-name: panel-in, externalGlobal;
+    }
+    @keyframes panel-in {
+      0% {
+        opacity: 0;
+      }
+      100% {
+        opacity: 1;
+      }
+    }
+  `;
+  const { styles, styleSourceSelections } = renderTemplate(
+    <ws.root
+      ws:id=":root"
+      ws:style={css`
+        @keyframes globalFade {
+          from {
+            opacity: 0;
+          }
+          to {
+            opacity: 1;
+          }
+        }
+      `}
+    >
+      <div ws:style={sharedPanelStyle} />
+      <div ws:style={sharedPanelStyle} />
+    </ws.root>
+  );
+
+  expect(
+    styleSourceSelections.find((sel) => sel.instanceId === ":root")?.values
+  ).toEqual([":root:ws:style"]);
+
+  const keyframesDecls = styles.filter((decl) =>
+    decl.property.startsWith("@keyframes ")
+  );
+  expect(keyframesDecls).toHaveLength(2);
+  expect(
+    keyframesDecls.every((decl) => decl.styleSourceId === ":root:ws:style")
+  ).toBe(true);
+  expect(keyframesDecls.map((decl) => decl.property)).toEqual([
+    "@keyframes globalFade",
+    "@keyframes panel-in",
+  ]);
+  expect(keyframesDecls[0].value).toEqual({
+    type: "keyframes",
+    value: [
+      {
+        offset: 0,
+        styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+      },
+      {
+        offset: 1,
+        styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+      },
+    ],
+  });
+
+  const animationNameDecls = styles.filter(
+    (decl) => decl.property === "animationName"
+  );
+  expect(animationNameDecls).toHaveLength(2);
+  expect(animationNameDecls[0].value).toEqual({
+    type: "unparsed",
+    value: "panel-in,externalGlobal",
+  });
+  expect(animationNameDecls[1].value).toEqual({
+    type: "unparsed",
+    value: "panel-in,externalGlobal",
+  });
+});
+
+test("hoists @keyframes with precedence token < instance local < :root local and omits orphan :root style source on unresolvable breakpoints", () => {
+  const tokenFade = token(
+    "FadeToken",
+    css`
+      @keyframes sharedFade {
+        from {
+          opacity: 0.1;
+        }
+        to {
+          opacity: 1;
+        }
+      }
+      @keyframes tokenOnly {
+        from {
+          opacity: 0.2;
+        }
+        to {
+          opacity: 1;
+        }
+      }
+    `
+  );
+  const { styles } = renderTemplate(
+    <>
+      <ws.root
+        ws:id=":root"
+        ws:style={css`
+          @keyframes sharedFade {
+            from {
+              opacity: 0.9;
+            }
+            to {
+              opacity: 1;
+            }
+          }
+        `}
+      />
+      <Box
+        ws:tokens={[tokenFade]}
+        ws:style={css`
+          @keyframes sharedFade {
+            from {
+              opacity: 0.5;
+            }
+            to {
+              opacity: 1;
+            }
+          }
+        `}
+      />
+    </>
+  );
+  const sharedFade = styles.find(
+    (decl) => decl.property === "@keyframes sharedFade"
+  );
+  const tokenOnly = styles.find(
+    (decl) => decl.property === "@keyframes tokenOnly"
+  );
+  expect(
+    sharedFade?.value.type === "keyframes"
+      ? sharedFade.value.value[0].styles.opacity
+      : undefined
+  ).toEqual({ type: "unit", unit: "number", value: 0.9 });
+  expect(tokenOnly?.styleSourceId).toBe(":root:ws:style");
+
+  const unresolvable = renderTemplate(
+    <Box
+      ws:style={[
+        {
+          breakpoint: "(min-width: 900px) and (max-width: 500px)",
+          property: "@keyframes badMedia",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+              },
+            ],
+          },
+        },
+      ]}
+    />
+  );
+  expect(
+    unresolvable.styleSources.some((source) => source.id === ":root:ws:style")
+  ).toBe(false);
+  expect(
+    unresolvable.styleSourceSelections.some((sel) => sel.instanceId === ":root")
+  ).toBe(false);
+
+  const unresolvableRoot = renderTemplate(
+    <ws.root
+      ws:id=":root"
+      ws:style={[
+        {
+          breakpoint: "(min-width: 900px) and (max-width: 500px)",
+          property: "@keyframes badMedia",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+              },
+            ],
+          },
+        },
+      ]}
+    />
+  );
+  expect(
+    unresolvableRoot.styleSources.some(
+      (source) => source.id === ":root:ws:style"
+    )
+  ).toBe(false);
+  expect(
+    unresolvableRoot.styleSourceSelections.some(
+      (sel) => sel.instanceId === ":root"
+    )
+  ).toBe(false);
+});
+
+test("reuses initial condition breakpoints with parenthesized or spaced syntax", () => {
+  const fragment = renderTemplate(
+    <ws.element
+      ws:tag="div"
+      ws:style={css`
+        @media (prefers-reduced-motion: reduce) {
+          animation-name: none;
+        }
+      `}
+    />,
+    undefined,
+    [
+      { id: "base", label: "Base" },
+      {
+        id: "rm",
+        label: "Reduced",
+        condition: "(prefers-reduced-motion: reduce)",
+      },
+    ]
+  );
+  expect(fragment.breakpoints).toEqual([
+    { id: "base", label: "Base" },
+    {
+      id: "rm",
+      label: "Reduced",
+      condition: "(prefers-reduced-motion: reduce)",
+    },
+  ]);
+  expect(fragment.styles[0]?.breakpointId).toBe("rm");
+});
+
+test("does not match a condition-only @media rule to a width-gated or screen-gated initial breakpoint", () => {
+  for (const existingCondition of [
+    "(min-width: 768px) and (prefers-reduced-motion: reduce)",
+    "(max-width: 600px) and (prefers-reduced-motion: reduce)",
+    "(min-width: 600px) and (max-width: 900px) and (prefers-reduced-motion: reduce)",
+    "screen and (prefers-reduced-motion: reduce)",
+  ]) {
+    const fragment = renderTemplate(
+      <ws.element
+        ws:tag="div"
+        ws:style={css`
+          @media (prefers-reduced-motion: reduce) {
+            animation-name: none;
+          }
+        `}
+      />,
+      undefined,
+      [
+        { id: "base", label: "Base" },
+        {
+          id: "gated",
+          label: "Gated",
+          condition: existingCondition,
+        },
+      ]
+    );
+    expect(fragment.styles[0]?.breakpointId, existingCondition).not.toBe(
+      "gated"
+    );
+    expect(fragment.breakpoints, existingCondition).toHaveLength(3);
+    expect(fragment.breakpoints[2], existingCondition).toEqual(
+      expect.objectContaining({
+        condition: "prefers-reduced-motion:reduce",
+      })
+    );
+  }
+});
+
+test("reuses initial condition breakpoints across casing, all qualifiers, and bare and-separated syntax", () => {
+  const single = renderTemplate(
+    <ws.element
+      ws:tag="div"
+      ws:style={css`
+        @media (prefers-reduced-motion: reduce) {
+          animation-name: none;
+        }
+      `}
+    />,
+    undefined,
+    [
+      { id: "base", label: "Base" },
+      {
+        id: "rm",
+        label: "Reduced",
+        condition: "ALL and (PREFERS-REDUCED-MOTION: REDUCE)",
+      },
+    ]
+  );
+  expect(single.breakpoints).toHaveLength(2);
+  expect(single.styles[0]?.breakpointId).toBe("rm");
+
+  const compound = renderTemplate(
+    <ws.element
+      ws:tag="div"
+      ws:style={css`
+        @media (prefers-color-scheme: dark) and (prefers-reduced-motion: reduce) {
+          animation-name: none;
+        }
+      `}
+    />,
+    undefined,
+    [
+      { id: "base", label: "Base" },
+      {
+        id: "combo",
+        label: "Dark Reduced",
+        condition:
+          "prefers-color-scheme : dark and prefers-reduced-motion: reduce",
+      },
+    ]
+  );
+  expect(compound.breakpoints).toHaveLength(2);
+  expect(compound.styles[0]?.breakpointId).toBe("combo");
+});
+
+test("repeated template tokens attach once", () => {
+  const shared = token("shared");
+  const other = token("other");
+  const fragment = renderTemplate(
+    <Body ws:tokens={[shared, other, shared]}></Body>
+  );
+  expect(fragment.styleSourceSelections).toHaveLength(1);
+  const values = fragment.styleSourceSelections[0].values;
+  expect(values).toEqual([
+    fragment.styleSources.find(
+      (source) => source.type === "token" && source.name === "other"
+    )?.id,
+    fragment.styleSources.find(
+      (source) => source.type === "token" && source.name === "shared"
+    )?.id,
   ]);
 });

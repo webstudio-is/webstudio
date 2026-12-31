@@ -465,11 +465,18 @@ test("arrow navigation reaches the Add more input and allows typing", async () =
     ).find((item) => item.textContent?.trim() === ":hover")!;
     const input = menu.querySelector<HTMLInputElement>("form input")!;
     expect(input.closest('[role="menuitem"]')).not.toBeNull();
-    await act(async () => Promise.resolve());
+    await vi.waitFor(() => {
+      expect(menu.contains(document.activeElement)).toBe(true);
+    });
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
     act(() => state.focus());
     expect(document.activeElement).toBe(state);
     await act(async () => userEvent.keyboard("{ArrowDown}"));
-    expect(document.activeElement).toBe(input);
+    await vi.waitFor(() => {
+      expect(document.activeElement).toBe(input);
+    });
     await act(async () => userEvent.keyboard("h2"));
     expect(input.value).toBe("h2");
   } finally {

@@ -40,7 +40,8 @@ import type {
   MdxTemplateReference,
   MdxTemplateResolution,
 } from "./mdx-template-resolution";
-import { createPropValue, findProp } from "./props";
+import { createPropValue } from "./props";
+import { findProp } from "./prop-utils";
 import { getHtmlAttributeType } from "./html-attribute-utils";
 import { parseMdxStaticProp, type MdxStaticPropType } from "./mdx-static-props";
 import { getMdxPropValuePathKey } from "./mdx-asset-references";

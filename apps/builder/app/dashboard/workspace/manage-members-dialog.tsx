@@ -17,7 +17,6 @@ import {
   DialogClose,
   IconButton,
   InputErrorsTooltip,
-  ScrollAreaNative,
   Select,
   Tooltip,
   PanelBanner,
@@ -621,8 +620,9 @@ export const ManageMembersDialog = ({
                 </Flex>
               </PanelBanner>
             )}
-            <ScrollAreaNative
+            <Box
               css={{
+                overflow: "auto",
                 maxHeight: 300,
                 paddingTop: isOwner ? undefined : theme.spacing[5],
               }}
@@ -642,7 +642,7 @@ export const ManageMembersDialog = ({
                   }
                 />
               </Flex>
-            </ScrollAreaNative>
+            </Box>
           </Flex>
           <DialogActions>
             <Flex justify="between" align="center" grow>

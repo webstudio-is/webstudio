@@ -1,7 +1,8 @@
-import { describe, test, expect } from "vitest";
+import { afterEach, describe, test, expect, vi } from "vitest";
 import type { Breakpoint, StyleDecl, WsComponentMeta } from "@webstudio-is/sdk";
 import type { StyleValue } from "@webstudio-is/css-engine";
-import { __testing__ } from "./inflator";
+import { inflatedAttribute, idAttribute } from "@webstudio-is/react-sdk";
+import { __testing__, inflateInstance } from "./inflator";
 
 const {
   getInstanceSize,
@@ -415,5 +416,162 @@ describe("extractInstanceIdsFromChanges", () => {
         ]),
       ])
     ).toEqual(["a"]);
+  });
+});
+
+describe("grid-animated Accordion and Collapsible inflation", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+    document.querySelector("#ws-inflator")?.remove();
+  });
+
+  const mountCollapsibleStyle = () => {
+    const style = document.createElement("style");
+    style.textContent = `
+      .panel {
+        display: grid;
+        overflow: hidden;
+      }
+      .panel[data-state="closed"] {
+        grid-template-rows: 0fr;
+        visibility: hidden;
+      }
+      .panel[data-state="open"] {
+        grid-template-rows: 1fr;
+        visibility: visible;
+      }
+      .panel-inner {
+        min-height: 0;
+        overflow: hidden;
+      }
+      @keyframes test-expand-down {
+        from {
+          grid-template-rows: 0fr;
+        }
+        to {
+          grid-template-rows: 1fr;
+        }
+      }
+      .panel-animating[data-state="open"] {
+        animation: test-expand-down 200ms linear;
+      }
+    `;
+    document.body.appendChild(style);
+  };
+
+  test("does not inflate closed 0fr grid rows or their direct text-only Box child while preserving open empty grid inflation", () => {
+    mountCollapsibleStyle();
+    document.body.innerHTML += `
+      <div ${idAttribute}="root">
+        <div ${idAttribute}="closed-panel" class="panel" data-state="closed">
+          <div ${idAttribute}="closed-inner" class="panel-inner">Hidden</div>
+        </div>
+        <div ${idAttribute}="open-empty-panel" class="panel" data-state="open"></div>
+      </div>
+    `;
+
+    inflateInstance("root", true);
+
+    const closedPanel = document.querySelector<HTMLElement>(
+      `[${idAttribute}="closed-panel"]`
+    )!;
+    const closedInner = document.querySelector<HTMLElement>(
+      `[${idAttribute}="closed-inner"]`
+    )!;
+    const openEmptyPanel = document.querySelector<HTMLElement>(
+      `[${idAttribute}="open-empty-panel"]`
+    )!;
+
+    expect(closedPanel.style.gridTemplateRows).toBe("");
+    expect(closedPanel.hasAttribute("data-ws-grid-inflated")).toBe(false);
+    expect(closedPanel.getBoundingClientRect().height).toBe(0);
+    expect(closedInner.hasAttribute(inflatedAttribute)).toBe(false);
+
+    expect(openEmptyPanel.style.gridTemplateRows).toBe("minmax(75px, 0px)");
+    expect(openEmptyPanel.hasAttribute("data-ws-grid-inflated")).toBe(true);
+    expect(openEmptyPanel.getAttribute(inflatedAttribute)).toBe("h");
+  });
+
+  test("does not clamp or height-inflate Accordion content during closed state or active expand-down animation while preserving visible AccordionTrigger descendants", () => {
+    mountCollapsibleStyle();
+    document.body.innerHTML += `
+      <div ${idAttribute}="root">
+        <div ${idAttribute}="accordion-item" data-state="closed">
+          <h3 ${idAttribute}="accordion-header" data-state="closed" style="display: flex;">
+            <button ${idAttribute}="accordion-trigger" data-state="closed" style="display: flex; align-items: center;">
+              <span>Is it accessible?</span>
+              <div ${idAttribute}="trigger-empty-box" style="width: 16px;"></div>
+            </button>
+          </h3>
+          <div ${idAttribute}="accordion-content" class="panel" data-state="closed">
+            <div ${idAttribute}="content-box" class="panel-inner">Yes. It adheres to the WAI-ARIA design pattern.</div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    inflateInstance("root", true);
+
+    const triggerEmptyBox = document.querySelector<HTMLElement>(
+      `[${idAttribute}="trigger-empty-box"]`
+    )!;
+    const accordionContent = document.querySelector<HTMLElement>(
+      `[${idAttribute}="accordion-content"]`
+    )!;
+    const contentBox = document.querySelector<HTMLElement>(
+      `[${idAttribute}="content-box"]`
+    )!;
+
+    // Visible trigger descendant inside a closed AccordionItem must still height-inflate.
+    expect(triggerEmptyBox.getAttribute(inflatedAttribute)).toBe("h");
+    // Closed 0fr grid panel and its text-only Box child must not inflate.
+    expect(accordionContent.style.gridTemplateRows).toBe("");
+    expect(accordionContent.hasAttribute("data-ws-grid-inflated")).toBe(false);
+    expect(contentBox.hasAttribute(inflatedAttribute)).toBe(false);
+
+    // Opening starts expand-down at 0fr: neither panel nor child is clamped/collapsed.
+    accordionContent.setAttribute("data-state", "open");
+    accordionContent.classList.add("panel-animating");
+    expect(window.getComputedStyle(accordionContent).gridTemplateRows).toBe(
+      "0px"
+    );
+    expect(accordionContent.getAnimations().length).toBeGreaterThan(0);
+    inflateInstance("content-box", true);
+
+    expect(accordionContent.style.gridTemplateRows).toBe("");
+    expect(accordionContent.hasAttribute("data-ws-grid-inflated")).toBe(false);
+    expect(contentBox.hasAttribute(inflatedAttribute)).toBe(false);
+
+    // At rest after animation finishes, content renders at natural height without inflation.
+    accordionContent.classList.remove("panel-animating");
+    inflateInstance("content-box", true);
+    expect(accordionContent.style.gridTemplateRows).toBe("");
+    expect(accordionContent.hasAttribute("data-ws-grid-inflated")).toBe(false);
+    expect(contentBox.hasAttribute(inflatedAttribute)).toBe(false);
+    expect(contentBox.getBoundingClientRect().height).toBeGreaterThan(0);
+  });
+
+  test("skips getAnimations and omits data-ws-grid-inflated on normal grids with non-zero tracks", () => {
+    document.body.innerHTML = `
+      <div ${idAttribute}="root">
+        <div ${idAttribute}="normal-grid" style="display: grid; grid-template-columns: 100px; grid-template-rows: 40px;">
+          <div ${idAttribute}="visible-leaf" style="height: 40px;">Visible content</div>
+        </div>
+      </div>
+    `;
+
+    const getAnimationsSpy = vi.spyOn(Element.prototype, "getAnimations");
+    try {
+      inflateInstance("root", true);
+      const normalGrid = document.querySelector<HTMLElement>(
+        `[${idAttribute}="normal-grid"]`
+      )!;
+      expect(getAnimationsSpy).not.toHaveBeenCalled();
+      expect(normalGrid.hasAttribute("data-ws-grid-inflated")).toBe(false);
+      expect(normalGrid.style.gridTemplateColumns).toBe("100px");
+      expect(normalGrid.style.gridTemplateRows).toBe("40px");
+    } finally {
+      getAnimationsSpy.mockRestore();
+    }
   });
 });

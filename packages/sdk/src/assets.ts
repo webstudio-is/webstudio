@@ -157,6 +157,7 @@ const assetFileTypes = {
   ),
 
   // Code
+  frag: textFile("text/x-glsl", "plain"),
   txt: textFile("text/plain", "plain"),
   md: textFile("text/markdown", "markdown"),
   mdx: textFile("text/mdx", "markdown"),
@@ -167,8 +168,12 @@ const assetFileTypes = {
   html: textFile("text/html", "html"),
   xml: textFile("application/xml", "xml"),
 
+  // Animations
+  riv: binaryFile("application/vnd.rive"),
+
   // Archives
   zip: binaryFile("application/zip"),
+  lottie: binaryFile("application/zip+dotlottie"),
   rar: binaryFile("application/vnd.rar"),
 
   // Audio

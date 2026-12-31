@@ -4,6 +4,7 @@ import {
   acceptFileTypeSpecifier,
   validateFiles,
   acceptUploadType,
+  groupFilesByAssetType,
 } from "./asset-upload";
 
 const toastError = vi.spyOn(toast, "error").mockImplementation(() => "");
@@ -149,6 +150,17 @@ describe("acceptFileTypeSpecifier", () => {
 });
 
 describe("acceptUploadType", () => {
+  test("accepts only .frag uploads for Shader regardless of browser MIME", () => {
+    const file = new File(["#version 300 es"], "water.FRAG", {
+      type: "text/plain",
+    });
+    expect(acceptUploadType("file", ".frag", file)).toBe(true);
+    expect(acceptUploadType("file", ".frag", new File([], "water.glsl"))).toBe(
+      false
+    );
+    expect(groupFilesByAssetType([file]).get("file")).toEqual([file]);
+  });
+
   test("uses custom accept string when provided", () => {
     const jpegFile = new File([], "image.jpg", { type: "image/jpeg" });
     const pdfFile = new File([], "document.pdf", { type: "application/pdf" });

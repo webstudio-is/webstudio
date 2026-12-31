@@ -13,7 +13,10 @@ import {
   coreMetas,
   generateCss,
 } from "@webstudio-is/sdk";
-import { generateManagedFormComponent } from "@webstudio-is/react-sdk";
+import {
+  createAnimationBindingPolicy,
+  generateManagedFormComponent,
+} from "@webstudio-is/react-sdk";
 import { renderTemplate, type TemplateMeta } from "@webstudio-is/template";
 
 export type StoryTemplate = {
@@ -80,8 +83,13 @@ const getStoriesImports = ({
   usedRuntimeHelpers,
 }: {
   hasState: boolean;
-  usedRuntimeHelpers: Set<"renderText" | "formatManagedFormErrors">;
+  usedRuntimeHelpers: Set<
+    "renderText" | "formatManagedFormErrors" | "AnimationBindings"
+  >;
 }) =>
+  (usedRuntimeHelpers.has("AnimationBindings")
+    ? 'import { AnimationBindings } from "@webstudio-is/sdk-components-react/player-progress";\n'
+    : "") +
   (usedRuntimeHelpers.has("renderText")
     ? `import { renderText } from "@webstudio-is/react-sdk/runtime";\n`
     : "") +
@@ -256,6 +264,7 @@ export const generateStories = async ({
       "useState",
       "renderText",
       "formatManagedFormErrors",
+      "AnimationBindings",
     ]);
     const componentImports = generateComponentImports({
       scope,
@@ -263,9 +272,10 @@ export const generateStories = async ({
       components,
     });
     const usedRuntimeHelpers = new Set<
-      "renderText" | "formatManagedFormErrors"
+      "renderText" | "formatManagedFormErrors" | "AnimationBindings"
     >();
     const component = generateManagedFormComponent({
+      policy: createAnimationBindingPolicy({ instances, props, scope }),
       usedRuntimeHelpers,
       classesMap: classes,
       scope,

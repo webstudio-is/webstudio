@@ -26,7 +26,12 @@ const localUploadAssetsInput = z.object({
 const localUpdateAssetContentInput = z
   .object({
     assetId: z.string().min(1),
-    expectedName: z.string().min(1),
+    expectedName: z
+      .string()
+      .min(1)
+      .describe(
+        "Use the current stored asset name from get-asset or list-assets as expectedName; the display name from asset queries is not accepted."
+      ),
     extension: z.string().min(1).optional(),
     path: z.string().min(1).optional(),
     content: z.string().optional(),

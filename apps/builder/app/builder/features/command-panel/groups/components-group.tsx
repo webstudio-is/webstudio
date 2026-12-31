@@ -88,7 +88,9 @@ export const ComponentsGroup = ({
               value={catalogId}
               onSelect={() => {
                 closeCommandPanel();
-                void insertWebstudioComponentAt(component);
+                void insertWebstudioComponentAt(component).catch((error) => {
+                  console.error(error);
+                });
               }}
             >
               <Flex gap={2}>

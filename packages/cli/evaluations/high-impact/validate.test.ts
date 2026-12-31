@@ -26,6 +26,7 @@ import {
 } from "./font-assets-fixture";
 import { markdownBlogFixtureDocuments } from "./markdown-blog-fixture";
 import { getMcpTraceRequest, getMcpTraceResponse } from "./mcp-trace-proxy";
+import { getInstanceFingerprint } from "./evaluation-trace-contract";
 import { evaluateHighImpactOutcome, type EvaluationToolCall } from "./validate";
 
 const clone = <Value>(value: Value): Value => structuredClone(value);
@@ -786,7 +787,7 @@ describe("managed Form evaluation", () => {
     ).toBe("failed");
   });
 
-  test("accepts contact heading text inside an inline child", () => {
+  test("accepts contact heading and introduction text inside inline children", () => {
     const project = addManagedContactPage();
     const heading = project.instances.find(
       ({ id }) => id === "contact-heading"
@@ -798,12 +799,45 @@ describe("managed Form evaluation", () => {
       children: heading.children,
     });
     heading.children = [{ type: "id", value: "heading-text" }];
+    const intro = project.instances.find(({ id }) => id === "contact-intro")!;
+    project.instances.push({
+      id: "intro-text",
+      component: "ws:element",
+      tag: "span",
+      children: intro.children,
+    });
+    intro.children = [{ type: "id", value: "intro-text" }];
     const result = evaluateHighImpactOutcome({
       fixture: managedFormAuthoringFixture,
       project,
       toolCalls: managedFormCalls(),
     });
     expect(result.checks.contactPage).toBe("passed");
+  });
+
+  test("finds the requested heading regardless of instance storage order", () => {
+    const project = addManagedContactPage();
+    project.instances.unshift({
+      id: "empty-heading",
+      component: "ws:element",
+      tag: "h1",
+      children: [],
+    });
+    project.instances
+      .find(({ id }) => id === "contact-root")!
+      .children.push({
+        type: "id",
+        value: "empty-heading",
+      });
+    const check = () =>
+      evaluateHighImpactOutcome({
+        fixture: managedFormAuthoringFixture,
+        project,
+        toolCalls: managedFormCalls(),
+      }).checks.contactPage;
+    expect(check()).toBe("passed");
+    project.instances.find(({ id }) => id === "contact-heading")!.children = [];
+    expect(check()).toBe("failed");
   });
 
   test("accepts harmless formatting in unchanged Email expressions", () => {
@@ -1118,9 +1152,58 @@ describe("managed Form evaluation", () => {
 });
 
 describe("Form modes evaluation", () => {
-  test("recognizes labeled MCP instances and the native Element form tag", () => {
+  test.each([
+    [
+      "template",
+      [{ name: "templates.get", arguments: { inspectsFormTemplate: true } }],
+      "passed",
+    ],
+    [
+      "inserted instances",
+      ["mode-contact", "mode-search", "mode-native"].map((id) => ({
+        name: "inspect-instance",
+        arguments: { instanceFingerprint: getInstanceFingerprint(id) },
+      })),
+      "passed",
+    ],
+    [
+      "only one inserted instance",
+      Array.from({ length: 3 }, () => ({
+        name: "inspect-instance",
+        arguments: {
+          instanceFingerprint: getInstanceFingerprint("mode-contact"),
+        },
+      })),
+      "failed",
+    ],
+    [
+      "a failed instance inspection",
+      ["mode-contact", "mode-search", "mode-native"].map((id) => ({
+        name: "inspect-instance",
+        arguments: { instanceFingerprint: getInstanceFingerprint(id) },
+        isError: id === "mode-native",
+      })),
+      "failed",
+    ],
+    ["an unrelated template", [{ name: "templates.get" }], "failed"],
+  ])("checks discovery after inspecting %s", (_kind, inspections, expected) => {
     const project = clone(formModesAuthoringFixture.project);
+    project.pages.push({
+      id: "mode-page",
+      name: "Form modes",
+      path: "/form-modes",
+      rootInstanceId: "mode-root",
+    });
     project.instances.push(
+      {
+        id: "mode-root",
+        component: "Body",
+        children: [
+          { type: "id", value: "mode-contact" },
+          { type: "id", value: "mode-search" },
+          { type: "id", value: "mode-native" },
+        ],
+      },
       {
         id: "mode-contact",
         component: "ResourceForm",
@@ -1188,16 +1271,17 @@ describe("Form modes evaluation", () => {
           name: "components.search",
           arguments: { searchesForElement: true },
         },
-        { name: "templates.get" },
-        { name: "insert-component" },
-        { name: "insert-component" },
+        ...inspections,
+        { name: "insert-component", arguments: { insertsFormTemplate: true } },
+        { name: "insert-component", arguments: { insertsFormTemplate: true } },
         { name: "insert-component" },
       ],
     });
     expect(result.checks.resourceFormMode).toBe("passed");
     expect(result.checks.navigationFormMode).toBe("passed");
     expect(result.checks.nativeFormMode).toBe("passed");
-    expect(result.checks.formModesRegistryDiscovery).toBe("passed");
+    expect(result.checks.formLabels).toBe("passed");
+    expect(result.checks.formModesRegistryDiscovery).toBe(expected);
   });
 });
 
@@ -2256,6 +2340,15 @@ describe("design-input evaluation", () => {
 describe("Form modes authoring evaluation", () => {
   const project = (): EvaluationProject => ({
     ...formModesAuthoringFixture.project,
+    pages: [
+      ...formModesAuthoringFixture.project.pages,
+      {
+        id: "form-modes",
+        name: "Form modes",
+        path: "/form-modes",
+        rootInstanceId: "form-root",
+      },
+    ],
     instances: [
       {
         id: "contact",
@@ -2275,6 +2368,15 @@ describe("Form modes authoring evaluation", () => {
         tag: "form",
         label: "Native",
         children: [],
+      },
+      {
+        id: "form-root",
+        component: "Body",
+        children: [
+          { type: "id", value: "contact" },
+          { type: "id", value: "search" },
+          { type: "id", value: "native" },
+        ],
       },
     ],
     props: [
@@ -2303,8 +2405,12 @@ describe("Form modes authoring evaluation", () => {
       name: "components.search",
       arguments: { searchesForElement: true },
     },
-    { name: "templates.get" },
-    ...Array.from({ length: 3 }, () => ({ name: "insert-component" })),
+    { name: "templates.get", arguments: { inspectsFormTemplate: true } },
+    ...Array.from({ length: 2 }, () => ({
+      name: "insert-component",
+      arguments: { insertsFormTemplate: true },
+    })),
+    { name: "insert-component" },
   ];
   test("accepts distinct Resource, navigation, and native forms", () => {
     const result = evaluateHighImpactOutcome({
@@ -2315,7 +2421,331 @@ describe("Form modes authoring evaluation", () => {
     expect(result.checks.resourceFormMode).toBe("passed");
     expect(result.checks.navigationFormMode).toBe("passed");
     expect(result.checks.nativeFormMode).toBe("passed");
+    expect(result.checks.formLabels).toBe("passed");
     expect(result.checks.formModesRegistryDiscovery).toBe("passed");
+  });
+  test.each(["contact", "search", "native"])(
+    "requires the correct label on the %s form itself",
+    (id) => {
+      const data = project();
+      const form = data.instances.find((instance) => instance.id === id)!;
+      const label = form.label!;
+      delete form.label;
+      data.instances
+        .find((instance) => instance.id === "form-root")!
+        .children.push({ type: "text", value: "Contact • Search • Native" });
+      data.props.push({
+        id: "unrelated-label",
+        instanceId: id,
+        name: "label",
+        type: "string",
+        value: label,
+      });
+      const evaluate = () =>
+        evaluateHighImpactOutcome({
+          fixture: formModesAuthoringFixture,
+          project: data,
+          toolCalls: calls,
+        }).checks.formLabels;
+      expect(evaluate()).toBe("failed");
+      data.props.push({
+        id: "dynamic-label",
+        instanceId: id,
+        name: "aria-label",
+        type: "expression",
+        value: label,
+      });
+      expect(evaluate()).toBe("failed");
+      form.label = id === "search" ? "Contact" : "Search";
+      expect(evaluate()).toBe("failed");
+    }
+  );
+  test("requires a named search input inside the Search form", () => {
+    const data = project();
+    const evaluate = () =>
+      evaluateHighImpactOutcome({
+        fixture: formModesAuthoringFixture,
+        project: data,
+        toolCalls: calls,
+      }).checks.searchInput;
+
+    expect(evaluate()).toBe("failed");
+    data.instances.push({ id: "query", component: "Input", children: [] });
+    data.instances
+      .find(({ id }) => id === "search")!
+      .children.push({
+        type: "id",
+        value: "query",
+      });
+    data.props.push(
+      {
+        id: "query-name",
+        instanceId: "query",
+        name: "name",
+        type: "string",
+        value: "q",
+      },
+      {
+        id: "query-type",
+        instanceId: "query",
+        name: "type",
+        type: "string",
+        value: "search",
+      }
+    );
+    expect(evaluate()).toBe("passed");
+    data.props.find(({ id }) => id === "query-name")!.value = "";
+    expect(evaluate()).toBe("failed");
+    data.props.find(({ id }) => id === "query-name")!.value = "name";
+    data.props.find(({ id }) => id === "query-type")!.value = "text";
+    expect(evaluate()).toBe("passed");
+    data.props.find(({ id }) => id === "query-type")!.value = "email";
+    expect(evaluate()).toBe("failed");
+    data.props.find(({ id }) => id === "query-type")!.value = "text";
+    data.props.find(({ id }) => id === "query-name")!.value = "q";
+    expect(evaluate()).toBe("passed");
+    data.props.find(({ id }) => id === "query-type")!.value = "hidden";
+    expect(evaluate()).toBe("failed");
+    data.props.find(({ id }) => id === "query-type")!.value = "text";
+    data.props.push({
+      id: "query-disabled",
+      instanceId: "query",
+      name: "disabled",
+      type: "boolean",
+      value: true,
+    });
+    expect(evaluate()).toBe("failed");
+    data.props.find(({ id }) => id === "query-disabled")!.value = false;
+    data.props.push({
+      id: "query-readonly",
+      instanceId: "query",
+      name: "readOnly",
+      type: "boolean",
+      value: true,
+    });
+    expect(evaluate()).toBe("failed");
+    data.props.find(({ id }) => id === "query-readonly")!.value = false;
+    data.instances.find(({ id }) => id === "search")!.children = [];
+    data.instances
+      .find(({ id }) => id === "contact")!
+      .children.push({
+        type: "id",
+        value: "query",
+      });
+    expect(evaluate()).toBe("failed");
+  });
+  test("rejects Search forms that require unrelated fields to submit", () => {
+    const data = project();
+    data.instances.push(
+      { id: "query", component: "Input", children: [] },
+      { id: "email", component: "Input", children: [] }
+    );
+    data.instances
+      .find(({ id }) => id === "search")!
+      .children.push(
+        { type: "id", value: "query" },
+        { type: "id", value: "email" }
+      );
+    data.props.push(
+      {
+        id: "query-name",
+        instanceId: "query",
+        name: "name",
+        type: "string",
+        value: "q",
+      },
+      {
+        id: "email-required",
+        instanceId: "email",
+        name: "required",
+        type: "boolean",
+        value: true,
+      }
+    );
+    const evaluate = () =>
+      evaluateHighImpactOutcome({
+        fixture: formModesAuthoringFixture,
+        project: data,
+        toolCalls: calls,
+      }).checks.searchSubmission;
+    expect(evaluate()).toBe("failed");
+    data.props.find(({ id }) => id === "email-required")!.value = false;
+    expect(evaluate()).toBe("passed");
+    data.props.push(
+      {
+        id: "query-required",
+        instanceId: "query",
+        name: "required",
+        type: "boolean",
+        value: true,
+      },
+      {
+        id: "email-name",
+        instanceId: "email",
+        name: "name",
+        type: "string",
+        value: "filter",
+      }
+    );
+    expect(evaluate()).toBe("passed");
+    data.props.find(({ id }) => id === "query-required")!.value = false;
+    data.props.find(({ id }) => id === "email-required")!.value = true;
+    data.props.push({
+      id: "query-type",
+      instanceId: "query",
+      name: "type",
+      type: "string",
+      value: "search",
+    });
+    expect(evaluate()).toBe("failed");
+    for (const name of ["disabled", "readOnly"]) {
+      data.props.push({
+        id: `query-${name}`,
+        instanceId: "query",
+        name,
+        type: "boolean",
+        value: true,
+      });
+      expect(evaluate()).toBe("failed");
+      data.props.pop();
+    }
+  });
+  test("ignores statically removed search fields and their descendants", () => {
+    const data = project();
+    data.instances.push(
+      { id: "query", component: "Input", children: [] },
+      {
+        id: "removed",
+        component: "Element",
+        children: [{ type: "id", value: "email" }],
+      },
+      { id: "email", component: "Input", children: [] }
+    );
+    data.instances
+      .find(({ id }) => id === "search")!
+      .children.push(
+        { type: "id", value: "query" },
+        { type: "id", value: "removed" }
+      );
+    data.props.push(
+      {
+        id: "query-name",
+        instanceId: "query",
+        name: "name",
+        type: "string",
+        value: "q",
+      },
+      {
+        id: "email-required",
+        instanceId: "email",
+        name: "required",
+        type: "boolean",
+        value: true,
+      },
+      {
+        id: "removed-show",
+        instanceId: "removed",
+        name: "data-ws-show",
+        type: "boolean",
+        value: false,
+      }
+    );
+    const evaluate = () =>
+      evaluateHighImpactOutcome({
+        fixture: formModesAuthoringFixture,
+        project: data,
+        toolCalls: calls,
+      }).checks;
+    expect(evaluate().searchSubmission).toBe("passed");
+    data.props.find(({ id }) => id === "removed-show")!.value = true;
+    expect(evaluate().searchSubmission).toBe("failed");
+    data.props.find(({ id }) => id === "removed-show")!.instanceId = "query";
+    data.props.find(({ id }) => id === "removed-show")!.value = false;
+    expect(evaluate().searchInput).toBe("failed");
+  });
+  test("rejects a search form inside a statically removed ancestor", () => {
+    const data = project();
+    data.instances.push(
+      { id: "query", component: "Input", children: [] },
+      {
+        id: "wrapper",
+        component: "Element",
+        children: [{ type: "id", value: "search" }],
+      }
+    );
+    data.instances
+      .find(({ id }) => id === "search")!
+      .children.push({ type: "id", value: "query" });
+    const root = data.instances.find(({ id }) => id === "form-root")!;
+    root.children.find((child) => child.value === "search")!.value = "wrapper";
+    data.props.push(
+      {
+        id: "query-name",
+        instanceId: "query",
+        name: "name",
+        type: "string",
+        value: "q",
+      },
+      {
+        id: "wrapper-show",
+        instanceId: "wrapper",
+        name: "data-ws-show",
+        type: "boolean",
+        value: false,
+      }
+    );
+    const checks = evaluateHighImpactOutcome({
+      fixture: formModesAuthoringFixture,
+      project: data,
+      toolCalls: calls,
+    }).checks;
+    expect(checks.searchInput).toBe("failed");
+    expect(checks.searchSubmission).toBe("failed");
+  });
+  test("finds the visible search form when a hidden form comes first", () => {
+    const data = project();
+    data.instances.unshift({
+      id: "hidden-search",
+      component: "ResourceForm",
+      children: [],
+    });
+    data.instances.push({ id: "query", component: "Input", children: [] });
+    data.instances
+      .find(({ id }) => id === "search")!
+      .children.push({ type: "id", value: "query" });
+    data.instances
+      .find(({ id }) => id === "form-root")!
+      .children.unshift({ type: "id", value: "hidden-search" });
+    data.props.push(
+      {
+        id: "hidden-action",
+        instanceId: "hidden-search",
+        name: "action",
+        type: "json",
+        value: [],
+      },
+      {
+        id: "hidden-show",
+        instanceId: "hidden-search",
+        name: "data-ws-show",
+        type: "boolean",
+        value: false,
+      },
+      {
+        id: "query-name",
+        instanceId: "query",
+        name: "name",
+        type: "string",
+        value: "q",
+      }
+    );
+    const checks = evaluateHighImpactOutcome({
+      fixture: formModesAuthoringFixture,
+      project: data,
+      toolCalls: calls,
+    }).checks;
+    expect(checks.searchInput).toBe("passed");
+    expect(checks.searchSubmission).toBe("passed");
   });
   test("rejects the legacy identity and navigation with connected actions", () => {
     const invalid = project();

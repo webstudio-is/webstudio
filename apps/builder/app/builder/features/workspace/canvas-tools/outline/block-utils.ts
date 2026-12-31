@@ -108,7 +108,8 @@ export const insertListItemAt = async (listItemSelector: InstanceSelector) => {
 
   const fragment = extractWebstudioFragment(
     getWebstudioData(),
-    listItemSelector[0]
+    listItemSelector[0],
+    { includeRootKeyframes: false }
   );
 
   const [listItemInstance] = fragment.instances;
@@ -162,7 +163,8 @@ export const insertTemplateAt = async ({
 
   const fragment = extractWebstudioFragment(
     getWebstudioData(),
-    templateSelector[0]
+    templateSelector[0],
+    { includeRootKeyframes: false }
   );
 
   const parentSelector = findBlockContentSelector({ anchor, instances });

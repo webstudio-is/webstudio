@@ -42,4 +42,28 @@ describe("parseMediaCondition", () => {
     expect(parseMediaCondition("")).toBeUndefined();
     expect(parseMediaCondition(":::")).toBeUndefined();
   });
+
+  test("returns undefined for compound, negated, comma-list, and media-type-qualified conditions", () => {
+    expect(
+      parseMediaCondition(
+        "(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)"
+      )
+    ).toBeUndefined();
+    expect(
+      parseMediaCondition(
+        "(prefers-reduced-motion: reduce), (prefers-color-scheme: dark)"
+      )
+    ).toBeUndefined();
+    expect(
+      parseMediaCondition(
+        "(prefers-reduced-motion: reduce) or (prefers-color-scheme: dark)"
+      )
+    ).toBeUndefined();
+    expect(
+      parseMediaCondition("not (prefers-color-scheme: dark)")
+    ).toBeUndefined();
+    expect(
+      parseMediaCondition("screen and (prefers-color-scheme: dark)")
+    ).toBeUndefined();
+  });
 });

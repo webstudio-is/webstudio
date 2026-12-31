@@ -56,11 +56,13 @@ export type BrowserScreenshotOptions = {
   waitUntil: ScreenshotWaitUntil;
   prepareExpression?: string;
   waitForSelector?: string;
+  waitForWebGL?: string;
   failForSelector?: string;
   waitForFonts?: boolean;
   waitForTimeout: number;
   finalizeExpression?: string;
   timeout: number;
+  reportedTimeout?: number;
   startupTimeout?: number;
   format?: "png" | "jpeg" | "webp";
   quality?: number;
@@ -79,6 +81,7 @@ export type BrowserFormSubmitOptions = {
   values: readonly BrowserFormValue[];
   submitter?: string;
   timeout: number;
+  reportedTimeout?: number;
 };
 
 export type BrowserFormSubmitResult = {
@@ -166,23 +169,74 @@ const lifecycleEventByWaitUntil: Record<ScreenshotWaitUntil, string> = {
   networkidle: "networkIdle",
 };
 
-const delay = (ms: number) =>
-  new Promise<void>((resolveDelay) => setTimeout(resolveDelay, ms));
+const delay = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolveDelay, rejectDelay) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolveDelay();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      rejectDelay(
+        new BrowserSessionClosedError("Browser screenshot session was closed.")
+      );
+    };
+    if (signal?.aborted) {
+      onAbort();
+    } else {
+      signal?.addEventListener("abort", onAbort, { once: true });
+    }
+  });
 
 const createTimeoutError = (message: string, timeout: number) =>
   Object.assign(new Error(`${message} within ${timeout}ms.`), {
     code: "SCREENSHOT_TIMEOUT",
   });
 
+const isScreenshotTimeoutError = (
+  error: unknown
+): error is Error & { code: "SCREENSHOT_TIMEOUT" } =>
+  error instanceof Error &&
+  "code" in error &&
+  error.code === "SCREENSHOT_TIMEOUT";
+
 const withDeadline = async <Result>(
   promise: Promise<Result>,
-  message: string,
+  message: string | (() => string),
   timeout: number,
   reportedTimeout = timeout
 ): Promise<Result> =>
   await withTimeout(promise, timeout, () =>
-    createTimeoutError(message, reportedTimeout)
+    createTimeoutError(
+      typeof message === "function" ? message() : message,
+      reportedTimeout
+    )
   );
+
+const withAbort = async <Result>(
+  promise: Promise<Result>,
+  signal: AbortSignal
+) => {
+  if (signal.aborted) {
+    throw new BrowserSessionClosedError(
+      "Browser screenshot session was closed."
+    );
+  }
+  let removeAbortListener = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    const onAbort = () =>
+      reject(
+        new BrowserSessionClosedError("Browser screenshot session was closed.")
+      );
+    signal.addEventListener("abort", onAbort, { once: true });
+    removeAbortListener = () => signal.removeEventListener("abort", onAbort);
+  });
+  try {
+    return await Promise.race([promise, aborted]);
+  } finally {
+    removeAbortListener();
+  }
+};
 
 const measureDuration = async <Result>(operation: () => Promise<Result>) => {
   const startedAt = Date.now();
@@ -379,28 +433,56 @@ class CdpSession {
 const waitForDevToolsPort = async (
   userDataDir: string,
   dependencies: BrowserScreenshotDependencies,
-  timeout: number
+  timeout: number,
+  reportedTimeout = timeout,
+  signal?: AbortSignal
 ) => {
   const portFile = join(userDataDir, "DevToolsActivePort");
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
+    if (signal?.aborted) {
+      throw new BrowserSessionClosedError(
+        "Browser screenshot session was closed."
+      );
+    }
     try {
       const [port, browserPath] = (
-        await dependencies.readFile(portFile, "utf8")
+        await withDeadline(
+          signal === undefined
+            ? dependencies.readFile(portFile, "utf8")
+            : withAbort(dependencies.readFile(portFile, "utf8"), signal),
+          "Browser DevTools endpoint was not created",
+          Math.max(1, deadline - Date.now()),
+          reportedTimeout
+        )
       )
         .trim()
         .split(/\r?\n/);
       if (port !== undefined && browserPath !== undefined) {
         return { port, browserPath };
       }
-    } catch {
+    } catch (error) {
+      if (signal?.aborted) {
+        throw new BrowserSessionClosedError(
+          "Browser screenshot session was closed."
+        );
+      }
+      if (isScreenshotTimeoutError(error)) {
+        throw error;
+      }
+      if (Date.now() >= deadline) {
+        throw createTimeoutError(
+          "Browser DevTools endpoint was not created",
+          reportedTimeout
+        );
+      }
       // Chromium creates DevToolsActivePort asynchronously.
     }
-    await delay(Math.min(50, Math.max(0, deadline - Date.now())));
+    await delay(Math.min(50, Math.max(0, deadline - Date.now())), signal);
   }
   throw createTimeoutError(
     "Browser DevTools endpoint was not created",
-    timeout
+    reportedTimeout
   );
 };
 
@@ -561,34 +643,138 @@ const navigateAndWaitForLifecycle = async (
   }
 };
 
-const waitForSelector = async (
-  cdp: CdpSession,
-  selector: string,
-  timeout: number,
-  reportedTimeout = timeout
-) => {
-  const deadline = Date.now() + timeout;
+// Installed only on the capture target, before a paused canvas can draw its
+// only frame. Keep the observations off the DOM and scoped to the requested host.
+const observeWebGL = (selector: string) => {
+  const states = new WeakMap<
+    Element,
+    { canvas: HTMLCanvasElement; ready: () => boolean | string }
+  >();
+  const prototype = HTMLCanvasElement.prototype;
+  prototype.getContext = new Proxy(prototype.getContext, {
+    apply(getContext, canvas: HTMLCanvasElement, args) {
+      const context = Reflect.apply(getContext, canvas, args);
+      if (args[0] !== "webgl2") {
+        return context;
+      }
+      const host = canvas.closest(selector);
+      if (!host || states.get(host)?.canvas === canvas) {
+        return context;
+      }
+      const gl = context as WebGL2RenderingContext | null;
+      if (!gl) {
+        states.set(host, { canvas, ready: () => "WEBGL_UNAVAILABLE" });
+        return context;
+      }
+      let frame: boolean | string = false;
+      states.set(host, {
+        canvas,
+        ready() {
+          if (!host.contains(canvas) || gl.isContextLost()) {
+            return "WEBGL_RENDER_FAILED";
+          }
+          return canvas.clientWidth > 0 && canvas.clientHeight > 0 && frame;
+        },
+      });
+      // Check the draw itself. Programs can be unbound after drawing and
+      // intermediate passes may render only into an offscreen framebuffer.
+      const restore: (() => void)[] = [];
+      for (const name of ["drawArrays", "drawElements"] as const) {
+        const original = Object.getOwnPropertyDescriptor(gl, name);
+        const observer = new Proxy(gl[name], {
+          apply(method, receiver, values) {
+            const result = Reflect.apply(method, receiver, values);
+            const count = values[name === "drawArrays" ? 2 : 1];
+            if (
+              frame === false &&
+              count > 0 &&
+              gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING) === null
+            ) {
+              // getError() would consume errors belonging to the page.
+              const program = gl.getParameter(gl.CURRENT_PROGRAM);
+              frame =
+                (program && gl.getProgramParameter(program, gl.LINK_STATUS)) ||
+                "WEBGL_RENDER_FAILED";
+              for (const reset of restore) {
+                reset();
+              }
+            }
+            return result;
+          },
+        });
+        Reflect.set(gl, name, observer);
+        restore.push(() => {
+          if (gl[name] !== observer) {
+            return;
+          }
+          if (original) {
+            Reflect.defineProperty(gl, name, original);
+          } else {
+            Reflect.deleteProperty(gl, name);
+          }
+        });
+      }
+      return context;
+    },
+  });
+  Object.assign(window, {
+    __webstudioWebGLReady(host: Element | null) {
+      host?.scrollIntoView({ block: "center", behavior: "instant" });
+      return host ? (states.get(host)?.ready() ?? false) : false;
+    },
+  });
+};
+
+const waitForSelector = async ({
+  cdp,
+  selector,
+  deadline,
+  reportedTimeout,
+  webgl = false,
+}: {
+  cdp: CdpSession;
+  selector: string;
+  deadline: number;
+  reportedTimeout: number;
+  webgl?: boolean;
+}) => {
+  const element = `document.querySelector(${JSON.stringify(selector)})`;
+  const expression = webgl
+    ? `window.__webstudioWebGLReady(${element})`
+    : `${element} !== null`;
+  const message = webgl
+    ? "WEBGL_FRAME_TIMEOUT"
+    : `Selector ${selector} was not found`;
   while (Date.now() < deadline) {
-    const result = await withDeadline(
-      cdp.send<{ result?: { value?: boolean } }>("Runtime.evaluate", {
-        expression: `document.querySelector(${JSON.stringify(
-          selector
-        )}) !== null`,
+    const { result } = await withDeadline(
+      cdp.send<{ result?: { value?: unknown } }>("Runtime.evaluate", {
+        expression,
         returnByValue: true,
       }),
-      `Selector ${selector} was not found`,
+      message,
       Math.max(1, deadline - Date.now()),
       reportedTimeout
     );
-    if (result.result?.value === true) {
+    if (result?.value === true) {
       return;
+    }
+    if (webgl && result?.value !== false) {
+      const code =
+        result?.value === "WEBGL_UNAVAILABLE"
+          ? "WEBGL_UNAVAILABLE"
+          : "WEBGL_RENDER_FAILED";
+      const message =
+        code === "WEBGL_UNAVAILABLE"
+          ? "WebGL2 is unavailable. Try a Chrome or Chromium browser with hardware acceleration enabled."
+          : "The WebGL canvas failed to render. Check the shader code and inputs.";
+      throw Object.assign(new Error(message), {
+        code,
+        issues: [{ code, path: ["waitForWebGL"], message }],
+      });
     }
     await delay(Math.min(100, Math.max(0, deadline - Date.now())));
   }
-  throw createTimeoutError(
-    `Selector ${selector} was not found`,
-    reportedTimeout
-  );
+  throw createTimeoutError(message, reportedTimeout);
 };
 
 const scrollToUrlFragment = async (
@@ -724,13 +910,7 @@ const waitForFontsAndFrames = async (
         reportedTimeout
       );
     } catch (error) {
-      if (
-        !waitForFonts ||
-        typeof error !== "object" ||
-        error === null ||
-        !("code" in error) ||
-        error.code !== "SCREENSHOT_TIMEOUT"
-      ) {
+      if (!waitForFonts || !isScreenshotTimeoutError(error)) {
         throw error;
       }
       let loadingFonts: unknown;
@@ -834,6 +1014,7 @@ const createBrowserLaunchArgs = ({
   height,
   uid,
   disableSandbox,
+  webgl,
   disableDevShmUsage,
 }: {
   userDataDir: string;
@@ -842,9 +1023,10 @@ const createBrowserLaunchArgs = ({
   uid?: number;
   disableSandbox?: boolean;
   disableDevShmUsage?: boolean;
+  webgl: boolean;
 }) => [
   "--headless=new",
-  "--disable-gpu",
+  ...(webgl ? [] : ["--disable-gpu"]),
   "--disable-background-timer-throttling",
   "--disable-backgrounding-occluded-windows",
   "--disable-renderer-backgrounding",
@@ -1648,12 +1830,43 @@ const removeBrowserProfile = async (
 const startBrowserRuntimeOnce = async (
   options: BrowserScreenshotOptions,
   dependencies: BrowserScreenshotDependencies,
-  disableDevShmUsage = false
+  startupDeadline: number,
+  reportedStartupTimeout: number,
+  signal?: AbortSignal,
+  disableDevShmUsage = false,
+  onStageMessage?: (message: string) => void
 ): Promise<BrowserRuntime> => {
-  const startupTimeout = options.startupTimeout ?? options.timeout;
-  const userDataDir = await dependencies.mkdtemp(
+  onStageMessage?.("Browser startup did not finish");
+  const userDataDirPromise = dependencies.mkdtemp(
     join(tmpdir(), "vision-browser-")
   );
+  const userDataDir = await withDeadline(
+    signal === undefined
+      ? userDataDirPromise
+      : withAbort(userDataDirPromise, signal),
+    "Browser startup did not finish",
+    Math.max(0, startupDeadline - Date.now()),
+    reportedStartupTimeout
+  ).catch((error) => {
+    void userDataDirPromise
+      .then((directory) => removeBrowserProfile(directory, dependencies))
+      .catch(() => undefined);
+    throw error;
+  });
+  if (signal?.aborted) {
+    await removeBrowserProfile(userDataDir, dependencies);
+    throw new BrowserSessionClosedError(
+      "Browser screenshot session was closed."
+    );
+  }
+  const startupTimeout = startupDeadline - Date.now();
+  if (startupTimeout <= 0) {
+    await removeBrowserProfile(userDataDir, dependencies);
+    throw createTimeoutError(
+      "Browser startup did not finish",
+      reportedStartupTimeout
+    );
+  }
   let browserProcess: BrowserProcess;
   try {
     browserProcess = dependencies.spawnBrowser(
@@ -1664,6 +1877,7 @@ const startBrowserRuntimeOnce = async (
         height: options.height,
         uid: options.uid,
         disableSandbox: options.disableSandbox,
+        webgl: options.waitForWebGL !== undefined,
         disableDevShmUsage,
       })
     );
@@ -1680,6 +1894,12 @@ const startBrowserRuntimeOnce = async (
   });
   let running = true;
   let processExit: BrowserProcessExit | undefined;
+  const startupAbortController = new AbortController();
+  const abortStartup = () => startupAbortController.abort();
+  signal?.addEventListener("abort", abortStartup, { once: true });
+  if (signal?.aborted) {
+    abortStartup();
+  }
   const browserClosed = new Promise<string | undefined>((resolveClosed) => {
     const close = (reason?: string) => {
       running = false;
@@ -1704,8 +1924,15 @@ const startBrowserRuntimeOnce = async (
     });
   });
   try {
+    onStageMessage?.("Browser DevTools endpoint was not created");
     const { port } = await Promise.race([
-      waitForDevToolsPort(userDataDir, dependencies, startupTimeout),
+      waitForDevToolsPort(
+        userDataDir,
+        dependencies,
+        startupTimeout,
+        reportedStartupTimeout,
+        startupAbortController.signal
+      ),
       browserClosed.then((reason) => {
         const diagnostic = getBrowserStartupDiagnostic(startupOutput);
         throw new BrowserSessionClosedError(
@@ -1748,6 +1975,7 @@ const startBrowserRuntimeOnce = async (
     };
     return runtime;
   } catch (error) {
+    startupAbortController.abort();
     await stopBrowserProcess({
       browserProcess,
       browserClosed,
@@ -1756,51 +1984,87 @@ const startBrowserRuntimeOnce = async (
     });
     await removeBrowserProfile(userDataDir, dependencies);
     throw error;
+  } finally {
+    signal?.removeEventListener("abort", abortStartup);
   }
 };
 
 const startBrowserRuntime = async (
   options: BrowserScreenshotOptions,
-  dependencies: BrowserScreenshotDependencies
+  dependencies: BrowserScreenshotDependencies,
+  signal?: AbortSignal,
+  onStageMessage?: (message: string) => void
 ) => {
-  try {
-    return await startBrowserRuntimeOnce(options, dependencies);
-  } catch (error) {
-    if (error instanceof BrowserSessionClosedError === false) {
+  const startupBudget = Math.min(
+    options.timeout,
+    options.startupTimeout ?? options.timeout
+  );
+  const reportedStartupTimeout =
+    startupBudget < options.timeout
+      ? startupBudget
+      : (options.reportedTimeout ?? startupBudget);
+  const startupDeadline = Date.now() + startupBudget;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return await startBrowserRuntimeOnce(
+        options,
+        dependencies,
+        startupDeadline,
+        reportedStartupTimeout,
+        signal,
+        attempt === 1 && dependencies.platform === "linux",
+        onStageMessage
+      );
+    } catch (error) {
+      if (signal?.aborted) {
+        throw error instanceof BrowserSessionClosedError
+          ? error
+          : new BrowserSessionClosedError(
+              "Browser screenshot session was closed."
+            );
+      }
+      const failure =
+        attempt === 0 &&
+        error instanceof BrowserSessionClosedError &&
+        Date.now() >= startupDeadline
+          ? createTimeoutError(
+              "Browser startup did not finish",
+              reportedStartupTimeout
+            )
+          : error;
+      if (isScreenshotTimeoutError(failure)) {
+        if (startupBudget < options.timeout) {
+          throw new BrowserStartupError(failure.message, { cause: failure });
+        }
+        throw failure;
+      }
+      if (attempt === 0 && failure instanceof BrowserSessionClosedError) {
+        continue;
+      }
       throw new BrowserStartupError(
-        error instanceof Error ? error.message : String(error),
-        { cause: error }
+        failure instanceof Error ? failure.message : String(failure),
+        {
+          cause: failure,
+          diagnostic:
+            failure instanceof BrowserSessionClosedError
+              ? failure.diagnostic
+              : undefined,
+          processExit:
+            failure instanceof BrowserSessionClosedError
+              ? failure.processExit
+              : undefined,
+        }
       );
     }
   }
-  try {
-    return await startBrowserRuntimeOnce(
-      options,
-      dependencies,
-      dependencies.platform === "linux"
-    );
-  } catch (error) {
-    throw new BrowserStartupError(
-      error instanceof Error ? error.message : String(error),
-      {
-        cause: error,
-        diagnostic:
-          error instanceof BrowserSessionClosedError
-            ? error.diagnostic
-            : undefined,
-        processExit:
-          error instanceof BrowserSessionClosedError
-            ? error.processExit
-            : undefined,
-      }
-    );
-  }
+  throw new Error("Browser startup retry loop did not return or throw.");
 };
 
 const capturePageWithBrowserRuntime = async (
   runtime: BrowserRuntime,
   optionsList: readonly BrowserScreenshotOptions[],
-  dependencies: BrowserScreenshotDependencies
+  dependencies: BrowserScreenshotDependencies,
+  sharedDeadline?: number
 ) => {
   const firstOptions = optionsList[0];
   if (firstOptions === undefined) {
@@ -1822,11 +2086,15 @@ const capturePageWithBrowserRuntime = async (
       (async () => {
         const setupStartedAt = Date.now();
         let budgetTimeout = firstOptions.timeout;
-        let deadline = setupStartedAt + budgetTimeout;
+        let reportedTimeout = firstOptions.reportedTimeout ?? budgetTimeout;
+        let deadline = Math.min(
+          setupStartedAt + budgetTimeout,
+          sharedDeadline ?? Number.POSITIVE_INFINITY
+        );
         const getRemainingTimeout = (message: string) => {
           const remaining = deadline - Date.now();
           if (remaining <= 0) {
-            throw createTimeoutError(message, budgetTimeout);
+            throw createTimeoutError(message, reportedTimeout);
           }
           return remaining;
         };
@@ -1836,14 +2104,14 @@ const capturePageWithBrowserRuntime = async (
           timeout: getRemainingTimeout(
             "Browser page target could not be created"
           ),
-          reportedTimeout: budgetTimeout,
+          reportedTimeout,
         });
         targetId = target.id;
         cdp = await CdpSession.connect(
           target.webSocketDebuggerUrl,
           dependencies,
           getRemainingTimeout("Browser DevTools connection did not open"),
-          budgetTimeout
+          reportedTimeout
         );
         const send = async <Result = unknown>(
           method: string,
@@ -1856,7 +2124,7 @@ const capturePageWithBrowserRuntime = async (
               Promise.reject(new Error("Browser DevTools session is closed.")),
             message,
             timeout ?? getRemainingTimeout(message),
-            budgetTimeout
+            reportedTimeout
           );
         };
         const redirectsByFrame = new Map<string, string[]>();
@@ -1991,13 +2259,22 @@ const capturePageWithBrowserRuntime = async (
           send("Emulation.setFocusEmulationEnabled", { enabled: true }),
           send("Page.setLifecycleEventsEnabled", { enabled: true }),
         ]);
+        if (firstOptions.waitForWebGL !== undefined) {
+          await send("Page.addScriptToEvaluateOnNewDocument", {
+            source: `(${observeWebGL})(${JSON.stringify(firstOptions.waitForWebGL)})`,
+          });
+        }
         const targetSetupMs = Date.now() - setupStartedAt;
         let previousUrl: string | undefined;
         for (const [index, options] of optionsList.entries()) {
           const viewportStartedAt = Date.now();
           if (index > 0 && options.url !== previousUrl) {
             budgetTimeout = options.timeout;
-            deadline = viewportStartedAt + budgetTimeout;
+            reportedTimeout = options.reportedTimeout ?? budgetTimeout;
+            deadline = Math.min(
+              viewportStartedAt + budgetTimeout,
+              sharedDeadline ?? Number.POSITIVE_INFINITY
+            );
           }
           await send("Emulation.setDeviceMetricsOverride", {
             width: options.width,
@@ -2027,7 +2304,7 @@ const capturePageWithBrowserRuntime = async (
                 await send<NavigationResult>("Page.navigate", {
                   url: getNavigationUrl(options),
                 }),
-              budgetTimeout
+              reportedTimeout
             );
             if (navigation.errorText !== undefined) {
               throw new Error(
@@ -2086,16 +2363,23 @@ const capturePageWithBrowserRuntime = async (
             }
           }
           const readinessStartedAt = Date.now();
+          if (options.waitForWebGL !== undefined) {
+            await waitForSelector({
+              cdp,
+              selector: options.waitForWebGL,
+              deadline,
+              reportedTimeout,
+              webgl: true,
+            });
+          }
           if (options.waitForSelector !== undefined) {
             try {
-              await waitForSelector(
+              await waitForSelector({
                 cdp,
-                options.waitForSelector,
-                getRemainingTimeout(
-                  `Selector ${options.waitForSelector} was not found`
-                ),
-                budgetTimeout
-              );
+                selector: options.waitForSelector,
+                deadline,
+                reportedTimeout,
+              });
             } catch (cause) {
               throw new Error(
                 `Screenshot target did not become ready: ${options.url}\nOutput: ${options.output}`,
@@ -2110,7 +2394,7 @@ const capturePageWithBrowserRuntime = async (
               getRemainingTimeout(
                 "Browser command Runtime.evaluate did not finish"
               ),
-              budgetTimeout
+              reportedTimeout
             );
             if (failure !== undefined) {
               throw new Error(
@@ -2126,14 +2410,14 @@ const capturePageWithBrowserRuntime = async (
                 : "Page fonts and layout sample were not ready"
             ),
             options,
-            budgetTimeout
+            reportedTimeout
           );
           if (options.waitForTimeout > 0) {
             await withDeadline(
               delay(options.waitForTimeout),
               "Page post-load wait did not finish",
               getRemainingTimeout("Page post-load wait did not finish"),
-              budgetTimeout
+              reportedTimeout
             );
           }
           if (options.finalizeExpression !== undefined) {
@@ -2149,14 +2433,14 @@ const capturePageWithBrowserRuntime = async (
               );
             }
           }
-          if (options.fullPage !== true) {
+          if (options.fullPage !== true && options.waitForWebGL === undefined) {
             await scrollToUrlFragment(
               cdp,
               options.url,
               getRemainingTimeout(
                 "Page fragment target could not be scrolled into view"
               ),
-              budgetTimeout
+              reportedTimeout
             );
           }
           const readinessMs = Date.now() - readinessStartedAt;
@@ -2348,12 +2632,14 @@ const capturePageWithBrowserRuntime = async (
 const captureWithBrowserRuntime = async (
   runtime: BrowserRuntime,
   options: BrowserScreenshotOptions,
-  dependencies: BrowserScreenshotDependencies
+  dependencies: BrowserScreenshotDependencies,
+  sharedDeadline?: number
 ) => {
   const [layout] = await capturePageWithBrowserRuntime(
     runtime,
     [options],
-    dependencies
+    dependencies,
+    sharedDeadline
   );
   if (layout === undefined) {
     throw new Error("Browser did not report page layout metrics.");
@@ -2553,12 +2839,13 @@ const submitFormWithBrowserRuntime = async (
 ): Promise<BrowserFormSubmitResult> => {
   const correlationId = crypto.randomUUID();
   const deadline = Date.now() + options.timeout;
+  const reportedTimeout = options.reportedTimeout ?? options.timeout;
   const remaining = () => {
     const duration = deadline - Date.now();
     if (duration <= 0) {
       throw createTimeoutError(
         "Preview Form submission did not finish",
-        options.timeout
+        reportedTimeout
       );
     }
     return duration;
@@ -2602,12 +2889,14 @@ const submitFormWithBrowserRuntime = async (
       port: runtime.port,
       dependencies,
       timeout: remaining(),
+      reportedTimeout,
     });
     targetId = target.id;
     cdp = await CdpSession.connect(
       target.webSocketDebuggerUrl,
       dependencies,
-      remaining()
+      remaining(),
+      reportedTimeout
     );
     const send = async <Result = unknown>(
       method: string,
@@ -2618,7 +2907,8 @@ const submitFormWithBrowserRuntime = async (
         cdp?.send<Result>(method, params) ??
           Promise.reject(new Error("Browser DevTools session is closed.")),
         `Browser command ${method} did not finish`,
-        timeout
+        timeout,
+        reportedTimeout
       );
     };
     cdp.on("Network.requestWillBeSent", (params) => {
@@ -2730,7 +3020,9 @@ const submitFormWithBrowserRuntime = async (
           params.frameId === mainFrameId &&
           responseUrl.origin === initialUrl.origin &&
           responseUrl.pathname ===
-            `/__ws-form${initialUrl.pathname === "/" ? "" : initialUrl.pathname}`
+            `/__ws-form${
+              initialUrl.pathname === "/" ? "" : initialUrl.pathname
+            }`
         ) {
           managedResponseId = params.requestId;
         }
@@ -2769,7 +3061,9 @@ const submitFormWithBrowserRuntime = async (
         if (
           responseUrl.origin === initialUrl.origin &&
           responseUrl.pathname ===
-            `/__ws-form${initialUrl.pathname === "/" ? "" : initialUrl.pathname}`
+            `/__ws-form${
+              initialUrl.pathname === "/" ? "" : initialUrl.pathname
+            }`
         ) {
           // Read before releasing the response so a fast redirect cannot discard it.
           interceptedManagedResponseBody = send<{
@@ -2800,7 +3094,8 @@ const submitFormWithBrowserRuntime = async (
       cdp,
       "load",
       remaining(),
-      () => send<NavigationResult>("Page.navigate", { url: options.url })
+      () => send<NavigationResult>("Page.navigate", { url: options.url }),
+      reportedTimeout
     );
     if (navigation.errorText !== undefined) {
       throw new Error(`Browser navigation failed: ${navigation.errorText}`);
@@ -3031,23 +3326,85 @@ export const createBrowserScreenshotSession = async (
   dependencies = defaultBrowserScreenshotDependencies
 ): Promise<BrowserScreenshotSession> => {
   let runtime = await startBrowserRuntime(options, dependencies);
-  let restartPromise: Promise<BrowserRuntime> | undefined;
+  const restartAbortController = new AbortController();
+  const sessionStartupTimeout = Math.min(
+    options.timeout,
+    options.startupTimeout ?? options.timeout
+  );
+  let activeRestart:
+    | {
+        promise: Promise<BrowserRuntime>;
+        getMessage: () => string;
+      }
+    | undefined;
   let closePromise: Promise<void> | undefined;
   let closed = false;
-  const restart = async (failedRuntime: BrowserRuntime) => {
+  const restart = async (
+    failedRuntime: BrowserRuntime,
+    restartOptions: BrowserScreenshotOptions,
+    deadline: number
+  ) => {
+    if (closed) {
+      throw new BrowserSessionClosedError(
+        "Browser screenshot session was closed."
+      );
+    }
     if (runtime !== failedRuntime) {
       return runtime;
     }
-    const pendingRestart =
-      restartPromise ??
-      (async () => {
-        await failedRuntime.close();
+    const reportedTimeout =
+      restartOptions.reportedTimeout ?? restartOptions.timeout;
+    if (deadline <= Date.now()) {
+      throw createTimeoutError(
+        "Screenshot capture did not finish",
+        reportedTimeout
+      );
+    }
+    let pendingRestart = activeRestart;
+    if (pendingRestart === undefined) {
+      const currentRestartStartupTimeout = Math.max(
+        sessionStartupTimeout,
+        restartOptions.startupTimeout ?? restartOptions.timeout
+      );
+      let restartMessage = "Browser process cleanup did not finish";
+      const nextRestartPromise = (async () => {
+        const restartDeadline = Date.now() + currentRestartStartupTimeout;
+        const getRestartTimeout = () => {
+          const timeout = restartDeadline - Date.now();
+          if (timeout <= 0) {
+            throw createTimeoutError(
+              restartMessage,
+              currentRestartStartupTimeout
+            );
+          }
+          return timeout;
+        };
+        await withDeadline(
+          withAbort(failedRuntime.close(), restartAbortController.signal),
+          () => restartMessage,
+          getRestartTimeout(),
+          currentRestartStartupTimeout
+        );
         if (closed) {
           throw new BrowserSessionClosedError(
             "Browser screenshot session was closed."
           );
         }
-        const next = await startBrowserRuntime(options, dependencies);
+        restartMessage = "Browser startup did not finish";
+        const timeout = getRestartTimeout();
+        const next = await startBrowserRuntime(
+          {
+            ...options,
+            timeout,
+            startupTimeout: timeout,
+            reportedTimeout: currentRestartStartupTimeout,
+          },
+          dependencies,
+          restartAbortController.signal,
+          (message) => {
+            restartMessage = message;
+          }
+        );
         if (closed) {
           await next.close();
           throw new BrowserSessionClosedError(
@@ -3057,30 +3414,89 @@ export const createBrowserScreenshotSession = async (
         runtime = next;
         return next;
       })();
-    restartPromise = pendingRestart;
+      const nextRestart = {
+        promise: nextRestartPromise,
+        getMessage: () => restartMessage,
+      };
+      pendingRestart = nextRestart;
+      activeRestart = nextRestart;
+      void nextRestartPromise
+        .finally(() => {
+          if (activeRestart === nextRestart) {
+            activeRestart = undefined;
+          }
+        })
+        .catch(() => undefined);
+    }
+    const remainingTimeout = deadline - Date.now();
+    if (remainingTimeout <= 0) {
+      throw createTimeoutError(
+        "Screenshot capture did not finish",
+        reportedTimeout
+      );
+    }
     try {
-      return await pendingRestart;
-    } finally {
-      if (restartPromise === pendingRestart) {
-        restartPromise = undefined;
+      return await withDeadline(
+        pendingRestart.promise,
+        pendingRestart.getMessage,
+        remainingTimeout,
+        reportedTimeout
+      );
+    } catch (error) {
+      if (isScreenshotTimeoutError(error) && Date.now() >= deadline) {
+        throw createTimeoutError(pendingRestart.getMessage(), reportedTimeout);
       }
+      throw error;
     }
   };
   const captureWithRestart = async <Result>(
-    capture: (activeRuntime: BrowserRuntime) => Promise<Result>
+    capture: (
+      activeRuntime: BrowserRuntime,
+      options: BrowserScreenshotOptions,
+      deadline: number
+    ) => Promise<Result>,
+    restartOptions: BrowserScreenshotOptions
   ) => {
     if (closed) {
       throw new BrowserSessionClosedError(
         "Browser screenshot session was closed."
       );
     }
+    const startedAt = Date.now();
+    const reportedTimeout =
+      restartOptions.reportedTimeout ?? restartOptions.timeout;
+    const deadline = startedAt + restartOptions.timeout;
+    const getRemainingOptions = () => {
+      const remainingTimeout = deadline - Date.now();
+      if (remainingTimeout <= 0) {
+        throw createTimeoutError(
+          "Screenshot capture did not finish",
+          reportedTimeout
+        );
+      }
+      return {
+        ...restartOptions,
+        timeout: remainingTimeout,
+        reportedTimeout,
+      };
+    };
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (closed) {
+        throw new BrowserSessionClosedError(
+          "Browser screenshot session was closed."
+        );
+      }
       let activeRuntime = runtime;
       if (activeRuntime.running === false) {
-        activeRuntime = await restart(activeRuntime);
+        activeRuntime = await restart(activeRuntime, restartOptions, deadline);
+      }
+      if (closed) {
+        throw new BrowserSessionClosedError(
+          "Browser screenshot session was closed."
+        );
       }
       try {
-        return await capture(activeRuntime);
+        return await capture(activeRuntime, getRemainingOptions(), deadline);
       } catch (error) {
         if (error instanceof BrowserSessionClosedError) {
           error.processExit ??= activeRuntime.processExit;
@@ -3093,10 +3509,22 @@ export const createBrowserScreenshotSession = async (
         ) {
           throw error;
         }
-        await restart(activeRuntime);
+        await restart(activeRuntime, restartOptions, deadline);
       }
     }
     throw new Error("Browser screenshot retry was exhausted.");
+  };
+  // GPU mode belongs to the browser process. A resized batch also shares
+  // one page and installs its observer before the first navigation.
+  const checkWebGL = (captures: readonly BrowserScreenshotOptions[]) => {
+    const selector = captures[0]?.waitForWebGL;
+    if (
+      (selector === undefined) !== (options.waitForWebGL === undefined) ||
+      captures.some((capture) => capture.waitForWebGL !== selector)
+    ) {
+      const code = "WEBGL_CAPTURE_CONFIG_MISMATCH";
+      throw Object.assign(new Error(code), { code });
+    }
   };
   return {
     async submitForm(submitOptions) {
@@ -3113,74 +3541,164 @@ export const createBrowserScreenshotSession = async (
       );
     },
     async capture(captureOptions) {
+      checkWebGL([captureOptions]);
       return await captureWithRestart(
-        async (activeRuntime) =>
+        async (activeRuntime, attemptOptions, deadline) =>
           await captureWithBrowserRuntime(
             activeRuntime,
-            captureOptions,
-            dependencies
-          )
+            attemptOptions,
+            dependencies,
+            deadline
+          ),
+        captureOptions
       );
     },
     async capturePage(captureOptions, sessionOptions) {
-      return await captureWithRestart(async (activeRuntime) => {
-        const concurrency = sessionOptions?.concurrency ?? 1;
-        const staggerMs = sessionOptions?.staggerMs ?? 0;
-        if (Number.isInteger(concurrency) === false || concurrency < 1) {
-          throw new Error("Screenshot concurrency must be a positive integer.");
-        }
-        if (Number.isFinite(staggerMs) === false || staggerMs < 0) {
-          throw new Error("Screenshot stagger must be a non-negative number.");
-        }
-        if (concurrency === 1 || captureOptions.length < 2) {
-          return await capturePageWithBrowserRuntime(
-            activeRuntime,
-            captureOptions,
-            dependencies
-          );
-        }
-
-        const groups = Array.from(
-          { length: Math.min(concurrency, captureOptions.length) },
-          () =>
-            [] as Array<{ index: number; options: BrowserScreenshotOptions }>
+      if (closed) {
+        throw new BrowserSessionClosedError(
+          "Browser screenshot session was closed."
         );
-        captureOptions.forEach((options, index) => {
-          groups[index % groups.length].push({ index, options });
-        });
-        const captures = await Promise.all(
-          groups.map(async (group, index) => {
-            if (index > 0 && staggerMs > 0) {
-              await delay(index * staggerMs);
-            }
-            return {
-              group,
-              layouts: await capturePageWithBrowserRuntime(
-                activeRuntime,
-                group.map(({ options }) => options),
-                dependencies
-              ),
-            };
+      }
+      const concurrency = sessionOptions?.concurrency ?? 1;
+      const staggerMs = sessionOptions?.staggerMs ?? 0;
+      if (Number.isInteger(concurrency) === false || concurrency < 1) {
+        throw new Error("Screenshot concurrency must be a positive integer.");
+      }
+      if (Number.isFinite(staggerMs) === false || staggerMs < 0) {
+        throw new Error("Screenshot stagger must be a non-negative number.");
+      }
+      if (captureOptions.length === 0) {
+        return [];
+      }
+      checkWebGL(captureOptions);
+      const groups = Array.from(
+        { length: Math.min(concurrency, captureOptions.length) },
+        () => [] as Array<{ index: number; options: BrowserScreenshotOptions }>
+      );
+      captureOptions.forEach((options, index) => {
+        groups[index % groups.length].push({ index, options });
+      });
+      const getBatchTimeoutBudget = (
+        getTimeout: (options: BrowserScreenshotOptions) => number
+      ) =>
+        Math.max(
+          ...groups.map((group, index) => {
+            let previousUrl: string | undefined;
+            const captureTimeout = group.reduce((total, { options }) => {
+              if (options.url === previousUrl) {
+                return total;
+              }
+              previousUrl = options.url;
+              return total + getTimeout(options);
+            }, 0);
+            return captureTimeout + index * staggerMs;
           })
         );
-        const layouts = new Array<BrowserScreenshotLayout>(
-          captureOptions.length
-        );
-        for (const capture of captures) {
-          capture.group.forEach(({ index }, groupIndex) => {
-            const layout = capture.layouts[groupIndex];
-            if (layout !== undefined) {
-              layouts[index] = layout;
-            }
+      const timeoutBudget = getBatchTimeoutBudget((options) => options.timeout);
+      const reportedTimeoutBudget = getBatchTimeoutBudget(
+        (options) => options.reportedTimeout ?? options.timeout
+      );
+      const startupTimeoutBudget = Math.max(
+        ...captureOptions.map(
+          (options) => options.startupTimeout ?? options.timeout
+        )
+      );
+      return await captureWithRestart(
+        async (activeRuntime, _attemptOptions, deadline) => {
+          if (concurrency === 1 || captureOptions.length < 2) {
+            return await capturePageWithBrowserRuntime(
+              activeRuntime,
+              captureOptions,
+              dependencies,
+              deadline
+            );
+          }
+
+          const batchAbortController = new AbortController();
+          const abortBatch = () => batchAbortController.abort();
+          restartAbortController.signal.addEventListener("abort", abortBatch, {
+            once: true,
           });
+          if (restartAbortController.signal.aborted) {
+            abortBatch();
+          }
+          try {
+            const captures = await Promise.all(
+              groups.map(async (group, index) => {
+                if (index > 0 && staggerMs > 0) {
+                  const remaining = deadline - Date.now();
+                  if (remaining <= 0) {
+                    throw createTimeoutError(
+                      "Screenshot capture did not finish",
+                      reportedTimeoutBudget
+                    );
+                  }
+                  await Promise.race([
+                    withDeadline(
+                      delay(index * staggerMs, batchAbortController.signal),
+                      "Screenshot capture did not finish",
+                      remaining,
+                      reportedTimeoutBudget
+                    ),
+                    activeRuntime.browserClosed.then((reason) => {
+                      throw new BrowserSessionClosedError(
+                        getBrowserExitMessage(
+                          "Browser exited before screenshot capture completed",
+                          reason
+                        )
+                      );
+                    }),
+                  ]);
+                  if (closed || activeRuntime.running === false) {
+                    throw new BrowserSessionClosedError(
+                      "Browser screenshot session was closed."
+                    );
+                  }
+                }
+                return {
+                  group,
+                  layouts: await capturePageWithBrowserRuntime(
+                    activeRuntime,
+                    group.map(({ options }) => options),
+                    dependencies,
+                    deadline
+                  ),
+                };
+              })
+            );
+            const layouts = new Array<BrowserScreenshotLayout>(
+              captureOptions.length
+            );
+            for (const capture of captures) {
+              capture.group.forEach(({ index }, groupIndex) => {
+                const layout = capture.layouts[groupIndex];
+                if (layout !== undefined) {
+                  layouts[index] = layout;
+                }
+              });
+            }
+            return layouts;
+          } finally {
+            restartAbortController.signal.removeEventListener(
+              "abort",
+              abortBatch
+            );
+            batchAbortController.abort();
+          }
+        },
+        {
+          ...captureOptions[0]!,
+          timeout: timeoutBudget,
+          startupTimeout: Math.min(timeoutBudget, startupTimeoutBudget),
+          reportedTimeout: reportedTimeoutBudget,
         }
-        return layouts;
-      });
+      );
     },
     async close() {
       closed = true;
+      restartAbortController.abort();
       closePromise ??= (async () => {
-        await restartPromise?.catch(() => undefined);
+        await activeRestart?.promise.catch(() => undefined);
         await runtime.close();
       })();
       await closePromise;
@@ -3192,9 +3710,24 @@ export const captureBrowserScreenshot = async (
   options: BrowserScreenshotOptions,
   dependencies = defaultBrowserScreenshotDependencies
 ) => {
+  const startedAt = Date.now();
   const session = await createBrowserScreenshotSession(options, dependencies);
   try {
-    return await session.capture(options);
+    const remainingTimeout = Math.max(
+      0,
+      options.timeout - (Date.now() - startedAt)
+    );
+    if (remainingTimeout <= 0) {
+      throw createTimeoutError(
+        "Screenshot capture did not finish",
+        options.reportedTimeout ?? options.timeout
+      );
+    }
+    return await session.capture({
+      ...options,
+      timeout: remainingTimeout,
+      reportedTimeout: options.reportedTimeout ?? options.timeout,
+    });
   } finally {
     await session.close();
   }

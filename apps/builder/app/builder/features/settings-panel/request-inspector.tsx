@@ -15,7 +15,7 @@ import {
   PanelTabsList,
   PanelTabsTrigger,
   rawTheme,
-  ScrollAreaNative,
+  Box,
   SectionTitle,
   SectionTitleLabel,
   styled,
@@ -38,7 +38,7 @@ export const RequestDiagnosticsContent = ({
   children: ReactNode;
   padded?: boolean;
 }) => (
-  <ScrollAreaNative css={{ height: "100%", overflow: "auto" }}>
+  <Box css={{ height: "100%", overflow: "auto" }}>
     {padded ? (
       <PanelContent as={Flex} direction="column" gap={3}>
         {children}
@@ -46,7 +46,7 @@ export const RequestDiagnosticsContent = ({
     ) : (
       children
     )}
-  </ScrollAreaNative>
+  </Box>
 );
 
 export const RequestDiagnosticsTable = ({

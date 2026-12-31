@@ -1058,53 +1058,59 @@ test("waits for an active capture before stopping preview resources", async () =
   expect(stop).toHaveBeenCalledOnce();
 });
 
-test("recreates the capture session when the browser configuration changes", async () => {
-  const preview = {
-    status: vi.fn(() => ({
-      url: "http://127.0.0.1:3000/",
-      running: true,
-      mode: "iterative" as const,
-    })),
-    startAndWait: vi.fn(),
-    resolveUrl: vi.fn((path: string) => `http://127.0.0.1:3000${path}`),
-  };
-  const firstClose = vi.fn(async () => undefined);
-  const secondClose = vi.fn(async () => undefined);
-  const createCaptureSession = vi
-    .fn()
-    .mockReturnValueOnce({
-      capture: createCaptureScreenshotMock([]),
-      capturePage: vi.fn(async () => []),
-      close: firstClose,
-    })
-    .mockReturnValueOnce({
-      capture: createCaptureScreenshotMock([]),
-      capturePage: vi.fn(async () => []),
-      close: secondClose,
+test.each([
+  { browser: "chrome" as const },
+  { browser: "chromium" as const, waitForWebGL: "#hero" },
+])(
+  "recreates the capture session when the browser configuration changes to %o",
+  async (options) => {
+    const preview = {
+      status: vi.fn(() => ({
+        url: "http://127.0.0.1:3000/",
+        running: true,
+        mode: "iterative" as const,
+      })),
+      startAndWait: vi.fn(),
+      resolveUrl: vi.fn((path: string) => `http://127.0.0.1:3000${path}`),
+    };
+    const firstClose = vi.fn(async () => undefined);
+    const secondClose = vi.fn(async () => undefined);
+    const createCaptureSession = vi
+      .fn()
+      .mockReturnValueOnce({
+        capture: createCaptureScreenshotMock([]),
+        capturePage: vi.fn(async () => []),
+        close: firstClose,
+      })
+      .mockReturnValueOnce({
+        capture: createCaptureScreenshotMock([]),
+        capturePage: vi.fn(async () => []),
+        close: secondClose,
+      });
+    const handlers = createMcpPreviewHandlers({
+      preview,
+      isStale: () => false,
+      createCaptureSession,
     });
-  const handlers = createMcpPreviewHandlers({
-    preview,
-    isStale: () => false,
-    createCaptureSession,
-  });
 
-  await handlers.captureScreenshot({
-    path: "/one",
-    source: "session",
-    browser: "chromium",
-    viewport: { width: 1440, height: 900 },
-  });
-  await handlers.captureScreenshot({
-    path: "/two",
-    source: "session",
-    browser: "chrome",
-    viewport: { width: 1440, height: 900 },
-  });
+    await handlers.captureScreenshot({
+      path: "/one",
+      source: "session",
+      browser: "chromium",
+      viewport: { width: 1440, height: 900 },
+    });
+    await handlers.captureScreenshot({
+      path: "/two",
+      source: "session",
+      ...options,
+      viewport: { width: 1440, height: 900 },
+    });
 
-  expect(createCaptureSession).toHaveBeenCalledTimes(2);
-  expect(firstClose).toHaveBeenCalledOnce();
-  expect(secondClose).not.toHaveBeenCalled();
-});
+    expect(createCaptureSession).toHaveBeenCalledTimes(2);
+    expect(firstClose).toHaveBeenCalledOnce();
+    expect(secondClose).not.toHaveBeenCalled();
+  }
+);
 
 test("stops the owned preview when browser capture cleanup fails", async () => {
   const preview = {
@@ -1326,7 +1332,7 @@ test("shares one configured timeout across viewports of one page without summing
       resolveUrl: vi.fn((path: string) => `http://127.0.0.1:3000${path}`),
     };
     const capturePage = vi.fn(
-      (_options: Array<{ timeout?: number }>) =>
+      (_options: Array<{ timeout?: number; reportedTimeout?: number }>) =>
         new Promise<never>(() => undefined)
     );
     const handlers = createMcpPreviewHandlers({
@@ -1362,8 +1368,14 @@ test("shares one configured timeout across viewports of one page without summing
 
     await vi.advanceTimersByTimeAsync(0);
     expect(
-      capturePage.mock.calls[0]?.[0].map(({ timeout }) => timeout)
-    ).toEqual([80, 80]);
+      capturePage.mock.calls[0]?.[0].map(({ timeout, reportedTimeout }) => [
+        timeout,
+        reportedTimeout,
+      ])
+    ).toEqual([
+      [80, 80],
+      [80, 80],
+    ]);
     // One page across two viewports must share a single 80ms budget, not 130ms.
     await vi.advanceTimersByTimeAsync(80);
     expect(settled).toEqual({
@@ -1883,8 +1895,12 @@ test.each([
     expect(captureScreenshot).toHaveBeenCalledWith(
       expect.objectContaining({
         url: "http://127.0.0.1:5177/design-system",
-        timeout: 45_000,
+        reportedTimeout: 45_000,
       })
+    );
+    expect(captureScreenshot.mock.calls[0]?.[0].timeout).toBeGreaterThan(0);
+    expect(captureScreenshot.mock.calls[0]?.[0].timeout).toBeLessThanOrEqual(
+      45_000
     );
     expect(createCaptureSession).not.toHaveBeenCalled();
   }

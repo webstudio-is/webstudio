@@ -1,6 +1,16 @@
-import { toValue } from "@webstudio-is/css-engine";
+import {
+  collectAnimationNamesInStyleValue,
+  renameAnimationNamesInStyleValue,
+} from "@webstudio-is/css-data";
+import {
+  getKeyframesName,
+  isKeyframesProperty,
+  toKeyframesProperty,
+  toValue,
+} from "@webstudio-is/css-engine";
 import {
   createId,
+  getRootLocalStyleSourceIds,
   getTagFromStyleId,
   getTagStyleId,
   getStyleDeclKey,
@@ -20,8 +30,10 @@ import { createCopyName } from "./copy-name";
 import { throwBuilderRuntimeError } from "./errors";
 import { createRuntimeMutation } from "./mutation";
 import { remapFragmentAssets } from "./fragment";
+import { areKeyframeValuesEqual, indexRootKeyframesByName } from "./style-copy";
 import {
   collectCssVariableReferences,
+  createAppendStyleSourceSelectionPatch,
   createStyleSourceSelectionAttachPayload,
   getLocalStyleSourceId,
 } from "./styles";
@@ -120,7 +132,9 @@ const copyStyleSource = (
     );
   }
   const tokenStyles = Array.from(styles.values()).filter(
-    (style) => style.styleSourceId === source.id
+    (style) =>
+      style.styleSourceId === source.id &&
+      isKeyframesProperty(style.property) === false
   );
   const rootSourceOrder = new Map([[getTagStyleId("html"), -1]]);
   for (const [index, id] of (
@@ -147,11 +161,49 @@ const copyStyleSource = (
     }
   }
   const rootStyles = Array.from(rootStylesByKey.values());
+  const referencedKeyframeNames = new Set<string>();
+  for (const style of tokenStyles) {
+    for (const name of collectAnimationNamesInStyleValue(
+      style.property,
+      style.value
+    )) {
+      referencedKeyframeNames.add(name);
+    }
+  }
+  const rootKeyframeSourceId =
+    source.id === ROOT_INSTANCE_ID
+      ? `${ROOT_INSTANCE_ID}:keyframes`
+      : ROOT_INSTANCE_ID;
+  const copiedKeyframes: StyleDecl[] = [];
+  if (referencedKeyframeNames.size > 0) {
+    const rootLocalSourceOrder = getRootLocalStyleSourceIds({
+      styleSources,
+      styleSourceSelections,
+    });
+    const rootKeyframesByName = indexRootKeyframesByName(
+      Array.from(styles.values()).filter(
+        (style) => style.value.hidden !== true
+      ),
+      rootLocalSourceOrder
+    );
+    for (const name of referencedKeyframeNames) {
+      const variants = rootKeyframesByName.get(name);
+      if (variants === undefined) {
+        continue;
+      }
+      for (const variant of variants.values()) {
+        copiedKeyframes.push({
+          ...variant,
+          styleSourceId: rootKeyframeSourceId,
+        });
+      }
+    }
+  }
   const variableNames = new Set<string>(
     rootStyles.map((style) => style.property)
   );
   const referencedNames = new Set<string>();
-  const queue = [...tokenStyles];
+  const queue = [...tokenStyles, ...copiedKeyframes];
   while (queue.length > 0) {
     const style = queue.shift()!;
     for (const name of collectCssVariableReferences(toValue(style.value))) {
@@ -173,7 +225,7 @@ const copyStyleSource = (
         ? { ...style, styleSourceId: ROOT_INSTANCE_ID }
         : style
     );
-  const copiedStyles = [...tokenStyles, ...variableStyles];
+  const copiedStyles = [...tokenStyles, ...variableStyles, ...copiedKeyframes];
   const breakpointIds = new Set(
     copiedStyles.map((style) => style.breakpointId)
   );
@@ -322,36 +374,31 @@ const pasteStyleSource = (
     }
   }
   // The CSS parser creates only token and root-variable styles with matching breakpoints.
+  const breakpointPatches: BuilderPatchChange["patches"] = [];
   const breakpointIds = buildMergedBreakpointIds(
     fragment.breakpoints,
-    target.breakpoints
-  );
-  const newBreakpoints = fragment.breakpoints.filter(
-    (breakpoint) => breakpointIds.has(breakpoint.id) === false
-  );
-  if (target.breakpoints.size + newBreakpoints.length > maxBreakpoints + 1) {
-    return throwBuilderRuntimeError("CONFLICT", "Breakpoint limit reached");
-  }
-  const breakpointPatches: BuilderPatchChange["patches"] = [];
-  for (const breakpoint of newBreakpoints) {
-    const id = context.createId();
-    for (const [sourceId, mappedId] of breakpointIds) {
-      if (mappedId === breakpoint.id) {
-        breakpointIds.set(sourceId, id);
-      }
+    target.breakpoints,
+    {
+      insertBreakpoint: (breakpoint) => {
+        const id = context.createId();
+        breakpointPatches.push({
+          op: "add",
+          path: [id],
+          value: { ...breakpoint, id },
+        });
+        return id;
+      },
     }
-    breakpointIds.set(breakpoint.id, id);
-    breakpointPatches.push({
-      op: "add",
-      path: [id],
-      value: { ...breakpoint, id },
-    });
+  );
+  if (target.breakpoints.size + breakpointPatches.length > maxBreakpoints + 1) {
+    return throwBuilderRuntimeError("CONFLICT", "Breakpoint limit reached");
   }
 
   const selection = target.styleSourceSelections.get(ROOT_INSTANCE_ID);
-  const sourceId = selection?.values.findLast(
-    (id) => target.styleSources.get(id)?.type === "local"
-  );
+  const sourceId = getLocalStyleSourceId({
+    styleSources: target.styleSources,
+    styleSourceSelection: selection,
+  });
   const rootSourceId = sourceId ?? context.createId();
   const localSourceId =
     kind === "local"
@@ -363,7 +410,14 @@ const pasteStyleSource = (
         })
       : undefined;
   const incomingVariables = fragment.styles.filter(
-    (style) => style.styleSourceId !== tokenId
+    (style) =>
+      style.styleSourceId !== tokenId && style.property.startsWith("--")
+  );
+  const incomingKeyframes = fragment.styles.filter(
+    (style) =>
+      style.styleSourceId !== tokenId &&
+      isKeyframesProperty(style.property) &&
+      style.value.type === "keyframes"
   );
   const replacements: Record<string, string> = {};
   const targetVariableNames = new Set<string>();
@@ -403,12 +457,91 @@ const pasteStyleSource = (
       existingNames.add(renamed);
     }
   }
-  const mappedStyles = fragment.styles.map((style) => ({
+  const variableRewrittenStyles = fragment.styles.map((style) => ({
     ...style,
     property: (replacements[style.property] ??
       style.property) as StyleDecl["property"],
     value: rewriteVariableReferences(style.value, replacements),
   }));
+  const keyframeRenames = new Map<string, string>();
+  const reusedKeyframeNames = new Set<string>();
+  if (incomingKeyframes.length > 0) {
+    const targetRootLocalIds = getRootLocalStyleSourceIds({
+      styleSources: target.styleSources,
+      styleSourceSelections: target.styleSourceSelections,
+    });
+    const targetKeyframesByName = indexRootKeyframesByName(
+      target.styles.values(),
+      targetRootLocalIds
+    );
+    const incomingKeyframeSourceIds = Array.from(
+      new Set(incomingKeyframes.map((style) => style.styleSourceId))
+    );
+    const incomingKeyframesByName = indexRootKeyframesByName(
+      variableRewrittenStyles.filter(
+        (style) =>
+          style.styleSourceId !== tokenId && isKeyframesProperty(style.property)
+      ),
+      incomingKeyframeSourceIds,
+      (breakpointId) => breakpointIds.get(breakpointId) ?? breakpointId
+    );
+    const takenKeyframeNames = new Set<string>([
+      ...targetKeyframesByName.keys(),
+      ...incomingKeyframesByName.keys(),
+    ]);
+    for (const [name, incomingVariants] of incomingKeyframesByName) {
+      const targetVariants = targetKeyframesByName.get(name);
+      if (targetVariants === undefined) {
+        continue;
+      }
+      const isIdentical =
+        targetVariants.size === incomingVariants.size &&
+        Array.from(incomingVariants.entries()).every(([bpId, incomingDecl]) => {
+          const targetDecl = targetVariants.get(bpId);
+          return (
+            targetDecl !== undefined &&
+            areKeyframeValuesEqual(targetDecl.value, incomingDecl.value)
+          );
+        });
+      if (isIdentical) {
+        reusedKeyframeNames.add(name);
+      } else {
+        const renamed = getUniqueNameWithSuffix(name, takenKeyframeNames);
+        keyframeRenames.set(name, renamed);
+        takenKeyframeNames.add(renamed);
+      }
+    }
+  }
+  const mappedStyles = variableRewrittenStyles.flatMap((style) => {
+    if (
+      style.styleSourceId !== tokenId &&
+      isKeyframesProperty(style.property)
+    ) {
+      const name = getKeyframesName(style.property);
+      if (reusedKeyframeNames.has(name)) {
+        return [];
+      }
+      const renamed = keyframeRenames.get(name);
+      return [
+        renamed === undefined
+          ? style
+          : { ...style, property: toKeyframesProperty(renamed) },
+      ];
+    }
+    if (keyframeRenames.size === 0) {
+      return [style];
+    }
+    return [
+      {
+        ...style,
+        value: renameAnimationNamesInStyleValue(
+          style.property,
+          style.value,
+          keyframeRenames
+        ),
+      },
+    ];
+  });
   const tokenNames = new Set(
     Array.from(target.styleSources.values()).flatMap((source) =>
       source.type === "token" ? [source.name] : []
@@ -484,17 +617,11 @@ const pasteStyleSource = (
   const selectionPatches: BuilderPatchChange["patches"] = [];
   if (needsRootSource) {
     selectionPatches.push(
-      selection === undefined
-        ? {
-            op: "add",
-            path: [ROOT_INSTANCE_ID],
-            value: { instanceId: ROOT_INSTANCE_ID, values: [rootSourceId] },
-          }
-        : {
-            op: "add",
-            path: [ROOT_INSTANCE_ID, "values", selection.values.length],
-            value: rootSourceId,
-          }
+      createAppendStyleSourceSelectionPatch(
+        ROOT_INSTANCE_ID,
+        selection?.values,
+        rootSourceId
+      )
     );
   }
   if (
@@ -502,25 +629,12 @@ const pasteStyleSource = (
     localSourceId === undefined &&
     !(input.instanceId === ROOT_INSTANCE_ID && needsRootSource)
   ) {
-    const destinationSelection = target.styleSourceSelections.get(
-      input.instanceId!
-    );
     selectionPatches.push(
-      destinationSelection === undefined
-        ? {
-            op: "add",
-            path: [input.instanceId!],
-            value: { instanceId: input.instanceId!, values: [newTokenId] },
-          }
-        : {
-            op: "add",
-            path: [
-              input.instanceId!,
-              "values",
-              destinationSelection.values.length,
-            ],
-            value: newTokenId,
-          }
+      createAppendStyleSourceSelectionPatch(
+        input.instanceId!,
+        target.styleSourceSelections.get(input.instanceId!)?.values,
+        newTokenId
+      )
     );
   }
   if (selectionPatches.length > 0) {

@@ -3,6 +3,7 @@ import {
   type Identifier,
   type MemberExpression,
   type Pattern,
+  type Super,
   parse,
   parseExpressionAt,
   tokenizer,
@@ -290,11 +291,13 @@ export const lintExpression = ({
   expression,
   availableVariables = new Set(),
   allowAssignment = false,
+  isReadOnly,
   variableValues,
 }: {
   expression: string;
   availableVariables?: Set<Identifier["name"]>;
   allowAssignment?: boolean;
+  isReadOnly?: (identifier: string) => boolean;
   variableValues?: VariableValues;
 }): Diagnostic[] => {
   const diagnostics: Diagnostic[] = [];
@@ -313,6 +316,35 @@ export const lintExpression = ({
         ...metadata,
       });
     };
+  };
+  // Follow the possible owners of a write, not reads in a condition,
+  // computed property key or the right-hand side of the assignment.
+  const checkWrite = (node: Pattern | Expression | Super): void => {
+    if (!isReadOnly) {
+      return;
+    }
+    switch (node.type) {
+      case "Identifier":
+        if (isReadOnly(node.name)) {
+          addMessage("Assignment is not supported in this context")(node);
+        }
+        return;
+      case "MemberExpression":
+        return checkWrite(node.object);
+      case "ChainExpression":
+      case "ParenthesizedExpression":
+        return checkWrite(node.expression);
+      case "ConditionalExpression":
+        checkWrite(node.consequent);
+        return checkWrite(node.alternate);
+      case "LogicalExpression":
+        if (node.operator !== "&&") {
+          checkWrite(node.left);
+        }
+        return checkWrite(node.right);
+      case "AssignmentExpression":
+        return checkWrite(node.right);
+    }
   };
   // allow empty expression
   if (expression.trim().length === 0) {
@@ -345,7 +377,11 @@ export const lintExpression = ({
       Literal() {},
       ArrayExpression() {},
       ObjectExpression() {},
-      UnaryExpression() {},
+      UnaryExpression({ operator, argument }) {
+        if (operator === "delete") {
+          checkWrite(argument);
+        }
+      },
       BinaryExpression() {},
       LogicalExpression() {},
       MemberExpression() {},
@@ -358,6 +394,7 @@ export const lintExpression = ({
           addMessage("Assignment is not supported in this context")(node);
           return;
         }
+        checkWrite(node.left);
         walkAssignmentTarget(node.left, {
           Identifier(node, kind) {
             if (kind !== "binding") {
@@ -659,9 +696,11 @@ export const transpileExpression = ({
   expression,
   executable = false,
   replaceVariable,
+  replaceMember,
 }: {
   expression: string;
   executable?: boolean;
+  replaceMember?: (identifier: string, key: string) => string | undefined;
   replaceVariable?: (
     identifier: string,
     assignee: boolean
@@ -669,7 +708,9 @@ export const transpileExpression = ({
 }) => {
   let root;
   try {
-    root = parseCompleteExpression(expression);
+    root = parseCompleteExpression(expression, {
+      preserveParens: replaceMember !== undefined,
+    });
   } catch (error) {
     const message = (error as Error).message;
     // throw new error to trace error in our code instead of acorn
@@ -722,6 +763,22 @@ export const transpileExpression = ({
       });
     },
     MemberExpression(node) {
+      if (
+        replaceMember &&
+        (node.object.type === "Identifier" ||
+          node.object.type === "ParenthesizedExpression")
+      ) {
+        const path = getStaticMemberPath(node);
+        const key =
+          path?.length === 2 ? replaceMember(path[0], path[1]) : undefined;
+        if (key !== undefined) {
+          const access = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(key)
+            ? "." + key
+            : "[" + JSON.stringify(key) + "]";
+          addReplacement(node.object.end, node.end, access);
+          return;
+        }
+      }
       if (executable === false || node.optional) {
         return;
       }

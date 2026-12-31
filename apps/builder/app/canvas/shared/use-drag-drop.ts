@@ -114,13 +114,13 @@ const initialState: {
   dragPayload: undefined,
 };
 
-export const commitCanvasDragDrop = ({
+export const commitCanvasDragDrop = async ({
   dropTarget,
   dragPayload,
 }: {
   dropTarget: ItemDropTarget | undefined;
   dragPayload: DragStartPayload | undefined;
-}) => {
+}): Promise<boolean> => {
   if (dropTarget === undefined || dragPayload === undefined) {
     return false;
   }
@@ -341,7 +341,9 @@ export const useDragAndDrop = () => {
     const { dropTarget, dragPayload } = state.current;
 
     if (isCanceled === false) {
-      commitCanvasDragDrop({ dropTarget, dragPayload });
+      void commitCanvasDragDrop({ dropTarget, dragPayload }).catch((error) => {
+        console.error(error);
+      });
     }
 
     state.current = { ...initialState };

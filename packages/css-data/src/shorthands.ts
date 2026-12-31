@@ -219,6 +219,88 @@ const assignUnorderedNodes = (syntaxes: string[], value: CssNode) => {
  * resulting data for very rare usecase
  *
  */
+const expandLineShorthand = function* (
+  property: string,
+  syntaxes: [string, string, string],
+  value: CssNode
+) {
+  if (lexer.match(cssWideKeywordsSyntax, value).matched) {
+    yield [`${property}-width`, createIdentifier("medium")] as const;
+    yield [`${property}-style`, createIdentifier("none")] as const;
+    yield [`${property}-color`, createIdentifier("currentcolor")] as const;
+    return;
+  }
+
+  const values: Array<Value | undefined> = [undefined, undefined, undefined];
+  const deferred: Array<{ node: CssNode; matches: number[] }> = [];
+  const unresolvedNodes: CssNode[] = [];
+
+  for (const node of getValueList(value)) {
+    const matches: number[] = [];
+    syntaxes.forEach((syntax, index) => {
+      if (lexer.match(syntax, createValueNode([node])).matched) {
+        matches.push(index);
+      }
+    });
+    if (matches.length === 1 && values[matches[0]] === undefined) {
+      values[matches[0]] = createValueNode([node]);
+    } else if (matches.length > 1) {
+      deferred.push({ node, matches });
+    } else {
+      unresolvedNodes.push(node);
+    }
+  }
+
+  for (const { node, matches } of deferred) {
+    const target = matches.find((index) => values[index] === undefined);
+    if (target !== undefined) {
+      values[target] = createValueNode([node]);
+    } else {
+      unresolvedNodes.push(node);
+    }
+  }
+
+  const missing = values
+    .map((val, index) => (val === undefined ? index : undefined))
+    .filter((index): index is number => index !== undefined);
+  let consumedUnresolved = false;
+  if (unresolvedNodes.length === 1 && unresolvedNodes[0]?.type === "Function") {
+    const fnName = unresolvedNodes[0].name.toLowerCase();
+    if (fnName === "color-mix" && values[2] === undefined) {
+      values[2] = createValueNode(unresolvedNodes);
+      consumedUnresolved = true;
+    } else if (
+      fnName === "var" &&
+      missing.length === 1 &&
+      deferred.length === 0
+    ) {
+      values[missing[0]] = createValueNode(unresolvedNodes);
+      consumedUnresolved = true;
+    }
+  }
+
+  if (
+    consumedUnresolved === false &&
+    unresolvedNodes.length > 0 &&
+    !(
+      unresolvedNodes.length <= missing.length &&
+      unresolvedNodes.every(
+        (node) => node.type === "Function" && node.name.toLowerCase() === "var"
+      )
+    )
+  ) {
+    yield [property, value] as const;
+    return;
+  }
+
+  yield [`${property}-width`, values[0] ?? createIdentifier("medium")] as const;
+  yield [`${property}-style`, values[1] ?? createIdentifier("none")] as const;
+  yield [
+    `${property}-color`,
+    values[2] ?? createIdentifier("currentcolor"),
+  ] as const;
+};
+
 const expandBorder = function* (property: string, value: CssNode) {
   switch (property) {
     case "border":
@@ -231,50 +313,13 @@ const expandBorder = function* (property: string, value: CssNode) {
     case "border-top":
     case "border-right":
     case "border-bottom":
-    case "border-left": {
-      const {
-        assigned: [width, style, color],
-        unresolved,
-      } = assignUnorderedNodes(
+    case "border-left":
+      yield* expandLineShorthand(
+        property,
         ["<line-width>", "<line-style>", "<color>"],
         value
       );
-      const missing = [width, style, color]
-        .map((value, index) => (value === undefined ? index : undefined))
-        .filter((index): index is number => index !== undefined);
-      const unresolvedNodes =
-        unresolved === undefined ? [] : getValueList(unresolved);
-      let unresolvedIndex: number | undefined;
-      if (
-        unresolvedNodes.length === 1 &&
-        unresolvedNodes[0]?.type === "Function"
-      ) {
-        if (unresolvedNodes[0].name.toLowerCase() === "color-mix") {
-          if (color === undefined) {
-            unresolvedIndex = 2;
-          }
-        } else if (unresolvedNodes[0].name === "var" && missing.length === 1) {
-          unresolvedIndex = missing[0];
-        }
-      }
-      const values = [width, style, color];
-      if (unresolvedIndex !== undefined) {
-        values[unresolvedIndex] = unresolved;
-      }
-      yield [
-        `${property}-width`,
-        values[0] ?? createIdentifier("medium"),
-      ] as const;
-      yield [
-        `${property}-style`,
-        values[1] ?? createIdentifier("none"),
-      ] as const;
-      yield [
-        `${property}-color`,
-        values[2] ?? createIdentifier("currentcolor"),
-      ] as const;
       break;
-    }
     default:
       yield [property, value] as const;
   }
@@ -1319,20 +1364,13 @@ const expandShorthand = function* (property: string, value: CssNode) {
       yield* expandBorderImage(value);
       break;
 
-    case "outline": {
-      const [color, style, width] = parseUnordered(
-        [`<'outline-color'>`, `<'outline-style'>`, `<'outline-width'>`],
+    case "outline":
+      yield* expandLineShorthand(
+        property,
+        [`<'outline-width'>`, `<'outline-style'>`, `<'outline-color'>`],
         value
       );
-      yield [`${property}-width`, width ?? createIdentifier("medium")] as const;
-      yield [`${property}-style`, style ?? createIdentifier("none")] as const;
-      yield [
-        `${property}-color`,
-        // auto is not actually supported but is described in the spec draft
-        color ?? createIdentifier("currentcolor"),
-      ] as const;
       break;
-    }
 
     case "mask":
       yield* expandMask(value);

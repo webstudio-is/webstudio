@@ -8,7 +8,7 @@ import {
   PanelTabsContent,
   PanelTabsList,
   PanelTabsTrigger,
-  ScrollArea,
+  Box,
   Tooltip,
 } from "@webstudio-is/design-system";
 import { EllipsesIcon } from "@webstudio-is/icons";
@@ -112,7 +112,7 @@ export const Overview = ({
           })}
         </PanelTabsList>
         <PanelTabsContent value={selectedCategory} tabIndex={-1}>
-          <ScrollArea>
+          <Box css={{ overflow: "hidden auto" }}>
             <List asChild>
               <Flex direction="column">
                 {categoryItems?.map((item, index) => {
@@ -139,7 +139,7 @@ export const Overview = ({
                 })}
               </Flex>
             </List>
-          </ScrollArea>
+          </Box>
         </PanelTabsContent>
       </Flex>
     </PanelTabs>

@@ -1,4 +1,6 @@
 import {
+  createContext,
+  type ReactNode,
   Fragment,
   useMemo,
   type ForwardRefExoticComponent,
@@ -21,6 +23,16 @@ import {
 } from "~/shared/nano-states";
 import { getInstanceVariableValues } from "~/shared/instance-utils/variable-values";
 import { useAsyncValue } from "~/shared/use-async-value";
+
+export type InstanceBinding = {
+  names: ReadonlySet<string>;
+  variableIds: string[];
+  render: (children: (values: unknown[]) => ReactNode) => ReactNode;
+};
+
+export const InstanceBindings = createContext<
+  ReadonlyMap<string, InstanceBinding>
+>(new Map());
 
 export type WebstudioComponentProps = {
   instance: Instance;

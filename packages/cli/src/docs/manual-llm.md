@@ -144,7 +144,7 @@ webstudio components.get '{"component":"@webstudio-is/sdk-components-animation:S
 webstudio components.get '{"component":"@webstudio-is/sdk-components-animation:VideoAnimation"}'
 ```
 
-Use Animation Group (`AnimateChildren`) as the controller. Put normal instances directly inside it, or put Text Animation, Stagger Animation, or Video Animation directly inside it. Text, Stagger, and Video are helper components with `contentModel.category: "none"` and should not be used as standalone section roots.
+Use Animation Group (`AnimateChildren`) as the controller. Put normal instances directly inside it, or put Text Animation or Stagger Animation directly inside it. Text and Stagger are helper components with `contentModel.category: "none"` and should not be used as standalone section roots.
 
 Define timing and CSS changes on the Animation Group `action` prop. Use `type:"view"` for viewport entry/exit progress and `type:"scroll"` for scroll-progress timelines. For in animations, keep the canvas styles as the final state and use `fill:"backwards"` with keyframes that describe the starting state. For out animations, use `fill:"forwards"` with keyframes that describe the ending state.
 
@@ -152,7 +152,13 @@ Text Animation settings: `slidingWindow` defaults to `5`, `easing` defaults to `
 
 Stagger Animation settings: `slidingWindow` defaults to `1` and `easing` defaults to `linear`. It applies parent Animation Group progress across its direct children. Use `slidingWindow:0` for instant sequential steps, `1` for one child at a time, and values above `1` for overlapping waves.
 
-Video Animation settings: `timeline` is a boolean. Prefer `insert-component` for Video Animation so the Video child template is inserted, then configure the Video child asset/source. Use short, seek-friendly videos for smooth scroll-linked playback.
+Use `bind-props` with mode `"read"` to bind a setting to a named animation in an ancestor Animation Group. For a group labeled **Animation Group Outer** and an animation named **Fade**, use `animationGroupOuter.Fade.progress`. A Slot starts a separate scope. Progress uses a default while browser timing is unavailable, including offscreen. With the default starting iteration, it is 0 for forward and 1 for reverse. For a fractional start with non-linear easing, it is 0 until browser timing is available. Current iteration and overall progress can be undefined; play state defaults to idle. Live easing can take progress outside 0–1.
+
+**Video** — Bind `progress` to seek from 0 to 1. For normal playback, leave `progress` unset and bind `paused` to a boolean. True pauses, false plays. Omit both to use `autoPlay`. Use short, seek-friendly videos for smooth scroll-linked playback.
+
+To check which player Auto will use for a Lottie file, call `components.get` with the file as `source`. For a .lottie file with multiple animations, include `animationId` in `source` to check a specific animation. The Player description reports the selection and, when available, the compatibility reason. Bind `progress` to seek through the selected frame range, or leave `progress` unset and bind `isPaused` to a boolean. True pauses, false plays. Use `animationId` to choose a clip. Bind `inputs` and `slots` independently.
+
+**Rive** — Call `components.get` with `source.assetId` or `source.url`. Include `source.artboard` and `source.stateMachine` to discover `modelProperties` and `stateMachineInputs`. Set each property with `update-props` or bind its value with `bind-props`. For a number from 0 to 100, use `animationGroupOuter.Fade.progress * 100`. Leave `controls` enabled so visitors can pause playback.
 
 Use JSX fragments for authored animation structures when you need styled, editable examples. Put the final visual state in `ws:style` and put the starting or ending animated state in the Animation Group `action` keyframes. Include an explicit `offset` on every keyframe: use `offset: 0` for starting-state keyframes with `fill:"backwards"` and `offset: 1` for ending-state keyframes with `fill:"forwards"`.
 
@@ -370,7 +376,7 @@ For Stagger Animation, put the repeated cards or rows directly inside `StaggerAn
 </AnimateChildren>
 ```
 
-For Video Animation, use the registered template via `insert-component` when possible. If you author JSX, include the Video child explicitly:
+For new videos, bind `progress` or `paused` directly on Video. Existing Video Animation wrappers still support `timeline`. Keep Video directly inside the wrapper and the wrapper directly inside Animation Group.
 
 ```tsx
 <AnimateChildren
@@ -483,7 +489,7 @@ example and must not be copied into a binding. Use
 `formData.subject ?? "New message"` when a missing value needs a meaningful
 fallback.
 
-- Use direct value tools for fixed content. For one visible text child, use `update-text` with plain `text`. For a bounded multi-instance literal replacement, use `replace-text` with `find`, `replace`, `pagePath` or `pageId`, and `limit`; it does not change expression children. Use `replace-prop-text` for bounded changes inside static string props, optionally limited to prop names or instance ids; it never changes dynamic bindings. For static props such as `aria-label`, `alt`, `id`, `class`, `href`, or button labels stored as props, use `update-props` with the prop's direct type/value.
+- Use direct value tools for fixed content. For one visible text child, use `update-text` with plain `text`. For a bounded multi-instance literal replacement, use `replace-text` with `find`, `replace`, `pagePath` or `pageId`, and `limit`; it does not change expression children. Use `replace-prop-text` for bounded changes inside static string props, optionally limited to prop names or instance ids. Changing an Image or Lottie source also clears its previous Alt, including when the source is changed with replace-prop-text. Set a new Alt if needed. For static props such as `aria-label`, `alt`, `id`, `class`, `href`, or button labels stored as props, use `update-props` with the prop's direct type/value.
 - Use `bind-props` only when the prop must stay dynamic: an expression, resource result, action, or existing scoped runtime context such as `system`. Do not use `bind-props` just to set a fixed string.
 - Direct prop string example: `{"updates":[{"instanceId":"button-id","name":"aria-label","type":"string","value":"Open menu"}]}`.
 - Expression binding example: `{"bindings":[{"instanceId":"link-id","name":"href","binding":{"type":"expression","value":"currentPost.url"}}]}`.

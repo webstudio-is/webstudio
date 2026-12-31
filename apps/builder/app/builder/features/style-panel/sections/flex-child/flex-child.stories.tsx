@@ -1,15 +1,15 @@
 import { Box, StorySection, theme } from "@webstudio-is/design-system";
-import { Section } from "./flex-child";
+import { FlexChildSection } from "./flex-child";
 
 export const FlexChild = () => (
   <StorySection title="Flex child">
     <Box css={{ width: theme.sizes.sidebarWidth }}>
-      <Section />
+      <FlexChildSection />
     </Box>
   </StorySection>
 );
 
 export default {
   title: "Style panel/Flex Child",
-  component: Section,
+  component: FlexChildSection,
 };

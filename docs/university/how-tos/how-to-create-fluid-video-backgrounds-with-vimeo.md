@@ -55,10 +55,8 @@ Hero (Box)
 2. Enter your Vimeo video URL
 3. Remove the default width and aspect ratio
 4. Set **Position**: Absolute with all sides at 0
-5. Configure settings:
-   - **Enable**: Show Preview, Autoplay, Background Mode, Loop, Muted, Do Not Track
-   - **Disable**: Portrait (avatar), Controls
-6. Hide the **Spinner** and **Play Button** instances (they're not needed for background video)
+5. Turn on **Auto Play**, **Loop** and **Muted**. Turn off **Show Portrait** and **Show Controls**. Choose **Show Preview** to load Vimeo’s thumbnail, or set your own preview image. Enable **Do Not Track** if you want to disable session tracking.
+6. Test playback in Preview. Browsers may block autoplay. The player covers the preview image when it loads, even if the video stays paused. The initial **Play Button** disappears when the player starts loading. You can hide the **Spinner** separately.
 
 ### 5. Add the Content Box
 

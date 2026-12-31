@@ -49,19 +49,23 @@ import {
 } from "./errors";
 import { replaceTextValue } from "./text-replacement";
 import { bindExpressionInput } from "./expression-scope";
-import {
-  getExpressionErrors,
-  unsupportedReadwriteExpressionError,
-} from "./expression-validation";
+import { unsupportedReadwriteExpressionError } from "./expression-validation";
 import { createRuntimeMutation } from "./mutation";
 import { findSerializedPageByInput, getSerializedPages } from "./pages";
 import { validatePageSelector } from "./page-selector";
-import { createPropDeletePayload, createPropRenamePayload } from "./props";
+import {
+  createPropDeletePayload,
+  createPropRenamePayload,
+  getPropValueErrors,
+} from "./props";
 import {
   createTreeVariableRebindPayload,
+  createFindAvailableVariables,
+  findAvailableVariables,
   produceWebstudioDataMutation,
   rebindTreeVariablesMutable,
 } from "./data";
+import { getVariableDescription } from "./variable-descriptions";
 import { applyBuilderPatchPayloadMutable } from "../state/patch";
 import {
   isRichTextContent,
@@ -1757,12 +1761,16 @@ export const moveInstances = (
                 `Unexpected move patch namespace "${namespace}"`
               );
             }, movePayload);
-            for (const move of input.moves) {
-              rebindTreeVariablesMutable({
-                startingInstanceId: move.instanceId,
-                ...draft,
-              });
-            }
+            rebindTreeVariablesMutable({
+              startingInstanceId: input.moves.map(
+                ({ instanceId }) => instanceId
+              ),
+              previousVariables: createFindAvailableVariables({
+                instances,
+                dataSources: draft.dataSources,
+              }),
+              ...draft,
+            });
           }
         ).payload;
   const payload = rebindPayload.length === 0 ? movePayload : rebindPayload;
@@ -1854,6 +1862,7 @@ const moveInstanceToParentMutable = (
       dropTarget,
       createId
     ) ?? dropTarget;
+  const previousVariables = createFindAvailableVariables(data);
   removeMovedInstanceFromParentMutable(data, sourceInstancePath);
   const [newParentId] = dropTarget.parentSelector;
   const newParent = data.instances.get(newParentId);
@@ -1875,6 +1884,7 @@ const moveInstanceToParentMutable = (
     (namespace) => getWebstudioDataNamespace(data as WebstudioData, namespace),
     createTreeVariableRebindPayload({
       startingInstanceId: rootInstanceId,
+      previousVariables,
       pages: undefined,
       instances: data.instances,
       props: data.props,
@@ -3673,14 +3683,7 @@ export const getTextContentErrors = ({
   if (type === "text") {
     return [];
   }
-  const bindingError = getExpressionBindingError({
-    value,
-    mode: expressionBindingMode,
-  });
-  return [
-    ...(bindingError === undefined ? [] : [bindingError]),
-    ...getExpressionErrors(value),
-  ];
+  return getPropValueErrors({ type, value, mode: expressionBindingMode });
 };
 
 const assertReadwriteTextBindingSupported = ({
@@ -4003,18 +4006,35 @@ type InstanceInspection = ReturnType<typeof serializeInstanceSummary> & {
   presetStyles?: PresetStyleDecl[];
   children?: Array<ReturnType<typeof serializeInstanceSummary>>;
   bindings?: Prop[];
+  variables?: Pick<
+    DataSource,
+    "id" | "name" | "type" | "scopeInstanceId" | "description"
+  >[];
   sources?: string[];
 };
 
 export const inspectInstance = (
   state: Pick<
     BuilderState,
-    "instances" | "props" | "styles" | "styleSources" | "styleSourceSelections"
+    | "pages"
+    | "dataSources"
+    | "resources"
+    | "instances"
+    | "props"
+    | "styles"
+    | "styleSources"
+    | "styleSourceSelections"
   >,
   input: {
     instanceId: string;
     include?: Array<
-      "props" | "styles" | "children" | "bindings" | "sources" | "ancestors"
+      | "props"
+      | "styles"
+      | "children"
+      | "bindings"
+      | "sources"
+      | "ancestors"
+      | "variables"
     >;
     childDepth?: number;
   }
@@ -4076,6 +4096,25 @@ export const inspectInstance = (
           parents.get(child.id)
         )
       );
+  }
+  if (include.has("variables")) {
+    details.variables = findAvailableVariables({
+      startingInstanceId: instance.id,
+      instances,
+      dataSources: state.dataSources ?? new Map(),
+    }).map((variable) => ({
+      id: variable.id,
+      type: variable.type,
+      scopeInstanceId: variable.scopeInstanceId,
+      name: variable.name,
+      description: getVariableDescription({
+        pages: state.pages,
+        props: state.props,
+        instances,
+        resources: state.resources,
+        variable,
+      }),
+    }));
   }
   if (include.has("bindings")) {
     details.bindings = Array.from(state.props?.values() ?? []).filter(

@@ -7,6 +7,7 @@ import {
 } from "react";
 import { ChevronRightIcon } from "@webstudio-is/icons";
 import { styled } from "../stitches.config";
+import { withFloatingSurface } from "./floating-surface";
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
 import {
   menuCss,
@@ -27,7 +28,10 @@ export const ContextMenuTrigger = ContextMenuPrimitive.Trigger;
 
 export const ContextMenuSub = ContextMenuPrimitive.Sub;
 
-const ContextMenuContentStyled = styled(ContextMenuPrimitive.Content, menuCss);
+const ContextMenuContentStyled = styled(
+  withFloatingSurface(ContextMenuPrimitive.Content),
+  menuCss
+);
 export const ContextMenuContent = forwardRef<
   ElementRef<typeof ContextMenuContentStyled>,
   ComponentProps<typeof ContextMenuContentStyled>
@@ -39,7 +43,10 @@ export const ContextMenuContent = forwardRef<
   );
 });
 
-const SubContentStyled = styled(ContextMenuPrimitive.SubContent, subMenuCss);
+const SubContentStyled = styled(
+  withFloatingSurface(ContextMenuPrimitive.SubContent),
+  subMenuCss
+);
 export const ContextMenuSubContent = forwardRef<
   ElementRef<typeof SubContentStyled>,
   ComponentProps<typeof SubContentStyled>

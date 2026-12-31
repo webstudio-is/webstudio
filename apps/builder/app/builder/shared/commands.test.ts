@@ -1,9 +1,12 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, test, vi } from "vitest";
 import { toast, treeMoveShortcuts } from "@webstudio-is/design-system";
 import { createDefaultPages } from "@webstudio-is/project-build";
 import {
   blockComponent,
   blockTemplateComponent,
+  coreMetas,
+  getStyleDeclKey,
+  ROOT_INSTANCE_ID,
   type DataSource,
   type Instance,
   type PageTemplate,
@@ -13,6 +16,7 @@ import {
   type StyleSource,
   type StyleSourceSelection,
 } from "@webstudio-is/sdk";
+import * as defaultMetas from "@webstudio-is/sdk-components-react/metas";
 import type { Project } from "@webstudio-is/project";
 import {
   $allSelectedInstanceSelectors,
@@ -22,6 +26,7 @@ import {
   $folderIdToDelete,
   $builderMode,
   $pageIdToDelete,
+  $registeredComponentMetas,
   $selectedPageId,
   $selectedInstanceSelector,
   $templateIdToDelete,
@@ -29,6 +34,7 @@ import {
   selectInstances,
   selectPage,
 } from "~/shared/nano-states";
+import { __testing__ as builderApiTesting } from "~/shared/builder-api";
 import {
   $assets,
   $breakpoints,
@@ -2738,6 +2744,149 @@ describe("copyInstanceLink command", () => {
       unsubscribe();
       errorToast.mockRestore();
       writeText.mockRestore();
+    }
+  });
+});
+
+describe("pasteTailwind command", () => {
+  const { api: builderApi } = builderApiTesting;
+  afterAll(builderApiTesting.useLocalApi());
+
+  test("routes Convert Tailwind to CSS through root conflict resolution without silently overwriting root keyframes", async () => {
+    const previousMetas = $registeredComponentMetas.get();
+    $registeredComponentMetas.set(
+      new Map(Object.entries({ ...defaultMetas, ...coreMetas }))
+    );
+
+    const existingKeyframes: StyleDecl["value"] = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    };
+
+    const setupTailwindTarget = () => {
+      resetDataStores();
+      const pages = createDefaultPages({
+        homePageId: "page-id",
+        rootInstanceId: "body",
+      });
+      $pages.set(pages);
+      $selectedPageId.set(pages.homePageId);
+      $project.set({ id: "project-id" } as Project);
+      $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+      $instances.set(
+        new Map<Instance["id"], Instance>([
+          [
+            "body",
+            {
+              type: "instance",
+              id: "body",
+              component: "Body",
+              children: [{ type: "id", value: "box" }],
+            },
+          ],
+          [
+            "box",
+            {
+              type: "instance",
+              id: "box",
+              component: "Box",
+              children: [],
+            },
+          ],
+        ])
+      );
+      $styleSources.set(
+        new Map([["root-local", { type: "local", id: "root-local" }]])
+      );
+      $styleSourceSelections.set(
+        new Map([
+          [
+            ROOT_INSTANCE_ID,
+            { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+          ],
+        ])
+      );
+      const existingDecl: StyleDecl = {
+        styleSourceId: "root-local",
+        breakpointId: "base",
+        property: "@keyframes fadeIn",
+        value: existingKeyframes,
+      };
+      $styles.set(new Map([[getStyleDeclKey(existingDecl), existingDecl]]));
+      selectInstance(["box", "body"]);
+    };
+
+    const clipboardHtml = `
+      <style>
+        @keyframes fadeIn {
+          from { opacity: 0.4; }
+          to { opacity: 1; }
+        }
+      </style>
+      <div class="p-4" style="animation: fadeIn 300ms ease">Tailwind box</div>
+    `;
+    const readTextSpy = vi
+      .spyOn(navigator.clipboard, "readText")
+      .mockResolvedValue(clipboardHtml);
+    const unsubscribe = subscribeCommands();
+
+    try {
+      // 1. Cancel blocks insertion and preserves target root keyframes
+      setupTailwindTarget();
+      const cancelSpy = vi
+        .spyOn(builderApi, "showRootStyleConflictDialog")
+        .mockResolvedValue("cancel");
+
+      emitCommand("pasteTailwind");
+      await vi.waitFor(() => {
+        expect(cancelSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(cancelSpy.mock.calls[0]?.[1]).toEqual({ allowKeepBoth: true });
+      expect($instances.get().size).toBe(2);
+      expect(
+        $styles.get().get("root-local:base:@keyframes fadeIn:")?.value
+      ).toEqual(existingKeyframes);
+      cancelSpy.mockRestore();
+
+      // 2. Keep both preserves existing fadeIn, renames incoming to fadeIn-1, and inserts converted Tailwind element
+      setupTailwindTarget();
+      const keepBothSpy = vi
+        .spyOn(builderApi, "showRootStyleConflictDialog")
+        .mockResolvedValue("keepBoth");
+
+      emitCommand("pasteTailwind");
+      await vi.waitFor(() => {
+        expect($instances.get().size).toBe(3);
+      });
+      expect(keepBothSpy).toHaveBeenCalledTimes(1);
+      expect(
+        $styles.get().get("root-local:base:@keyframes fadeIn:")?.value
+      ).toEqual(existingKeyframes);
+      expect($styles.get().has("root-local:base:@keyframes fadeIn-1:")).toBe(
+        true
+      );
+      expect(
+        Array.from($styles.get().values()).some(
+          (decl) =>
+            decl.property === "animationName" &&
+            decl.value.type === "unparsed" &&
+            decl.value.value === "fadeIn-1"
+        )
+      ).toBe(true);
+      keepBothSpy.mockRestore();
+    } finally {
+      unsubscribe();
+      readTextSpy.mockRestore();
+      $registeredComponentMetas.set(previousMetas);
     }
   });
 });

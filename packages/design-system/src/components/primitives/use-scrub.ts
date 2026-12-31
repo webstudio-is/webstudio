@@ -1,75 +1,88 @@
 import { useEffect, useRef } from "react";
 import {
   numericScrubControl,
+  type NumericScrubOptions,
   type NumericScrubValue,
 } from "./numeric-gesture-control";
 import { unstable_batchedUpdates as unstableBatchedUpdates } from "react-dom";
 
-export const useScrub = ({
-  value,
-  distanceThreshold,
-  onChange,
-  onChangeComplete,
-  shouldHandleEvent,
-}: {
+export const useScrub = (options: {
   value: NumericScrubValue;
   distanceThreshold?: number;
   onChange: (value: NumericScrubValue) => void;
   onChangeComplete?: (value: NumericScrubValue) => void;
   shouldHandleEvent?: (node: EventTarget) => boolean;
+  getValue?: NumericScrubOptions["getValue"];
+  onStart?: () => void;
+  onAbort?: () => void;
+  disabled?: boolean;
 }) => {
   const scrubRef = useRef<HTMLDivElement | null>(null);
+  const scrubbing = useRef(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
-
-  const onChangeCompleteRef = useRef(onChangeComplete);
-  onChangeCompleteRef.current = onChangeComplete;
-
-  const valueRef = useRef(value);
-  valueRef.current = value;
-
-  const shouldHandleEventRef = useRef(shouldHandleEvent);
-  shouldHandleEventRef.current = shouldHandleEvent;
-
-  // Since scrub is going to call onChange and onChangeComplete callbacks, it will result in a new value and potentially new callback refs.
-  // We need this effect to ONLY run when type or unit changes, but not when callbacks or value.value changes.
+  // Keep the gesture alive across controlled value and callback updates.
+  const latest = useRef(options);
+  latest.current = options;
+  const { disabled, distanceThreshold } = options;
   useEffect(() => {
     const inputRefCurrent = inputRef.current;
     const scrubRefCurrent = scrubRef.current;
-    if (inputRefCurrent === null || scrubRefCurrent === null) {
+    if (disabled || inputRefCurrent === null || scrubRefCurrent === null) {
       return;
     }
 
+    let changed = false;
+    const restoreFocus = () => {
+      changed = false;
+      scrubRefCurrent.removeAttribute("tabindex");
+      inputRefCurrent.focus();
+      inputRefCurrent.select();
+    };
     return numericScrubControl(scrubRefCurrent, {
-      distanceThreshold,
+      distanceThreshold: { pixels: distanceThreshold ?? 0 },
+      get getValue() {
+        return latest.current.getValue;
+      },
+      onStart: () => latest.current.onStart?.(),
+      onStatusChange(status) {
+        scrubbing.current = status === "scrubbing";
+      },
+      onAbort() {
+        if (changed) {
+          latest.current.onAbort?.();
+        }
+        restoreFocus();
+      },
       getInitialValue: () => {
-        return valueRef.current;
+        return latest.current.value;
       },
       onValueInput(event) {
+        // The threshold sample echoes the starting value, including the fallback for an empty field.
+        if (!changed && event.value === latest.current.value) {
+          return;
+        }
+        changed = true;
         // Moving focus to container of the input to hide the caret
         // (it makes text harder to read and may jump around as you scrub)
-        scrubRef.current?.setAttribute("tabindex", "-1");
-        scrubRef.current?.focus();
+        scrubRefCurrent.setAttribute("tabindex", "-1");
+        scrubRefCurrent.focus();
 
-        onChangeRef.current(event.value);
+        latest.current.onChange(event.value);
       },
       onValueChange(event) {
-        // Will work without but depends on order of setState updates
-        // at text-control, now fixed in both places (order of updates is right, and batched here)
-        unstableBatchedUpdates(() => {
-          onChangeCompleteRef.current?.(event.value);
-        });
-
+        if (changed) {
+          unstableBatchedUpdates(() => {
+            latest.current.onChangeComplete?.(event.value);
+          });
+        }
         // Returning focus that we've moved above
-        scrubRef.current?.removeAttribute("tabindex");
-        inputRef.current?.focus();
-        inputRef.current?.select();
+        restoreFocus();
       },
-      shouldHandleEvent: shouldHandleEventRef.current,
+      shouldHandleEvent: (node) =>
+        latest.current.shouldHandleEvent?.(node) ?? true,
     });
-  }, [distanceThreshold]);
+  }, [disabled, distanceThreshold]);
 
-  return { scrubRef, inputRef };
+  return { scrubRef, inputRef, scrubbing };
 };

@@ -24,7 +24,12 @@ import {
   deleteProperty,
   setProperty,
 } from "./use-style-data";
-import { getStyleDeclKey, type StyleDecl } from "@webstudio-is/sdk";
+import {
+  getStyleDeclKey,
+  ROOT_INSTANCE_ID,
+  rootComponent,
+  type StyleDecl,
+} from "@webstudio-is/sdk";
 
 enableMapSet();
 registerContainers();
@@ -226,5 +231,105 @@ describe("use-style-data", () => {
     ]);
     serverSyncStore.undo();
     expect(Array.from($styles.get().values())).toEqual([color]);
+  });
+
+  test("routes Global Root updates and deletions to the selected local style source when multiple local sources exist", () => {
+    setupBaseStores();
+    $instances.set(
+      new Map([
+        ...$instances.get(),
+        [
+          ROOT_INSTANCE_ID,
+          {
+            type: "instance",
+            id: ROOT_INSTANCE_ID,
+            component: rootComponent,
+            children: [{ type: "id", value: "body" }],
+          },
+        ],
+      ])
+    );
+    $styleSources.set(
+      new Map([
+        ["root-local-1", { id: "root-local-1", type: "local" as const }],
+        ["root-local-2", { id: "root-local-2", type: "local" as const }],
+      ])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            values: ["root-local-1", "root-local-2"],
+          },
+        ],
+      ])
+    );
+    const existingOnFirst: StyleDecl = {
+      breakpointId: "base",
+      styleSourceId: "root-local-1",
+      property: "@keyframes fadeIn",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+          },
+        ],
+      },
+    };
+    const existingOnSecond: StyleDecl = {
+      breakpointId: "base",
+      styleSourceId: "root-local-2",
+      property: "@keyframes fadeIn",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.5 } },
+          },
+        ],
+      },
+    };
+    $styles.set(
+      new Map([
+        [getStyleDeclKey(existingOnFirst), existingOnFirst],
+        [getStyleDeclKey(existingOnSecond), existingOnSecond],
+      ])
+    );
+    selectInstance([ROOT_INSTANCE_ID]);
+    $selectedStyleSources.set(new Map([[ROOT_INSTANCE_ID, "root-local-2"]]));
+
+    const updatedValue = {
+      type: "keyframes" as const,
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: 0.25,
+            },
+          },
+        },
+      ],
+    };
+    setProperty("@keyframes fadeIn")(updatedValue, { stateless: true });
+
+    expect($styles.get().get(getStyleDeclKey(existingOnFirst))?.value).toEqual(
+      existingOnFirst.value
+    );
+    expect($styles.get().get(getStyleDeclKey(existingOnSecond))?.value).toEqual(
+      updatedValue
+    );
+
+    deleteProperty("@keyframes fadeIn", { stateless: true });
+
+    expect($styles.get().has(getStyleDeclKey(existingOnFirst))).toBe(true);
+    expect($styles.get().has(getStyleDeclKey(existingOnSecond))).toBe(false);
   });
 });

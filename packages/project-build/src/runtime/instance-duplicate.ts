@@ -12,6 +12,7 @@ import {
   extractWebstudioFragment,
   insertWebstudioFragmentCopy,
 } from "./fragment";
+import { stripFragmentRootLocalStyles } from "./style-copy";
 import {
   findChildReferenceIndex,
   findParentInstanceReference,
@@ -79,10 +80,15 @@ const copyInstanceSubtreeMutable = ({
 }) =>
   insertWebstudioFragmentCopy({
     data,
-    fragment: extractWebstudioFragment(data, sourceInstanceId),
+    fragment: stripFragmentRootLocalStyles(
+      extractWebstudioFragment(data, sourceInstanceId, {
+        includeRootKeyframes: false,
+      })
+    ),
     availableVariables: findAvailableVariables({
       ...data,
       startingInstanceId: targetParentInstanceId,
+      forChildren: true,
     }),
     projectId,
     createId,
@@ -209,14 +215,16 @@ export const duplicateInstanceAfterItselfMutable = ({
     parentInstance.children,
     sourceInstanceId
   );
-  if (indexWithinChildren === -1) {
-    parentInstance.children.push({ type: "id", value: newRootInstanceId });
-    return newRootInstanceId;
-  }
-  parentInstance.children.splice(indexWithinChildren + 1, 0, {
-    type: "id",
-    value: newRootInstanceId,
-  });
+  parentInstance.children.splice(
+    indexWithinChildren === -1
+      ? parentInstance.children.length
+      : indexWithinChildren + 1,
+    0,
+    {
+      type: "id",
+      value: newRootInstanceId,
+    }
+  );
   return newRootInstanceId;
 };
 

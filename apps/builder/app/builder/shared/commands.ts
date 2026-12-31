@@ -9,7 +9,7 @@ import {
   sortInstancePathsForChildMutation,
 } from "@webstudio-is/project-build/runtime";
 import { toggleInstanceShow } from "~/shared/instance-utils/mutation";
-import { insertWebstudioFragmentAt } from "~/shared/instance-utils/insert";
+import { insertFragmentWithBreakpointWarning } from "~/shared/copy-paste/fragment-utils";
 import {
   copyTextToClipboard,
   toast,
@@ -1226,7 +1226,10 @@ export const { emitCommand, subscribeCommands } = createCommandsEmitter({
         let fragment: WebstudioFragment = parseResult;
         fragment = await denormalizeSrcProps(fragment);
         fragment = await generateFragmentFromTailwind(fragment);
-        const result = await insertWebstudioFragmentAt(fragment);
+        const result = await insertFragmentWithBreakpointWarning(fragment);
+        if (result === false) {
+          return result;
+        }
         if (skippedSelectors.length > 0) {
           builderApi.toast.info(
             `Skipped nested selectors (no matching elements): ${skippedSelectors.join(", ")}`

@@ -33,6 +33,8 @@ const operationCommands = new Set([
   "create-resource",
   "update-resource",
   "update-props",
+  "update-text",
+  "set-text-content",
   "bind-props",
   "update-styles",
   "get-project-settings",
@@ -227,7 +229,10 @@ test("discovers, commits, and reads back the new Form through MCP", async () => 
             });
       const failure = result.diagnostics.find(({ level }) => level === "error");
       if (failure) {
-        throw new Error(failure.message);
+        throw Object.assign(new Error(failure.message), {
+          code: failure.code,
+          issues: failure.issues,
+        });
       }
       return result;
     },
@@ -248,7 +253,10 @@ test("discovers, commits, and reads back the new Form through MCP", async () => 
     const payload = result.structuredContent as {
       ok: boolean;
       data: Record<string, unknown>;
-      meta?: { session?: { committed?: boolean } };
+      meta?: {
+        session?: { committed?: boolean };
+        recipe?: { tool: string; input: Record<string, unknown> };
+      };
     };
     expect(payload.ok, name).toBe(true);
     return payload;
@@ -272,6 +280,63 @@ test("discovers, commits, and reads back the new Form through MCP", async () => 
         "update-project-settings",
       ])
     );
+    expect(
+      tools.tools.find(({ name }) => name === "list-instances")?.inputSchema
+        .properties
+    ).toMatchObject({
+      rootInstanceId: { type: "string" },
+      limit: { maximum: 200 },
+      cursor: { type: "string" },
+    });
+    expect(
+      tools.tools.find(({ name }) => name === "inspect-instance")?.inputSchema
+        .properties
+    ).toMatchObject({
+      include: {
+        type: "array",
+        items: {
+          enum: expect.arrayContaining([
+            "children",
+            "bindings",
+            "sources",
+            "ancestors",
+          ]),
+        },
+      },
+    });
+    expect(
+      tools.tools.find(({ name }) => name === "update-text")?.inputSchema
+        .properties
+    ).toMatchObject({
+      mode: { enum: ["text", "expression"] },
+      expressionBindingMode: { enum: ["read", "readwrite"] },
+    });
+    const clearAction = {
+      instanceId: "form-id",
+      name: "action",
+      type: "json",
+      value: [],
+    };
+    const details = await call("meta.get-more-tools", {
+      tools: ["update-props"],
+    });
+    expect(details.data.tools).toMatchObject([
+      {
+        mcpExamples: expect.arrayContaining([
+          {
+            updates: [
+              {
+                instanceId: expect.any(String),
+                name: "action",
+                type: "json",
+                value: [{ dataSourceId: expect.any(String) }],
+              },
+            ],
+          },
+          { updates: [clearAction] },
+        ]),
+      },
+    ]);
     const discovered = await call("components.search", {
       brief: "Form (Beta)",
     });
@@ -282,14 +347,28 @@ test("discovers, commits, and reads back the new Form through MCP", async () => 
       }>
     ).find(({ template }) => template === "template:form");
     expect(component?.component).toBe("form");
-    const template = await call("templates.get", {
-      template: component?.template,
+    const inspectTemplate = discovered.data.inspectTemplate as {
+      tool: string;
+      input: { template: string };
+    };
+    expect(inspectTemplate).toEqual({
+      tool: "templates.get",
+      input: { template: component?.template },
     });
+    const template = await call(inspectTemplate.tool, inspectTemplate.input);
     expect(template.data).toMatchObject({
       found: true,
       name: "template:form",
       meta: { component: "form" },
     });
+    for (const input of [
+      { component: "form" },
+      { name: component?.template },
+    ]) {
+      expect((await call("templates.get", input)).data.name).toBe(
+        template.data.name
+      );
+    }
     const inserted = await call("insert-component", {
       parentInstanceId: "instance-root",
       component: "form",
@@ -520,6 +599,49 @@ test("discovers, commits, and reads back the new Form through MCP", async () => 
       email: { recipientMode: "project" },
     });
 
+    for (const type of ["resource", "parameter"] as const) {
+      const invalid = await client.callTool({
+        name: "update-props",
+        arguments: {
+          updates: [
+            { instanceId: form?.id, name: "action", type, value: "source" },
+          ],
+        },
+      });
+      expect(invalid.isError).toBe(true);
+      expect(JSON.stringify(invalid)).toContain("form_action_json_array");
+      expect(JSON.stringify(invalid)).toContain("dataSourceId");
+      expect(commits).toBe(4);
+    }
+    const invalidBinding = await client.callTool({
+      name: "bind-props",
+      arguments: {
+        bindings: [
+          {
+            instanceId: form?.id,
+            name: "action",
+            binding: { type: "resource", value: "source" },
+          },
+        ],
+      },
+    });
+    expect(invalidBinding.isError).toBe(true);
+    expect(commits).toBe(4);
+    const malformedAction = await client.callTool({
+      name: "update-props",
+      arguments: {
+        updates: [
+          {
+            instanceId: form?.id,
+            name: "action",
+            type: "json",
+            value: ["source"],
+          },
+        ],
+      },
+    });
+    expect(malformedAction.isError).toBe(true);
+    expect(commits).toBe(4);
     const actionUpdate = await call("update-props", {
       updates: [
         {
@@ -736,6 +858,15 @@ test("discovers, commits, and reads back the new Form through MCP", async () => 
       ])
     );
 
+    await call("update-props", {
+      updates: [{ ...clearAction, instanceId: form?.id }],
+    });
+    await call("refresh");
+    const cleared = await call("inspect-instance", { instanceId: form?.id });
+    expect(cleared.data.props).toContainEqual(
+      expect.objectContaining({ name: "action", type: "json", value: [] })
+    );
+
     const statusInstances = await call("list-instances", { pagePath: "/" });
     const status = (
       statusInstances.data.instances as Array<{
@@ -808,6 +939,64 @@ test("discovers, commits, and reads back the new Form through MCP", async () => 
       parentInstanceId: textContainerId,
       fragment: "<span>bytes</span>",
     });
+    const element = await call("templates.get", { component: "ws:element" });
+    const { insert } = element.data.recipe as {
+      insert: { tool: string; input: Record<string, unknown> };
+    };
+    expect(insert.input).toMatchObject({ component: "ws:element", tag: "div" });
+    expect(
+      tools.tools.find(({ name }) => name === "insert-component")?.inputSchema
+        .properties
+    ).toMatchObject({
+      tag: { type: "string", minLength: 1 },
+    });
+    const native = await call(insert.tool, {
+      ...insert.input,
+      parentInstanceId: "instance-root",
+      tag: "form",
+    });
+    expect(native.meta?.recipe).toBeUndefined();
+    expect(inserted.meta?.recipe).toBeUndefined();
+    for (const input of [
+      { component: "heading" },
+      { component: "ws:element", tag: "p" },
+    ]) {
+      const blank = await call("insert-component", {
+        parentInstanceId: "instance-root",
+        ...input,
+      });
+      const instanceId = (blank.data.rootInstanceIds as string[])[0]!;
+      expect(blank.meta?.recipe).toMatchObject({
+        tool: "set-text-content",
+        childCount: 0,
+        input: { instanceId, operation: "set" },
+      });
+      const emptyText = blank.meta!.recipe!;
+      await call(emptyText.tool, { ...emptyText.input, text: "Contact" });
+      expect(remote.state.instances?.get(instanceId)?.children).toEqual([
+        { type: "text", value: "Contact" },
+      ]);
+    }
+    const nativeId = (native.data.rootInstanceIds as string[])[0];
+    expect(remote.state.instances?.get(nativeId)).toMatchObject({
+      component: "ws:element",
+      tag: "form",
+    });
+    const recipe = template.data.recipe as {
+      discoverChildren: { tool: string; input: Record<string, unknown> };
+    };
+    const subtree = await call(recipe.discoverChildren.tool, {
+      ...recipe.discoverChildren.input,
+      rootInstanceId: (inserted.data.rootInstanceIds as string[])[0],
+    });
+    expect(subtree.data.nextCursor).toBeNull();
+    const ids = (subtree.data.instances as Array<{ id: string }>).map(
+      ({ id }) => id
+    );
+    expect(ids).toContain(form?.id);
+    expect(ids).toContain(status?.id);
+    expect(ids).not.toContain("instance-root");
+    expect(ids).not.toContain(textContainerId);
     const [wrappedText, insertedSpan] =
       remote.state.instances?.get(textContainerId)?.children ?? [];
     expect(wrappedText?.type).toBe("id");

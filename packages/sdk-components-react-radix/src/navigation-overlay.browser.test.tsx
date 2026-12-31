@@ -6,7 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import {
   Dialog,
@@ -26,10 +26,32 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 import { getLinkActivation } from "./navigation-overlay";
 
+const initialHistoryState = window.history.state;
+const initialUrl = window.location.href;
+let allowNativeNavigation = false;
+
+const preventUnintendedNavigation = (event: MouseEvent) => {
+  if (
+    allowNativeNavigation === false &&
+    event.target instanceof Element &&
+    event.target.closest("a[href]") !== null
+  ) {
+    event.preventDefault();
+  }
+};
+
+beforeEach(() => {
+  allowNativeNavigation = false;
+  window.addEventListener("click", preventUnintendedNavigation);
+});
+
 afterEach(() => {
+  window.removeEventListener("click", preventUnintendedNavigation);
+  allowNativeNavigation = false;
   vi.restoreAllMocks();
   cleanup();
-  window.history.replaceState(null, "", "/");
+  window.history.replaceState(initialHistoryState, "", initialUrl);
+  expect(window.location.href).toBe(initialUrl);
 });
 
 const Link = forwardRef<
@@ -42,6 +64,7 @@ const Link = forwardRef<
 ));
 
 test("closes a popover and preserves hash navigation", async () => {
+  allowNativeNavigation = true;
   render(
     <Popover open>
       <PopoverTrigger>
@@ -351,4 +374,44 @@ test("closes navigation overlays in builder preview", () => {
   fireEvent.click(screen.getByText("Destination"));
 
   expect(screen.queryByText("Destination")).toBeNull();
+});
+
+test("prevents unintended native popup navigation without blocking React handlers", () => {
+  const reactDefaultPrevented: boolean[] = [];
+  const base = document.createElement("base");
+  base.target = "_blank";
+  document.head.append(base);
+
+  try {
+    render(
+      <Popover open>
+        <PopoverTrigger>
+          <button>Open</button>
+        </PopoverTrigger>
+        <PopoverContent>
+          <a
+            href="#destination"
+            onClick={(event) => {
+              reactDefaultPrevented.push(event.defaultPrevented);
+            }}
+          >
+            <span>Popup link</span>
+          </a>
+        </PopoverContent>
+      </Popover>
+    );
+
+    const link = screen.getByText("Popup link");
+    const allowedPlain = fireEvent.click(link);
+    const allowedModified = fireEvent.click(link, { ctrlKey: true });
+    const allowedMiddle = fireEvent.click(link, { button: 1 });
+
+    expect(reactDefaultPrevented).toEqual([false, false, false]);
+    expect(allowedPlain).toBe(false);
+    expect(allowedModified).toBe(false);
+    expect(allowedMiddle).toBe(false);
+    expect(window.location.href).toBe(initialUrl);
+  } finally {
+    base.remove();
+  }
 });

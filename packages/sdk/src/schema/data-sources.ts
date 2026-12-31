@@ -43,6 +43,7 @@ export const dataSource = z.union([
     // if we make it required
     scopeInstanceId: z.string().optional(),
     name: z.string(),
+    description: z.string().optional(),
     value: dataSourceVariableValue,
   }),
   z.object({
@@ -50,12 +51,14 @@ export const dataSource = z.union([
     id: dataSourceId,
     scopeInstanceId: z.string().optional(),
     name: z.string(),
+    description: z.string().optional(),
   }),
   z.object({
     type: z.literal("resource"),
     id: dataSourceId,
     scopeInstanceId: z.string().optional(),
     name: z.string(),
+    description: z.string().optional(),
     resourceId: z.string(),
   }),
 ]);

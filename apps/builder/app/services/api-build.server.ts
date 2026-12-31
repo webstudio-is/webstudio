@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { createId } from "@webstudio-is/sdk";
+import {
+  createId,
+  styleSourceSelection,
+  type StyleSourceSelection,
+} from "@webstudio-is/sdk";
+import { applyBuilderNamespacePatches } from "@webstudio-is/project-build/state";
 import { loadById, patchBuild } from "@webstudio-is/project/index.server";
 import type { CompactBuild } from "@webstudio-is/project-build";
 import {
@@ -70,6 +75,49 @@ export const buildPatchInput = z.object({
   ...buildPatchInputBase,
   transactions: z.array(buildPatchTransaction).min(1),
 });
+
+export const hasNewDuplicateStyleSourceReferences = (
+  selections: StyleSourceSelection[],
+  transactions: z.infer<typeof buildPatchTransaction>[]
+) => {
+  if (
+    transactions.every((transaction) =>
+      transaction.payload.every(
+        ({ namespace }) => namespace !== "styleSourceSelections"
+      )
+    )
+  ) {
+    return false;
+  }
+  const previous = new Map(
+    selections.map((selection) => [selection.instanceId, selection])
+  );
+  let next = previous;
+  for (const transaction of transactions) {
+    for (const { namespace, patches } of transaction.payload) {
+      if (namespace === "styleSourceSelections") {
+        next = applyBuilderNamespacePatches(next, patches);
+      }
+    }
+  }
+  for (const [instanceId, selection] of next) {
+    if (styleSourceSelection.safeParse(selection).success === false) {
+      continue;
+    }
+    const remaining = [...(previous.get(instanceId)?.values ?? [])];
+    const seen = new Set<string>();
+    for (const id of selection.values) {
+      const index = remaining.indexOf(id);
+      if (index !== -1) {
+        remaining.splice(index, 1);
+      } else if (seen.has(id)) {
+        return true;
+      }
+      seen.add(id);
+    }
+  }
+  return false;
+};
 
 export const buildRestorePointInput = z.object({
   ...buildPatchInputBase,

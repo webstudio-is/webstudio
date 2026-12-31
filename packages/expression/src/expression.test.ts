@@ -798,6 +798,23 @@ describe("transpile expression", () => {
     }
   });
 
+  test.each([
+    ["(outer).Fade.progress", "(outer).Spin.progress"],
+    ["((outer).Fade.progress ?? 0)", "((outer).Spin.progress ?? 0)"],
+    ['((outer))["Fade"].Fade', "((outer)).Spin.Fade"],
+  ])(
+    "rename a direct member while preserving parentheses in %s",
+    (expression, expected) => {
+      expect(
+        transpileExpression({
+          expression,
+          replaceMember: (identifier, key) =>
+            identifier === "outer" && key === "Fade" ? "Spin" : undefined,
+        })
+      ).toBe(expected);
+    }
+  );
+
   test("replace variable", () => {
     expect(
       transpileExpression({

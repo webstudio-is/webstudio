@@ -63,7 +63,7 @@ export const normalizeProps = ({
         continue;
       }
 
-      if (prop.name === "alt" && asset.type === "image") {
+      if (prop.name === "alt") {
         newProps.push({
           ...propBase,
           type: "string",
@@ -135,6 +135,7 @@ export const normalizeProps = ({
 };
 
 export const idAttribute = "data-ws-id" as const;
+export const instanceLabelAttribute = "data-ws-label" as const;
 export const selectorIdAttribute = "data-ws-selector" as const;
 export const componentAttribute = "data-ws-component" as const;
 export const showAttribute = "data-ws-show" as const;

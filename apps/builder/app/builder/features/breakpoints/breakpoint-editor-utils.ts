@@ -1,3 +1,4 @@
+import { parseAuthoredMediaCondition } from "@webstudio-is/css-data";
 import type { Breakpoint } from "@webstudio-is/sdk";
 
 /**
@@ -39,41 +40,40 @@ export const isValidBreakpoint = (breakpoint: {
  * Returns undefined if the breakpoint is invalid.
  */
 export const buildBreakpointFromEditorState = (
-  id: string,
-  label: string,
-  conditionValue: string,
-  widthType: "minWidth" | "maxWidth",
-  widthValue: number,
-  originalBreakpoint?: Breakpoint
+  original: Breakpoint,
+  draft: {
+    label: string;
+    condition: string;
+    width: number;
+    type: "minWidth" | "maxWidth";
+    upperWidth?: number;
+  }
 ): Breakpoint | undefined => {
-  const trimmedLabel = label.trim();
-  const trimmedCondition = conditionValue.trim();
-  const hasCondition = trimmedCondition !== "";
-
-  if (trimmedLabel === "") {
+  const label = draft.label.trim();
+  if (!label) {
     return;
   }
-
-  const newBreakpoint: Breakpoint = {
-    id,
-    label: trimmedLabel,
-  };
-
-  if (hasCondition) {
-    // Condition-based: only set condition
-    newBreakpoint.condition = trimmedCondition;
-  } else if (widthValue !== undefined && widthValue >= 0) {
-    // Width-based: only set width (zero is valid for base breakpoints)
-    newBreakpoint[widthType] = widthValue;
-  } else if (originalBreakpoint?.condition !== undefined) {
-    // Preserve existing condition if input was cleared
-    newBreakpoint.condition = originalBreakpoint.condition;
-  } else {
-    // Invalid: no condition and no valid width
+  const id = original.id;
+  const condition = draft.condition.trim();
+  if (condition) {
+    if (draft.condition === original.condition) {
+      return { id, label, condition: original.condition };
+    }
+    if (parseAuthoredMediaCondition(condition) !== undefined) {
+      return { id, label, condition };
+    }
     return;
   }
-
-  return newBreakpoint;
+  if (!Number.isFinite(draft.width) || draft.width < 0) {
+    return;
+  }
+  if (draft.upperWidth !== undefined) {
+    if (!Number.isFinite(draft.upperWidth) || draft.width >= draft.upperWidth) {
+      return;
+    }
+    return { id, label, minWidth: draft.width, maxWidth: draft.upperWidth };
+  }
+  return { id, label, [draft.type]: draft.width };
 };
 
 /**

@@ -19,6 +19,8 @@
 
       export const breakpoints = [{"id":"pTyOZEX5PG52onfyt3-Vg"},{"id":"GzBytedsc258Pp7rh1hiD","maxWidth":991},{"id":"ugRM71O_Lm78kMKjkrtyz","maxWidth":767},{"id":"NKdYAYw-oxmW8laNbpiwK","maxWidth":479}];
 
+      export const keyframes = {};
+
       export const favIconAsset: string | undefined =
         undefined;
 

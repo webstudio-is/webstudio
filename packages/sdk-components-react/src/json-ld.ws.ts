@@ -17,6 +17,7 @@ export const meta: WsComponentMeta = {
   props: {
     ...props,
     code: {
+      description: "Enter structured data for this page in JSON-LD format.",
       required: true,
       control: "json-code",
       type: "string",

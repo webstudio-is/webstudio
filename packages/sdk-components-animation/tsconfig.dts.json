@@ -1,10 +1,6 @@
 {
   "extends": "./tsconfig.json",
-  "include": [
-    "src/private-src/components.ts",
-    "src/components.ts",
-    "src/metas.ts"
-  ],
+  "include": ["src/components.ts", "src/metas.ts"],
   "compilerOptions": {
     "declarationDir": "lib/types",
     "rootDir": "./src"

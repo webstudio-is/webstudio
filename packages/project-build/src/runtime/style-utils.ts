@@ -1,8 +1,22 @@
-import type { StyleProperty, StyleValue } from "@webstudio-is/css-engine";
+import { z } from "zod";
+import {
+  generateStyleMap,
+  getKeyframesName,
+  hyphenateProperty,
+  isKeyframesProperty,
+  isStatelessKeyframesState,
+  isValidKeyframeOffset,
+  isValidKeyframesName,
+  toValue,
+  type KeyframesValue,
+  type StyleProperty,
+  type StyleValue,
+} from "@webstudio-is/css-engine";
 import {
   camelCaseProperty,
   cssTryParseValue,
   parseCssValue,
+  parseSingleCssDeclaration,
   type ParsedStyleDecl,
 } from "@webstudio-is/css-data";
 import { generate, walk, type CssNode } from "css-tree";
@@ -16,12 +30,152 @@ import type {
   StyleSourceSelections,
 } from "@webstudio-is/sdk";
 
+export const KEYFRAMES_VALUE_REQUIRES_AT_KEYFRAMES_ERROR =
+  "Keyframes style value requires a @keyframes property";
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && Array.isArray(value) === false;
+
+export const isKeyframesStyleValue = (
+  value: unknown
+): value is { type: "keyframes" } & Record<string, unknown> =>
+  isRecord(value) && value.type === "keyframes";
+
+const normalizeKeyframeStopProperty = (property: string): string => {
+  if (property.startsWith("--") || isKeyframesProperty(property)) {
+    return property;
+  }
+  if (property.includes("-")) {
+    return property.toLowerCase();
+  }
+  return hyphenateProperty(property);
+};
+
+export function normalizeKeyframesValue(value: KeyframesValue): KeyframesValue;
+export function normalizeKeyframesValue(value: StyleValue): StyleValue;
+export function normalizeKeyframesValue(value: unknown): unknown;
+export function normalizeKeyframesValue(value: unknown): unknown {
+  if (
+    isKeyframesStyleValue(value) === false ||
+    Array.isArray(value.value) === false
+  ) {
+    return value;
+  }
+  return {
+    ...value,
+    value: value.value.map((keyframe) => {
+      if (isRecord(keyframe) === false || isRecord(keyframe.styles) === false) {
+        return keyframe;
+      }
+      return {
+        ...keyframe,
+        styles: Object.fromEntries(
+          Object.entries(keyframe.styles).map(([stopProperty, stopValue]) => [
+            normalizeKeyframeStopProperty(stopProperty),
+            stopValue,
+          ])
+        ),
+      };
+    }),
+  };
+}
+
+const parseGeneratedNonKeyframesDeclaration = (
+  property: string,
+  value: StyleValue
+): {
+  declaration?: { property: string; value: string };
+  errors: string[];
+} => {
+  if (isKeyframesProperty(property)) {
+    return { errors: ["Nested keyframes are not allowed"] };
+  }
+  if (value.type === "keyframes") {
+    return { errors: [KEYFRAMES_VALUE_REQUIRES_AT_KEYFRAMES_ERROR] };
+  }
+  const declarationCss = generateStyleMap(new Map([[property, value]]));
+  return parseSingleCssDeclaration(declarationCss, hyphenateProperty(property));
+};
+
+export const parseGeneratedStyleDeclaration = ({
+  property,
+  value,
+  state,
+}: Pick<StyleDecl, "property" | "value" | "state">): {
+  declaration?: { property: string; value: string };
+  errors: string[];
+} => {
+  if (isKeyframesProperty(property)) {
+    if (isStatelessKeyframesState(state) === false) {
+      return {
+        errors: ["Keyframes declarations cannot have a state selector"],
+      };
+    }
+    const name = getKeyframesName(property);
+    if (isValidKeyframesName(name) === false) {
+      return { errors: [`Invalid keyframes name "${name}"`] };
+    }
+    if (value.type !== "keyframes") {
+      return { errors: ["Expected keyframes style value"] };
+    }
+    for (const keyframe of value.value) {
+      if (
+        keyframe.offset !== undefined &&
+        isValidKeyframeOffset(keyframe.offset) === false
+      ) {
+        return { errors: ["Invalid keyframe offset"] };
+      }
+      for (const [stopProperty, stopValue] of Object.entries(keyframe.styles)) {
+        const stopResult = parseGeneratedNonKeyframesDeclaration(
+          stopProperty,
+          stopValue
+        );
+        if (stopResult.errors.length > 0) {
+          return stopResult;
+        }
+      }
+    }
+    return {
+      declaration: { property, value: toValue(value) },
+      errors: [],
+    };
+  }
+  return parseGeneratedNonKeyframesDeclaration(property, value);
+};
+
+export const keyframesRenameInput = z.object({
+  oldName: z.string().min(1),
+  newName: z.string().min(1),
+});
+
+export type AnimationRename = z.infer<typeof keyframesRenameInput>;
+
+export const getAnimationName = (name: string, names: ReadonlySet<string>) =>
+  names.has(name)
+    ? getUniqueNameWithSuffix(name, names, { separator: " ", start: 2 })
+    : name;
+
+export const getAnimationSelectionName = (
+  entries: readonly { name?: string }[],
+  index: number
+) => {
+  const entry = entries[index];
+  if (!entry) {
+    return "";
+  }
+  const names = new Set(
+    entries.filter((_, i) => i !== index).map((item) => item.name?.trim() ?? "")
+  );
+  return getAnimationName(entry.name?.trim() || String(index + 1), names);
+};
+
 export const getUniqueNameWithSuffix = (
   name: string,
-  existingNames: Iterable<string>
+  existingNames: Iterable<string>,
+  { separator = "-", start = 1 } = {}
 ) => {
-  const prefix = `${name}-`;
-  let maxCounter = 0;
+  const prefix = `${name}${separator}`;
+  let maxCounter = start - 1;
   for (const existingName of existingNames) {
     if (existingName === name) {
       continue;
@@ -39,7 +193,7 @@ export const getUniqueNameWithSuffix = (
       maxCounter = Math.max(maxCounter, counter);
     }
   }
-  return `${name}-${maxCounter + 1}`;
+  return `${prefix}${maxCounter + 1}`;
 };
 
 export const mapParsedCssStyles = (
@@ -137,40 +291,51 @@ export const mapCssValueVariables = (
 
 export const traverseStyleValue = (
   value: StyleValue,
-  callback: (value: StyleValue) => void
+  callback: (value: StyleValue, path?: (string | number)[]) => void,
+  path?: (string | number)[]
 ) => {
-  callback(value);
+  callback(value, path);
+  const visit = (child: StyleValue, ...segments: (string | number)[]) => {
+    traverseStyleValue(child, callback, path && [...path, ...segments]);
+  };
   switch (value.type) {
     case "var":
       if (value.fallback) {
-        traverseStyleValue(value.fallback, callback);
+        visit(value.fallback, "fallback");
       }
       return;
     case "function":
-      traverseStyleValue(value.args, callback);
+      visit(value.args, "args");
       return;
     case "tuple":
     case "layers":
-      for (const item of value.value) {
-        traverseStyleValue(item, callback);
+      for (const [index, item] of value.value.entries()) {
+        visit(item, value.type, index);
       }
       return;
     case "shadow":
-      traverseStyleValue(value.offsetX, callback);
-      traverseStyleValue(value.offsetY, callback);
+      visit(value.offsetX, "offsetX");
+      visit(value.offsetY, "offsetY");
       if (value.blur) {
-        traverseStyleValue(value.blur, callback);
+        visit(value.blur, "blur");
       }
       if (value.spread) {
-        traverseStyleValue(value.spread, callback);
+        visit(value.spread, "spread");
       }
       if (value.color) {
-        traverseStyleValue(value.color, callback);
+        visit(value.color, "color");
       }
       return;
     case "color":
       if (typeof value.alpha === "object") {
-        traverseStyleValue(value.alpha, callback);
+        visit(value.alpha, "alpha");
+      }
+      return;
+    case "keyframes":
+      for (const [index, keyframe] of value.value.entries()) {
+        for (const [property, stopValue] of Object.entries(keyframe.styles)) {
+          visit(stopValue, "value", index, "styles", property);
+        }
       }
       return;
     case "fontFamily":

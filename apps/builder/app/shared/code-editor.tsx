@@ -68,26 +68,19 @@ export type CodeEditorLanguage =
   | "html"
   | "json"
   | "markdown"
+  | "glsl"
   | "css-properties";
 
-const getHtmlExtensions = () => [
+const getBasicExtensions = (language?: Extension) => [
   highlightActiveLine(),
   highlightSpecialChars(),
-  indentOnInput(),
-  html({}),
+  ...(language === undefined ? [] : [indentOnInput(), language]),
   bracketMatching(),
   closeBrackets(),
-  // render autocomplete in body
-  // to prevent popover scroll overflow
-  tooltips({ parent: document.body }),
-  autocompletion({ icons: false }),
-  keymap.of([...closeBracketsKeymap, ...completionKeymap]),
+  keymap.of(closeBracketsKeymap),
 ];
 
-const getMarkdownExtensions = () => [
-  highlightActiveLine(),
-  highlightSpecialChars(),
-  indentOnInput(),
+const getMarkdownLanguage = () =>
   markdown({
     extensions: [
       {
@@ -106,21 +99,7 @@ const getMarkdownExtensions = () => [
         ],
       },
     ],
-  }),
-  bracketMatching(),
-  closeBrackets(),
-  keymap.of(closeBracketsKeymap),
-];
-
-const getJsonExtensions = () => [
-  highlightActiveLine(),
-  highlightSpecialChars(),
-  indentOnInput(),
-  javascript(),
-  bracketMatching(),
-  closeBrackets(),
-  keymap.of(closeBracketsKeymap),
-];
+  });
 
 const cssPropertiesLanguage = LRLanguage.define({
   name: "css",
@@ -133,29 +112,19 @@ const cssProperties = new LanguageSupport(
   })
 );
 
-const getCssPropertiesExtensions = () => [
+const getCompletionExtensions = (language: Extension, brackets = true) => [
   highlightActiveLine(),
   highlightSpecialChars(),
   indentOnInput(),
-  cssProperties,
+  language,
+  ...(brackets ? [bracketMatching(), closeBrackets()] : []),
   // render autocomplete in body
   // to prevent popover scroll overflow
   tooltips({ parent: document.body }),
   autocompletion({ icons: false }),
-];
-
-const getDynamicLanguageExtensions = (languageSupport: Extension) => [
-  highlightActiveLine(),
-  highlightSpecialChars(),
-  indentOnInput(),
-  languageSupport,
-  bracketMatching(),
-  closeBrackets(),
-  // render autocomplete in body
-  // to prevent popover scroll overflow
-  tooltips({ parent: document.body }),
-  autocompletion({ icons: false }),
-  keymap.of([...closeBracketsKeymap, ...completionKeymap]),
+  ...(brackets
+    ? [keymap.of([...closeBracketsKeymap, ...completionKeymap])]
+    : []),
 ];
 
 export const CodeEditor = forwardRef<
@@ -182,19 +151,23 @@ export const CodeEditor = forwardRef<
   } = props;
   const builtInExtensions = useMemo(() => {
     if (lang === "html") {
-      return getHtmlExtensions();
+      return getCompletionExtensions(html({}));
     }
 
     if (lang === "markdown") {
-      return getMarkdownExtensions();
+      return getBasicExtensions(getMarkdownLanguage());
     }
 
     if (lang === "json") {
-      return getJsonExtensions();
+      return getBasicExtensions(javascript());
+    }
+
+    if (lang === "glsl") {
+      return getBasicExtensions();
     }
 
     if (lang === "css-properties") {
-      return getCssPropertiesExtensions();
+      return getCompletionExtensions(cssProperties, false);
     }
 
     if (lang === undefined) {
@@ -210,7 +183,7 @@ export const CodeEditor = forwardRef<
     () =>
       languageSupport === undefined
         ? noLanguageExtensions
-        : getDynamicLanguageExtensions(languageSupport),
+        : getCompletionExtensions(languageSupport),
     [languageSupport]
   );
 

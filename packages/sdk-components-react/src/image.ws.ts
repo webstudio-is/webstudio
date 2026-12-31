@@ -38,14 +38,19 @@ export const meta: WsComponentMeta = {
     "id",
     "class",
     "src",
+    "alt",
     "width",
     "height",
-    "alt",
     "loading",
     "optimize",
   ],
   props: {
     ...props,
+    quality: {
+      ...props.quality,
+      description:
+        "Set the image quality when optimization is on. Higher values can increase file size.",
+    },
     // Automatically generated props don't have the right control.
     src: {
       type: "string",

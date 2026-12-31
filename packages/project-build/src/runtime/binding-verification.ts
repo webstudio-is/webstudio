@@ -15,14 +15,14 @@ import {
 import { z } from "zod";
 import type { BuilderState } from "../state/builder-state";
 import { throwBuilderRuntimeError } from "./errors";
-import { findAvailableVariables, listResourceExpressions } from "./data";
+import { createFindAvailableVariables, listResourceExpressions } from "./data";
 import {
   findSerializedPageByInput,
   getSerializedPagePath,
   getSerializedPages,
   listPageMetadataExpressions,
 } from "./pages";
-import { listPropExpressions } from "./props";
+import { isReadOnlyBindingVariable, listPropExpressions } from "./props";
 import {
   paginateOutput,
   paginatedOutputInputSchema,
@@ -270,6 +270,10 @@ export const verifyBindings = (
         };
   };
 
+  const findAvailableVariables = createFindAvailableVariables({
+    instances,
+    dataSources,
+  });
   const findings: BindingVerificationFinding[] = [];
   let bindingsChecked = 0;
   const verifyExpression = ({
@@ -288,51 +292,26 @@ export const verifyBindings = (
     variables?: readonly string[];
   }) => {
     bindingsChecked += 1;
-    const availableDataSources = findAvailableVariables({
-      startingInstanceId: instanceId,
-      instances,
-      dataSources,
-    });
-    const availableIds = new Set(availableDataSources.map(({ id }) => id));
+    const availableIds = new Set<string>();
     const availableVariables = new Set(variables);
-    for (const dataSource of availableDataSources) {
-      availableVariables.add(dataSource.name);
-      availableVariables.add(encodeDataVariableId(dataSource.id));
+    for (const { id, name } of findAvailableVariables(instanceId)) {
+      availableIds.add(id);
+      availableVariables.add(name);
+      availableVariables.add(encodeDataVariableId(id));
     }
     availableVariables.add("system");
     availableVariables.add(encodeDataVariableId(SYSTEM_VARIABLE_ID));
-    // Encoded identifiers get dedicated reference/scope findings below.
-    for (const identifier of getExpressionIdentifiers(expression)) {
-      if (decodeDataVariableId(identifier) !== undefined) {
-        availableVariables.add(identifier);
-      }
-    }
-
-    const diagnostics = lintExpression({
-      expression,
-      availableVariables,
-      allowAssignment,
-    });
-    for (const diagnostic of diagnostics) {
-      const isUnknownIdentifier = diagnostic.code === "unknown-identifier";
-      const code = isUnknownIdentifier
-        ? "unknown-identifier"
-        : "invalid-expression";
-      findings.push(
-        createFinding(code, bindingKind, location, {
-          category: isUnknownIdentifier ? "scope" : "validity",
-          severity: diagnostic.severity === "error" ? "error" : "warning",
-          message: diagnostic.message,
-          remediation: isUnknownIdentifier
-            ? `Define ${JSON.stringify(diagnostic.identifier)} in this instance scope or use an available variable, then rerun verify-bindings.`
-            : "Correct the persisted expression using supported Webstudio expression syntax, then rerun verify-bindings.",
-          range: { from: diagnostic.from, to: diagnostic.to },
-        })
-      );
-    }
+    // Encoded identifiers get dedicated reference/scope findings instead of lint errors.
     for (const identifier of getExpressionIdentifiers(expression)) {
       const dataSourceId = decodeDataVariableId(identifier);
-      if (dataSourceId === undefined || dataSourceId === SYSTEM_VARIABLE_ID) {
+      if (dataSourceId === undefined) {
+        continue;
+      }
+      availableVariables.add(identifier);
+      if (
+        dataSourceId === SYSTEM_VARIABLE_ID ||
+        availableIds.has(dataSourceId)
+      ) {
         continue;
       }
       const dataSource = dataSources.get(dataSourceId);
@@ -351,7 +330,7 @@ export const verifyBindings = (
             }
           )
         );
-      } else if (availableIds.has(dataSourceId) === false) {
+      } else {
         findings.push(
           createFinding(
             "out-of-scope-data-source",
@@ -367,6 +346,30 @@ export const verifyBindings = (
           )
         );
       }
+    }
+
+    const diagnostics = lintExpression({
+      expression,
+      availableVariables,
+      allowAssignment,
+      isReadOnly: isReadOnlyBindingVariable,
+    });
+    for (const diagnostic of diagnostics) {
+      const isUnknownIdentifier = diagnostic.code === "unknown-identifier";
+      const code = isUnknownIdentifier
+        ? "unknown-identifier"
+        : "invalid-expression";
+      findings.push(
+        createFinding(code, bindingKind, location, {
+          category: isUnknownIdentifier ? "scope" : "validity",
+          severity: diagnostic.severity === "error" ? "error" : "warning",
+          message: diagnostic.message,
+          remediation: isUnknownIdentifier
+            ? `Define ${JSON.stringify(diagnostic.identifier)} in this instance scope or use an available variable, then rerun verify-bindings.`
+            : "Correct the persisted expression using supported Webstudio expression syntax, then rerun verify-bindings.",
+          range: { from: diagnostic.from, to: diagnostic.to },
+        })
+      );
     }
   };
 
@@ -439,13 +442,6 @@ export const verifyBindings = (
     if (prop.type === "parameter") {
       bindingsChecked += 1;
       const parameter = dataSources.get(prop.value);
-      const availableIds = new Set(
-        findAvailableVariables({
-          startingInstanceId: prop.instanceId,
-          instances,
-          dataSources,
-        }).map(({ id }) => id)
-      );
       if (parameter === undefined) {
         findings.push(
           createFinding(
@@ -463,7 +459,9 @@ export const verifyBindings = (
         );
       } else if (
         parameter.scopeInstanceId !== prop.instanceId &&
-        availableIds.has(parameter.id) === false
+        !findAvailableVariables(prop.instanceId).some(
+          ({ id }) => id === parameter.id
+        )
       ) {
         findings.push(
           createFinding(
@@ -585,11 +583,7 @@ export const verifyBindings = (
       : [];
   for (const page of metadataPages) {
     const availableVariables = new Set<string>(["system"]);
-    for (const dataSource of findAvailableVariables({
-      startingInstanceId: page.rootInstanceId,
-      instances,
-      dataSources,
-    })) {
+    for (const dataSource of findAvailableVariables(page.rootInstanceId)) {
       availableVariables.add(dataSource.name);
       availableVariables.add(encodeDataVariableId(dataSource.id));
     }

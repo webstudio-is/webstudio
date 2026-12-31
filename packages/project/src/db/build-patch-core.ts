@@ -32,6 +32,7 @@ import {
   styleSources,
   type StyleSource,
   type Styles,
+  type StyleDecl,
   getHomePage,
 } from "@webstudio-is/sdk";
 import {
@@ -41,6 +42,8 @@ import {
 } from "@webstudio-is/project-build";
 import {
   findCycles,
+  getFragmentExclusiveRootLocalStyleSourceIds,
+  getFragmentKeyframesValidationIssues,
   getPropAssetError,
 } from "@webstudio-is/project-build/runtime";
 import { writableStyles } from "@webstudio-is/project-build/persistence";
@@ -63,6 +66,21 @@ import type {
 } from "@webstudio-is/project-build/contracts";
 import { applyBuilderNamespacePatches } from "@webstudio-is/project-build/state";
 import type { Database } from "@webstudio-is/postgrest/index.server";
+
+export const buildPatchNamespaceColumns = {
+  pages: ["pages", "instances", "props"],
+  projectSettings: ["projectSettings"],
+  breakpoints: ["breakpoints"],
+  instances: ["pages", "instances", "props"],
+  props: ["props", "instances"],
+  assets: ["props", "instances"],
+  styleSourceSelections: ["styleSourceSelections", "styleSources", "styles"],
+  styleSources: ["styleSources", "styleSourceSelections", "styles"],
+  styles: ["styles", "styleSources", "styleSourceSelections"],
+  dataSources: ["dataSources"],
+  resources: ["resources"],
+  marketplaceProduct: ["marketplaceProduct"],
+} as const;
 
 type TouchedKeys = {
   keys: Set<string>;
@@ -573,6 +591,100 @@ export const createBuildPatchUpdate = async ({
     const stylesData = buildData.styles;
     validateTouchedMap(writableStyles, stylesData, touchedStyles);
     update.styles = serializeStyles(stylesData);
+  }
+
+  if (
+    buildData.styles ||
+    buildData.styleSources ||
+    buildData.styleSourceSelections
+  ) {
+    const hasStyleSourceChanges =
+      buildData.styleSources !== undefined ||
+      buildData.styleSourceSelections !== undefined;
+    const validateAllStyles =
+      touchedStyles.wholeMap ||
+      touchedStyleSources.wholeMap ||
+      touchedStyleSourceSelections.wholeMap;
+
+    let nextStyleSources: StyleSources | undefined = buildData.styleSources;
+    let nextStyleSourceSelections: StyleSourceSelections | undefined =
+      buildData.styleSourceSelections;
+    const affectedStyleSourceIds = new Set<string>();
+
+    if (hasStyleSourceChanges && validateAllStyles === false) {
+      const previousStyleSources = parseData<StyleSource>(build.styleSources);
+      const previousStyleSourceSelections = parseStyleSourceSelections(
+        build.styleSourceSelections
+      );
+      nextStyleSources ??= previousStyleSources;
+      nextStyleSourceSelections ??= previousStyleSourceSelections;
+      const previousExclusiveRootLocalIds =
+        getFragmentExclusiveRootLocalStyleSourceIds({
+          styleSources: previousStyleSources.values(),
+          styleSourceSelections: previousStyleSourceSelections.values(),
+        });
+      const nextExclusiveRootLocalIds =
+        getFragmentExclusiveRootLocalStyleSourceIds({
+          styleSources: nextStyleSources.values(),
+          styleSourceSelections: nextStyleSourceSelections.values(),
+        });
+      for (const id of previousExclusiveRootLocalIds) {
+        if (nextExclusiveRootLocalIds.has(id) === false) {
+          affectedStyleSourceIds.add(id);
+        }
+      }
+      for (const id of touchedStyleSources.keys) {
+        affectedStyleSourceIds.add(id);
+      }
+    }
+
+    const getStylesToValidate = function* (): Iterable<StyleDecl> {
+      if (validateAllStyles) {
+        yield* (buildData.styles ?? parseStyles(build.styles)).values();
+        return;
+      }
+      if (affectedStyleSourceIds.size > 0) {
+        const nextStyles = buildData.styles ?? parseStyles(build.styles);
+        for (const [styleKey, style] of nextStyles) {
+          if (
+            touchedStyles.keys.has(styleKey) ||
+            affectedStyleSourceIds.has(style.styleSourceId)
+          ) {
+            yield style;
+          }
+        }
+        return;
+      }
+      if (buildData.styles !== undefined) {
+        for (const styleKey of touchedStyles.keys) {
+          const style = buildData.styles.get(styleKey);
+          if (style !== undefined) {
+            yield style;
+          }
+        }
+      }
+    };
+
+    if (
+      validateAllStyles ||
+      affectedStyleSourceIds.size > 0 ||
+      (buildData.styles !== undefined && touchedStyles.keys.size > 0)
+    ) {
+      const [keyframesIssue] = getFragmentKeyframesValidationIssues({
+        styleSources: () =>
+          (nextStyleSources ??= parseData<StyleSource>(
+            build.styleSources
+          )).values(),
+        styleSourceSelections: () =>
+          (nextStyleSourceSelections ??= parseStyleSourceSelections(
+            build.styleSourceSelections
+          )).values(),
+        styles: getStylesToValidate(),
+      });
+      if (keyframesIssue !== undefined) {
+        return { status: "error", errors: keyframesIssue.message };
+      }
+    }
   }
 
   if (Object.hasOwn(buildData, "marketplaceProduct")) {

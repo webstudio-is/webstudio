@@ -22,7 +22,6 @@ import {
   createValidatedPropValueFromInput,
   createPropValue,
   deleteProps,
-  findProp,
   getDefaultPropMetaForType,
   getPropDeletePlan,
   getPropIdsToDelete,
@@ -36,6 +35,10 @@ import {
   updateProps,
   validatePrimitiveValue,
 } from "./props";
+import { evaluateExpressionSync, findAvailableVariables } from "./data";
+import { findProp } from "./prop-utils";
+import { executeBuilderRuntimeOperation } from "./registry";
+import type { BuilderRuntimeMutation } from "./mutation";
 
 const image: Instance = {
   type: "instance",
@@ -122,6 +125,58 @@ test("does not invalidate props when text replacement finds no matches", () => {
     matchingPropCount: 0,
   });
 });
+
+test.each(["Image", "Lottie", "Rive"])(
+  "keeps %s Alt when replacing an older shadowed source",
+  (component) => {
+    const instance = { ...image, component };
+    const props = new Map<string, Prop>([
+      ["old", prop("src", { id: "old", value: "old" })],
+      ["current", prop("src", { id: "current", value: "current" })],
+      ["alt", prop("alt", { id: "alt", value: "Current description" })],
+    ]);
+    const mutation = replacePropText(
+      { instances: new Map([[instance.id, instance]]), props },
+      { find: "old", replace: "new", match: "exact", names: ["src"], limit: 1 }
+    );
+    const updated = applyBuilderNamespacePatches(
+      props,
+      mutation.payload[0].patches
+    );
+    expect(updated.get("alt")?.value).toBe("Current description");
+  }
+);
+
+test.each(["Image", "Lottie", "Rive"])(
+  "clears %s Alt when a source and only a shadowed Alt match",
+  (component) => {
+    const instance = { ...image, component };
+    const props = new Map<string, Prop>([
+      ["src", prop("src", { id: "src", value: "old" })],
+      ["old-alt", prop("alt", { id: "old-alt", value: "old" })],
+      [
+        "current-alt",
+        prop("alt", { id: "current-alt", value: "Current description" }),
+      ],
+    ]);
+    const mutation = replacePropText(
+      { instances: new Map([[instance.id, instance]]), props },
+      {
+        find: "old",
+        replace: "new",
+        match: "exact",
+        names: ["src", "alt"],
+        limit: 2,
+      }
+    );
+    const updated = applyBuilderNamespacePatches(
+      props,
+      mutation.payload[0].patches
+    );
+    expect(updated.get("src")?.value).toBe("new");
+    expect(updated.get("current-alt")).toBeUndefined();
+  }
+);
 
 test("rejects client-supplied prop ids on prop upsert inputs", () => {
   expect(
@@ -309,6 +364,29 @@ describe("prop input creators", () => {
     ).not.toThrow();
   });
 
+  test("accepts timeline switches only as action updates, never as saved prop values", () => {
+    const update = {
+      instanceId: "group",
+      name: "action",
+      type: "animationTimeline",
+      value: "scroll",
+    };
+    expect(propUpdatesInput.parse({ updates: [update] }).updates).toEqual([
+      update,
+    ]);
+    expect(propValueInput.safeParse(update).success).toBe(false);
+    for (const change of [
+      { value: "duration" },
+      { name: "title" },
+      { rename: {} },
+    ]) {
+      expect(
+        propUpdatesInput.safeParse({ updates: [{ ...update, ...change }] })
+          .success
+      ).toBe(false);
+    }
+  });
+
   test("reports malformed prop update batch items by index", () => {
     const result = propUpdatesInput.safeParse({
       updates: [
@@ -464,6 +542,7 @@ describe("createPropUpsertPayload", () => {
 
     expect(
       createPropUpsertPayload({
+        instances: new Map([[image.id, image]]),
         props: [prop("src", { value: "prev" })],
         nextProps: [nextExisting, nextNew],
       })
@@ -490,6 +569,7 @@ describe("createPropUpsertPayload", () => {
 
     expect(
       createPropUpsertPayload({
+        instances: new Map([[image.id, image]]),
         props: [
           prop("src", { id: "src-id", value: "prev" }),
           prop("src", { id: "duplicate-src-id", value: "duplicate" }),
@@ -512,6 +592,228 @@ describe("createPropUpsertPayload", () => {
 });
 
 describe("updateProps", () => {
+  test("requires object paths and markers to be literal values", () => {
+    const rive = { ...image, component: "Rive" };
+    const state = {
+      instances: new Map([[rive.id, rive]]),
+      props: new Map<string, Prop>(),
+    };
+    const context = { createId: () => crypto.randomUUID() };
+    for (const name of ["modelProperties-a-path", "modelProperties-a-object"]) {
+      expect(() =>
+        bindProps(
+          state,
+          {
+            bindings: [
+              {
+                instanceId: rive.id,
+                name,
+                binding: { type: "expression", value: '["price"]' },
+              },
+            ],
+          },
+          context
+        )
+      ).toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+    }
+    expect(() =>
+      updateProps(
+        state,
+        {
+          updates: [
+            {
+              instanceId: rive.id,
+              name: "modelProperties-a-path",
+              type: "string",
+              value: "price",
+            },
+          ],
+        },
+        context
+      )
+    ).toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+    expect(() =>
+      updateProps(
+        state,
+        {
+          updates: [
+            {
+              instanceId: rive.id,
+              name: "modelProperties-a-path",
+              type: "string[]",
+              value: ["price"],
+            },
+          ],
+        },
+        context
+      )
+    ).not.toThrow();
+  });
+  test("rejects object values that overlap configured nested properties", () => {
+    const rive = { ...image, component: "Rive" };
+    const state = {
+      instances: new Map([[rive.id, rive]]),
+      props: new Map<string, Prop>([
+        [
+          "child-path",
+          prop("modelProperties-child-path", {
+            id: "child-path",
+            type: "string[]",
+            value: ["apple", "price"],
+          }),
+        ],
+        [
+          "child-value",
+          prop("modelProperties-child-value", {
+            id: "child-value",
+            type: "number",
+            value: 10,
+          }),
+        ],
+      ]),
+    };
+    const update = (updates: Parameters<typeof updateProps>[1]["updates"]) =>
+      updateProps(state, { updates }, { createId: () => crypto.randomUUID() });
+    expect(() =>
+      update([
+        {
+          instanceId: rive.id,
+          name: "modelProperties",
+          type: "json",
+          value: {},
+        },
+      ])
+    ).toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+    expect(() =>
+      bindProps(
+        state,
+        {
+          bindings: [
+            {
+              instanceId: rive.id,
+              name: "modelProperties",
+              binding: { type: "expression", value: "prices.apple" },
+            },
+          ],
+        },
+        { createId: () => crypto.randomUUID() }
+      )
+    ).toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+    expect(() =>
+      update([
+        {
+          instanceId: rive.id,
+          name: "modelProperties-parent-path",
+          type: "string[]",
+          value: ["apple"],
+        },
+        {
+          instanceId: rive.id,
+          name: "modelProperties-parent-value",
+          type: "json",
+          value: {},
+        },
+      ])
+    ).toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+    expect(() =>
+      update([
+        {
+          instanceId: rive.id,
+          name: "modelProperties-other-path",
+          type: "string[]",
+          value: ["apple", "price"],
+        },
+      ])
+    ).toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+    expect(() =>
+      update([
+        {
+          instanceId: rive.id,
+          name: "modelProperties-parent-path",
+          type: "string[]",
+          value: ["apple"],
+        },
+        {
+          instanceId: rive.id,
+          name: "modelProperties-parent-object",
+          type: "boolean",
+          value: true,
+        },
+      ])
+    ).not.toThrow();
+    state.props.set(
+      "parent",
+      prop("modelProperties", {
+        id: "parent",
+        type: "expression",
+        value: "prices",
+      })
+    );
+    expect(() =>
+      update([
+        {
+          instanceId: rive.id,
+          name: "modelProperties-child-value",
+          type: "number",
+          value: 20,
+        },
+      ])
+    ).toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+    expect(() =>
+      update([
+        { instanceId: rive.id, name: "title", type: "string", value: "ok" },
+      ])
+    ).not.toThrow();
+  });
+
+  test("does not mistake hyphenated row IDs for another conflicting row", () => {
+    const rive = { ...image, component: "Rive" };
+    const state = {
+      instances: new Map([[rive.id, rive]]),
+      props: new Map<string, Prop>([
+        [
+          "a",
+          prop("modelProperties-a-path", {
+            id: "a",
+            type: "string[]",
+            value: ["price"],
+          }),
+        ],
+        [
+          "b",
+          prop("modelProperties-b-path", {
+            id: "b",
+            type: "string[]",
+            value: ["price"],
+          }),
+        ],
+        [
+          "a-b",
+          prop("modelProperties-a-b-path", {
+            id: "a-b",
+            type: "string[]",
+            value: ["color"],
+          }),
+        ],
+      ]),
+    };
+    expect(() =>
+      updateProps(
+        state,
+        {
+          updates: [
+            {
+              instanceId: rive.id,
+              name: "modelProperties-a-b-value",
+              type: "string",
+              value: "red",
+            },
+          ],
+        },
+        { createId: () => crypto.randomUUID() }
+      )
+    ).not.toThrow();
+  });
   test.each([
     ["Image", "src", "image", "png", true, true],
     ["Image", "src", "video", "mp4", false, false],
@@ -521,6 +823,9 @@ describe("updateProps", () => {
     ["Image", "height", "video", "mp4", false, false],
     ["Image", "alt", "file", "png", false, false],
     ["Image", "width", "image", "png", true, false],
+    ["Lottie", "src", "file", "json", true, true],
+    ["Lottie", "src", "file", "lottie", true, true],
+    ["Lottie", "src", "file", "txt", false, false],
     ["Video", "src", "video", "mp4", true, false],
     // Video's current accept list contains unsupported extensions and the
     // shared picker matcher falls back to allowing all assets.
@@ -572,7 +877,9 @@ describe("updateProps", () => {
         );
         expect([...next.values()].map(({ name }) => name)).toEqual(
           linksMetadata
-            ? ["title", name, "width", "height", "alt"]
+            ? component === "Image"
+              ? ["title", name, "width", "height", "alt"]
+              : ["title", name, "alt"]
             : ["title", name]
         );
         expect(findProp(next.values(), image.id, name)).toMatchObject({
@@ -717,7 +1024,7 @@ describe("updateProps", () => {
     expect({ state, updates }).toEqual(original);
   });
 
-  test.each(["Image", "Video"])(
+  test.each(["Image", "Video", "Lottie"])(
     "coalesces new %s sources before assigning IDs",
     (component) => {
       const state = {
@@ -746,7 +1053,9 @@ describe("updateProps", () => {
       ).toEqual(
         (component === "Image"
           ? ["src", "width", "height", "alt"]
-          : ["src"]
+          : component === "Lottie"
+            ? ["src", "alt"]
+            : ["src"]
         ).map((name) => ({ name, value: "last" }))
       );
       expect(id).toBe(next.size);
@@ -813,24 +1122,33 @@ describe("updateProps", () => {
           result.payload[0].patches
         );
         expect([...next.values()]).toEqual(
-          existing.map((prop) =>
-            prop.name === "src" || (component === "Image" && type === "asset")
-              ? { ...prop, type, value: "last" }
-              : prop
-          )
+          existing
+            .filter(
+              (prop) =>
+                !(
+                  component === "Image" &&
+                  type === "string" &&
+                  prop.name === "alt"
+                )
+            )
+            .map((prop) =>
+              prop.name === "src" || (component === "Image" && type === "asset")
+                ? { ...prop, type, value: "last" }
+                : prop
+            )
         );
       }
     }
   );
 
   test.each(
-    ["Image", "Video"].flatMap((component) =>
+    ["Image", "Video", "Lottie"].flatMap((component) =>
       ([undefined, "expression", "resource", "parameter"] as const).map(
         (bound) => ({ component, bound })
       )
     )
   )(
-    "updates $component source atomically and preserves bindings: $bound",
+    "updates $component Alt and preserves dimension bindings: $bound",
     ({ component, bound }) => {
       const existing = [
         prop("src"),
@@ -865,13 +1183,19 @@ describe("updateProps", () => {
         state.props,
         result.payload[0].patches
       );
+      const linked =
+        component === "Image"
+          ? ["width", "height", "alt"]
+          : component === "Lottie"
+            ? ["alt"]
+            : [];
       expect([...next.values()]).toEqual(
         existing.map((prop) =>
-          (bound !== undefined &&
-            (prop.name === "width" || prop.name === "alt")) ||
-          (component === "Video" && prop.name !== "src")
-            ? prop
-            : { ...prop, type: "asset", value: "new-asset" }
+          prop.name === "src" ||
+          (linked.includes(prop.name) &&
+            !(bound !== undefined && prop.name === "width"))
+            ? { ...prop, type: "asset", value: "new-asset" }
+            : prop
         )
       );
       expect([...state.props.values()]).toEqual(existing);
@@ -918,7 +1242,10 @@ describe("updateProps", () => {
           },
           scope: "text-and-props",
         });
-        expect(authorized.success).toBe(true);
+        // Content editors cannot replace a design-only Alt binding.
+        expect(authorized.success).toBe(
+          bound === undefined || component === "Video"
+        );
         if (authorized.success) {
           expect(authorized.capabilities.props).toEqual(next);
         }
@@ -926,37 +1253,156 @@ describe("updateProps", () => {
     }
   );
 
-  test("keeps explicit media overrides and creates missing asset props", () => {
-    const state = {
-      instances: new Map([[image.id, image]]),
-      props: new Map<string, Prop>(),
-    };
-    let id = 0;
-    const result = updateProps(
-      state,
-      {
-        updates: [
-          { instanceId: image.id, name: "src", type: "asset", value: "asset" },
-          { instanceId: image.id, name: "width", type: "number", value: 300 },
-        ],
-      },
-      { createId: () => `new-${id++}` }
-    );
-    const next = applyBuilderNamespacePatches(
-      state.props,
-      result.payload[0].patches
-    );
-    expect(
-      [...next.values()].map(({ name, type, value }) => ({ name, type, value }))
-    ).toEqual([
-      { name: "src", type: "asset", value: "asset" },
-      { name: "width", type: "number", value: 300 },
-      { name: "height", type: "asset", value: "asset" },
-      { name: "alt", type: "asset", value: "asset" },
-    ]);
-    expect(next.size).toBe(4);
-    expect(state.props.size).toBe(0);
-  });
+  test.each(["Image", "Lottie", "Rive"])(
+    "only resets %s Alt when the final source changes and no Alt is supplied",
+    (component) => {
+      const source = prop("src", { type: "asset", value: "old" });
+      const alt = prop("alt", { value: "Existing override" });
+      const state = {
+        instances: new Map([[image.id, { ...image, component }]]),
+        props: new Map([
+          [source.id, source],
+          [alt.id, alt],
+        ]),
+      };
+      const target = { instanceId: image.id, name: "src" };
+      const url = {
+        ...target,
+        type: "string" as const,
+        value: "https://example.com/new",
+      };
+      const run = (updates: Parameters<typeof updateProps>[1]["updates"]) => {
+        let id = 0;
+        const result = updateProps(
+          state,
+          { updates },
+          { createId: () => `new-${id++}` }
+        );
+        return applyBuilderNamespacePatches(
+          state.props,
+          result.payload[0].patches
+        ).get(alt.id);
+      };
+      expect
+        .soft(run([url, { ...target, type: "asset", value: "old" }]))
+        .toEqual(alt);
+      expect(run([{ ...url, name: "alt", value: "" }, url])).toEqual({
+        ...alt,
+        value: "",
+      });
+      expect(run([url])).toBeUndefined();
+      const current = prop("src", {
+        type: "asset",
+        value: "latest",
+        id: "latest",
+      });
+      state.props.set(current.id, current);
+      expect
+        .soft(run([{ ...target, type: "asset", value: "latest" }]))
+        .toEqual(alt);
+      expect(run([{ ...target, type: "asset", value: "old" }])).toMatchObject({
+        type: "asset",
+        value: "old",
+      });
+    }
+  );
+
+  test.each(["Image", "Lottie"])(
+    "clears duplicate %s sources and Alt values on reset without affecting other instances",
+    (component) => {
+      const old = [
+        prop("src", { type: "asset", value: "old" }),
+        prop("alt", { type: "asset", value: "old" }),
+        prop("src", { id: "latest-src", value: "https://example.com/latest" }),
+        prop("alt", {
+          id: "latest-alt",
+          type: "resource",
+          value: "shared",
+        }),
+      ];
+      const other = prop("alt", {
+        id: "other",
+        instanceId: "other",
+        type: "resource",
+        value: "shared",
+      });
+      const state = {
+        instances: new Map([[image.id, { ...image, component }]]),
+        props: new Map([...old, other].map((item) => [item.id, item])),
+      };
+      const result = deleteProps(state, {
+        deletions: [{ instanceId: image.id, name: "src" }],
+      });
+      const next = applyBuilderNamespacePatches(
+        state.props,
+        result.payload[0].patches
+      );
+      expect([...next.values()]).toEqual([other]);
+      expect(result.payload).toHaveLength(1);
+    }
+  );
+
+  test.each(["Image", "Lottie"])(
+    "keeps explicit %s overrides and creates missing asset props",
+    (component) => {
+      const state = {
+        instances: new Map([[image.id, { ...image, component }]]),
+        props: new Map<string, Prop>(),
+      };
+      let id = 0;
+      const result = updateProps(
+        state,
+        {
+          updates: [
+            {
+              instanceId: image.id,
+              name: "src",
+              type: "asset",
+              value: "asset",
+            },
+            { instanceId: image.id, name: "width", type: "number", value: 300 },
+            ...(component === "Lottie"
+              ? [
+                  {
+                    instanceId: image.id,
+                    name: "alt",
+                    type: "string" as const,
+                    value: "Custom description",
+                  },
+                ]
+              : []),
+          ],
+        },
+        { createId: () => `new-${id++}` }
+      );
+      const next = applyBuilderNamespacePatches(
+        state.props,
+        result.payload[0].patches
+      );
+      expect(
+        [...next.values()].map(({ name, type, value }) => ({
+          name,
+          type,
+          value,
+        }))
+      ).toEqual(
+        component === "Image"
+          ? [
+              { name: "src", type: "asset", value: "asset" },
+              { name: "width", type: "number", value: 300 },
+              { name: "height", type: "asset", value: "asset" },
+              { name: "alt", type: "asset", value: "asset" },
+            ]
+          : [
+              { name: "src", type: "asset", value: "asset" },
+              { name: "width", type: "number", value: 300 },
+              { name: "alt", type: "string", value: "Custom description" },
+            ]
+      );
+      expect(next.size).toBe(component === "Image" ? 4 : 3);
+      expect(state.props.size).toBe(0);
+    }
+  );
 
   test.each([
     {
@@ -984,7 +1430,7 @@ describe("updateProps", () => {
       source: prop("src", { type, value: "post.image" }),
     })),
   ])(
-    "does not sync unrelated or bound source edits: $component $name $type $source.type",
+    "only refreshes Alt on a bound source change: $component $name $type $source.type",
     ({ component, name, type, source }) => {
       const state = {
         instances: new Map([[image.id, { ...image, component }]]),
@@ -995,13 +1441,15 @@ describe("updateProps", () => {
         { updates: [{ instanceId: image.id, name, type, value: "value" }] },
         { createId: () => "new-id" }
       );
-      expect(result.payload[0].patches).toHaveLength(1);
       const next = applyBuilderNamespacePatches(
         state.props,
         result.payload[0].patches
       );
       expect(findProp(next.values(), image.id, "width")).toBeUndefined();
       expect(findProp(next.values(), image.id, "height")).toBeUndefined();
+      expect(findProp(next.values(), image.id, "alt")?.value).toBe(
+        name === "alt" || source.type !== "string" ? "value" : undefined
+      );
     }
   );
 
@@ -1141,6 +1589,652 @@ describe("updateProps", () => {
         },
       ],
     });
+  });
+
+  test("allows unrelated updates on legacy invalid easing, strips final-stop easing, and rejects newly changed invalid easing", () => {
+    const animInstance: Instance = {
+      type: "instance",
+      id: "anim-id",
+      component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+      children: [],
+    };
+    const legacyProp: Prop = {
+      id: "action-prop-id",
+      instanceId: animInstance.id,
+      name: "action",
+      type: "animationAction",
+      value: {
+        type: "view",
+        isPinned: false,
+        animations: [
+          {
+            name: "Legacy",
+            timing: { easing: "legacy-invalid-timing" },
+            keyframes: [
+              { offset: 0, easing: "legacy-invalid-stop", styles: {} },
+              { offset: 0.5, styles: {} },
+              { offset: 1, easing: "legacy-invalid-final", styles: {} },
+            ],
+          },
+        ],
+      },
+    };
+    const state = {
+      instances: new Map([[animInstance.id, animInstance]]),
+      props: new Map([[legacyProp.id, legacyProp]]),
+    };
+
+    // Unrelated edit succeeds when legacy invalid timing and stop easings are unchanged,
+    // and invalid/empty final-stop easing is stripped cleanly before validation.
+    const unrelatedUpdate = updateProps(
+      state,
+      propUpdatesInput.parse({
+        updates: [
+          {
+            instanceId: animInstance.id,
+            name: "action",
+            type: "animationAction",
+            value: {
+              ...legacyProp.value,
+              isPinned: true,
+              animations: [
+                {
+                  ...legacyProp.value.animations[0],
+                  keyframes: [
+                    { offset: 0, easing: "legacy-invalid-stop", styles: {} },
+                    { offset: 0.5, styles: {} },
+                    { offset: 1, easing: "", styles: {} },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { createId: () => "unused" }
+    );
+    const updatedValue = (
+      unrelatedUpdate.payload[0]?.patches[0] as {
+        value?: Extract<Prop, { type: "animationAction" }>;
+      }
+    )?.value?.value;
+    expect(updatedValue?.isPinned).toBe(true);
+    expect(updatedValue?.animations[0]?.timing.easing).toBe(
+      "legacy-invalid-timing"
+    );
+    expect(updatedValue?.animations[0]?.keyframes[0]?.easing).toBe(
+      "legacy-invalid-stop"
+    );
+    expect(updatedValue?.animations[0]?.keyframes[2]).not.toHaveProperty(
+      "easing"
+    );
+
+    // Changing a stop easing to a different invalid value is rejected.
+    expect(() =>
+      updateProps(
+        state,
+        propUpdatesInput.parse({
+          updates: [
+            {
+              instanceId: animInstance.id,
+              name: "action",
+              type: "animationAction",
+              value: {
+                ...legacyProp.value,
+                animations: [
+                  {
+                    ...legacyProp.value.animations[0],
+                    keyframes: [
+                      { offset: 0, easing: "new-invalid-stop", styles: {} },
+                      { offset: 0.5, styles: {} },
+                      { offset: 1, styles: {} },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { createId: () => "unused" }
+      )
+    ).toThrow(/Invalid CSS easing value "new-invalid-stop"/);
+
+    // Duplicating a legacy invalid easing onto an additional stop is also rejected.
+    expect(() =>
+      updateProps(
+        state,
+        propUpdatesInput.parse({
+          updates: [
+            {
+              instanceId: animInstance.id,
+              name: "action",
+              type: "animationAction",
+              value: {
+                ...legacyProp.value,
+                animations: [
+                  {
+                    ...legacyProp.value.animations[0],
+                    keyframes: [
+                      { offset: 0, easing: "legacy-invalid-stop", styles: {} },
+                      {
+                        offset: 0.5,
+                        easing: "legacy-invalid-stop",
+                        styles: {},
+                      },
+                      { offset: 1, styles: {} },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { createId: () => "unused" }
+      )
+    ).toThrow(/Invalid CSS easing value "legacy-invalid-stop"/);
+
+    // Changing timing easing to a different invalid value is rejected.
+    expect(() =>
+      updateProps(
+        state,
+        propUpdatesInput.parse({
+          updates: [
+            {
+              instanceId: animInstance.id,
+              name: "action",
+              type: "animationAction",
+              value: {
+                ...legacyProp.value,
+                animations: [
+                  {
+                    ...legacyProp.value.animations[0],
+                    timing: { easing: "steps(1, jump-none)" },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { createId: () => "unused" }
+      )
+    ).toThrow(/Invalid CSS easing value "steps\(1, jump-none\)"/);
+
+    // Updating easing to a valid CSS easing succeeds and trims whitespace.
+    const validUpdate = updateProps(
+      state,
+      propUpdatesInput.parse({
+        updates: [
+          {
+            instanceId: animInstance.id,
+            name: "action",
+            type: "animationAction",
+            value: {
+              ...legacyProp.value,
+              animations: [
+                {
+                  ...legacyProp.value.animations[0],
+                  timing: { easing: " ease-out " },
+                  keyframes: [
+                    {
+                      offset: 0,
+                      easing: " cubic-bezier(0.2, 0, 0.8, 1) ",
+                      styles: {},
+                    },
+                    { offset: 0.5, styles: {} },
+                    { offset: 1, easing: "ignored-final", styles: {} },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { createId: () => "unused" }
+    );
+    const validValue = (
+      validUpdate.payload[0]?.patches[0] as {
+        value?: Extract<Prop, { type: "animationAction" }>;
+      }
+    )?.value?.value;
+    expect(validValue?.animations[0]?.timing.easing).toBe("ease-out");
+    expect(validValue?.animations[0]?.keyframes[0]?.easing).toBe(
+      "cubic-bezier(0.2, 0, 0.8, 1)"
+    );
+    expect(validValue?.animations[0]?.keyframes[2]).not.toHaveProperty(
+      "easing"
+    );
+
+    // Newly authored prop with invalid final-stop easing succeeds (final-stop stripped),
+    // while invalid non-final easing is rejected.
+    const emptyState = {
+      instances: new Map([[animInstance.id, animInstance]]),
+      props: new Map<string, Prop>(),
+    };
+    const newWithFinalOnly = updateProps(
+      emptyState,
+      propUpdatesInput.parse({
+        updates: [
+          {
+            instanceId: animInstance.id,
+            name: "action",
+            type: "animationAction",
+            value: {
+              type: "view",
+              animations: [
+                {
+                  keyframes: [
+                    { offset: 0, easing: "ease-in", styles: {} },
+                    { offset: 1, easing: "not-valid-final", styles: {} },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { createId: () => "new-action-id" }
+    );
+    const newValue = (
+      newWithFinalOnly.payload[0]?.patches[0] as {
+        value?: Extract<Prop, { type: "animationAction" }>;
+      }
+    )?.value?.value;
+    expect(newValue?.animations[0]?.keyframes[1]).not.toHaveProperty("easing");
+
+    expect(() =>
+      updateProps(
+        emptyState,
+        propUpdatesInput.parse({
+          updates: [
+            {
+              instanceId: animInstance.id,
+              name: "action",
+              type: "animationAction",
+              value: {
+                type: "view",
+                animations: [
+                  {
+                    keyframes: [
+                      { offset: 0, easing: "legacy-invalid-stop", styles: {} },
+                      { offset: 1, styles: {} },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { createId: () => "new-action-id" }
+      )
+    ).toThrow(/Invalid CSS easing value "legacy-invalid-stop"/);
+  });
+
+  test("enforces animation easing transfer priority, pool isolation, former-final rules, and diagnostic ordering", () => {
+    const animInstance: Instance = {
+      type: "instance",
+      id: "anim-edge-id",
+      component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+      children: [],
+    };
+    type AnimationList = Extract<
+      Extract<Prop, { type: "animationAction" }>["value"],
+      { type: "view" }
+    >["animations"];
+    const createActionState = (id: string, animations?: AnimationList) => ({
+      instances: new Map([[animInstance.id, animInstance]]),
+      props: new Map<string, Prop>(
+        animations === undefined
+          ? []
+          : [
+              [
+                id,
+                {
+                  id,
+                  instanceId: animInstance.id,
+                  name: "action",
+                  type: "animationAction",
+                  value: { type: "view", animations },
+                },
+              ],
+            ]
+      ),
+    });
+    const applyActionUpdate = (
+      state: ReturnType<typeof createActionState>,
+      animations: AnimationList
+    ) =>
+      updateProps(
+        state,
+        propUpdatesInput.parse({
+          updates: [
+            {
+              instanceId: animInstance.id,
+              name: "action",
+              type: "animationAction",
+              value: { type: "view", animations },
+            },
+          ],
+        }),
+        { createId: () => "unused" }
+      );
+    const captureError = (fn: () => unknown) => {
+      try {
+        fn();
+      } catch (error) {
+        return error;
+      }
+      throw new Error("Expected updateProps to throw");
+    };
+    const easingIssue = (path: string[], value: string, updateIndex = "0") => ({
+      code: "INVALID_EASING",
+      path: ["updates", updateIndex, "value", "animations", ...path],
+      message: `Invalid CSS easing value "${value}"`,
+      constraint: "valid_css_easing",
+    });
+    const stop = (offset: number, easing?: string) => ({
+      offset,
+      ...(easing === undefined ? {} : { easing }),
+      styles: {},
+    });
+
+    // 1. Moved duplicate where a later unchanged slot retains priority (both timing and stops),
+    //    whereas actually displacing the later slot transfers its single legacy occurrence.
+    const duplicateState = createActionState("dup-action-id", [
+      {
+        timing: { easing: "ease-in" },
+        keyframes: [
+          stop(0, "ease-in"),
+          stop(0.5, "  legacy-stop-bad  "),
+          stop(1),
+        ],
+      },
+      {
+        timing: { easing: "  legacy-timing-bad  " },
+        keyframes: [stop(0), stop(1)],
+      },
+    ]);
+
+    expect(
+      captureError(() =>
+        applyActionUpdate(duplicateState, [
+          {
+            timing: { easing: "legacy-timing-bad" },
+            keyframes: [
+              stop(0, "legacy-stop-bad"),
+              stop(0.5, "legacy-stop-bad"),
+              stop(1),
+            ],
+          },
+          {
+            timing: { easing: "legacy-timing-bad" },
+            keyframes: [stop(0), stop(1)],
+          },
+        ])
+      )
+    ).toMatchObject({
+      code: "INVALID_INPUT",
+      issues: [
+        easingIssue(["0", "timing", "easing"], "legacy-timing-bad"),
+        easingIssue(["0", "keyframes", "0", "easing"], "legacy-stop-bad"),
+      ],
+    });
+
+    // Moving the legacy timing and stop easings (displacing their old slots via deletion/replacement) succeeds.
+    expect(() =>
+      applyActionUpdate(duplicateState, [
+        {
+          timing: { easing: "legacy-timing-bad" },
+          keyframes: [stop(0, "legacy-stop-bad"), stop(1)],
+        },
+      ])
+    ).not.toThrow();
+
+    // 2. Timing-to-stop and stop-to-timing transfers are rejected (separate pools).
+    const poolState = createActionState("pool-action-id", [
+      {
+        timing: { easing: "legacy-timing-only" },
+        keyframes: [stop(0, "legacy-stop-only"), stop(1)],
+      },
+    ]);
+
+    expect(
+      captureError(() =>
+        applyActionUpdate(poolState, [
+          {
+            timing: { easing: "ease-out" },
+            keyframes: [stop(0, "legacy-timing-only"), stop(1)],
+          },
+        ])
+      )
+    ).toMatchObject({
+      code: "INVALID_INPUT",
+      issues: [
+        easingIssue(["0", "keyframes", "0", "easing"], "legacy-timing-only"),
+      ],
+    });
+
+    expect(
+      captureError(() =>
+        applyActionUpdate(poolState, [
+          {
+            timing: { easing: "legacy-stop-only" },
+            keyframes: [stop(0, "ease-out"), stop(1)],
+          },
+        ])
+      )
+    ).toMatchObject({
+      code: "INVALID_INPUT",
+      issues: [easingIssue(["0", "timing", "easing"], "legacy-stop-only")],
+    });
+
+    // 3. Former-final stop becoming non-final is allowed at the same index,
+    //    but never counts as transferable to a different index.
+    const formerFinalState = createActionState("former-final-id", [
+      {
+        timing: {},
+        keyframes: [stop(0), stop(1, "  legacy-former-final  ")],
+      },
+    ]);
+
+    expect(() =>
+      applyActionUpdate(formerFinalState, [
+        {
+          timing: {},
+          keyframes: [stop(0), stop(0.5, "legacy-former-final"), stop(1)],
+        },
+      ])
+    ).not.toThrow();
+
+    expect(
+      captureError(() =>
+        applyActionUpdate(formerFinalState, [
+          {
+            timing: {},
+            keyframes: [
+              stop(0, "legacy-former-final"),
+              stop(0.5, "ease-out"),
+              stop(1),
+            ],
+          },
+        ])
+      )
+    ).toMatchObject({
+      code: "INVALID_INPUT",
+      issues: [
+        easingIssue(["0", "keyframes", "0", "easing"], "legacy-former-final"),
+      ],
+    });
+
+    // 4. Exact mixed diagnostic order: all timing issues across animations first,
+    //    then keyframe stop issues in (animationIndex, keyframeIndex) order,
+    //    ignoring new final stops even when updateProps is called directly.
+    const emptyState = createActionState("unused");
+    expect(
+      captureError(() =>
+        updateProps(
+          emptyState,
+          {
+            updates: [
+              {
+                instanceId: animInstance.id,
+                name: "title",
+                type: "string",
+                value: "ok",
+              },
+              {
+                instanceId: animInstance.id,
+                name: "action",
+                type: "animationAction",
+                value: {
+                  type: "view",
+                  animations: [
+                    {
+                      timing: { easing: "bad-timing-0" },
+                      keyframes: [
+                        stop(0, "bad-stop-0-0"),
+                        stop(0.3, "ease-out"),
+                        stop(0.6, "bad-stop-0-2"),
+                        stop(1, "ignored-final-0"),
+                      ],
+                    },
+                    {
+                      timing: { easing: "bad-timing-1" },
+                      keyframes: [
+                        stop(0, "bad-stop-1-0"),
+                        stop(1, "ignored-final-1"),
+                      ],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+          { createId: () => "new-id" }
+        )
+      )
+    ).toMatchObject({
+      code: "INVALID_INPUT",
+      message: 'Invalid CSS easing value "bad-timing-0"',
+      issues: [
+        easingIssue(["0", "timing", "easing"], "bad-timing-0", "1"),
+        easingIssue(["1", "timing", "easing"], "bad-timing-1", "1"),
+        easingIssue(["0", "keyframes", "0", "easing"], "bad-stop-0-0", "1"),
+        easingIssue(["0", "keyframes", "2", "easing"], "bad-stop-0-2", "1"),
+        easingIssue(["1", "keyframes", "0", "easing"], "bad-stop-1-0", "1"),
+      ],
+    });
+  });
+
+  test("persists and validates WAAPI direction, endDelay, iterationStart, and timing/keyframe composite via propUpdatesInput", () => {
+    const animInstance: Instance = {
+      type: "instance",
+      id: "anim-waapi-id",
+      component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+      children: [],
+    };
+    const state = {
+      instances: new Map([[animInstance.id, animInstance]]),
+      props: new Map(),
+    };
+
+    const parsedInput = propUpdatesInput.parse({
+      updates: [
+        {
+          instanceId: animInstance.id,
+          name: "action",
+          type: "animationAction",
+          value: {
+            type: "view",
+            animations: [
+              {
+                timing: {
+                  duration: { type: "unit", value: 600, unit: "ms" },
+                  endDelay: { type: "unit", value: 150, unit: "ms" },
+                  direction: "alternate",
+                  iterationStart: 1.5,
+                  iterations: 2,
+                  composite: "add",
+                },
+                keyframes: [
+                  {
+                    offset: 0,
+                    easing: "ease-in",
+                    composite: "replace",
+                    styles: { opacity: "0" },
+                  },
+                  {
+                    offset: 1,
+                    composite: "accumulate",
+                    styles: { opacity: "1" },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    const mutation = updateProps(state, parsedInput, {
+      createId: () => "prop-waapi-1",
+    });
+    const saved = (
+      mutation.payload[0]?.patches[0] as {
+        value?: Extract<Prop, { type: "animationAction" }>;
+      }
+    )?.value?.value;
+    expect(saved?.animations[0]?.timing).toEqual({
+      duration: { type: "unit", value: 600, unit: "ms" },
+      endDelay: { type: "unit", value: 150, unit: "ms" },
+      direction: "alternate",
+      iterationStart: 1.5,
+      iterations: 2,
+      composite: "add",
+    });
+    expect(saved?.animations[0]?.keyframes[0]?.composite).toBe("replace");
+    expect(saved?.animations[0]?.keyframes[1]?.composite).toBe("accumulate");
+
+    expect(
+      propUpdatesInput.safeParse({
+        updates: [
+          {
+            instanceId: animInstance.id,
+            name: "action",
+            type: "animationAction",
+            value: {
+              type: "view",
+              animations: [
+                {
+                  timing: { iterationStart: -1 },
+                  keyframes: [],
+                },
+              ],
+            },
+          },
+        ],
+      }).success
+    ).toBe(false);
+
+    expect(
+      propUpdatesInput.safeParse({
+        updates: [
+          {
+            instanceId: animInstance.id,
+            name: "action",
+            type: "animationAction",
+            value: {
+              type: "view",
+              animations: [
+                {
+                  timing: { composite: "auto" },
+                  keyframes: [],
+                },
+              ],
+            },
+          },
+        ],
+      }).success
+    ).toBe(false);
   });
 
   test("rejects invalid HtmlEmbed code updates", () => {
@@ -1702,4 +2796,510 @@ describe("createPropDeletePayload", () => {
       payload: [],
     });
   });
+});
+
+const animationPlayers = () => {
+  const instance = (
+    id: string,
+    component: string,
+    ...children: string[]
+  ): Instance => ({
+    id,
+    type: "instance",
+    component,
+    children: children.map((value) => ({ type: "id", value })),
+  });
+  const group = "@webstudio-is/sdk-components-animation:AnimateChildren";
+  const instances = new Map(
+    [
+      instance("left", group, "section"),
+      instance("section", "Box", "player", "inner"),
+      instance("inner", group, "video"),
+      instance("video", "Video"),
+      instance("player", "Lottie"),
+    ].map((item) => [item.id, item])
+  );
+  const action = (names: string[]) => ({
+    type: "view" as const,
+    animations: names.map((name) => ({ name, timing: {}, keyframes: [] })),
+  });
+  const props = new Map<string, Prop>();
+  for (const id of ["left", "inner"]) {
+    props.set(id, {
+      type: "animationAction",
+      id,
+      instanceId: id,
+      name: "action",
+      value: action(["Intro", "Outro", "Hold"]),
+    });
+  }
+  for (const [instanceId, groupId] of [
+    ["player", "left"],
+    ["video", "inner"],
+  ]) {
+    const id = instanceId + "Progress";
+    props.set(id, {
+      id,
+      instanceId,
+      name: "progress",
+      type: "expression",
+      value:
+        encodeDataSourceVariable("$animation$" + groupId) + ".Outro.progress",
+    });
+  }
+  const state = { instances, props };
+  const save = (
+    names: string[],
+    rename?: { oldName: string; newName: string }
+  ) => {
+    const mutation = updateProps(
+      state,
+      {
+        updates: [
+          {
+            instanceId: "left",
+            type: "animationAction",
+            name: "action",
+            value: action(names),
+            rename,
+          },
+        ],
+      },
+      { createId: () => "unused" }
+    );
+    state.props = applyBuilderNamespacePatches(
+      state.props,
+      mutation.payload[0].patches
+    );
+    return state.props.get("playerProgress")?.value;
+  };
+  return { state, save };
+};
+
+test("renaming and reordering an animation preserves the nested group's binding", () => {
+  const { state, save } = animationPlayers();
+  const finish =
+    encodeDataSourceVariable("$animation$left") + ".Finish.progress";
+  expect(
+    save(["Hold", "Intro", "Finish"], { oldName: "Outro", newName: "Finish" })
+  ).toBe(finish);
+  expect(state.props.get("videoProgress")?.value).toBe(
+    encodeDataSourceVariable("$animation$inner") + ".Outro.progress"
+  );
+  expect(save(["Intro", "Finish", "Hold"])).toBe(finish);
+});
+
+test("deleting an animation keeps the authored binding instead of selecting another entry", () => {
+  const { save } = animationPlayers();
+  const original =
+    encodeDataSourceVariable("$animation$left") + ".Outro.progress";
+  expect(save(["Intro", "Replacement", "Hold"])).toBe(original);
+  expect(save([])).toBe(original);
+});
+
+test("a player inside a Slot can bind only to the group inside it", () => {
+  const { state } = animationPlayers();
+  state.instances.get("left")!.children = [{ type: "id", value: "slot" }];
+  state.instances.set("slot", {
+    id: "slot",
+    type: "instance",
+    component: "Slot",
+    children: [{ type: "id", value: "section" }],
+  });
+  state.instances.get("section")!.component = "Fragment";
+  const bind = (id: string) =>
+    executeBuilderRuntimeOperation({
+      id: "instances.updateProps",
+      state: { ...state, dataSources: new Map() },
+      input: {
+        updates: [
+          {
+            instanceId: "video",
+            name: "progress",
+            type: "expression",
+            mode: "read",
+            value:
+              encodeDataSourceVariable("$animation$" + id) + ".Intro.progress",
+          },
+        ],
+      },
+      context: { createId: () => "unused" },
+    });
+  expect(() => bind("inner")).not.toThrow();
+  expect(() => bind("left")).toThrow(
+    expect.objectContaining({ code: "BAD_REQUEST" })
+  );
+});
+
+test("rejects stale rename metadata before updating consumers", () => {
+  const { save, state } = animationPlayers();
+  for (const [oldName, newName] of [
+    ["Missing", "New"],
+    ["Outro", "Missing"],
+    ["Outro", "Intro"],
+  ]) {
+    expect(() => save(["Intro", "New"], { oldName, newName })).toThrow(
+      expect.objectContaining({ code: "INVALID_INPUT" })
+    );
+    expect(state.props.get("playerProgress")?.value).toBe(
+      encodeDataSourceVariable("$animation$left") + ".Outro.progress"
+    );
+  }
+});
+
+test("allows editing and reducing older duplicate animation names, but never adding another", () => {
+  const value = (names: string[]) => ({
+    type: "view" as const,
+    animations: names.map((name) => ({ name, keyframes: [], timing: {} })),
+  });
+  const action = {
+    type: "animationAction" as const,
+    id: "action",
+    instanceId: image.id,
+    name: "action",
+    value: value(["Fade", "Fade", "Other"]),
+  };
+  const state = {
+    instances: new Map([[image.id, image]]),
+    props: new Map([[action.id, action]]),
+  };
+  const update = (names: string[]) =>
+    updateProps(
+      state,
+      { updates: [{ ...action, value: value(names) }] },
+      { createId: () => "unused" }
+    );
+  expect(() => update(["Other", "Fade", "Fade"])).not.toThrow();
+  expect(() => update(["Other", "Fade"])).not.toThrow();
+  expect(() => update(["Fade", "Fade", "Fade"])).toThrow(
+    "An animation with this name already exists in this group."
+  );
+});
+
+test.each(["existing", "new", "numeric"])(
+  "renaming an animation in a batch respects edits to a %s player binding",
+  (previous) => {
+    const { state } = animationPlayers();
+    if (previous === "new") {
+      state.props.delete("playerProgress");
+    }
+    if (previous === "numeric") {
+      state.props.set("playerProgress", {
+        type: "number",
+        id: "playerProgress",
+        instanceId: "player",
+        name: "progress",
+        value: 0.25,
+      });
+    }
+    const group = encodeDataSourceVariable("$animation$left");
+    const rename = (value: string) => {
+      const mutation = updateProps(
+        state,
+        {
+          updates: [
+            {
+              instanceId: "left",
+              type: "animationAction",
+              name: "action",
+              value: {
+                type: "view",
+                animations: ["Intro", "End", "Hold"].map((name) => ({
+                  name,
+                  timing: {},
+                  keyframes: [],
+                })),
+              },
+              rename: { oldName: "Outro", newName: "End" },
+            },
+            {
+              instanceId: "player",
+              name: "progress",
+              type: "expression",
+              mode: "read",
+              value,
+            },
+          ],
+        },
+        { createId: () => "playerProgress" }
+      );
+      return applyBuilderNamespacePatches(
+        state.props,
+        mutation.payload[0].patches
+      ).get("playerProgress")?.value;
+    };
+    expect(rename(group + ".Outro.progress * 2")).toBe(
+      group + ".End.progress * 2"
+    );
+    expect(rename(group + ".Hold.progress")).toBe(group + ".Hold.progress");
+  }
+);
+
+test("renaming a group entry updates only matching Rive property bindings", () => {
+  const { state, save } = animationPlayers();
+  state.instances.get("video")!.component = "Rive";
+  state.props.delete("videoProgress");
+  const outer = encodeDataSourceVariable("$animation$left");
+  const inner = encodeDataSourceVariable("$animation$inner");
+  for (const [name, group] of [
+    ["modelProperties-a-value", outer],
+    ["modelProperties-b-value", inner],
+  ]) {
+    state.props.set(name, {
+      id: name,
+      instanceId: "video",
+      name,
+      type: "expression",
+      value: group + ".Outro.progress",
+    });
+  }
+  save(["Intro", "Finish", "Hold"], { oldName: "Outro", newName: "Finish" });
+  expect(state.props.get("modelProperties-a-value")?.value).toBe(
+    outer + ".Finish.progress"
+  );
+  expect(state.props.get("modelProperties-b-value")?.value).toBe(
+    inner + ".Outro.progress"
+  );
+});
+
+test("binds by group label and keeps prop and text paths through renames", () => {
+  const { state } = animationPlayers();
+  state.instances.get("left")!.label = "Animation Group Outer";
+  const run = (updates: Parameters<typeof updateProps>[1]["updates"]) => {
+    const mutation = executeBuilderRuntimeOperation({
+      id: "instances.updateProps",
+      state: { ...state, dataSources: new Map() },
+      input: { updates },
+      context: { createId: () => "binding" },
+    }) as BuilderRuntimeMutation;
+    for (const { namespace, patches } of mutation.payload) {
+      if (namespace === "props") {
+        state.props = applyBuilderNamespacePatches(state.props, patches);
+      }
+      if (namespace === "instances") {
+        state.instances = applyBuilderNamespacePatches(
+          state.instances,
+          patches
+        );
+      }
+    }
+  };
+  run([
+    {
+      instanceId: "video",
+      name: "title",
+      type: "expression",
+      mode: "read",
+      value: "animationGroupOuter.Outro.progress * 100",
+    },
+  ]);
+  const identifier = encodeDataSourceVariable("$animation$left");
+  expect(state.props.get("binding")?.value).toBe(
+    identifier + ".Outro.progress * 100"
+  );
+  state.instances.get("left")!.label = "Hero";
+  state.props = new Map(state.props).set("readAnimation", {
+    id: "readAnimation",
+    type: "action",
+    name: "onClick",
+    instanceId: "video",
+    value: [
+      {
+        type: "execute",
+        args: ["event"],
+        code: "event.value = " + identifier + ".Outro.progress",
+      },
+    ],
+  });
+  state.instances.get("video")!.children = [
+    { type: "expression", value: identifier + '["Outro"].playState' },
+  ];
+  run([
+    {
+      instanceId: "left",
+      name: "action",
+      type: "animationAction",
+      value: {
+        type: "view",
+        animations: [{ name: "Fade out", keyframes: [], timing: {} }],
+      },
+      rename: { oldName: "Outro", newName: "Fade out" },
+    },
+  ]);
+  expect(state.props.get("binding")?.value).toBe(
+    identifier + '["Fade out"].progress * 100'
+  );
+  expect(state.props.get("readAnimation")?.value).toEqual([
+    {
+      type: "execute",
+      args: ["event"],
+      code: "event.value = " + identifier + '["Fade out"].progress',
+    },
+  ]);
+  expect(state.instances.get("video")!.children[0].value).toBe(
+    identifier + '["Fade out"].playState'
+  );
+  run([
+    {
+      instanceId: "video",
+      name: "title",
+      type: "expression",
+      mode: "read",
+      value: 'hero["Fade out"].progress',
+    },
+  ]);
+  expect(state.props.get("binding")?.value).toBe(
+    identifier + '["Fade out"].progress'
+  );
+});
+
+test.each([
+  ["System", "system_1", "system_2"],
+  ["Default", "default_", "default__1"],
+  ["Return", "return_", "return__1"],
+  ["Hero", "hero_1", "hero_2"],
+])(
+  "resolves nested %s labels without shadowing existing names",
+  (label, outer, inner) => {
+    const { state } = animationPlayers();
+    state.instances.get("left")!.label = label;
+    state.instances.get("inner")!.label = label;
+    const dataSources = new Map([
+      [
+        "existing",
+        {
+          id: "existing",
+          type: "parameter" as const,
+          scopeInstanceId: "section",
+          name: "hero",
+        },
+      ],
+    ]);
+    const available = findAvailableVariables({
+      ...state,
+      dataSources,
+      startingInstanceId: "video",
+    });
+    expect(available.map(({ name }) => name)).toEqual([
+      "system",
+      "hero",
+      outer,
+      inner,
+    ]);
+    const mutation = executeBuilderRuntimeOperation({
+      id: "instances.updateProps",
+      state: { ...state, dataSources },
+      input: {
+        updates: [
+          {
+            instanceId: "video",
+            name: "title",
+            type: "expression",
+            mode: "read",
+            value:
+              outer + ".Outro.progress + " + inner + ".Intro.progress + hero",
+          },
+        ],
+      },
+      context: { createId: () => "binding" },
+    }) as BuilderRuntimeMutation;
+    const props = applyBuilderNamespacePatches(
+      state.props,
+      mutation.payload[0].patches
+    );
+    expect(props.get("binding")?.value).toBe(
+      encodeDataSourceVariable("$animation$left") +
+        ".Outro.progress + " +
+        encodeDataSourceVariable("$animation$inner") +
+        ".Intro.progress + " +
+        encodeDataSourceVariable("existing")
+    );
+  }
+);
+
+test("bindProps permits action reads but rejects writes to animation samples", () => {
+  const { state } = animationPlayers();
+  state.instances.get("left")!.label = "Hero";
+  const bind = (code: string) =>
+    executeBuilderRuntimeOperation({
+      id: "instances.bindProps",
+      state: { ...state, dataSources: new Map() },
+      input: {
+        bindings: [
+          {
+            instanceId: "video",
+            name: "onClick",
+            binding: {
+              type: "action",
+              value: [{ type: "execute", args: ["event"], code }],
+            },
+          },
+        ],
+      },
+      context: { createId: () => "binding" },
+    });
+  expect(() => bind("event.value = hero.Outro.progress")).not.toThrow();
+  expect(() => bind("event[hero.Outro.progress] = 1")).not.toThrow();
+  expect(() =>
+    bind("(hero.Outro.progress ? event : {}).value = 1")
+  ).not.toThrow();
+  for (const code of [
+    "hero = 0",
+    "hero.Outro.progress = 0",
+    'hero["Outro"].progress += 1',
+    "delete hero.Outro.progress",
+    "delete hero?.Outro.progress",
+    "delete (hero.Outro ?? {}).progress",
+    "(hero ?? {}).Outro = 0",
+    "(event.value ? event : hero.Outro).progress = 0",
+  ]) {
+    expect(() => bind(code)).toThrow(
+      expect.objectContaining({ code: "BAD_REQUEST" })
+    );
+  }
+  for (const code of ["hero.Outro.progress++", "--hero.Outro.progress"]) {
+    expect(() => bind(code)).toThrow(
+      expect.objectContaining({ code: "INVALID_INPUT" })
+    );
+  }
+});
+
+test.each(["instances.updateText", "instances.setTextContent"] as const)(
+  "%s rejects deleting a sample from a text expression",
+  (id) => {
+    const { state } = animationPlayers();
+    state.instances.get("left")!.label = "Hero";
+    state.instances.get("video")!.children = [
+      { type: "text", value: "before" },
+    ];
+    const run = (text: string) =>
+      executeBuilderRuntimeOperation({
+        id,
+        state: { ...state, dataSources: new Map() },
+        input: {
+          instanceId: "video",
+          text,
+          mode: "expression",
+          ...(id === "instances.updateText"
+            ? { childIndex: 0 }
+            : { operation: "set" }),
+        },
+        context: { createId: () => "unused" },
+      });
+    expect(() => run("hero.Outro.progress")).not.toThrow();
+    expect(() => run("delete hero.Outro.progress")).toThrow(
+      expect.objectContaining({ code: "INVALID_INPUT" })
+    );
+  }
+);
+test("evaluating legacy expressions cannot mutate a shared animation sample", () => {
+  const sample = { Outro: { progress: 0.5 } };
+  const variables = new Map([["$animation$group", sample]]);
+  const group = encodeDataSourceVariable("$animation$group");
+  evaluateExpressionSync(
+    "delete (" + group + ".Outro ?? {}).progress",
+    variables
+  );
+  evaluateExpressionSync("(" + group + " ?? {}).Outro = 0", variables);
+  expect(sample).toEqual({ Outro: { progress: 0.5 } });
 });

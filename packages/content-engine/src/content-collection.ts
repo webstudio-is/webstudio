@@ -321,6 +321,18 @@ const getRequiredPropertyKeys = ({
   return new Set(required);
 };
 
+// Integer schemas can specify fractional limits. Only entry values must be whole.
+export const getCollectionNumberBounds = ({
+  type,
+  minimum,
+  maximum,
+}: Pick<CollectionField, "type" | "minimum" | "maximum">) => ({
+  min:
+    type === "integer" && minimum !== undefined ? Math.ceil(minimum) : minimum,
+  max:
+    type === "integer" && maximum !== undefined ? Math.floor(maximum) : maximum,
+});
+
 const validateFieldSchema = (
   schema: Readonly<Record<string, unknown>>,
   path: readonly string[]
@@ -381,12 +393,8 @@ const validateFieldSchema = (
         `minimum cannot exceed maximum at ${getSchemaLocation(path)}`
       );
     }
-    if (
-      type === "integer" &&
-      minimum !== undefined &&
-      maximum !== undefined &&
-      Math.ceil(minimum) > Math.floor(maximum)
-    ) {
+    const { min, max } = getCollectionNumberBounds({ type, minimum, maximum });
+    if (min !== undefined && max !== undefined && min > max) {
       throw new ContentCollectionError(
         `Limits must allow at least one whole number at ${getSchemaLocation(path)}`
       );

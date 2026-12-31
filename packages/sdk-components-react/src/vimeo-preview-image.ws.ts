@@ -13,6 +13,7 @@ export const meta: WsComponentMeta = {
   initialProps: imageMeta.initialProps,
   props: {
     ...props,
+    quality: imageMeta.props!.quality,
     // Automatically generated props don't have the right control.
     src: {
       type: "string",

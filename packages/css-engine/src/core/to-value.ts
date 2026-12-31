@@ -1,5 +1,6 @@
 import { DEFAULT_FONT_FALLBACK, SYSTEM_FONTS } from "@webstudio-is/fonts";
 import type { StyleValue } from "../schema";
+import { serializeKeyframesValue } from "./keyframes";
 
 export type TransformValue = (styleValue: StyleValue) => undefined | StyleValue;
 
@@ -206,6 +207,12 @@ export const toValue = (
     }
 
     return `${value.name}(${toValue(value.args, transformValue)})`;
+  }
+
+  if (value.type === "keyframes") {
+    return serializeKeyframesValue(value, (styleVal) =>
+      toValue(styleVal, transformValue)
+    );
   }
 
   // https://www.w3.org/TR/css-variables-1/#guaranteed-invalid

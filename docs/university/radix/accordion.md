@@ -32,7 +32,7 @@ To change the content of an Accordion that isn't currently displayed in the canv
 
 ## Animating Accordion content
 
-The Accordion template keeps its content mounted with **Force Mount** and uses a closed-state `height: 0` rule. If you add a custom animation, keep an explicit collapsed style for `[data-state="closed"]`; animation-only examples can leave every panel visible when content stays mounted.
+The Accordion template enables Force Mount, so closed content stays in the HTML. Its content uses a grid wrapper and Global Root keyframes to animate between `grid-template-rows: 0fr` and `1fr` while keeping closed content hidden. If you customize the animation, preserve the closed-state `visibility: hidden` and `grid-template-rows: 0fr` styles.
 
 Radix temporarily sets inline `transition-duration: 0s` and `animation-name: none` while it measures content height. This can suppress the first open animation. Test both the first open and later open/close cycles when changing the animation.
 

@@ -138,6 +138,7 @@ export const builderRuntimeCutoverManifests = [
       "instances.insertComponent",
       "instances.insertCollection",
       "instances.insertFragment",
+      "instances.insertHtml",
       "instances.insertMdxText",
       "slots.attach",
       "slots.extract",
@@ -285,6 +286,19 @@ export const builderRuntimeCutoverManifests = [
     callers: [
       "appRouter.api.cssVariables",
       "Builder CSS variable utilities",
+    ] as const,
+  },
+  {
+    family: "keyframe-operations",
+    operationIds: [
+      "keyframes.list",
+      "keyframes.rename",
+      "keyframes.delete",
+    ] as const,
+    callers: [
+      "appRouter.api",
+      "Builder keyframe controls",
+      "MCP/CLI style tools",
     ] as const,
   },
   {

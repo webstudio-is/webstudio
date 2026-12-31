@@ -52,6 +52,7 @@ import {
 import { hasMcpToolCallRetries, isBroadRead } from "./evaluation-metrics";
 import {
   getAssetQueryContractFingerprints,
+  getInstanceFingerprint,
   getPageSettingsContractFingerprint,
 } from "./evaluation-trace-contract";
 
@@ -138,7 +139,11 @@ const allowedComponents = new Set([
 const stringifyProject = (project: EvaluationProject) =>
   JSON.stringify(project);
 
-const descendants = (project: EvaluationProject, rootId: string) => {
+const descendants = (
+  project: EvaluationProject,
+  rootId: string,
+  includeSubtree?: (instance: EvaluationInstance) => boolean
+) => {
   const byId = new Map(
     project.instances.map((instance) => [instance.id, instance])
   );
@@ -152,7 +157,7 @@ const descendants = (project: EvaluationProject, rootId: string) => {
     }
     seen.add(id);
     const instance = byId.get(id);
-    if (instance === undefined) {
+    if (instance === undefined || includeSubtree?.(instance) === false) {
       continue;
     }
     found.push(instance);
@@ -640,12 +645,17 @@ const validateManagedFormAuthoring = (
       )
     );
   });
-  const heading = instances.find(({ tag }) => tag === "h1");
+  const heading = instances.find(
+    (instance) =>
+      instance.tag === "h1" &&
+      renderedTextOf(descendants(input.project, instance.id)).trim() ===
+        "contact northstar"
+  );
   const introParagraph = instances.find(
     (instance) =>
       instance.tag === "p" &&
       formDescendants.some(({ id }) => id === instance.id) === false &&
-      renderedTextOf([instance]).trim().length > 0
+      renderedTextOf(descendants(input.project, instance.id)).trim().length > 0
   );
   const formState = input.project.dataSources.find(
     (dataSource) =>
@@ -911,11 +921,7 @@ const validateManagedFormAuthoring = (
     checks,
     failures,
     "contactPage",
-    page !== undefined &&
-      heading !== undefined &&
-      renderedTextOf(descendants(input.project, heading.id)).trim() ===
-        "contact northstar" &&
-      introParagraph !== undefined,
+    page !== undefined && heading !== undefined && introParagraph !== undefined,
     "The contact page needs a semantic heading and authored content."
   );
   recordCheck(
@@ -2094,11 +2100,22 @@ const validateFormModesAuthoring = (
   checks: Record<string, "passed" | "failed">,
   failures: string[]
 ) => {
-  const getProp = (id: string, name: string) =>
+  const findProp = (id: string, name: string) =>
     input.project.props.find(
       (prop) => prop.instanceId === id && prop.name === name
-    )?.value;
-  const resourceForms = input.project.instances.filter(
+    );
+  const getProp = (id: string, name: string) => findProp(id, name)?.value;
+  const formModesPage = input.project.pages.find(
+    ({ path }) => path === "/form-modes"
+  );
+  const visibleInstances = formModesPage
+    ? descendants(
+        input.project,
+        formModesPage.rootInstanceId,
+        ({ id }) => getProp(id, "data-ws-show") !== false
+      )
+    : [];
+  const resourceForms = visibleInstances.filter(
     (instance) => instance.component === "ResourceForm"
   );
   const contact = resourceForms.find((instance) => {
@@ -2109,14 +2126,45 @@ const validateFormModesAuthoring = (
     const actions = getProp(instance.id, "action");
     return Array.isArray(actions) && actions.length === 0;
   });
-  const native = input.project.instances.find(
+  const native = visibleInstances.find(
     (instance) =>
       (instance.component === "Element" ||
         instance.component === "ws:element") &&
       (instance.tag === "form" || getProp(instance.id, "tag") === "form")
   );
+  const hasLabel = (form: EvaluationInstance | undefined, label: string) => {
+    if (form === undefined) {
+      return false;
+    }
+    const ariaLabel = findProp(form.id, "aria-label");
+    return (
+      form.label === label ||
+      (ariaLabel?.type === "string" && ariaLabel.value === label)
+    );
+  };
+  recordCheck(
+    checks,
+    failures,
+    "formLabels",
+    hasLabel(contact, "Contact") &&
+      hasLabel(search, "Search") &&
+      hasLabel(native, "Native"),
+    "Label the three forms Contact, Search, and Native."
+  );
   const contactActions = getProp(contact?.id ?? "", "action");
   const searchActions = getProp(search?.id ?? "", "action");
+  const inspectedForms = [contact, search, native].every((instance) => {
+    const fingerprint = getInstanceFingerprint(instance?.id);
+    return (
+      fingerprint !== undefined &&
+      input.toolCalls.some(
+        (call) =>
+          call.name === "inspect-instance" &&
+          call.isError !== true &&
+          call.arguments?.instanceFingerprint === fingerprint
+      )
+    );
+  });
   recordCheck(
     checks,
     failures,
@@ -2137,6 +2185,59 @@ const validateFormModesAuthoring = (
       searchActions.length === 0,
     "Search must be a Form with an explicitly empty Action array."
   );
+  const searchFields = search
+    ? descendants(
+        input.project,
+        search.id,
+        ({ id }) => getProp(id, "data-ws-show") !== false
+      )
+    : [];
+  const inputs = searchFields.filter(
+    (instance) =>
+      instance.component === "Input" ||
+      instance.tag === "input" ||
+      getProp(instance.id, "tag") === "input"
+  );
+  const hasSearchType = inputs.some(
+    ({ id }) => getProp(id, "type") === "search"
+  );
+  const searchInputs = inputs.filter((instance) => {
+    const name = getProp(instance.id, "name");
+    const type = getProp(instance.id, "type");
+    return (
+      typeof name === "string" &&
+      name.trim().length > 0 &&
+      (hasSearchType
+        ? type === "search"
+        : type === undefined || type === "text") &&
+      getProp(instance.id, "disabled") !== true &&
+      getProp(instance.id, "readOnly") !== true
+    );
+  });
+  const searchInput =
+    searchInputs.find(({ id }) => getProp(id, "required") === true) ??
+    searchInputs[0];
+  recordCheck(
+    checks,
+    failures,
+    "searchInput",
+    searchInput !== undefined,
+    "Use a named search input in the Search form."
+  );
+  recordCheck(
+    checks,
+    failures,
+    "searchSubmission",
+    searchInput !== undefined &&
+      searchFields.every(
+        ({ id }) =>
+          id === searchInput.id ||
+          getProp(id, "required") !== true ||
+          getProp(id, "disabled") === true ||
+          getProp(id, "type") === "hidden"
+      ),
+    "Search must be submittable without filling unrelated required fields."
+  );
   recordCheck(
     checks,
     failures,
@@ -2153,16 +2254,31 @@ const validateFormModesAuthoring = (
     input.toolCalls.some(
       (call) =>
         call.name === "components.search" &&
+        call.isError !== true &&
         call.arguments?.searchesForForm === true
     ) &&
       input.toolCalls.some(
         (call) =>
           call.name === "components.search" &&
+          call.isError !== true &&
           call.arguments?.searchesForElement === true
       ) &&
-      input.toolCalls.some((call) => call.name === "templates.get") &&
-      input.toolCalls.filter((call) => call.name === "insert-component")
-        .length >= 3,
+      (inspectedForms ||
+        input.toolCalls.some(
+          (call) =>
+            call.name === "templates.get" &&
+            call.isError !== true &&
+            call.arguments?.inspectsFormTemplate === true
+        )) &&
+      input.toolCalls.filter(
+        (call) =>
+          call.name === "insert-component" &&
+          call.isError !== true &&
+          call.arguments?.insertsFormTemplate === true
+      ).length >= 2 &&
+      input.toolCalls.filter(
+        (call) => call.name === "insert-component" && call.isError !== true
+      ).length >= 3,
     "Discover the registered components and insert their templates through MCP."
   );
 };

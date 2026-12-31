@@ -13,6 +13,7 @@ import {
   type PageTemplate,
   type Prop,
   type WebstudioData,
+  type WebstudioFragment,
 } from "@webstudio-is/sdk";
 import { migratePages } from "@webstudio-is/project-migrations/pages";
 import {
@@ -2054,5 +2055,934 @@ describe("insert page copy", () => {
     expect(copiedTemplate?.meta.description).toEqual(
       `"Description: " + ${copiedSystemIdentifier}`
     );
+  });
+
+  test("preserves target :root @keyframes when copying a page with rootStyleConflictResolution 'ours' even when page body references that keyframe", () => {
+    const sourceData = getWebstudioDataStub({
+      breakpoints: toMap([{ id: "base", label: "Base" }]),
+      instances: toMap([
+        {
+          type: "instance",
+          id: "sourceBody",
+          component: "Body",
+          children: [{ type: "id", value: "sourceBox" }],
+        },
+        {
+          type: "instance",
+          id: "sourceBox",
+          component: "Box",
+          children: [],
+        },
+      ]),
+      styleSources: toMap([
+        { type: "local", id: "source-root-local" },
+        { type: "local", id: "source-box-local" },
+      ]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["source-root-local"] },
+        ],
+        [
+          "sourceBox",
+          { instanceId: "sourceBox", values: ["source-box-local"] },
+        ],
+      ]),
+      styles: new Map([
+        [
+          "source-root-local:base:@keyframes fadeIn:",
+          {
+            styleSourceId: "source-root-local",
+            breakpointId: "base",
+            property: "@keyframes fadeIn",
+            value: {
+              type: "keyframes",
+              value: [
+                {
+                  offset: 0,
+                  styles: {
+                    opacity: { type: "unit", unit: "number", value: 0.5 },
+                  },
+                },
+                {
+                  offset: 1,
+                  styles: {
+                    opacity: { type: "unit", unit: "number", value: 1 },
+                  },
+                },
+              ],
+            },
+          },
+        ],
+        [
+          "source-box-local:base:animationName:",
+          {
+            styleSourceId: "source-box-local",
+            breakpointId: "base",
+            property: "animationName",
+            value: { type: "unparsed", value: "fadeIn" },
+          },
+        ],
+      ]),
+      pages: migratePages({
+        homePageId: "sourceHome",
+        rootFolderId: ROOT_FOLDER_ID,
+        pages: [
+          {
+            id: "sourceHome",
+            name: "Source",
+            path: "/source",
+            title: `"Source"`,
+            meta: {},
+            rootInstanceId: "sourceBody",
+          },
+        ],
+        folders: [createRootFolder(["sourceHome"])],
+      }),
+    });
+
+    const targetExistingFade = {
+      styleSourceId: "target-root-local",
+      breakpointId: "base",
+      property: "@keyframes fadeIn" as const,
+      value: {
+        type: "keyframes" as const,
+        value: [
+          {
+            offset: 0,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 0,
+              },
+            },
+          },
+          {
+            offset: 1,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 1,
+              },
+            },
+          },
+        ],
+      },
+    };
+    const targetData = getWebstudioDataStub({
+      breakpoints: toMap([{ id: "base", label: "Base" }]),
+      instances: toMap([
+        {
+          type: "instance",
+          id: "targetBody",
+          component: "Body",
+          children: [],
+        },
+      ]),
+      styleSources: toMap([{ type: "local", id: "target-root-local" }]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["target-root-local"] },
+        ],
+      ]),
+      styles: new Map([
+        ["target-root-local:base:@keyframes fadeIn:", targetExistingFade],
+      ]),
+      pages: migratePages({
+        homePageId: "targetHome",
+        rootFolderId: ROOT_FOLDER_ID,
+        pages: [
+          {
+            id: "targetHome",
+            name: "Home",
+            path: "",
+            title: `"Home"`,
+            meta: {},
+            rootInstanceId: "targetBody",
+          },
+        ],
+        folders: [createRootFolder(["targetHome"])],
+      }),
+    });
+
+    insertPageCopyMutable({
+      source: { data: sourceData, pageId: "sourceHome" },
+      target: { data: targetData, folderId: ROOT_FOLDER_ID },
+      projectId: "targetProject",
+      rootStyleConflictResolution: "ours",
+    });
+
+    expect(
+      targetData.styles.get("target-root-local:base:@keyframes fadeIn:")
+    ).toEqual(targetExistingFade);
+  });
+
+  test("rejects non-root and shared root/non-root keyframes in insertPageTransferItem and copyPage", () => {
+    const targetData = getWebstudioDataStub({
+      breakpoints: toMap([{ id: "base", label: "Base" }]),
+      instances: toMap([
+        { type: "instance", id: "targetBody", component: "Body", children: [] },
+      ]),
+      styleSources: toMap([{ type: "local", id: "target-root-local" }]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["target-root-local"] },
+        ],
+      ]),
+      pages: migratePages({
+        homePageId: "targetHome",
+        rootFolderId: ROOT_FOLDER_ID,
+        pages: [
+          {
+            id: "targetHome",
+            name: "Home",
+            path: "",
+            title: `"Home"`,
+            meta: {},
+            rootInstanceId: "targetBody",
+          },
+        ],
+        folders: [createRootFolder(["targetHome"])],
+      }),
+    });
+
+    const kfValue = {
+      type: "keyframes" as const,
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: 0,
+            },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: 1,
+            },
+          },
+        },
+      ],
+    };
+
+    const emptyFragment: WebstudioFragment = {
+      children: [],
+      instances: [],
+      props: [],
+      dataSources: [],
+      resources: [],
+      breakpoints: [{ id: "base", label: "Base" }],
+      assets: [],
+      styleSources: [],
+      styleSourceSelections: [],
+      styles: [],
+    };
+
+    const makeTransferItem = (bodyFragment: WebstudioFragment) => ({
+      type: "page" as const,
+      page: {
+        id: "sourcePage",
+        name: "Source",
+        path: "/source",
+        title: `"Source"`,
+        meta: {},
+        rootInstanceId: "sourceBody",
+      },
+      rootFragment: emptyFragment,
+      bodyFragment,
+    });
+
+    const nonRootTransferItem = makeTransferItem({
+      ...emptyFragment,
+      children: [{ type: "id" as const, value: "sourceBody" }],
+      instances: [
+        {
+          type: "instance" as const,
+          id: "sourceBody",
+          component: "Body",
+          children: [],
+        },
+      ],
+      styleSources: [{ type: "local" as const, id: "body-local" }],
+      styleSourceSelections: [
+        { instanceId: "sourceBody", values: ["body-local"] },
+      ],
+      styles: [
+        {
+          styleSourceId: "body-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn" as const,
+          value: kfValue,
+        },
+      ],
+    });
+
+    expect(() =>
+      insertPageTransferItem(
+        targetData,
+        {
+          projectId: "targetProject",
+          targetFolderId: ROOT_FOLDER_ID,
+          item: nonRootTransferItem,
+        },
+        { createId: () => "generated-id" }
+      )
+    ).toThrow("Global keyframes can only be defined on Global Root");
+
+    const sharedSourceTransferItem = makeTransferItem({
+      ...emptyFragment,
+      children: [{ type: "id" as const, value: "sourceBody" }],
+      instances: [
+        {
+          type: "instance" as const,
+          id: "sourceBody",
+          component: "Body",
+          children: [],
+        },
+      ],
+      styleSources: [{ type: "local" as const, id: "shared-local" }],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["shared-local"] },
+        { instanceId: "sourceBody", values: ["shared-local"] },
+      ],
+      styles: [
+        {
+          styleSourceId: "shared-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn" as const,
+          value: kfValue,
+        },
+      ],
+    });
+
+    expect(() =>
+      insertPageTransferItem(
+        targetData,
+        {
+          projectId: "targetProject",
+          targetFolderId: ROOT_FOLDER_ID,
+          item: sharedSourceTransferItem,
+        },
+        { createId: () => "generated-id" }
+      )
+    ).toThrow("Global keyframes can only be defined on Global Root");
+
+    // copyPage rejects sourceData where a styleSourceId with @keyframes is shared between :root and a non-root instance
+    const sharedSourceData = getWebstudioDataStub({
+      breakpoints: toMap([{ id: "base", label: "Base" }]),
+      instances: toMap([
+        { type: "instance", id: "sourceBody", component: "Body", children: [] },
+      ]),
+      styleSources: toMap([{ type: "local", id: "shared-local" }]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["shared-local"] },
+        ],
+        ["sourceBody", { instanceId: "sourceBody", values: ["shared-local"] }],
+      ]),
+      styles: new Map([
+        [
+          "shared-local:base:@keyframes fadeIn:",
+          {
+            styleSourceId: "shared-local",
+            breakpointId: "base",
+            property: "@keyframes fadeIn",
+            value: kfValue,
+          },
+        ],
+      ]),
+      pages: migratePages({
+        homePageId: "sourceHome",
+        rootFolderId: ROOT_FOLDER_ID,
+        pages: [
+          {
+            id: "sourceHome",
+            name: "Source",
+            path: "/source",
+            title: `"Source"`,
+            meta: {},
+            rootInstanceId: "sourceBody",
+          },
+        ],
+        folders: [createRootFolder(["sourceHome"])],
+      }),
+    });
+
+    expect(() =>
+      copyPage(
+        targetData,
+        {
+          projectId: "targetProject",
+          sourceData: sharedSourceData,
+          pageId: "sourceHome",
+        },
+        { createId: () => "generated-id" }
+      )
+    ).toThrow("Global keyframes can only be defined on Global Root");
+  });
+
+  test("copyPage detects cross-breakpoint @keyframes family conflict and removes stale target variants on 'theirs'", () => {
+    const mobileBp = { id: "mobile", label: "Mobile", maxWidth: 767 };
+    const makeKf = (from: number, to: number) => ({
+      type: "keyframes" as const,
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: from,
+            },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: to,
+            },
+          },
+        },
+      ],
+    });
+
+    const sourceData = getWebstudioDataStub({
+      breakpoints: toMap([{ id: "base", label: "Base" }, mobileBp]),
+      instances: toMap([
+        { type: "instance", id: "sourceBody", component: "Body", children: [] },
+      ]),
+      styleSources: toMap([{ type: "local", id: "source-root-local" }]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["source-root-local"] },
+        ],
+      ]),
+      styles: new Map([
+        [
+          "source-root-local:base:@keyframes fadeIn:",
+          {
+            styleSourceId: "source-root-local",
+            breakpointId: "base",
+            property: "@keyframes fadeIn",
+            value: makeKf(0.2, 1),
+          },
+        ],
+      ]),
+      pages: migratePages({
+        homePageId: "sourceHome",
+        rootFolderId: ROOT_FOLDER_ID,
+        pages: [
+          {
+            id: "sourceHome",
+            name: "Source",
+            path: "/source",
+            title: `"Source"`,
+            meta: {},
+            rootInstanceId: "sourceBody",
+          },
+        ],
+        folders: [createRootFolder(["sourceHome"])],
+      }),
+    });
+
+    const makeTargetData = () =>
+      getWebstudioDataStub({
+        breakpoints: toMap([{ id: "base", label: "Base" }, mobileBp]),
+        instances: toMap([
+          {
+            type: "instance",
+            id: "targetBody",
+            component: "Body",
+            children: [],
+          },
+        ]),
+        styleSources: toMap([{ type: "local", id: "target-root-local" }]),
+        styleSourceSelections: new Map([
+          [
+            ROOT_INSTANCE_ID,
+            { instanceId: ROOT_INSTANCE_ID, values: ["target-root-local"] },
+          ],
+        ]),
+        styles: new Map([
+          [
+            "target-root-local:mobile:@keyframes fadeIn:",
+            {
+              styleSourceId: "target-root-local",
+              breakpointId: "mobile",
+              property: "@keyframes fadeIn",
+              value: makeKf(0, 1),
+            },
+          ],
+        ]),
+        pages: migratePages({
+          homePageId: "targetHome",
+          rootFolderId: ROOT_FOLDER_ID,
+          pages: [
+            {
+              id: "targetHome",
+              name: "Home",
+              path: "",
+              title: `"Home"`,
+              meta: {},
+              rootInstanceId: "targetBody",
+            },
+          ],
+          folders: [createRootFolder(["targetHome"])],
+        }),
+      });
+
+    // Requires explicit resolution even though source defines fadeIn on base and target defines it on mobile
+    expect(() =>
+      copyPage(
+        makeTargetData(),
+        {
+          projectId: "targetProject",
+          sourceData,
+          pageId: "sourceHome",
+        },
+        { createId: () => "generated-id" }
+      )
+    ).toThrow(/rootStyleConflictResolution/);
+
+    // "theirs" removes stale target mobile variant and writes incoming base variant
+    const targetTheirs = makeTargetData();
+    insertPageCopyMutable({
+      source: { data: sourceData, pageId: "sourceHome" },
+      target: { data: targetTheirs, folderId: ROOT_FOLDER_ID },
+      projectId: "targetProject",
+      rootStyleConflictResolution: "theirs",
+    });
+    expect(
+      targetTheirs.styles.has("target-root-local:mobile:@keyframes fadeIn:")
+    ).toBe(false);
+    expect(
+      targetTheirs.styles.get("target-root-local:base:@keyframes fadeIn:")
+        ?.value
+    ).toEqual(makeKf(0.2, 1));
+  });
+
+  test("strips duplicated root styles from subsequent pages in multi-page folder transfers", () => {
+    const mobileBp = { id: "mobile", label: "Mobile", maxWidth: 767 };
+    const makeKf = (from: number) => ({
+      type: "keyframes" as const,
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: from,
+            },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: 1,
+            },
+          },
+        },
+      ],
+    });
+    const makeFragment = (
+      id: string,
+      component: string,
+      styles: WebstudioFragment["styles"] = [],
+      breakpoints = [{ id: "base", label: "Base" }]
+    ): WebstudioFragment => ({
+      children: [{ type: "id", value: id }],
+      instances: [{ type: "instance", id, component, children: [] }],
+      styleSourceSelections:
+        styles.length > 0
+          ? [{ instanceId: ROOT_INSTANCE_ID, values: ["src-root-local"] }]
+          : [],
+      styleSources:
+        styles.length > 0 ? [{ type: "local", id: "src-root-local" }] : [],
+      breakpoints,
+      styles,
+      dataSources: [],
+      resources: [],
+      props: [],
+      assets: [],
+    });
+    const makePage = (id: string, bodyId: string) => ({
+      id,
+      name: id,
+      path: `/${id}`,
+      title: JSON.stringify(id),
+      meta: {},
+      rootInstanceId: bodyId,
+    });
+    const makeTargetData = () =>
+      getWebstudioDataStub({
+        breakpoints: toMap([{ id: "base", label: "Base" }, mobileBp]),
+        instances: toMap([
+          {
+            type: "instance",
+            id: "targetBody",
+            component: "Body",
+            children: [],
+          },
+        ]),
+        styleSources: toMap([{ type: "local", id: "target-root-local" }]),
+        styleSourceSelections: new Map([
+          [
+            ROOT_INSTANCE_ID,
+            { instanceId: ROOT_INSTANCE_ID, values: ["target-root-local"] },
+          ],
+        ]),
+        styles: new Map([
+          [
+            "target-root-local:base:@keyframes fadeIn:",
+            {
+              styleSourceId: "target-root-local",
+              breakpointId: "base",
+              property: "@keyframes fadeIn",
+              value: makeKf(0),
+            },
+          ],
+        ]),
+        pages: createDefaultPages({
+          homePageId: "targetHome",
+          rootInstanceId: "targetBody",
+        }),
+      });
+
+    // 1. Page 2 bodyFragment cannot silently overwrite target :root when page 1 rootFragment had no conflicts.
+    const emptyRoot = makeFragment(ROOT_INSTANCE_ID, elementComponent);
+    const target1 = makeTargetData();
+    const mutation = insertPageTransferItem(
+      target1,
+      {
+        projectId: "targetProject",
+        targetFolderId: ROOT_FOLDER_ID,
+        item: {
+          type: "folder",
+          folder: { id: "f1", name: "Folder", slug: "folder", children: [] },
+          children: [
+            {
+              type: "page",
+              page: makePage("p1", "b1"),
+              rootFragment: emptyRoot,
+              bodyFragment: makeFragment("b1", "Body"),
+            },
+            {
+              type: "page",
+              page: makePage("p2", "b2"),
+              rootFragment: emptyRoot,
+              bodyFragment: makeFragment("b2", "Body", [
+                {
+                  styleSourceId: "src-root-local",
+                  breakpointId: "base",
+                  property: "@keyframes fadeIn",
+                  value: makeKf(0.5),
+                },
+              ]),
+            },
+          ],
+        },
+      },
+      { createId: createNanoId }
+    );
+    const updated1 = applyBuilderPatchTransactions(target1, [
+      { id: "transfer", payload: mutation.payload },
+    ]).state as WebstudioData;
+    expect(
+      updated1.styles.get("target-root-local:base:@keyframes fadeIn:")?.value
+    ).toEqual(makeKf(0));
+
+    // 2. Page 2 bodyFragment subset does not clobber multi-breakpoint :root @keyframes copied by page 1.
+    const multiBpRoot = makeFragment(
+      ROOT_INSTANCE_ID,
+      elementComponent,
+      [
+        {
+          styleSourceId: "src-root-local",
+          breakpointId: "base",
+          property: "@keyframes slideIn",
+          value: makeKf(0),
+        },
+        {
+          styleSourceId: "src-root-local",
+          breakpointId: "mobile",
+          property: "@keyframes slideIn",
+          value: makeKf(0.3),
+        },
+      ],
+      [{ id: "base", label: "Base" }, mobileBp]
+    );
+    const target2 = makeTargetData();
+    insertFolderCopyFromDataMutable({
+      source: {
+        folder: { id: "f2", name: "Folder 2", slug: "folder-2", children: [] },
+        children: [
+          {
+            page: makePage("p1", "b1"),
+            rootFragment: multiBpRoot,
+            bodyFragment: makeFragment("b1", "Body"),
+          },
+          {
+            page: makePage("p2", "b2"),
+            rootFragment: multiBpRoot,
+            bodyFragment: makeFragment("b2", "Body", [
+              {
+                styleSourceId: "src-root-local",
+                breakpointId: "base",
+                property: "@keyframes slideIn",
+                value: makeKf(0),
+              },
+            ]),
+          },
+        ],
+      },
+      target: { data: target2, parentFolderId: ROOT_FOLDER_ID },
+      projectId: "targetProject",
+      createId: createNanoId,
+    });
+    expect(
+      target2.styles.get("target-root-local:base:@keyframes slideIn:")?.value
+    ).toEqual(makeKf(0));
+    expect(
+      target2.styles.get("target-root-local:mobile:@keyframes slideIn:")?.value
+    ).toEqual(makeKf(0.3));
+  });
+
+  test("preserves winning :root cascade order across multi-local copy and does not mutate :root on same-project duplicatePage or duplicatePageTemplate", () => {
+    const makeKf = (from: number) => ({
+      type: "keyframes" as const,
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: from,
+            },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: 1,
+            },
+          },
+        },
+      ],
+    });
+    const baseBreakpoints = toMap([{ id: "base", label: "Base" }]);
+    const makeMultiRootLocalData = (): WebstudioData =>
+      getWebstudioDataStub({
+        breakpoints: new Map(baseBreakpoints),
+        instances: toMap([
+          { type: "instance", id: "body", component: "Body", children: [] },
+        ]),
+        pages: {
+          ...migratePages({
+            homePageId: "home",
+            rootFolderId: ROOT_FOLDER_ID,
+            pages: [
+              {
+                id: "home",
+                name: "Home",
+                path: "",
+                title: '"Home"',
+                meta: {},
+                rootInstanceId: "body",
+              },
+            ],
+            folders: [createRootFolder(["home"])],
+          }),
+          pageTemplates: new Map([
+            [
+              "tpl-1",
+              {
+                id: "tpl-1",
+                name: "Template 1",
+                title: '"Template 1"',
+                rootInstanceId: "body",
+                meta: {},
+              },
+            ],
+          ]),
+        },
+        styleSources: toMap([
+          { type: "local", id: "root-local-1" },
+          { type: "local", id: "root-local-2" },
+          { type: "local", id: "body-local" },
+        ]),
+        styleSourceSelections: new Map([
+          [
+            ROOT_INSTANCE_ID,
+            {
+              instanceId: ROOT_INSTANCE_ID,
+              values: ["root-local-1", "root-local-2"],
+            },
+          ],
+          ["body", { instanceId: "body", values: ["body-local"] }],
+        ]),
+        // Note: root-local-2 (winning in cascade order) appears BEFORE root-local-1 in Map order!
+        styles: new Map([
+          [
+            "root-local-2:base:@keyframes fadeIn:",
+            {
+              styleSourceId: "root-local-2",
+              breakpointId: "base",
+              property: "@keyframes fadeIn",
+              value: makeKf(0.9),
+            },
+          ],
+          [
+            "root-local-1:base:@keyframes fadeIn:",
+            {
+              styleSourceId: "root-local-1",
+              breakpointId: "base",
+              property: "@keyframes fadeIn",
+              value: makeKf(0.1),
+            },
+          ],
+          [
+            "body-local:base:animationName:",
+            {
+              styleSourceId: "body-local",
+              breakpointId: "base",
+              property: "animationName",
+              value: { type: "unparsed", value: "fadeIn" },
+            },
+          ],
+        ]),
+      });
+
+    // 1. Cross-project page copy collapses multi-local :root sources in cascade order (root-local-2 wins!)
+    const sourceData = makeMultiRootLocalData();
+    const targetData = getWebstudioDataStub({
+      breakpoints: new Map(baseBreakpoints),
+      instances: toMap([
+        {
+          type: "instance",
+          id: "targetBody",
+          component: "Body",
+          children: [],
+        },
+      ]),
+      pages: migratePages({
+        homePageId: "targetHome",
+        rootFolderId: ROOT_FOLDER_ID,
+        pages: [
+          {
+            id: "targetHome",
+            name: "Target",
+            path: "",
+            title: '"Target"',
+            meta: {},
+            rootInstanceId: "targetBody",
+          },
+        ],
+        folders: [createRootFolder(["targetHome"])],
+      }),
+      styleSources: toMap([{ type: "local", id: "target-root-local" }]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["target-root-local"] },
+        ],
+      ]),
+    });
+    insertPageCopyMutable({
+      source: { data: sourceData, pageId: "home" },
+      target: { data: targetData, folderId: ROOT_FOLDER_ID },
+      projectId: "targetProject",
+    });
+    expect(
+      targetData.styles.get("target-root-local:base:@keyframes fadeIn:")?.value
+    ).toEqual(makeKf(0.9));
+
+    // 2. Same-project duplicatePage does not touch :root styles or invert winning keyframes
+    const dupSource = makeMultiRootLocalData();
+    const duplicated = createPageDuplicatePayload({
+      build: dupSource,
+      projectId: "sameProject",
+      pageId: "home",
+      parentFolderId: ROOT_FOLDER_ID,
+    });
+    expect(duplicated).toBeDefined();
+    const afterDupPage = applyBuilderPatchTransactions(dupSource, [
+      { id: "dup-page", payload: duplicated!.payload },
+    ]).state as WebstudioData;
+    expect(
+      afterDupPage.styles.get("root-local-2:base:@keyframes fadeIn:")?.value
+    ).toEqual(makeKf(0.9));
+    expect(
+      afterDupPage.styles.get("root-local-1:base:@keyframes fadeIn:")?.value
+    ).toEqual(makeKf(0.1));
+
+    // 3. Same-project duplicatePageTemplate does not touch :root styles or invert winning keyframes
+    const dupTemplateSource = makeMultiRootLocalData();
+    const dupTemplateMutation = duplicatePageTemplate(
+      dupTemplateSource,
+      { projectId: "sameProject", templateId: "tpl-1" },
+      { createId: createNanoId }
+    );
+    const afterDupTemplate = applyBuilderPatchTransactions(dupTemplateSource, [
+      { id: "dup-tpl", payload: dupTemplateMutation.payload },
+    ]).state as WebstudioData;
+    expect(
+      afterDupTemplate.styles.get("root-local-2:base:@keyframes fadeIn:")?.value
+    ).toEqual(makeKf(0.9));
+    expect(
+      afterDupTemplate.styles.get("root-local-1:base:@keyframes fadeIn:")?.value
+    ).toEqual(makeKf(0.1));
+
+    // 4. Same-project duplicateFolder does not touch :root styles or invert winning keyframes
+    const dupFolderSource = makeMultiRootLocalData();
+    dupFolderSource.pages.folders.set("sub-folder", {
+      id: "sub-folder",
+      name: "Section",
+      slug: "section",
+      children: ["home"],
+    });
+    dupFolderSource.pages.folders.set(ROOT_FOLDER_ID, {
+      id: ROOT_FOLDER_ID,
+      name: "Root",
+      slug: "",
+      children: ["sub-folder"],
+    });
+    const dupFolderMutation = duplicateFolder(
+      dupFolderSource,
+      { projectId: "sameProject", folderId: "sub-folder" },
+      { createId: createNanoId }
+    );
+    const afterDupFolder = applyBuilderPatchTransactions(dupFolderSource, [
+      { id: "dup-folder", payload: dupFolderMutation.payload },
+    ]).state as WebstudioData;
+    expect(
+      afterDupFolder.styles.get("root-local-2:base:@keyframes fadeIn:")?.value
+    ).toEqual(makeKf(0.9));
+    expect(
+      afterDupFolder.styles.get("root-local-1:base:@keyframes fadeIn:")?.value
+    ).toEqual(makeKf(0.1));
   });
 });

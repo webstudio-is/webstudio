@@ -1,162 +1,108 @@
 ---
-description: Embed self-hosted videos in Webstudio pages.
+description: Play a video file on its own or control playback with an Animation Group.
 ---
 
 # Video
 
-> See [MDN: \<video\>](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/video)
-
-The **Video** component embeds an HTML5 `<video>` element for playing self-hosted video files.
+Use **Video** for a file you upload or host yourself. For a video hosted on [YouTube](youtube.md) or [Vimeo](vimeo.md), use the matching component.
 
 ## Overview
 
-Use the Video component when you have your own video files to host, rather than embedding from platforms like YouTube or Vimeo. For platform embeds, use the [YouTube](youtube.md) or [Vimeo](vimeo.md) components instead.
+Video uses the browser’s native [video player](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/video). It can play on demand, loop behind a section or follow a visitor’s scroll position.
+
+## Basic usage
+
+1. Open **Components** and add **Video** from **Media**.
+2. In **Settings**, choose a file under **Source** or paste a direct video URL.
+3. Leave **Controls** on so visitors can play, pause and seek. New videos play inline and use `metadata` for **Preload**.
 
 ## Properties
 
-| Property      | Type    | Description                            |
-| ------------- | ------- | -------------------------------------- |
-| `src`         | string  | URL to the video file                  |
-| `poster`      | string  | Image shown before video plays         |
-| `autoplay`    | boolean | Start playing automatically            |
-| `controls`    | boolean | Show video controls                    |
-| `loop`        | boolean | Loop video continuously                |
-| `muted`       | boolean | Mute audio by default                  |
-| `playsinline` | boolean | Play inline on mobile (vs fullscreen)  |
-| `preload`     | string  | Preload behavior: none, metadata, auto |
-| `width`       | string  | Video width                            |
-| `height`      | string  | Video height                           |
-| `id`          | string  | Unique identifier                      |
-| `class`       | string  | CSS class names                        |
+| Setting or attribute | What it controls |
+| --- | --- |
+| **Source** | The uploaded file or direct URL. |
+| **Controls** | Shows the browser’s playback controls. |
+| **Auto Play** | Requests playback as soon as the video is ready. |
+| **Muted** | Starts with the audio off. |
+| **Loop** | Restarts the video when it ends. |
+| `playsinline` | Requests inline playback on mobile devices. |
+| **Preload** | Suggests how much data to load in advance. |
+| **Width** and **Height** | Set the video’s dimensions. Use the Style Panel to size it relative to its container. |
+| `poster` | Shows a still image before playback. |
+| **Progress** | **Progress** sets the playback position from `0` (start) to `1` (end). |
+| **Paused** | Turn **Paused** on to pause or off to play; leave it unset to use **Auto Play**. |
 
-## Basic Usage
+## Video formats
 
-```
-Video
-  src: /videos/intro.mp4
-  controls: true
-  poster: /images/video-poster.jpg
-```
+The file picker accepts `.mp4`, `.webm`, `.mpg`, `.mpeg` and `.mov`. Start with MP4 encoded with H.264 for broad compatibility. Check playback on the devices your visitors use. A browser can recognize a file extension without supporting the way the video was encoded.
 
-## Video Formats
+## Autoplay requirements
 
-For best browser compatibility, provide multiple formats:
+### Autoplay with sound
 
-| Format      | MIME Type  | Support            |
-| ----------- | ---------- | ------------------ |
-| MP4 (H.264) | video/mp4  | Best compatibility |
-| WebM        | video/webm | Modern browsers    |
-| OGG         | video/ogg  | Older Firefox      |
+Browsers often block playback with sound until the visitor interacts with the page. Leave **Controls** on so visitors can start the video themselves.
 
-MP4 is recommended as the primary format.
+### Autoplay muted ✓
 
-## Autoplay Requirements
+Turn on **Muted** and **Auto Play** for silent playback. Keep inline playback enabled on mobile. Browsers can still block autoplay, so choose a poster that works on its own.
 
-Browsers restrict autoplay to prevent unwanted media:
+## Control playback on scroll
 
-### Autoplay with Sound
+1. Add an [Animation Group](animation-group.md) and place Video inside it. You can nest Video inside a Box. If Video is inside a Slot, put the group inside the same Slot.
+2. In the group’s **Animations** section, click **+** and choose **New animation**. Name the group **Animation Group Outer** and its animation **Fade**. Leave **Duration** on `auto` so scrolling controls progress.
+3. Select Video.
 
-- Requires user interaction first
-- Won't work on page load
+- Bind **Progress** to `animationGroupOuter.Fade.progress` to scrub.
+- To play while a scroll or view animation is in range, set its **Fill mode** to **None**, leave the player’s **Progress** unset, and bind **Paused** to `animationGroupOuter.Fade.currentIteration == null`. For a duration animation, bind **Paused** to `animationGroupOuter.Fade.playState !== "running"`. Turn on **Muted** to help browsers allow playback without a click.
 
-### Autoplay Muted ✓
+**Progress** takes priority over **Paused**.
 
-- Works on page load
-- Must include `muted: true`
+## Background video
 
-```
-Video
-  autoplay: true
-  muted: true
-  loop: true
-```
+1. Give a Box a height, set `position: relative` and hide overflow.
+2. Add Video inside it. Set `position: absolute`, `inset: 0`, `width: 100%`, `height: 100%` and `object-fit: cover`. The video fills the Box and crops at the edges.
+3. Turn on **Muted**, **Auto Play** and **Loop**.
+4. Put any foreground content in a second Box with `position: relative` and `z-index: 1`. Keep a way to pause the video within reach.
 
-## Background Video
+## Preload options
 
-Create video backgrounds:
+**Preload** tells the browser how much to download before playback. Choose `none` to request no advance download, `metadata` for details such as dimensions and duration, or `auto` to let the browser decide. Autoplay can override this preference.
 
-1. Set Video properties:
-   - `autoplay: true`
-   - `muted: true`
-   - `loop: true`
-   - `playsinline: true`
+## Responsive video
 
-2. Style the Video:
-   - Position: absolute
-   - Object-fit: cover
-   - Width/Height: 100%
+### Maintain aspect ratio
 
-3. Place in a container:
-   - Position: relative
-   - Overflow: hidden
+Set `width: 100%` and `height: auto` to preserve the video’s own proportions. For a fixed 16:9 frame, put Video inside a Box with `aspect-ratio: 16 / 9`. Set the video’s width and height to `100%`. Choose `object-fit: contain` to show the full frame or `cover` to crop it.
 
-```
-Box (position: relative, overflow: hidden)
-├── Video (position: absolute, inset: 0, object-fit: cover)
-│     autoplay, muted, loop
-└── Box (position: relative, z-index: 1)
-    └── Content overlaying video
-```
+### Different sources for breakpoints
 
-## Preload Options
+Video has one **Source**. To offer alternative formats or different files for different screen sizes, use [HTML Embed](html-embed.md) with a `<video>` element and multiple [source elements](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/source).
 
-| Value      | Description                       |
-| ---------- | --------------------------------- |
-| `none`     | Don't preload anything            |
-| `metadata` | Load dimensions and duration only |
-| `auto`     | Browser decides what to preload   |
+## Poster image
 
-Use `metadata` for most cases to balance performance and user experience.
+In **Properties & attributes**, click **+**, add `poster` and enter an image URL. Choose a small image with the same aspect ratio as the video to avoid a visible jump when playback starts.
 
-## Responsive Video
+## Performance tips
 
-### Maintain Aspect Ratio
-
-```
-Box (aspect-ratio: 16/9)
-└── Video (width: 100%, height: 100%, object-fit: cover)
-```
-
-### Different Sources for Breakpoints
-
-For different video qualities at different screen sizes, you may need custom HTML using [HTML Embed](html-embed.md).
-
-## Poster Image
-
-The `poster` attribute shows an image before the video plays:
-
-- Use a relevant frame from the video
-- Optimize the image for quick loading
-- Match the video's aspect ratio
-
-## Performance Tips
-
-1. **Compress videos**: Use tools like HandBrake or FFmpeg
-2. **Consider file size**: Videos should be as small as possible
-3. **Use lazy loading**: Set preload to "none" for off-screen videos
-4. **Provide poster**: Show placeholder while video loads
-5. **Host on CDN**: Fast delivery from edge servers
+- Trim unused footage and compress the file with a tool such as HandBrake or FFmpeg.
+- For videos far down the page, try **Preload** set to `none` and use a poster. Playback may take longer to start.
+- For a hosted video, use a direct file URL from a host that supports seeking. Check that dragging the playhead works without downloading the entire file first.
 
 ## Accessibility
 
-1. **Provide captions**: Add text tracks for hearing impaired
-2. **Avoid autoplay audio**: Always mute autoplay videos
-3. **Include controls**: Let users pause/play
-4. **Don't autoplay with motion**: Can trigger vestibular issues
+Give visitors controls to pause motion and adjust sound. Avoid unexpected audio and offer a still alternative to continuous background motion.
 
-## When to Use
+Connected playback follows the group’s [reduced motion settings](animation-group.md#reduced-motion). A standalone video can still autoplay when visitors prefer reduced motion. Leave **Auto Play** off if you want visitors to choose when to start it.
 
-| Use Video            | Use YouTube/Vimeo |
-| -------------------- | ----------------- |
-| Self-hosted files    | Platform content  |
-| Background videos    | SEO benefits      |
-| Full control needed  | Free hosting      |
-| Privacy requirements | Analytics needed  |
-| Custom player UI     | Social features   |
+For spoken content, provide captions and a transcript. To attach a WebVTT caption file, use [HTML Embed](html-embed.md) and put a [caption track](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/track) inside the video element.
 
-## Related Components
+## When to use
 
-- [YouTube](youtube.md) - YouTube video embeds
-- [Vimeo](vimeo.md) - Vimeo video embeds
-- [Vimeo Background Video](vimeo-background-video.md) - Vimeo for backgrounds
-- [Image](image.md) - Static images
+Choose Video when you manage the file and want native playback or scroll control. Choose [YouTube](youtube.md) or [Vimeo](vimeo.md) when you want the hosting platform’s player. For a looping Vimeo backdrop, use [Vimeo Background Video](vimeo-background-video.md).
+
+## Related components
+
+- [Animations](../foundations/animations.md)
+- [Animation Group](animation-group.md)
+- [Vimeo Background Video](vimeo-background-video.md)
+- [HTML Embed](html-embed.md) for custom video markup with multiple sources or caption tracks

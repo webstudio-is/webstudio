@@ -26,6 +26,13 @@ import {
 } from "./components";
 import { getButtonStyle, iconEmbedStyle } from "./shared/styles";
 import {
+  getFadeMotionStyles,
+  slideInLeftKeyframes,
+  slideInRightKeyframes,
+  slideOutLeftKeyframes,
+  slideOutRightKeyframes,
+} from "./shared/animation-keyframes";
+import {
   borderRadius,
   borderWidth,
   boxShadow,
@@ -240,13 +247,34 @@ const createMenuItem = (title: string, content: ReactNode) => {
       </NavigationMenuTrigger>
       <NavigationMenuContent
         // left-0 top-0 absolute w-max
-        ws:style={css`
-          left: 0;
-          top: 0;
-          position: absolute;
-          width: max-content;
-          padding: ${spacing[4]};
-        `}
+        ws:style={[
+          ...slideInLeftKeyframes,
+          ...slideInRightKeyframes,
+          ...slideOutLeftKeyframes,
+          ...slideOutRightKeyframes,
+          ...css`
+            left: 0;
+            top: 0;
+            position: absolute;
+            width: max-content;
+            padding: ${spacing[4]};
+            animation-duration: var(--radix-navigation-menu-duration, 200ms);
+            &[data-motion="from-start"] {
+              animation-name: slide-in-left;
+            }
+            &[data-motion="from-end"] {
+              animation-name: slide-in-right;
+            }
+            &[data-motion="to-start"] {
+              animation-name: slide-out-left;
+              animation-fill-mode: forwards;
+            }
+            &[data-motion="to-end"] {
+              animation-name: slide-out-right;
+              animation-fill-mode: forwards;
+            }
+          `,
+        ]}
       >
         {content}
       </NavigationMenuContent>
@@ -328,18 +356,21 @@ export const meta: TemplateMeta = {
             data-[state=open]:animate-in data-[state=closed]:animate-out
             data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-90
           */
-            ws:style={css`
-              position: relative;
-              margin-top: ${spacing[1.5]};
-              overflow: hidden;
-              border-radius: ${borderRadius.md};
-              border: ${borderWidth.DEFAULT} solid ${colors.border};
-              background-color: ${colors.popover};
-              color: ${colors.popoverForeground};
-              box-shadow: ${boxShadow.lg};
-              height: var(--radix-navigation-menu-viewport-height);
-              width: var(--radix-navigation-menu-viewport-width);
-            `}
+            ws:style={[
+              ...css`
+                position: relative;
+                margin-top: ${spacing[1.5]};
+                overflow: hidden;
+                border-radius: ${borderRadius.md};
+                border: ${borderWidth.DEFAULT} solid ${colors.border};
+                background-color: ${colors.popover};
+                color: ${colors.popoverForeground};
+                box-shadow: ${boxShadow.lg};
+                height: var(--radix-navigation-menu-viewport-height);
+                width: var(--radix-navigation-menu-viewport-width);
+              `,
+              ...getFadeMotionStyles("--radix-navigation-menu-duration"),
+            ]}
           />
         </Box>
       )}

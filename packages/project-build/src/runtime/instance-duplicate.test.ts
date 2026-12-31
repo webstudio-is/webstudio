@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import {
+  encodeDataVariableId,
   getStyleDeclKey,
   ROOT_INSTANCE_ID,
   type DataSource,
@@ -498,4 +499,149 @@ test("creates runtime mutation for duplicating an instance after itself", () => 
       ],
     },
   ]);
+});
+
+test("duplicateInstanceAfterItself does not mutate :root local styles or @keyframes across multiple :root sources", () => {
+  const data = createWebstudioData();
+  const makeKf = (fromOpacity: number) => ({
+    type: "keyframes" as const,
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: {
+            type: "unit" as const,
+            unit: "number" as const,
+            value: fromOpacity,
+          },
+        },
+      },
+      {
+        offset: 1,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 1 },
+        },
+      },
+    ],
+  });
+  data.styleSources.set("root-local-1", { type: "local", id: "root-local-1" });
+  data.styleSources.set("root-local-2", { type: "local", id: "root-local-2" });
+  data.styleSources.set("source-local", { type: "local", id: "source-local" });
+  data.styleSourceSelections.set(":root", {
+    instanceId: ":root",
+    values: ["root-local-1", "root-local-2"],
+  });
+  data.styleSourceSelections.set("source", {
+    instanceId: "source",
+    values: ["source-local"],
+  });
+  data.styles.set("root-local-1:base:@keyframes fadeIn:", {
+    styleSourceId: "root-local-1",
+    breakpointId: "base",
+    property: "@keyframes fadeIn",
+    value: makeKf(0.1),
+  });
+  data.styles.set("root-local-2:base:@keyframes fadeIn:", {
+    styleSourceId: "root-local-2",
+    breakpointId: "base",
+    property: "@keyframes fadeIn",
+    value: makeKf(0.9),
+  });
+  data.styles.set("source-local:base:animationName:", {
+    styleSourceId: "source-local",
+    breakpointId: "base",
+    property: "animationName",
+    value: { type: "unparsed", value: "fadeIn" },
+  });
+
+  let nextId = 0;
+  const cloneMutation = cloneInstance(
+    data,
+    {
+      sourceInstanceId: "source",
+    },
+    {
+      createId: () => `dup-${nextId++}`,
+      projectId: "project-id",
+    }
+  );
+  applyMutation(data, cloneMutation);
+
+  expect(
+    data.styles.get("root-local-1:base:@keyframes fadeIn:")?.value
+  ).toEqual(makeKf(0.1));
+  expect(
+    data.styles.get("root-local-2:base:@keyframes fadeIn:")?.value
+  ).toEqual(makeKf(0.9));
+
+  const dupMutation = duplicateInstanceAfterItself(
+    data,
+    {
+      sourceInstanceId: "source",
+      parentInstanceId: "parent",
+    },
+    {
+      createId: () => `dup-${nextId++}`,
+      projectId: "project-id",
+    }
+  );
+  expect(
+    dupMutation.payload.some(
+      (change) =>
+        change.namespace === "styles" &&
+        change.patches.some((patch) =>
+          String(patch.path[0]).includes("@keyframes fadeIn")
+        )
+    )
+  ).toBe(false);
+});
+
+test("copying a player into a Slot clears its old external link and leaves the original intact", () => {
+  const data = createWebstudioData();
+  data.instances.get("parent")!.component =
+    "@webstudio-is/sdk-components-animation:AnimateChildren";
+  data.instances.get("child")!.component = "Video";
+  data.instances.get("sibling")!.component = "Slot";
+  data.instances.get("sibling")!.children = [{ type: "id", value: "fragment" }];
+  data.instances.set("fragment", {
+    ...createInstance("fragment"),
+    component: "Fragment",
+  });
+  const original = encodeDataVariableId("$animation$parent") + ".Fade.progress";
+  data.props.set("progress", {
+    id: "progress",
+    type: "expression",
+    name: "progress",
+    instanceId: "child",
+    value: original,
+  });
+  let count = 0;
+  const mutation = cloneInstance(
+    data,
+    { sourceInstanceId: "child", targetParentInstanceId: "fragment" },
+    { createId: () => "copy-" + count++ }
+  );
+  applyMutation(data, mutation);
+  expect(data.instances.get(mutation.result.instanceId)?.component).toBe(
+    "Video"
+  );
+  const duplicate = duplicateInstanceAfterItselfMutable({
+    data,
+    sourceInstanceId: "child",
+    parentInstanceId: "fragment",
+    projectId: "project-id",
+    createId: () => "copy-" + count++,
+  });
+  expect(duplicate && data.instances.get(duplicate)?.component).toBe("Video");
+  expect(data.props.get("progress")?.value).toBe(original);
+  for (const instanceId of [mutation.result.instanceId, duplicate]) {
+    expect([...data.props.values()]).toContainEqual(
+      expect.objectContaining({
+        instanceId,
+        type: "expression",
+        name: "progress",
+        value: "animationGroup.Fade.progress",
+      })
+    );
+  }
 });

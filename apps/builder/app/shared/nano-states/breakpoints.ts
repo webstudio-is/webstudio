@@ -1,7 +1,7 @@
 import { atom, computed } from "nanostores";
 import type { Breakpoint } from "@webstudio-is/sdk";
 import { $breakpoints } from "../sync/data-stores";
-import { isBaseBreakpoint } from "@webstudio-is/project-build/runtime";
+import { isBaseWidthBreakpoint } from "@webstudio-is/project-build/runtime";
 
 export const $selectedBreakpointId = atom<undefined | Breakpoint["id"]>(
   undefined
@@ -21,7 +21,7 @@ export const $selectedBreakpoint = computed(
     const breakpointsArray = Array.from(breakpoints.values());
     return (
       selectedBreakpoint ??
-      breakpointsArray.find(isBaseBreakpoint) ??
+      breakpointsArray.find(isBaseWidthBreakpoint) ??
       breakpointsArray[0] ??
       undefined
     );

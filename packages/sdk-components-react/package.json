@@ -57,22 +57,63 @@
       "webstudio": "./src/templates.ts",
       "types": "./lib/types/templates.d.ts",
       "import": "./lib/templates.js"
+    },
+    "./rive-options": {
+      "webstudio": "./src/rive/rive-options.ts",
+      "types": "./lib/types/rive/rive-options.d.ts",
+      "import": "./lib/rive/rive-options.js"
+    },
+    "./lottie-options": {
+      "webstudio": "./src/lottie/lottie-options.ts",
+      "types": "./lib/types/lottie/lottie-options.d.ts",
+      "import": "./lib/lottie/lottie-options.js"
+    },
+    "./lottie-archive": {
+      "webstudio": "./src/lottie/lottie-archive.ts",
+      "types": "./lib/types/lottie/lottie-archive.d.ts",
+      "import": "./lib/lottie/lottie-archive.js"
+    },
+    "./lottie-compatibility-reason": {
+      "webstudio": "./src/lottie/lottie-compatibility-reason.ts",
+      "types": "./lib/types/lottie/lottie-compatibility-reason.d.ts",
+      "import": "./lib/lottie/lottie-compatibility-reason.js"
+    },
+    "./player-progress": {
+      "webstudio": "./src/player-progress.ts",
+      "types": "./lib/types/player-progress.d.ts",
+      "import": "./lib/player-progress.js"
+    },
+    "./shader-options": {
+      "webstudio": "./src/shader-options.ts",
+      "types": "./lib/types/shader-options.d.ts",
+      "import": "./lib/shader-options.js"
+    },
+    "./shader-preset-options": {
+      "webstudio": "./src/shader-preset-options.ts",
+      "types": "./lib/types/shader-preset-options.d.ts",
+      "import": "./lib/shader-preset-options.js"
     }
   },
   "scripts": {
     "build": "vite build --config ../../vite.sdk-components.config.ts",
-    "build:args": "NODE_OPTIONS=--conditions=webstudio generate-arg-types './src/*.tsx !./src/*.stories.tsx !./src/*.test.{ts,tsx} !./src/*.ws.ts !./src/*.template.tsx' && oxfmt \"**/*.props.ts\"",
-    "build:stories": "tsx --conditions=webstudio src/generate-stories.ts && oxfmt \"src/__generated__/*.stories.tsx\"",
+    "generate:lottie": "node scripts/generate-lottie-validator.mjs",
+    "build:args": "NODE_OPTIONS=--conditions=webstudio generate-arg-types './src/*.tsx ./src/lottie/lottie.tsx ./src/rive/rive.tsx !./src/*.stories.tsx !./src/*.test.{ts,tsx} !./src/*.ws.ts !./src/*.template.tsx' && oxfmt --config ../../.oxfmt-generated.mjs \"**/*.props.ts\"",
+    "build:stories": "tsx --conditions=webstudio src/generate-stories.ts && oxfmt --config ../../.oxfmt-generated.mjs \"src/__generated__/*.stories.tsx\"",
     "dts": "tsc --project tsconfig.dts.json",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "generate:shader": "node scripts/generate-shader.mjs"
   },
   "peerDependencies": {
     "react": "18.3.0-canary-14898b6a9-20240318",
     "react-dom": "18.3.0-canary-14898b6a9-20240318"
   },
   "dependencies": {
+    "@dotlottie/dotlottie-js": "1.10.0",
+    "@lottiefiles/dotlottie-web": "0.85.0",
     "@react-aria/utils": "^3.27.0",
+    "@rive-app/canvas": "2.61.0",
+    "@rive-app/webgl2": "2.61.0",
     "@shikijs/langs": "4.4.1",
     "@shikijs/themes": "4.4.1",
     "@webstudio-is/content-engine": "workspace:*",
@@ -83,9 +124,11 @@
     "await-interaction-response": "^0.0.2",
     "colord": "^2.9.3",
     "decode-named-character-reference": "1.0.2",
+    "fflate": "0.8.3",
     "github-slugger": "2.0.0",
     "hast-util-to-html": "9.0.5",
     "hast-util-to-jsx-runtime": "^2.3.6",
+    "lottie-web": "5.13.0",
     "mdast-util-from-markdown": "2.0.3",
     "mdast-util-frontmatter": "2.0.1",
     "mdast-util-gfm": "3.1.0",
@@ -97,6 +140,9 @@
     "shiki": "4.4.1"
   },
   "devDependencies": {
+    "@babel/parser": "7.29.7",
+    "@lottie-animation-community/lottie-specs": "0.3.2",
+    "@paper-design/shaders-react": "0.0.84",
     "@testing-library/dom": "^10.4.0",
     "@testing-library/react": "^16.2.0",
     "@types/react": "^18.2.70",
@@ -108,6 +154,8 @@
     "@webstudio-is/sdk-cli": "workspace:*",
     "@webstudio-is/template": "workspace:*",
     "@webstudio-is/tsconfig": "workspace:*",
+    "ajv": "8.20.0",
+    "esbuild": "0.25.3",
     "nanostores": "^0.11.3",
     "playwright": "1.50.1",
     "react": "18.3.0-canary-14898b6a9-20240318",

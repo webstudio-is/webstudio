@@ -11,7 +11,9 @@ import {
 } from "../contracts/input-schema";
 import {
   assetType,
+  contentBlockDocumentProp,
   contentBlockSource as contentBlockSourceSchema,
+  findWritableContentBlockDocumentBindings,
   instanceFilterInput,
   type InputJsonSchema,
 } from "@webstudio-is/sdk";
@@ -24,6 +26,7 @@ import * as assetResources from "./asset-resources";
 import * as bindingVerification from "./binding-verification";
 import * as assetFolders from "./asset-folders";
 import * as components from "./components";
+import { findProp } from "./prop-utils";
 import * as collection from "./collection";
 import * as data from "./data";
 import * as fonts from "./fonts";
@@ -42,6 +45,7 @@ import * as slot from "./slot";
 import * as designTokenImport from "./design-token-import";
 import * as audit from "./audit";
 import * as styles from "./styles";
+import { keyframesRenameInput } from "./style-utils";
 import * as tokenTransfer from "./token-transfer";
 import {
   getZodValidationIssues,
@@ -272,7 +276,8 @@ const runtimeOperation = <
           for (const policy of mutationPolicies) {
             policy.validate(
               state,
-              parsed as BuilderRuntimeMutation<Record<string, unknown>>
+              parsed as BuilderRuntimeMutation<Record<string, unknown>>,
+              id
             );
           }
         }
@@ -437,6 +442,7 @@ const instanceInspectInput = z.object({
         "props",
         "styles",
         "bindings",
+        "variables",
         "children",
         "sources",
         "ancestors",
@@ -509,8 +515,35 @@ export const builderRuntimeOperations = [
         state,
         ...input,
       });
+      const documentProp = findProp(
+        state.props?.values() ?? [],
+        input.blockInstanceId,
+        contentBlockDocumentProp
+      );
+      const parameter =
+        documentProp?.type === "parameter"
+          ? state.dataSources?.get(documentProp.value)
+          : undefined;
       return {
         source: inspected.source,
+        ...(parameter?.type === "parameter" &&
+        parameter.scopeInstanceId === input.blockInstanceId
+          ? {
+              documentParameter: {
+                name: parameter.name,
+                scopeInstanceId: parameter.scopeInstanceId,
+              },
+            }
+          : {}),
+        readwriteTextBindings: findWritableContentBlockDocumentBindings({
+          instances: state.instances ?? new Map(),
+          props: state.props ?? new Map(),
+          designedBlockInstanceId: input.blockInstanceId,
+        }).children.map(({ instanceId, childIndex, target }) => ({
+          instanceId,
+          childIndex,
+          frontmatterPath: [...target.frontmatterPath],
+        })),
         sessionStatus: inspected.sessionStatus,
         identity: inspected.identity,
         diagnostics: [...inspected.diagnostics],
@@ -1002,8 +1035,8 @@ export const builderRuntimeOperations = [
     "breakpoints.delete",
     api("delete-breakpoint", "deleteBreakpoint"),
     mutationContract({
-      readNamespaces: ["breakpoints", "styles"],
-      writeNamespaces: ["breakpoints", "styles"],
+      readNamespaces: ["breakpoints", "styles", "props"],
+      writeNamespaces: ["breakpoints", "styles", "props"],
       retryOnConflict: true,
     }),
     projectSettings.breakpointDeleteInput,
@@ -1204,6 +1237,9 @@ export const builderRuntimeOperations = [
     "instances.inspect",
     api("inspect-instance", "inspectInstance"),
     readContract([
+      "pages",
+      "dataSources",
+      "resources",
       "instances",
       "props",
       "styles",
@@ -1340,6 +1376,16 @@ export const builderRuntimeOperations = [
       components.insertFragment(state, input, context)
   ),
   runtimeOperation(
+    "instances.insertHtml",
+    api("insert-html", "insertHtml"),
+    mutationContract({
+      readNamespaces: components.componentInsertReadNamespaces,
+      writeNamespaces: components.componentInsertNamespaces,
+    }),
+    components.insertHtmlInput,
+    ({ state, input, context }) => components.insertHtml(state, input, context)
+  ),
+  runtimeOperation(
     "slots.attach",
     api("attach-slot", "attachSharedSlot"),
     mutationContract({
@@ -1353,8 +1399,8 @@ export const builderRuntimeOperations = [
     "slots.extract",
     api("extract-slot", "extractSharedSlot"),
     mutationContract({
-      readNamespaces: ["instances", "props"],
-      writeNamespaces: ["instances"],
+      readNamespaces: ["instances", "props", "dataSources"],
+      writeNamespaces: ["instances", "props"],
     }),
     slot.extractSharedSlotInput,
     ({ state, input, context }) => slot.extractSharedSlot(state, input, context)
@@ -1528,18 +1574,21 @@ export const builderRuntimeOperations = [
     api("update-props", "updateProps", "edit"),
     mutationContract({
       readNamespaces: ["instances", "props", "dataSources", "assets"],
-      writeNamespaces: ["props"],
+      writeNamespaces: ["props", "instances"],
     }),
     props.propUpdatesInput,
     ({ state, input, context }) => {
-      const warnings = input.updates.flatMap((update, index) =>
-        getScopedPropWarnings({
+      const warnings = input.updates.flatMap((update, index) => {
+        if (update.type !== "expression" && update.type !== "action") {
+          return [];
+        }
+        return getScopedPropWarnings({
           state,
           instanceId: update.instanceId,
           path: ["updates", String(index), "value"],
           prop: update,
-        })
-      );
+        });
+      });
       return withExpressionWarnings(
         props.updateProps(
           state,
@@ -2043,8 +2092,8 @@ export const builderRuntimeOperations = [
       "convertLocalStyleSourceToToken"
     ),
     mutationContract({
-      readNamespaces: ["instances", "styleSources", "styleSourceSelections"],
-      writeNamespaces: ["styleSources", "styleSourceSelections"],
+      readNamespaces: ["instances", ...styleNamespaces],
+      writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
     }),
     styles.styleSourceConvertLocalToTokenInput,
     ({ state, input, context }) =>
@@ -2098,6 +2147,34 @@ export const builderRuntimeOperations = [
     }),
     styles.cssVariableRenameInput,
     ({ state, input }) => styles.renameCssVariable(state, input)
+  ),
+  runtimeOperation(
+    "keyframes.list",
+    api("list-keyframes", "listGlobalKeyframes"),
+    readContract([...styleNamespaces, "breakpoints", "instances", "props"]),
+    styles.keyframesListInput,
+    ({ state, input }) => styles.listGlobalKeyframes(state, input)
+  ),
+  runtimeOperation(
+    "keyframes.rename",
+    api("rename-keyframes", "renameGlobalKeyframes"),
+    mutationContract({
+      readNamespaces: [...styleNamespaces, "breakpoints", "props"],
+      writeNamespaces: ["styles", "props"],
+    }),
+    keyframesRenameInput,
+    ({ state, input }) => styles.renameGlobalKeyframes(state, input)
+  ),
+  runtimeOperation(
+    "keyframes.delete",
+    api("delete-keyframes", "deleteGlobalKeyframes"),
+    mutationContract({
+      readNamespaces: [...styleNamespaces, "breakpoints", "props"],
+      writeNamespaces: ["styles"],
+      requiresConfirm: true,
+    }),
+    styles.keyframesDeleteInput,
+    ({ state, input }) => styles.deleteGlobalKeyframes(state, input)
   ),
   runtimeOperation(
     "variables.list",

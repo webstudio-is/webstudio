@@ -41,11 +41,13 @@ export default {
   component: AssetManagerComponent,
 } satisfies Meta;
 
-const AssetManagerStory = () => {
+const AssetManagerStory = ({ formats }: { formats?: string[] }) => {
   useEffect(() => {
-    const assets = createMockAssets();
+    const assets = createMockAssets().filter(
+      (asset) => formats === undefined || formats.includes(asset.format)
+    );
     $assets.set(new Map(assets.map((asset) => [asset.id, asset])));
-  }, []);
+  }, [formats]);
 
   return (
     <StorySection title="Asset Manager">
@@ -58,4 +60,8 @@ const AssetManagerStory = () => {
 
 export const AssetManager: StoryObj = {
   render: () => <AssetManagerStory />,
+};
+
+export const LottieFile: StoryObj = {
+  render: () => <AssetManagerStory formats={["lottie", "json"]} />,
 };

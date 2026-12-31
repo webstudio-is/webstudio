@@ -2,10 +2,6 @@ import { defineConfig } from "vite";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-const hasPrivateFolders = existsSync(
-  path.join(process.cwd(), "private-src", "README.md")
-);
-
 type ExportConditions = {
   webstudio?: string;
   "webstudio-private"?: string;
@@ -20,11 +16,11 @@ const entries = Object.values(packageJson.exports).map((conditions) => {
   if (entry === undefined) {
     throw new Error('Package export is missing the "webstudio" condition');
   }
-  if (hasPrivateFolders && conditions["webstudio-private"] !== undefined) {
+  if (
+    conditions["webstudio-private"] !== undefined &&
+    existsSync(path.join(process.cwd(), conditions["webstudio-private"]))
+  ) {
     return conditions["webstudio-private"];
-  }
-  if (hasPrivateFolders && entry === "./src/components.ts") {
-    return "./private-src/components.ts";
   }
   return entry;
 });
@@ -48,15 +44,7 @@ export default defineConfig({
           format: "es",
           dir: "lib",
         },
-        hasPrivateFolders
-          ? {
-              preserveModules: true,
-              preserveModulesRoot: "private-src",
-              format: "es",
-              dir: "lib",
-            }
-          : undefined,
-      ].filter((output) => output !== undefined),
+      ],
     },
   },
 });

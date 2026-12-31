@@ -60,6 +60,20 @@ test("local launcher bootstraps source cli without caller-provided node options"
   });
 }, 15_000);
 
+test("MCP help exposes the issue-fix guide", async () => {
+  const guide = await readFile(
+    join(packageRoot, "../project-build/src/docs/issue-fix-contribution.md"),
+    "utf-8"
+  );
+  const result = spawnSync(process.execPath, [localPath, "mcp", "--help"], {
+    cwd: packageRoot,
+    encoding: "utf-8",
+  });
+
+  expect(result.status).toBe(0);
+  expect(result.stdout.trimEnd().endsWith(guide.trim())).toBe(true);
+}, 30_000);
+
 test("local launcher restores shell cwd when pnpm starts from package directory", async () => {
   const projectRoot = await mkdtemp(join(tmpdir(), "webstudio-bin-cwd-test-"));
   const env: NodeJS.ProcessEnv = { ...process.env, PWD: projectRoot };

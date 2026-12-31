@@ -109,10 +109,12 @@ const dotStyle = css({
 const context = createContext<{
   openState: "open" | "closed";
   inactive: boolean;
+  collapsible: boolean;
   labelId?: string;
 }>({
   openState: "closed",
   inactive: false,
+  collapsible: true,
 });
 
 export const SectionTitle = forwardRef(
@@ -146,7 +148,7 @@ export const SectionTitle = forwardRef(
     const finalDots = openState === "open" ? [] : (dots ?? []);
 
     return (
-      <context.Provider value={{ openState, inactive, labelId }}>
+      <context.Provider value={{ openState, inactive, labelId, collapsible }}>
         <ArrowFocus
           render={({ handleKeyDown }) => (
             <Flex
@@ -261,7 +263,7 @@ export const SectionTitleButton = forwardRef(
     ref: Ref<HTMLButtonElement>
   ) => (
     <StyledButton
-      tabIndex={-1}
+      tabIndex={useContext(context).collapsible ? -1 : 0}
       color="ghost"
       {...props}
       css={{

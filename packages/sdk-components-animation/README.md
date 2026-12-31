@@ -10,4 +10,20 @@ This package is not published as an installable shadcn registry yet; the shape i
 
 ## Package boundary
 
-Owns production animation components and their behavior. Keep shared component mechanisms in shared packages and authoring or editing behavior in Builder.
+Owns production animation components and their behavior. Public component stubs and metadata live directly under `src/`, while the full runtime implementation lives under `src/runtime/`. Keep shared component mechanisms in shared packages and authoring or editing behavior in Builder.
+
+## Development
+
+Run package commands from the workspace root:
+
+```bash
+pnpm --filter @webstudio-is/sdk-components-animation typecheck
+pnpm --filter @webstudio-is/sdk-components-animation test
+pnpm --filter @webstudio-is/sdk-components-animation build
+```
+
+For local performance testing, see [`perf/README.md`](./perf/README.md).
+
+## Licensing
+
+This package is licensed under [`LICENSE`](./LICENSE) (`AGPL-3.0-or-later`). The bundled scroll-timeline polyfill under `src/runtime/polyfill/` and `src/runtime/shared/scroll-from-scroll-timeline.ts` remains under the Apache License 2.0 (see [`LICENSE-3RD-PARTY`](./LICENSE-3RD-PARTY)).

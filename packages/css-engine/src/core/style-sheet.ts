@@ -1,5 +1,6 @@
 import {
   FontFaceRule,
+  KeyframesRule,
   MediaRule,
   MixinRule,
   NestingRule,
@@ -10,6 +11,19 @@ import {
 import { compareMedia } from "./compare-media";
 import { StyleElement, FakeStyleElement } from "./style-element";
 import type { TransformValue } from "./to-value";
+import type { KeyframesValue } from "../schema";
+
+type KeyframesRuleEntry = {
+  rule: KeyframesRule;
+  breakpoint?: string;
+};
+
+const isUnconditionalMediaOptions = (options: MediaRuleOptions): boolean =>
+  options.minWidth === undefined &&
+  options.maxWidth === undefined &&
+  options.condition === undefined &&
+  options.sortCondition === undefined &&
+  options.mediaType === undefined;
 
 export class StyleSheet {
   #cssText = "";
@@ -18,6 +32,7 @@ export class StyleSheet {
   #mixinRules: Map<string, MixinRule> = new Map();
   nestingRules: Map<string, NestingRule> = new Map();
   #fontFaceRules: Array<FontFaceRule> = [];
+  #keyframesRules: Map<string, KeyframesRuleEntry> = new Map();
   #transformValue?: TransformValue;
   #element: StyleElement | FakeStyleElement;
   constructor(element: StyleElement | FakeStyleElement) {
@@ -72,6 +87,22 @@ export class StyleSheet {
   addFontFaceRule(options: FontFaceOptions) {
     return this.#fontFaceRules.push(new FontFaceRule(options));
   }
+  setKeyframesRule(
+    id: string,
+    name: string,
+    value: KeyframesValue,
+    breakpoint?: string
+  ) {
+    const rule = new KeyframesRule(name, value);
+    this.#keyframesRules.set(id, { rule, breakpoint });
+    return rule;
+  }
+  deleteKeyframesRule(id: string) {
+    this.#keyframesRules.delete(id);
+  }
+  clearKeyframesRules() {
+    this.#keyframesRules.clear();
+  }
   generateWith({
     nestingRules,
     transformValue,
@@ -85,13 +116,41 @@ export class StyleSheet {
     for (const plaintextRule of this.#plainRules.values()) {
       css.push(plaintextRule.cssText);
     }
+    const keyframesByBreakpoint = new Map<string, KeyframesRule[]>();
+    for (const entry of this.#keyframesRules.values()) {
+      const mediaRule =
+        entry.breakpoint !== undefined
+          ? this.#mediaRules.get(entry.breakpoint)
+          : undefined;
+      if (entry.breakpoint !== undefined && mediaRule === undefined) {
+        continue;
+      }
+      if (
+        entry.breakpoint === undefined ||
+        (mediaRule !== undefined &&
+          isUnconditionalMediaOptions(mediaRule.options))
+      ) {
+        const cssText = entry.rule.toString({ transformValue });
+        if (cssText !== "") {
+          css.push(cssText);
+        }
+      } else {
+        let list = keyframesByBreakpoint.get(entry.breakpoint);
+        if (list === undefined) {
+          list = [];
+          keyframesByBreakpoint.set(entry.breakpoint, list);
+        }
+        list.push(entry.rule);
+      }
+    }
 
-    const sortedMediaRules = Array.from(this.#mediaRules.values()).sort(
-      (ruleA, ruleB) => compareMedia(ruleA.options, ruleB.options)
+    const sortedMediaEntries = Array.from(this.#mediaRules.entries()).sort(
+      ([, ruleA], [, ruleB]) => compareMedia(ruleA.options, ruleB.options)
     );
-    for (const mediaRule of sortedMediaRules) {
+    for (const [breakpointId, mediaRule] of sortedMediaEntries) {
       const cssText = mediaRule.generateRule({
         nestingRules,
+        keyframesRules: keyframesByBreakpoint.get(breakpointId),
         transformValue,
       });
       if (cssText !== "") {
@@ -117,6 +176,7 @@ export class StyleSheet {
     this.nestingRules.clear();
     this.#plainRules.clear();
     this.#fontFaceRules = [];
+    this.#keyframesRules.clear();
   }
   render() {
     this.#element.mount();

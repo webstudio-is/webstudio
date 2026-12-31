@@ -1,3 +1,4 @@
+import { createAnimationBindingPolicy } from "./animation-bindings";
 import { API, type Snapshot } from "typescript/unstable/sync";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import stripIndent from "strip-indent";
@@ -1702,6 +1703,56 @@ test("ignore unused global variables", () => {
   );
 });
 
+test("preserves the instance ID only on components that request it", async () => {
+  const id = 'group "A" &amp; B';
+  const jsx = generateWebstudioComponent({
+    classesMap: new Map(),
+    scope: createScope(),
+    name: "Page",
+    rootInstanceId: "body",
+    parameters: [],
+    metas: new Map([["Box", { includeInstanceId: true }]]),
+    ...renderData(
+      <Body ws:id="body">
+        <Box ws:id={id} />
+      </Body>
+    ),
+  });
+  const { code } = await transform(jsx, {
+    loader: "tsx",
+    jsxFactory: "createElement",
+  });
+  const Page = new Function(
+    "createElement",
+    "Body",
+    "Box",
+    `${code}return Page;`
+  )(createElement, "main", "div");
+  expect(renderToStaticMarkup(createElement(Page))).toBe(
+    renderToStaticMarkup(
+      createElement("main", {}, createElement("div", { "data-ws-id": id }))
+    )
+  );
+});
+
+test("makes the Navigator name available only to components that request it", () => {
+  const jsx = generateWebstudioComponent({
+    classesMap: new Map(),
+    scope: createScope(),
+    name: "Page",
+    rootInstanceId: "body",
+    parameters: [],
+    metas: new Map([["Box", { includeInstanceLabel: true }]]),
+    ...renderData(
+      <Body ws:id="body" ws:label="Page label">
+        <Box ws:id="group" ws:label={'Hero "A" & <tag>'} />
+      </Body>
+    ),
+  });
+  expect(jsx).toContain('data-ws-label={"Hero \\"A\\" & <tag>"}');
+  expect(jsx).not.toContain('data-ws-label="Page label"');
+});
+
 test("generate prop with index within ancestor", () => {
   expect(
     generateWebstudioComponent({
@@ -2531,4 +2582,333 @@ test("saved managed Form errors render like Preview for malformed values while p
     });
     expect(usedRuntimeHelpers).toEqual(new Set());
   }
+});
+
+test("emits independently evaluated nested leaves as one object prop", async () => {
+  const title = new Variable("title", "Apple");
+  const data = renderData(
+    <Box
+      ws:id="box"
+      data-sibling-value={false}
+      data-options-a-value={expression`${title}`}
+      data-options-b-value={42}
+      data-options-c-object={true}
+    />
+  );
+  for (const [id, path] of [
+    ["a", ["apple", "name"]],
+    ["b", ["__proto__", "price"]],
+    ["c", ["empty"]],
+  ] as const) {
+    data.props.set(id, {
+      id,
+      instanceId: "box",
+      name: "data-options-" + id + "-path",
+      type: "string[]",
+      value: [...path],
+    });
+  }
+  data.props.set("sibling", {
+    id: "sibling",
+    instanceId: "box",
+    name: "data-sibling-path",
+    type: "string[]",
+    value: ["enabled"],
+  });
+  data.props.set("empty", {
+    id: "empty",
+    instanceId: "box",
+    name: "empty-a-path",
+    type: "string[]",
+    value: [],
+  });
+  const generated = generateJsxChildren({
+    ...data,
+    scope: createScope(),
+    usedDataSources: new Map(),
+    indexesWithinAncestors: new Map(),
+    children: [{ type: "id", value: "box" }],
+    metas: new Map<string, WsComponentMeta>([
+      [
+        "Box",
+        {
+          props: {
+            empty: {
+              type: "object",
+              control: "object",
+              required: false,
+              properties: {},
+            },
+            data: {
+              type: "object",
+              control: "object",
+              required: false,
+              properties: {},
+            },
+            "data-options": {
+              type: "object",
+              control: "object",
+              required: false,
+              properties: {},
+            },
+          },
+        },
+      ],
+    ]),
+  });
+  const { code } = await transform(`const Page=()=> (${generated});`, {
+    loader: "tsx",
+    jsxFactory: "createElement",
+  });
+  const render = new Function(
+    "createElement",
+    "Box",
+    "title",
+    code + "return Page();"
+  );
+  const element = render(createElement, "div", "Apple");
+  expect(element.props).toEqual({
+    empty: {},
+    data: { enabled: false },
+    "data-options": {
+      empty: {},
+      apple: { name: "Apple" },
+      ["__proto__"]: { price: 42 },
+    },
+  });
+});
+
+test.each(["Return", "Event"])(
+  "animated descendants read the %s group without shadowing action arguments",
+  async (label) => {
+    const data = renderData(
+      <Body ws:id="body">
+        <Box ws:id="group">
+          <Box ws:id="target">
+            <Text ws:id="value" />
+            <Box ws:id="action" />
+            <Box ws:id="slot">
+              <Text ws:id="isolated" />
+              <Box ws:id="stale" />
+            </Box>
+          </Box>
+        </Box>
+      </Body>
+    );
+    data.instances.get("group")!.component =
+      "@webstudio-is/sdk-components-animation:AnimateChildren";
+    data.instances.get("group")!.label = label;
+    const progress =
+      encodeDataVariableId("$animation$group") + ".Fade.progress";
+    data.instances.get("value")!.children = [
+      { type: "expression", value: progress + ' ?? "waiting"' },
+    ];
+    data.instances.get("slot")!.component = "Slot";
+    data.instances.get("isolated")!.children = [
+      { type: "expression", value: progress + ' ?? "isolated"' },
+    ];
+    data.props.set("title", {
+      type: "expression",
+      name: "title",
+      instanceId: "target",
+      id: "title",
+      value: progress + " * 10 || 0",
+    });
+    data.props.set("ref", {
+      id: "ref",
+      instanceId: "target",
+      type: "string",
+      name: "ref",
+      value: "legacy",
+    });
+    data.props.set("click", {
+      id: "click",
+      instanceId: "action",
+      name: "onClick",
+      type: "action",
+      value: [
+        { type: "execute", args: ["event"], code: "event.value = 42" },
+        {
+          type: "execute",
+          args: ["event"],
+          code: encodeDataVariableId("missing") + " = 0",
+        },
+        { type: "execute", args: ["event"], code: progress + " = 0" },
+        {
+          type: "execute",
+          args: ["event"],
+          code: "(event.value ? event : {}).value = " + progress,
+        },
+      ],
+    });
+    data.props.set("stale", {
+      id: "stale",
+      instanceId: "stale",
+      name: "onClick",
+      type: "action",
+      value: [
+        {
+          type: "execute",
+          args: ["event"],
+          code: "event.value = " + progress + " ?? -1",
+        },
+      ],
+    });
+    data.props.set("invalid", {
+      id: "invalid",
+      instanceId: "action",
+      name: "onMouseDown",
+      type: "action",
+      value: [{ type: "execute", args: [], code: progress + " = 0" }],
+    });
+    const helpers = new Set<string>();
+    const scope = createScope();
+    const jsx = generateManagedFormComponent({
+      policy: createAnimationBindingPolicy({ ...data, scope }),
+      classesMap: new Map(),
+      scope,
+      name: "Page",
+      rootInstanceId: "body",
+      parameters: [],
+      metas: new Map(),
+      usedRuntimeHelpers: helpers,
+      ...data,
+    });
+    expect(jsx).not.toContain("onMouseDown");
+    expect(jsx.match(/ref=/g)).toHaveLength(1);
+    const { code } = await transform(jsx, {
+      loader: "tsx",
+      jsxFactory: "createElement",
+      jsxFragment: "Fragment",
+    });
+    const render = (value?: number) => {
+      const clicks: (number | undefined)[] = [];
+      const Page = new Function(
+        "createElement",
+        "Fragment",
+        "Body",
+        "AnimateChildren",
+        "Box",
+        "Text",
+        "Slot",
+        "AnimationBindings",
+        "renderText",
+        code + "return Page;"
+      )(
+        createElement,
+        ReactFragment,
+        "main",
+        "div",
+        ({
+          onClick,
+          ...props
+        }: {
+          onClick?: (event: { value?: number }) => void;
+        }) => {
+          if (onClick) {
+            const event: { value?: number } = {};
+            onClick(event);
+            clicks.push(event.value);
+            return null;
+          }
+          return createElement("section", props);
+        },
+        "span",
+        "aside",
+        ({ groups, children }: { groups: string[]; children: Function }) =>
+          children(
+            groups.map((id) =>
+              id === "group" && value !== undefined
+                ? { Fade: { progress: value } }
+                : undefined
+            )
+          ),
+        renderText
+      );
+      const html = renderToStaticMarkup(createElement(Page));
+      expect(clicks).toEqual([value, -1]);
+      return html;
+    };
+    expect(render()).toBe(
+      '<main><div><section title="0"><span>waiting</span><aside><span>isolated</span></aside></section></div></main>'
+    );
+    expect(render(1.25)).toBe(
+      '<main><div><section title="12.5"><span>1.25</span><aside><span>isolated</span></aside></section></div></main>'
+    );
+    expect(helpers.has("AnimationBindings")).toBe(true);
+  }
+);
+
+test("outer animation samples preserve nested animation actions", async () => {
+  const Group = createTemplateComponentFixture(
+    "@webstudio-is/sdk-components-animation:AnimateChildren"
+  );
+  const data = renderData(
+    <Body ws:id="body">
+      <Group ws:id="outer">
+        <Box ws:id="target">
+          <Group ws:id="inner" />
+        </Box>
+      </Group>
+    </Body>
+  );
+  data.props.set("title", {
+    id: "title",
+    instanceId: "target",
+    name: "title",
+    type: "expression",
+    value: encodeDataVariableId("$animation$outer") + ".Fade.progress",
+  });
+  const action = {
+    id: "action",
+    instanceId: "inner",
+    name: "action",
+    type: "animationAction" as const,
+    value: {
+      type: "view" as const,
+      animations: [{ name: "Slide", keyframes: [], timing: {} }],
+    },
+  };
+  data.props.set(action.id, action);
+  const scope = createScope();
+  const policy = createAnimationBindingPolicy({ ...data, scope });
+  const generate = async () => {
+    const jsx = generateManagedFormComponent({
+      ...data,
+      policy,
+      classesMap: new Map(),
+      scope,
+      name: "Page",
+      rootInstanceId: "body",
+      parameters: [],
+      metas: new Map(),
+    });
+    const { code } = await transform(jsx, {
+      loader: "tsx",
+      jsxFactory: "createElement",
+      jsxFragment: "Fragment",
+    });
+    const renderTarget = new Function(
+      "createElement",
+      "Fragment",
+      "Body",
+      "AnimateChildren",
+      "Box",
+      "AnimationBindings",
+      code + "return Page().props.children.props.children.props.children;"
+    )(createElement, ReactFragment, "main", "div", "section", "binding");
+    return (progress: number) =>
+      renderTarget([{ Fade: { progress } }]).props.children.props;
+  };
+  const sample = await generate();
+  const first = sample(0.25);
+  const next = sample(0.75);
+  expect(first.title).toBe(0.25);
+  expect(next.title).toBe(0.75);
+  expect(first.children.props.action).toEqual(action.value);
+  expect(next.children.props.action).toBe(first.children.props.action);
+
+  action.value.animations[0].name = "Reveal";
+  const updated = await generate();
+  expect(updated(0.75).children.props.action).toEqual(action.value);
 });

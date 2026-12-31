@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>View Timeline Scroll Animation</title>
+    <style>
+      /* Define variables */
+      :root {
+        /* Inset from top and bottom for lines and animation range */
+        --inset: 80px;
+        /* Total height of the source container */
+        --source-height: 300px;
+      }
+
+      body {
+        font-family: sans-serif;
+        padding: 20px;
+        line-height: 1.6;
+      }
+
+      h1,
+      h2 {
+        text-align: center;
+      }
+
+      .wrapper {
+        height: var(--source-height);
+        width: var(--inset);
+        position: relative;
+        border-left: 1px solid gray;
+        border-right: 1px solid gray;
+      }
+
+      /* Fixed lines */
+      .line {
+        position: absolute; /* Position relative to .source */
+        left: 0;
+        right: 0;
+        height: 1px;
+        background-color: gray;
+        z-index: 1; /* Ensure lines are above content visually */
+      }
+
+      .top-line {
+        top: var(--inset); /* Position based on inset */
+      }
+
+      .bottom-line {
+        bottom: var(--inset); /* Position based on inset */
+      }
+
+      /* The content that scrolls and animates */
+      .scrollable-content {
+        position: absolute;
+        inset: 0;
+
+        overflow-y: scroll;
+        &::-webkit-scrollbar {
+          display: none; /* for Chrome, Safari, and Opera */
+        }
+      }
+
+      .animated {
+        color: white;
+        font-size: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        white-space: pre;
+        text-align: center;
+
+        animation-name: fade-in;
+        animation-timing-function: linear;
+        animation-fill-mode: both;
+
+        animation-range-start: contain 0%;
+        animation-range-end: contain 100%;
+        animation-timeline: view(y 80px);
+        width: var(--inset);
+        height: var(--inset);
+      }
+
+      /* Keyframes for the fade-in animation */
+      @keyframes fade-in {
+        from {
+          background-color: blue;
+        }
+        to {
+          background-color: red;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>CSS View Timeline Demo</h1>
+    <p>Scroll inside the box below.</p>
+
+    <div class="wrapper">
+      <!-- Fixed lines -->
+      <div class="line top-line"></div>
+      <div class="line bottom-line"></div>
+
+      <!-- Scrollable content wrapper -->
+      <div class="scrollable-content">
+        <div style="height: 400px"></div>
+        <div class="animated">BOX</div>
+        <div style="height: 400px"></div>
+      </div>
+    </div>
+
+    <script>
+      const animated = document.querySelector(".animated");
+
+      const handleProgress = () => {
+        const progress =
+          animated.getAnimations()[0].effect.getComputedTiming().progress * 100;
+        animated.textContent = `contain\n${progress.toFixed(2)}%`;
+        requestAnimationFrame(handleProgress);
+      };
+
+      requestAnimationFrame(handleProgress);
+    </script>
+    <p>Some content below the box.</p>
+  </body>
+</html>

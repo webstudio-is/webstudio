@@ -2,6 +2,7 @@ import {
   AuthorizationError,
   type AppContext,
 } from "@webstudio-is/trpc-interface/index.server";
+import { buildPatchNamespaceColumns } from "@webstudio-is/project/build-patch-core.server";
 import { patchLoadedBuild } from "@webstudio-is/project/index.server";
 import type { Database } from "@webstudio-is/postgrest/index.server";
 import type { AssetObjectReader } from "@webstudio-is/asset-uploader/server";
@@ -39,20 +40,10 @@ const contentModeBuildColumns = [
   "breakpoints",
 ] as const satisfies BuildColumn[];
 
-const namespaceBuildColumns = {
-  pages: ["pages", "instances", "props"],
-  projectSettings: ["projectSettings"],
-  breakpoints: ["breakpoints"],
-  instances: ["pages", "instances", "props"],
-  props: ["props", "instances"],
-  assets: ["props", "instances"],
-  styleSourceSelections: ["styleSourceSelections"],
-  styleSources: ["styleSources"],
-  styles: ["styles"],
-  dataSources: ["dataSources"],
-  resources: ["resources"],
-  marketplaceProduct: ["marketplaceProduct"],
-} as const satisfies Record<string, readonly BuildColumn[]>;
+const namespaceBuildColumns = buildPatchNamespaceColumns satisfies Record<
+  string,
+  readonly BuildColumn[]
+>;
 
 type BuildPatchNamespace = keyof typeof namespaceBuildColumns;
 

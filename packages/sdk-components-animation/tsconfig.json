@@ -1,15 +1,9 @@
 {
   "extends": "@webstudio-is/tsconfig/base.json",
-  "include": [
-    "src",
-    "private-src",
-    "../sdk/src/schema/animation-schema.ts",
-    "../../@types/**/*.d.ts"
-  ],
-  "exclude": ["private-src/perf/**/*"],
+  "include": ["**/*.ts", "**/*.tsx", "../../@types/**/*.d.ts"],
+  "exclude": ["perf/**/*", "vitest.config.ts"],
   "compilerOptions": {
     "target": "ESNext",
-    "types": ["react/experimental", "react-dom/experimental", "@types/node"],
-    "rootDir": "../.."
+    "types": ["react/experimental", "react-dom/experimental", "@types/node"]
   }
 }

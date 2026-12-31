@@ -39,6 +39,7 @@ export const meta: WsComponentMeta = {
         "Dangerously allow script execution on canvas without switching to preview mode. This only affects build mode, but may result in unwanted side effects inside builder!",
     },
     code: {
+      description: "Enter the HTML to embed on the page.",
       required: true,
       control: "code",
       language: "html",

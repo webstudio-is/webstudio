@@ -1,8 +1,9 @@
 import { act } from "react-dom/test-utils";
 import { afterEach, expect, test, vi } from "vitest";
 import { TooltipProvider } from "@webstudio-is/design-system";
-import type { Asset } from "@webstudio-is/sdk";
+import { getStyleDeclKey, type Asset, type StyleDecl } from "@webstudio-is/sdk";
 import { $authPermit } from "~/shared/nano-states";
+import { $styles, resetDataStores } from "~/shared/sync/data-stores";
 import { createAssetManagerTestRenderer } from "./test-utils";
 import { AssetDeleteDialog, AssetSettings } from "./asset-settings";
 
@@ -69,6 +70,7 @@ vi.stubGlobal(
 );
 afterEach(() => {
   renderer.cleanup();
+  resetDataStores();
   $authPermit.set("build");
 });
 
@@ -198,4 +200,47 @@ test("keeps asset metadata read-only in View mode", () => {
     document.querySelector<HTMLTextAreaElement>("#asset-manager-description")
       ?.readOnly
   ).toBe(true);
+});
+
+test("preserves camelCase @keyframes names and hyphenates regular properties in asset delete usages", () => {
+  const imageAsset = createImageAsset({ id: "hero-asset", name: "hero.png" });
+  const bgDecl: StyleDecl = {
+    styleSourceId: "box-local",
+    breakpointId: "base",
+    property: "backgroundImage",
+    value: { type: "image", value: { type: "asset", value: imageAsset.id } },
+  };
+  const keyframeDecl: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes fadeIn",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            "background-image": {
+              type: "image",
+              value: { type: "asset", value: imageAsset.id },
+            },
+          },
+        },
+      ],
+    },
+  };
+  $styles.set(
+    new Map([
+      [getStyleDeclKey(bgDecl), bgDecl],
+      [getStyleDeclKey(keyframeDecl), keyframeDecl],
+    ])
+  );
+
+  renderer.render(
+    <AssetDeleteDialog open onOpenChange={vi.fn()} asset={imageAsset} />
+  );
+
+  expect(document.body.textContent).toContain('"background-image" style');
+  expect(document.body.textContent).toContain('"@keyframes fadeIn" style');
+  expect(document.body.textContent).not.toContain('"@keyframes fade-in"');
 });

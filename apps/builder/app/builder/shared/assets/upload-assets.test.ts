@@ -43,6 +43,7 @@ describe("upload-assets", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     globalProgress.reset();
   });
 
@@ -801,6 +802,13 @@ describe("upload-assets", () => {
       {},
       { request }
     );
+
+    const revokeObjectURL = vi
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => {});
+    await vi.waitFor(() => {
+      expect(revokeObjectURL).toHaveBeenCalledWith(overlappingSharedUrl.href);
+    });
 
     releaseBlockedSlots();
 

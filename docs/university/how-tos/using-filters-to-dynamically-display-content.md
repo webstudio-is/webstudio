@@ -23,6 +23,7 @@ Unlike static website builders, Webstudio enables dynamic filtering by:
 1. Add a **Form** component (not Webhook Form)
 2. Inside, add: Label + Text Input + Submit Button
 3. Name the input (e.g., "name") — this becomes the query parameter
+4. For a search form, remove unrelated required fields or make them optional so visitors can submit only the search term.
 
 ## Step 2: Create the Results Collection
 

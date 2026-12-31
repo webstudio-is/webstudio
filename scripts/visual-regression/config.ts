@@ -5,7 +5,8 @@ export const visualRegressionConfig = {
   },
   capture: {
     viewport: { width: 1280, height: 800 },
-    timeout: 90_000,
+    // About 100 stories share each page and its single capture deadline in CI.
+    timeout: 180_000,
     settleTime: 250,
     concurrency: { minimum: 5, maximum: 8 },
   },

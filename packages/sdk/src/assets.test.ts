@@ -41,6 +41,51 @@ test("hashes asset content with SHA-256", async () => {
   );
 });
 
+test("accepts only fragment shaders in the .frag picker", () => {
+  const patterns = acceptToMimePatterns(".frag");
+  expect(validateFileName("water.FRAG")).toEqual({
+    extension: "frag",
+    mimeType: "text/x-glsl",
+  });
+  expect(isAllowedExtension("glsl")).toBe(false);
+  for (const format of ["frag", "txt", "js"]) {
+    expect(
+      doesAssetMatchMimePatterns(
+        { type: "file", format, name: "water." + format },
+        patterns
+      )
+    ).toBe(format === "frag");
+  }
+});
+
+test("recognizes Rive files for upload and asset selection", () => {
+  expect(validateFileName("animation.riv")).toEqual({
+    extension: "riv",
+    mimeType: "application/vnd.rive",
+  });
+  expect(detectAssetType("animation.riv")).toBe("file");
+  expect(acceptToMimePatterns(".riv")).toEqual(
+    new Set(["application/vnd.rive"])
+  );
+});
+
+test("recognizes dotLottie files for upload and asset selection", () => {
+  expect(validateFileName("animation.lottie")).toEqual({
+    extension: "lottie",
+    mimeType: "application/zip+dotlottie",
+  });
+  expect(detectAssetType("animation.lottie")).toBe("file");
+  expect(acceptToMimePatterns(".json,.lottie")).toEqual(
+    new Set(["application/json", "application/zip+dotlottie"])
+  );
+  expect(
+    doesAssetMatchMimePatterns(
+      { type: "file", format: "lottie", name: "animation.lottie" },
+      acceptToMimePatterns(".json,.lottie")
+    )
+  ).toBe(true);
+});
+
 test("rejects a font format stored as a generic file", () => {
   expect(
     asset.safeParse({

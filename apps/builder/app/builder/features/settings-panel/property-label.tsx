@@ -1,5 +1,5 @@
 import { micromark } from "micromark";
-import { useMemo, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { computed } from "nanostores";
 import { useStore } from "@nanostores/react";
 import {
@@ -10,20 +10,17 @@ import {
 } from "@webstudio-is/design-system";
 import { AlertIcon } from "@webstudio-is/icons";
 import type { Prop } from "@webstudio-is/sdk";
-import { showAttribute } from "@webstudio-is/react-sdk";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import {
   $authPermit,
   $isContentMode,
   $selectedInstance,
+  $selectedInstanceSelector,
+  $instancePropOptions,
 } from "~/shared/nano-states";
 import { getPropIdsToDelete } from "@webstudio-is/project-build/runtime";
 import { $props } from "~/shared/sync/data-stores";
-import {
-  $selectedInstanceInitialPropNames,
-  $selectedInstancePropsMetas,
-  humanizeAttribute,
-} from "./shared";
+import { $selectedInstancePropsMetas, humanizeAttribute } from "./shared";
 
 export const useIsBindingResetForbidden = () => {
   const isContentMode = useStore($isContentMode);
@@ -79,33 +76,47 @@ const deleteProp = (name: string) => {
   });
 };
 
-const useIsResettable = (name: string) => {
-  const store = useMemo(() => {
-    return computed(
-      [$selectedInstanceInitialPropNames],
-      (initialPropNames) => name === showAttribute || initialPropNames.has(name)
-    );
-  }, [name]);
-  return useStore(store);
-};
+export const PropertyLabelContext = createContext<
+  { label: string; description?: string; hasDefault?: boolean } | undefined
+>(undefined);
 
 export const PropertyLabel = ({
+  id,
   name,
+  metaName = name,
   readOnly,
   deletable = true,
   onDelete,
 }: {
+  id?: string;
   name: string;
+  metaName?: string;
   readOnly?: boolean;
   deletable?: boolean;
   onDelete?: () => void;
 }) => {
-  const propMeta = usePropMeta(name);
+  const propMeta = usePropMeta(metaName);
   const prop = useProp(name);
-  const label = propMeta?.label ?? humanizeAttribute(name);
+  const optionsStore = useMemo(
+    () =>
+      computed(
+        [$selectedInstanceSelector, $instancePropOptions],
+        (selector, options) =>
+          selector ? options.get(selector.join(","))?.[metaName] : undefined
+      ),
+    [metaName]
+  );
+  const discovered = useStore(optionsStore);
+  const context = useContext(PropertyLabelContext);
+  const label = context?.label ?? propMeta?.label ?? humanizeAttribute(name);
   // not existing properties cannot be deleted
   const isDeletable = prop !== undefined;
-  const isResettable = useIsResettable(name);
+  const isResettable =
+    propMeta?.defaultValue !== undefined ||
+    propMeta?.control === "object" ||
+    discovered?.value !== undefined ||
+    discovered?.properties !== undefined ||
+    context?.hasDefault;
   const isBindingResetForbidden = useIsBindingResetForbidden();
   const canDelete =
     deletable &&
@@ -120,13 +131,17 @@ export const PropertyLabel = ({
   };
   return (
     <ResettableLabel
+      id={id}
       color={prop ? "local" : "default"}
       onReset={canDelete ? handleDelete : undefined}
       resetLabel={isResettable ? "Reset value" : "Delete property"}
       content={
         <>
           <Text variant="titles">{label}</Text>
-          {propMeta?.description && <Text>{propMeta.description}</Text>}
+          {(context?.description ?? propMeta?.description) && (
+            <Text>{context?.description ?? propMeta?.description}</Text>
+          )}
+          {discovered?.description && <Text>{discovered.description}</Text>}
           {readOnly && (
             <Flex gap="1">
               <AlertIcon
@@ -147,6 +162,7 @@ export const PropertyLabel = ({
 };
 
 export const FieldLabel = ({
+  htmlFor,
   description,
   resettable = false,
   resetDisabled = false,
@@ -154,6 +170,7 @@ export const FieldLabel = ({
   onReset,
   children,
 }: {
+  htmlFor?: string;
   description?: string | ReactNode;
   resettable?: boolean;
   resetDisabled?: boolean;
@@ -162,6 +179,7 @@ export const FieldLabel = ({
   children: string;
 }) => (
   <ResettableLabel
+    htmlFor={htmlFor}
     color={resettable ? "local" : "default"}
     onReset={resettable ? onReset : undefined}
     resetDisabled={resetDisabled}

@@ -32,6 +32,7 @@ import { insertCollectionResult } from "./collection";
 import {
   componentInsertResult,
   fragmentInsertResult,
+  htmlInsertResult,
 } from "./component-insert-contract";
 import { expressionWarningSchema } from "./expression-validation";
 import { designTokenImportPlanEntrySchema } from "./design-token-import";
@@ -168,6 +169,8 @@ const declaration = looseObject({
 });
 const declarationSummary = declaration.omit({ value: true }).extend({
   valueType: z.string(),
+  hidden: z.boolean().optional(),
+  hasHiddenLayers: z.boolean().optional(),
   value: styleValue.optional(),
 });
 const token = looseObject({
@@ -200,6 +203,7 @@ const cssVariable = looseObject({
   usageCount: z.number().int().optional(),
 });
 const variable = looseObject({
+  description: z.string().optional(),
   id,
   name: z.string(),
   scopeInstanceId: id.optional(),
@@ -207,6 +211,7 @@ const variable = looseObject({
   value: dataSourceVariableValue.optional(),
 });
 const resource = looseObject({
+  dataSourceDescription: z.string().optional(),
   id,
   name: z.string(),
   method: z.enum(["get", "post", "put", "delete"]),
@@ -227,6 +232,7 @@ const assetResourceConfiguration = looseObject({
   content: assetResourceContentOptions,
 });
 const assetResource = looseObject({
+  dataSourceDescription: z.string().optional(),
   resourceId: id,
   name: z.string(),
   scopeInstanceId: id.optional(),
@@ -367,6 +373,18 @@ const contentBlockSourceLifecycleResult = (
 export const runtimeOutputSchemas = {
   "contentBlocks.inspectSource": looseObject({
     source: z.string(),
+    documentParameter: z
+      .object({ name: z.string(), scopeInstanceId: id })
+      .optional(),
+    readwriteTextBindings: z
+      .array(
+        z.object({
+          instanceId: id,
+          childIndex: z.number().int().nonnegative(),
+          frontmatterPath: stringArray.min(1),
+        })
+      )
+      .optional(),
     sessionStatus: assetContentSessionStatus,
     identity: looseObject({
       blockInstanceId: id,
@@ -513,6 +531,17 @@ export const runtimeOutputSchemas = {
     presetStyles: z.array(presetStyleDecl).optional(),
     children: z.array(instanceSummary).optional(),
     bindings: z.array(prop).optional(),
+    variables: z
+      .array(
+        looseObject({
+          id,
+          name: z.string(),
+          type: z.enum(["variable", "resource", "parameter"]),
+          scopeInstanceId: id.optional(),
+          description: z.string().optional(),
+        })
+      )
+      .optional(),
     sources: stringArray.optional(),
   }),
   "project.search": looseObject({
@@ -587,11 +616,14 @@ export const runtimeOutputSchemas = {
     unsupportedConversions: z.array(unsupportedRuntimeConversion),
     warnings: expressionWarnings,
   }),
-  "instances.insertComponent": componentInsertResult,
+  "instances.insertComponent": componentInsertResult.extend({
+    fieldInstanceIds: z.record(z.string(), id).optional(),
+  }),
   "instances.insertCollection": insertCollectionResult.extend({
     warnings: expressionWarnings.optional(),
   }),
   "instances.insertFragment": fragmentInsertResult,
+  "instances.insertHtml": htmlInsertResult,
   "instances.insertMdxText": mdxPasteResult,
   "slots.attach": looseObject({ slotId: id, fragmentId: id }),
   "slots.extract": looseObject({ slotId: id, fragmentId: id, instanceId: id }),
@@ -741,6 +773,38 @@ export const runtimeOutputSchemas = {
     newName: z.string(),
     styleKeys: stringArray,
     propIds: stringArray,
+  }),
+  "keyframes.list": looseObject({
+    keyframes: z.array(
+      looseObject({
+        name: z.string(),
+        property: z.string(),
+        breakpoint: id,
+        styleSourceId: id,
+        hidden: z.boolean(),
+        stopCount: z.number().int().nonnegative(),
+        value: styleValue.optional(),
+        usage: looseObject({
+          count: z.number().int().nonnegative(),
+          styleSourceIds: stringArray,
+          instanceIds: stringArray,
+        }).optional(),
+      })
+    ),
+    ...outputPage,
+  }),
+  "keyframes.rename": looseObject({
+    oldName: z.string(),
+    newName: z.string(),
+    styleKeys: stringArray,
+    referenceCount: z.number().int().nonnegative(),
+  }),
+  "keyframes.delete": looseObject({
+    names: stringArray,
+    styleKeys: stringArray,
+    references: z.array(
+      looseObject({ name: z.string(), count: z.number().int().positive() })
+    ),
   }),
   "variables.list": looseObject({
     variables: z.array(variable),

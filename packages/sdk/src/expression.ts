@@ -1,5 +1,6 @@
 import { transpileExpression } from "@webstudio-is/expression";
 import type { DataSource, DataSources } from "./schema/data-sources";
+import type { Prop } from "./schema/props";
 import type { Scope } from "./scope";
 import { ROOT_INSTANCE_ID } from "./instances-utils";
 
@@ -64,6 +65,60 @@ export const generateExpression = ({
       return "undefined";
     },
   });
+
+// A stale write invalidates only its step. Collect dependencies per step so
+// the surviving code never imports values or calls setters for a skipped one.
+export const generateActionSteps = ({
+  steps,
+  canWrite,
+  argumentName,
+  variableName,
+}: {
+  steps: Extract<Prop, { type: "action" }>["value"];
+  canWrite: (id: string) => boolean;
+  argumentName?: (name: string) => string;
+  variableName?: (id: string) => string;
+}) => {
+  const getters = new Set<string>();
+  const setters = new Set<string>();
+  let args: string[] = [];
+  let assignersCode = "";
+  for (const step of steps) {
+    const reads = new Set<string>();
+    const writes = new Set<string>();
+    const code = transpileExpression({
+      expression: step.code,
+      executable: true,
+      replaceVariable(identifier, assignee) {
+        if (step.args.includes(identifier)) {
+          return argumentName?.(identifier);
+        }
+        const id = decodeDataVariableId(identifier);
+        if (!id) {
+          return;
+        }
+        reads.add(id);
+        if (assignee) {
+          writes.add(id);
+        }
+        return variableName?.(id);
+      },
+    });
+    if (Array.from(writes).some((id) => !canWrite(id))) {
+      continue;
+    }
+    args = step.args;
+    reads.forEach((id) => getters.add(id));
+    writes.forEach((id) => setters.add(id));
+    // A leading "(" or "[" can otherwise continue the preceding expression.
+    assignersCode += `${assignersCode ? ";" : ""}${code}\n`;
+  }
+  // An authored empty action still renders an empty handler.
+  if (!assignersCode && steps.length) {
+    return;
+  }
+  return { args, assignersCode, getters, setters };
+};
 
 /** Execute a static expression generated and controlled by Webstudio. */
 export const executeExpression = (expression: undefined | string) => {

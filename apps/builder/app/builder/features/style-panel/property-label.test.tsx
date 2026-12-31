@@ -133,3 +133,80 @@ test("inline property labels offer keyboard-accessible information without a res
   expect(tooltip.textContent).toContain("background-position-y");
   expect(tooltip.querySelector("button")).toBeNull();
 });
+
+test("PropertyInfo keyframe CSS preview omits hidden keyframes and renders visible empty @keyframes", () => {
+  const populatedValue = {
+    type: "keyframes" as const,
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 0 },
+        },
+      },
+      {
+        offset: 1,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 1 },
+        },
+      },
+    ],
+  };
+  const emptyValue = {
+    type: "keyframes" as const,
+    value: [],
+  };
+  const hiddenPopulatedValue = {
+    ...populatedValue,
+    hidden: true,
+  };
+  const hiddenEmptyValue = {
+    ...emptyValue,
+    hidden: true,
+  };
+  const styles: ComputedStyleDecl[] = [
+    {
+      property: "@keyframes fadeIn",
+      source: { name: "local" },
+      cascadedValue: populatedValue,
+      computedValue: populatedValue,
+      usedValue: populatedValue,
+    },
+    {
+      property: "@keyframes foo",
+      source: { name: "local" },
+      cascadedValue: emptyValue,
+      computedValue: emptyValue,
+      usedValue: emptyValue,
+    },
+    {
+      property: "@keyframes hiddenWithStops",
+      source: { name: "local" },
+      cascadedValue: hiddenPopulatedValue,
+      computedValue: hiddenPopulatedValue,
+      usedValue: hiddenPopulatedValue,
+    },
+    {
+      property: "@keyframes hiddenEmpty",
+      source: { name: "local" },
+      cascadedValue: hiddenEmptyValue,
+      computedValue: hiddenEmptyValue,
+      usedValue: hiddenEmptyValue,
+    },
+  ];
+  const container = renderer.render(
+    <PropertyInfo
+      title="Keyframes"
+      property="@keyframes fadeIn"
+      description=""
+      styles={styles}
+    />
+  );
+
+  expect(container.textContent).toContain(
+    "@keyframes fadeIn { 0% { opacity: 0 } 100% { opacity: 1 } }"
+  );
+  expect(container.textContent).toContain("@keyframes foo {}");
+  expect(container.textContent).not.toContain("hiddenWithStops");
+  expect(container.textContent).not.toContain("hiddenEmpty");
+});

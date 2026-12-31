@@ -3,9 +3,6 @@ name: Test suite
 description: Prepare browsers and run one repository test script.
 
 inputs:
-  submodules-ssh-key:
-    description: SSH key for private test dependencies.
-    required: false
   script:
     description: Root package script to run.
     required: true
@@ -17,10 +14,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: ./.github/actions/submodules-checkout
-      with:
-        submodules-ssh-key: ${{ inputs.submodules-ssh-key }}
-
     - uses: ./.github/actions/ci-setup
 
     - name: Cache Playwright Chromium

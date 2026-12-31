@@ -1,9 +1,15 @@
 import { describe, expect, test } from "vitest";
 import {
   blockTemplateComponent,
+  encodeDataVariableId,
+  getStyleDeclKey,
+  ROOT_INSTANCE_ID,
   type Instance,
+  type Prop,
+  type StyleDecl,
   type WebstudioData,
 } from "@webstudio-is/sdk";
+import { bindExpressionToInstanceScope, encodeDataVariableName } from "./data";
 import { applyBuilderPatchTransactions } from "../state/patch";
 import {
   attachSharedSlot,
@@ -268,6 +274,118 @@ describe("runtime slot utilities", () => {
     );
   });
 
+  test("does not copy or overwrite existing Global Root keyframes when detaching shared slot content", () => {
+    const firstRootKeyframe: StyleDecl = {
+      styleSourceId: "root-local-1",
+      breakpointId: "base",
+      property: "@keyframes pulse",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.2 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const secondRootKeyframe: StyleDecl = {
+      styleSourceId: "root-local-2",
+      breakpointId: "mobile",
+      property: "@keyframes pulse",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.5 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const boxAnim: StyleDecl = {
+      styleSourceId: "box-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "pulse" },
+    };
+    const data: Omit<WebstudioData, "pages"> = {
+      instances: new Map([
+        [
+          "first-slot",
+          instance("first-slot", "Slot", [{ type: "id", value: "fragment" }]),
+        ],
+        [
+          "second-slot",
+          instance("second-slot", "Slot", [{ type: "id", value: "fragment" }]),
+        ],
+        [
+          "fragment",
+          instance("fragment", "Fragment", [{ type: "id", value: "box" }]),
+        ],
+        ["box", instance("box", "Box")],
+      ]),
+      props: new Map(),
+      assets: new Map(),
+      breakpoints: new Map([
+        ["base", { id: "base", label: "Base" }],
+        ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
+      ]),
+      dataSources: new Map(),
+      resources: new Map(),
+      styleSources: new Map([
+        ["root-local-1", { type: "local", id: "root-local-1" }],
+        ["root-local-2", { type: "local", id: "root-local-2" }],
+        ["box-local", { type: "local", id: "box-local" }],
+      ]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            values: ["root-local-1", "root-local-2"],
+          },
+        ],
+        ["box", { instanceId: "box", values: ["box-local"] }],
+      ]),
+      styles: new Map([
+        [getStyleDeclKey(firstRootKeyframe), firstRootKeyframe],
+        [getStyleDeclKey(secondRootKeyframe), secondRootKeyframe],
+        [getStyleDeclKey(boxAnim), boxAnim],
+      ]),
+    };
+    const ids = ["fragment-copy", "box-copy", "box-local-copy"];
+
+    detachSharedSlotChildrenMutable({
+      data,
+      slotId: "first-slot",
+      projectId: "project-id",
+      createId: () => ids.shift() ?? "unexpected",
+    });
+
+    expect(data.styleSourceSelections.get(ROOT_INSTANCE_ID)?.values).toEqual([
+      "root-local-1",
+      "root-local-2",
+    ]);
+    expect(data.styles.get(getStyleDeclKey(firstRootKeyframe))).toEqual(
+      firstRootKeyframe
+    );
+    expect(data.styles.get(getStyleDeclKey(secondRootKeyframe))).toEqual(
+      secondRootKeyframe
+    );
+    expect(
+      data.styles.get("box-local-copy:base:animationName:")?.value
+    ).toEqual({ type: "unparsed", value: "pulse" });
+  });
+
   test("explains the required selector order when the parent is invalid", () => {
     const instances = new Map([
       ["body", instance("body", "Body", [{ type: "id", value: "section" }])],
@@ -503,4 +621,105 @@ describe("runtime slot utilities", () => {
       }
     }
   });
+});
+
+test("extracting and sharing a Slot keeps only player connections within that Slot", () => {
+  const group = "@webstudio-is/sdk-components-animation:AnimateChildren";
+  const child = (value: string) => ({ type: "id" as const, value });
+  const instances = new Map(
+    [
+      { ...instance("outer", group, [child("section")]), label: "Hero" },
+      instance("other", group),
+      instance("section", "Box", [child("row"), child("inner")]),
+      instance("row", "Box", [child("standalone")]),
+      instance("standalone", "Lottie"),
+      instance("inner", group, [child("player")]),
+      instance("player", "Rive"),
+    ].map((item) => [item.id, item])
+  );
+  const props = new Map<string, Prop>();
+  for (const [id, instanceId, name, group] of [
+    ["standalone", "standalone", "progress", "outer"],
+    ["player", "player", "modelProperties-a-value", "inner"],
+    ["external", "player", "stateMachineInputs-b-value", "outer"],
+  ]) {
+    props.set(id, {
+      id,
+      instanceId,
+      name,
+      type: "expression",
+      value: encodeDataVariableId("$animation$" + group) + ".Fade.progress",
+    });
+  }
+  props.set("path", {
+    id: "path",
+    instanceId: "player",
+    name: "modelProperties-a-path",
+    type: "string[]",
+    value: ["size"],
+  });
+  const ids = ["slot", "fragment", "copy"];
+  const context = { createId: () => ids.shift() ?? "unused" };
+  const dataSources = new Map([
+    [
+      "hero",
+      {
+        id: "hero",
+        name: "hero",
+        scopeInstanceId: "row",
+        type: "variable" as const,
+        value: { type: "number" as const, value: 1 },
+      },
+    ],
+  ]);
+  props.set("ordinary", {
+    id: "ordinary",
+    instanceId: "standalone",
+    name: "speed",
+    type: "expression",
+    value: encodeDataVariableId("hero"),
+  });
+  const extracted = extractSharedSlot(
+    { instances, props, dataSources },
+    { instanceSelector: ["section", "outer"] },
+    context
+  );
+  const state = applyBuilderPatchTransactions({ instances, props }, [
+    { id: "extract", payload: extracted.payload },
+  ]).state;
+  expect(state.props?.get("path")?.value).toEqual(["size"]);
+  expect(state.props?.get("ordinary")?.value).toBe(
+    encodeDataVariableId("hero")
+  );
+  expect(state.props?.get("standalone")?.value).toBe(
+    encodeDataVariableName("hero_1") + ".Fade.progress"
+  );
+  expect(state.props?.get("external")?.value).toBe("hero.Fade.progress");
+  expect(state.props?.get("player")?.value).toBe(
+    encodeDataVariableId("$animation$inner") + ".Fade.progress"
+  );
+  const linked = attachSharedSlot(
+    state,
+    { sourceSlotId: "slot", parentInstanceId: "other" },
+    context
+  );
+  const shared = applyBuilderPatchTransactions(state, [
+    { id: "link", payload: linked.payload },
+  ]).state;
+  expect(shared.instances?.get("copy")?.children).toEqual([child("fragment")]);
+  const connect = (id: string) =>
+    bindExpressionToInstanceScope({
+      instances: shared.instances!,
+      dataSources: new Map(),
+      instanceId: "player",
+      expression: encodeDataVariableId("$animation$" + id) + ".Fade.progress",
+    });
+  for (const id of ["outer", "other"]) {
+    expect(() => connect(id)).toThrow(
+      expect.objectContaining({ code: "BAD_REQUEST" })
+    );
+  }
+  expect(connect("inner")).toBe(
+    encodeDataVariableId("$animation$inner") + ".Fade.progress"
+  );
 });

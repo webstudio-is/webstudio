@@ -38,9 +38,7 @@ To customize the Collapsible component:
 
 ## Keep closed content in the HTML
 
-Select **Collapsible Content** and enable **Force Mount** to keep its content in the HTML while the Collapsible is closed. New Collapsible components enable this setting by default. Disable it to remove closed content from the HTML.
-
-When **Force Mount** is enabled, add a closed-state CSS rule such as `height: 0` for `[data-state="closed"]`. Animation-only examples can leave the content visible because they assume Radix unmounts closed content.
+New Collapsible components enable Force Mount by default, so closed content stays in the HTML. The template uses a grid wrapper and Global Root keyframes to animate between `grid-template-rows: 0fr` and `1fr` while hiding closed content. If you customize it, preserve the closed-state `visibility: hidden` and `grid-template-rows: 0fr` styles.
 
 Radix temporarily sets inline `transition-duration: 0s` and `animation-name: none` while it measures content height. This can suppress the first open animation, so test both the first open and later open/close cycles.
 

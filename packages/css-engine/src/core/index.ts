@@ -5,6 +5,7 @@ export type {
   MediaRuleOptions,
   PlaintextRule,
   FontFaceRule,
+  KeyframesRule,
 } from "./rules";
 export { prefixStyles } from "./prefixer";
 export { mergeStyles } from "./merger";
@@ -19,3 +20,6 @@ export * from "./equal-media";
 export * from "./compare-media";
 export * from "./find-applicable-media";
 export * from "./atomic";
+export * from "./keyframes";
+export * from "./media-query";
+export * from "./reduced-motion";

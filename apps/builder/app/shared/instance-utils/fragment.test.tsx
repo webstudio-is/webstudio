@@ -1,5 +1,4 @@
 import {
-  fragmentTesting,
   detectFragmentTokenConflicts,
   detectPageTokenConflicts,
   extractWebstudioFragment,
@@ -59,12 +58,6 @@ const Body = createTemplateComponentFixture("Body");
 const Box = createTemplateComponentFixture("Box");
 const Fragment = createTemplateComponentFixture("Fragment");
 const Slot = createTemplateComponentFixture("Slot");
-
-const {
-  getFragmentInstancesData,
-  insertFragmentAssetsMutable,
-  insertFragmentBreakpointsMutable,
-} = fragmentTesting;
 
 enableMapSet();
 registerContainers();
@@ -190,84 +183,6 @@ const createFontAsset = (id: string, family: string): Asset => {
 };
 
 describe("fragment copy helpers", () => {
-  test("builds fragment instance maps and portal content roots", () => {
-    const fragment = createFragment({
-      instances: [
-        createInstance("portal", portalComponent, [
-          { type: "id", value: "portal-root" },
-        ]),
-        createInstance("portal-root", "Box", []),
-      ],
-    });
-
-    const { fragmentInstances, portalContentRootIds } =
-      getFragmentInstancesData(fragment);
-
-    expect(Array.from(fragmentInstances.keys())).toEqual([
-      "portal",
-      "portal-root",
-    ]);
-    expect(portalContentRootIds).toEqual(new Set(["portal-root"]));
-  });
-
-  test("inserts fragment assets without overwriting existing assets", () => {
-    const existingAsset = createImageAsset(
-      "existing-asset",
-      "Existing",
-      "target-project"
-    );
-    const assets = new Map<Asset["id"], Asset>([
-      [existingAsset.id, existingAsset],
-    ]);
-
-    insertFragmentAssetsMutable({
-      fragment: createFragment({
-        assets: [
-          createImageAsset("existing-asset", "Source Existing", "source"),
-          createImageAsset("new-asset", "New", "source"),
-        ],
-      }),
-      projectId: "target-project",
-      assets,
-    });
-
-    expect(assets.get("existing-asset")).toBe(existingAsset);
-    expect(assets.get("new-asset")).toEqual({
-      ...createImageAsset("new-asset", "New", "source"),
-      projectId: "target-project",
-    });
-  });
-
-  test("inserts fragment breakpoints and reports limit merges", () => {
-    const baseBreakpoint: Breakpoint = { id: "base", label: "Base" };
-    const breakpoints = new Map<Breakpoint["id"], Breakpoint>([
-      [baseBreakpoint.id, baseBreakpoint],
-    ]);
-    let didMergeDueToLimit = false;
-
-    const { mergedBreakpointIds } = insertFragmentBreakpointsMutable({
-      fragment: createFragment({
-        breakpoints: [
-          baseBreakpoint,
-          { id: "desktop", label: "Desktop", minWidth: 1024 },
-        ],
-      }),
-      breakpoints,
-      createId: () => "generated-breakpoint",
-      onBreakpointLimitMerge: () => {
-        didMergeDueToLimit = true;
-      },
-    });
-
-    expect(mergedBreakpointIds.get("base")).toBe("base");
-    expect(breakpoints.get("desktop")).toEqual({
-      id: "desktop",
-      label: "Desktop",
-      minWidth: 1024,
-    });
-    expect(didMergeDueToLimit).toBe(false);
-  });
-
   test("builds content-mode capabilities for fragment roots", () => {
     const registeredComponentMetas = $registeredComponentMetas.get();
     $registeredComponentMetas.set(
@@ -296,7 +211,7 @@ describe("fragment copy helpers", () => {
           },
         ],
       });
-      const { fragmentInstances } = getFragmentInstancesData(fragment);
+      const fragmentInstances = toMap(fragment.instances);
 
       const isCopyable = isFragmentContentModeCopyableProp({
         prop: fragment.props[0],

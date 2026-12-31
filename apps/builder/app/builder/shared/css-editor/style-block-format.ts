@@ -1,10 +1,13 @@
 import equal from "fast-deep-equal";
-import { shorthandProperties } from "@webstudio-is/css-data";
+import {
+  isValidDeclaration,
+  shorthandProperties,
+} from "@webstudio-is/css-data";
 import {
   generateStyleMap,
   toValue,
-  type CssProperty,
-  type CssStyleMap,
+  type StyleMap,
+  type StyleValue,
 } from "@webstudio-is/css-engine";
 import { parseStyleInput } from "./parse-style-input";
 import { cannotRoundTripAsCssText } from "./cannot-round-trip-as-css-text";
@@ -12,28 +15,44 @@ import { cannotRoundTripAsCssText } from "./cannot-round-trip-as-css-text";
 type Candidate = {
   property: string;
   value: string;
-  longhands: CssProperty[];
+  longhands: string[];
   savings: number;
 };
 
-export const sameStyles = (left: CssStyleMap, right: CssStyleMap) =>
+export const sameStyles = <Property extends string>(
+  left: ReadonlyMap<Property, StyleValue>,
+  right: ReadonlyMap<Property, StyleValue>
+) =>
   left.size === right.size &&
   Array.from(left).every(([property, value]) =>
     equal(value, right.get(property))
   );
 
-export const formatStyleBlock = (
-  styles: CssStyleMap,
+const isInvalidHiddenValue = (property: string, value: StyleValue): boolean =>
+  (value.hidden === true ||
+    ((value.type === "layers" || value.type === "tuple") &&
+      value.value.length > 0 &&
+      value.value.every((item) => item.hidden === true))) &&
+  isValidDeclaration(property, toValue(value)) === false;
+
+export const formatStyleBlock = <Property extends string>(
+  styles: ReadonlyMap<Property, StyleValue>,
   cssVars = new Map<string, string>()
 ) => {
-  const original = generateStyleMap(styles);
-  if (styles.size < 2 || typeof document === "undefined") {
+  const displayStyles: StyleMap = new Map();
+  for (const [property, value] of styles) {
+    if (isInvalidHiddenValue(property, value) === false) {
+      displayStyles.set(property, value);
+    }
+  }
+  const original = generateStyleMap(displayStyles);
+  if (displayStyles.size < 2 || typeof document === "undefined") {
     return original;
   }
 
   const cssom = document.createElement("div").style;
   const availableVars = new Map(cssVars);
-  const entries = Array.from(styles);
+  const entries = Array.from(displayStyles);
   for (const [property, value] of entries) {
     if (!cannotRoundTripAsCssText(value)) {
       cssom.setProperty(property, toValue(value));
@@ -45,7 +64,7 @@ export const formatStyleBlock = (
 
   const shorthandNames = new Set<string>(shorthandProperties);
   // Some supported shorthands (for example overflow) are absent from MDN's list.
-  for (const property of styles.keys()) {
+  for (const property of displayStyles.keys()) {
     if (property.startsWith("--")) {
       continue;
     }
@@ -89,14 +108,17 @@ export const formatStyleBlock = (
         parsed.hasSyntaxErrors ||
         longhands.length < 2 ||
         !longhands.every((longhand) =>
-          equal(parsed.styleMap.get(longhand), styles.get(longhand))
+          equal(parsed.styleMap.get(longhand), displayStyles.get(longhand))
         )
       ) {
         continue;
       }
       const savings = longhands.reduce(
         (total, longhand) =>
-          total + longhand.length + toValue(styles.get(longhand)).length + 4,
+          total +
+          longhand.length +
+          toValue(displayStyles.get(longhand)).length +
+          4,
         -(property.length + value.length + 2)
       );
       if (savings > 0) {
@@ -110,8 +132,8 @@ export const formatStyleBlock = (
   }
 
   candidates.sort((left, right) => right.savings - left.savings);
-  const consumed = new Set<CssProperty>();
-  const insertions = new Map<CssProperty, Candidate>();
+  const consumed = new Set<string>();
+  const insertions = new Map<string, Candidate>();
   for (const candidate of candidates) {
     if (candidate.longhands.some((longhand) => consumed.has(longhand))) {
       continue;

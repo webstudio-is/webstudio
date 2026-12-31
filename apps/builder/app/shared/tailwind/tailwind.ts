@@ -9,6 +9,7 @@ import {
 } from "@webstudio-is/css-data";
 import type { StyleProperty } from "@webstudio-is/css-engine";
 import {
+  addStyleSourceId,
   getStyleDeclKey,
   type Breakpoint,
   type Instance,
@@ -760,10 +761,10 @@ export const generateFragmentFromTailwind = async (
     );
     if (styleSourceSelection === undefined) {
       styleSourceSelection = { instanceId, values: [] };
-      styleSourceSelections.set(instanceId, styleSourceSelection);
     }
+    styleSourceSelections.set(instanceId, styleSourceSelection);
     styleSources.set(localStyleSource.id, localStyleSource);
-    styleSourceSelection.values.push(localStyleSource.id);
+    addStyleSourceId(styleSourceSelection.values, localStyleSource.id);
     return localStyleSource;
   };
   const createOrMergeLocalStyles = (

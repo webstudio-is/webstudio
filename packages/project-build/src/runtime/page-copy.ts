@@ -5,6 +5,7 @@ import {
   insertWebstudioFragmentCopy,
   resolveFragmentRootStyleConflicts,
   assertNoAmbiguousFormInstance,
+  assertValidFragmentKeyframes,
 } from "./fragment";
 import { isFragmentContentModeCopyableProp } from "./content-mode-copy-policy";
 import { z } from "zod";
@@ -37,9 +38,10 @@ import {
   ROOT_INSTANCE_ID,
 } from "@webstudio-is/sdk";
 
-import type {
-  ConflictResolution,
-  RootStyleConflictResolution,
+import {
+  stripFragmentRootLocalStyles,
+  type ConflictResolution,
+  type RootStyleConflictResolution,
 } from "./style-copy";
 import type { BuilderState } from "../state/builder-state";
 import { paginateOutput, type PaginatedOutputInput } from "./output";
@@ -310,15 +312,20 @@ const copyPageRootAndBodyMutable = ({
     unsetVariables.add(systemDataSourceId);
   }
 
+  const isSameProject = source === target;
+  const bodyFragment = extractWebstudioFragment(source, sourceRootInstanceId, {
+    unsetVariables,
+  });
+
   return copyPageFragmentsMutable({
     target,
     rootFragment:
-      contentMode === false
+      contentMode === false && isSameProject === false
         ? extractWebstudioFragment(source, ROOT_INSTANCE_ID)
         : undefined,
-    bodyFragment: extractWebstudioFragment(source, sourceRootInstanceId, {
-      unsetVariables,
-    }),
+    bodyFragment: isSameProject
+      ? stripFragmentRootLocalStyles(bodyFragment)
+      : bodyFragment,
     projectId,
     metas,
     conflictResolution,
@@ -396,9 +403,22 @@ const copyPageFragmentsMutable = ({
   for (const dataSource of availableVariables) {
     maskedIdByName.set(dataSource.name, dataSource.id);
   }
+  let resolvedBodyFragment = bodyFragment;
+  if (contentMode === false && rootFragment !== undefined) {
+    // rootFragment already carries all :root styles and resolves conflicts;
+    // strip duplicated :root local styles from bodyFragment so they cannot
+    // overwrite a target's preserved ("ours") :root @keyframes.
+    resolvedBodyFragment = stripFragmentRootLocalStyles(bodyFragment);
+  } else if (contentMode === false && rootFragment === undefined) {
+    resolvedBodyFragment = resolveFragmentRootStyleConflicts({
+      fragment: bodyFragment,
+      targetData: target,
+      resolution: rootStyleConflictResolution,
+    });
+  }
   const { newInstanceIds, newDataSourceIds } = insertWebstudioFragmentCopy({
     data: target,
-    fragment: bodyFragment,
+    fragment: resolvedBodyFragment,
     availableVariables,
     projectId,
     metas,
@@ -932,15 +952,37 @@ export const copyPage = (
   if (sourcePage === undefined) {
     return throwBuilderRuntimeError("BAD_REQUEST", "Page could not be copied");
   }
+  const sourceRootFragment = extractWebstudioFragment(
+    input.sourceData,
+    ROOT_INSTANCE_ID
+  );
+  const sourceBodyFragment = extractWebstudioFragment(
+    input.sourceData,
+    sourcePage.rootInstanceId,
+    {
+      unsetVariables: sourcePage.systemDataSourceId
+        ? new Set([sourcePage.systemDataSourceId])
+        : undefined,
+    }
+  );
+  assertValidFragmentKeyframes({
+    styleSources: input.sourceData.styleSources.values(),
+    styleSourceSelections: input.sourceData.styleSourceSelections.values(),
+    styles: [...sourceRootFragment.styles, ...sourceBodyFragment.styles],
+  });
   requireRootStyleConflictResolution({
-    rootFragment: extractWebstudioFragment(input.sourceData, ROOT_INSTANCE_ID),
+    rootFragment: sourceRootFragment,
     targetData: before,
     resolution: input.rootStyleConflictResolution,
   });
   let pageId: Page["id"] | undefined;
   const { payload } = produceWebstudioDataMutation(before, (draft) => {
-    pageId = insertPageCopyMutable({
-      source: { data: input.sourceData, pageId: input.pageId },
+    pageId = insertPageCopyFromFragmentsMutable({
+      source: {
+        page: sourcePage,
+        rootFragment: sourceRootFragment,
+        bodyFragment: sourceBodyFragment,
+      },
       target: { data: draft, folderId: parentFolderId },
       projectId: input.projectId,
       conflictResolution: input.conflictResolution,
@@ -992,6 +1034,7 @@ export const duplicateFolder = (
       target: { data: draft, parentFolderId },
       projectId: input.projectId,
       forceFolderCopySuffix: true,
+      skipRootStyles: true,
       createId: context.createId,
     });
   });
@@ -1155,7 +1198,7 @@ export const duplicatePageTemplate = (
     templateId = insertTemplateCopyFromFragmentsMutable({
       source: {
         template: copyData.template,
-        bodyFragment: copyData.bodyFragment,
+        bodyFragment: stripFragmentRootLocalStyles(copyData.bodyFragment),
       },
       target: { data: draft },
       projectId: input.projectId,
@@ -1576,6 +1619,7 @@ export const insertFolderCopyFromDataMutable = ({
   contentModeCopyableProp,
   onBreakpointLimitMerge,
   forceFolderCopySuffix = false,
+  skipRootStyles = false,
   createId = createNanoId,
   createFolderId = createId,
 }: {
@@ -1587,6 +1631,7 @@ export const insertFolderCopyFromDataMutable = ({
   contentModeCopyableProp?: ContentModeCopyableProp;
   onBreakpointLimitMerge?: () => void;
   forceFolderCopySuffix?: boolean;
+  skipRootStyles?: boolean;
   createId?: CreateId;
   createFolderId?: CreateId;
 }) => {
@@ -1602,7 +1647,7 @@ export const insertFolderCopyFromDataMutable = ({
   };
   assertFolderFragments(source);
   const copyContext = {
-    didCopyRootFragment: false,
+    didCopyRootFragment: skipRootStyles,
   };
 
   return insertFolderCopyFromDataWithContextMutable({
@@ -1628,6 +1673,8 @@ export const insertPageTransferItem = (
   for (const item of collectPageTransferItems(input.item)) {
     assertNoAmbiguousFormInstance(item.rootFragment);
     assertNoAmbiguousFormInstance(item.bodyFragment);
+    assertValidFragmentKeyframes(item.rootFragment);
+    assertValidFragmentKeyframes(item.bodyFragment);
   }
   const data = getRequiredWebstudioData(state);
   if (data.pages.folders.has(input.targetFolderId) === false) {
@@ -1770,8 +1817,14 @@ const insertFolderCopyFromDataWithContextMutable = ({
     const rootFragment = copyContext.didCopyRootFragment
       ? undefined
       : child.rootFragment;
+    // Once the folder's first page copies :root, strip duplicated :root local
+    // styles from subsequent page bodyFragments so they cannot overwrite target
+    // :root declarations or clobber multi-breakpoint keyframe variants.
+    const bodyFragment = copyContext.didCopyRootFragment
+      ? stripFragmentRootLocalStyles(child.bodyFragment)
+      : child.bodyFragment;
     const pageId = insertPageCopyFromFragmentsMutable({
-      source: { ...child, rootFragment },
+      source: { ...child, rootFragment, bodyFragment },
       target: { data: target.data, folderId: newFolder.id },
       projectId,
       conflictResolution,

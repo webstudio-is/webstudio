@@ -7,6 +7,7 @@ import { boundedIdentifierPattern, isPlainRecord } from "../../src/type-utils";
 import type { McpCatalogObservation } from "./evaluation-metrics";
 import {
   getAssetQueryContractFingerprints,
+  getInstanceFingerprint,
   getPageSettingsContractFingerprint,
 } from "./evaluation-trace-contract";
 
@@ -21,6 +22,14 @@ export type BoundedMcpCall = {
     searchesForElement?: true;
     inspectsFormTemplate?: true;
     insertsFormTemplate?: true;
+    textOperation?:
+      | "set"
+      | "reset"
+      | "inlineExpressions"
+      | "replace"
+      | "other"
+      | "missing";
+    instanceFingerprint?: string;
     viewport?: { width: number; height: number };
     viewports?: Array<{ width: number; height: number }>;
     dryRun?: true;
@@ -32,6 +41,8 @@ export type BoundedMcpCall = {
     formValueNames?: string[];
     hasFormFile?: true;
   };
+  guide?: { workflow: string; taskScope: string };
+  guideInputShape?: Record<string, string | number>;
   formStatus?: "validation_failed" | "submitted" | "unknown";
   formState?:
     | "initial"
@@ -148,6 +159,55 @@ export const getMcpTraceRequest = (
   };
   if (isPlainRecord(params.arguments)) {
     const args: NonNullable<BoundedMcpCall["arguments"]> = {};
+    if (params.name === "meta.guide") {
+      const fields = [
+        "brief",
+        "taskScope",
+        "workflow",
+        "authoredFragment",
+        "reuseDesignSystem",
+      ];
+      const shape: NonNullable<BoundedMcpCall["guideInputShape"]> = {};
+      for (const field of fields) {
+        if (field in params.arguments) {
+          const value = params.arguments[field];
+          shape[field] = Array.isArray(value)
+            ? "array"
+            : value === null
+              ? "null"
+              : typeof value;
+        }
+      }
+      const unknownFields = Object.keys(params.arguments).filter(
+        (field) => fields.includes(field) === false
+      ).length;
+      if (unknownFields > 0) {
+        shape.unknownFields = Math.min(unknownFields, 8);
+      }
+      call.guideInputShape = shape;
+    }
+    if (params.name === "set-text-content") {
+      const operation = params.arguments.operation;
+      args.textOperation =
+        operation === "set" ||
+        operation === "reset" ||
+        operation === "inlineExpressions" ||
+        operation === "replace"
+          ? operation
+          : operation === undefined
+            ? "missing"
+            : "other";
+    }
+    if (
+      params.name === "inspect-instance" ||
+      params.name === "update-text" ||
+      params.name === "set-text-content"
+    ) {
+      const fingerprint = getInstanceFingerprint(params.arguments.instanceId);
+      if (fingerprint !== undefined) {
+        args.instanceFingerprint = fingerprint;
+      }
+    }
     if (
       params.name === "components.search" &&
       typeof params.arguments.brief === "string"
@@ -277,6 +337,15 @@ export const getMcpTraceRequest = (
   return { id, call };
 };
 
+const evaluatedWorkflows = new Set([
+  "general",
+  "design-input",
+  "font-assets",
+  "markdown-blog",
+  "authenticated-page",
+  "content-block-source",
+]);
+
 export const getMcpTraceResponse = (
   value: unknown,
   pending: Map<JsonRpcId, BoundedMcpCall>,
@@ -300,6 +369,7 @@ export const getMcpTraceResponse = (
     (isPlainRecord(result) && result.isError === true)
       ? (true as const)
       : undefined;
+  const { guideInputShape, ...callWithoutInputShape } = call;
   const errorCode =
     isError === true ? getBoundedErrorCode(value, result) : undefined;
   const errorIssues =
@@ -308,11 +378,25 @@ export const getMcpTraceResponse = (
     isPlainRecord(result) && isPlainRecord(result.structuredContent)
       ? result.structuredContent
       : undefined;
-  const formData =
-    call.name === "forms.simulate-submission" &&
-    isPlainRecord(structuredContent?.data)
-      ? structuredContent.data
-      : undefined;
+  const data = isPlainRecord(structuredContent?.data)
+    ? structuredContent.data
+    : undefined;
+  let guide: BoundedMcpCall["guide"];
+  if (call.name === "meta.guide" && isPlainRecord(data?.routing)) {
+    const { workflow } = data.routing;
+    const { taskScope } = data;
+    guide = {
+      workflow:
+        typeof workflow === "string" && evaluatedWorkflows.has(workflow)
+          ? workflow
+          : "other",
+      taskScope:
+        taskScope === "focused-page-change" || taskScope === "visual-change"
+          ? taskScope
+          : "other",
+    };
+  }
+  const formData = call.name === "forms.simulate-submission" ? data : undefined;
   const formStatus: BoundedMcpCall["formStatus"] =
     typeof formData?.success === "boolean" ? "submitted" : undefined;
   const formState: BoundedMcpCall["formState"] =
@@ -340,7 +424,10 @@ export const getMcpTraceResponse = (
       ? (true as const)
       : undefined;
   return {
-    ...call,
+    ...callWithoutInputShape,
+    ...(isError === true && guideInputShape !== undefined
+      ? { guideInputShape }
+      : {}),
     durationMs: Math.max(0, Math.round(completedAtMs - call.startedAtMs)),
     responseBytes: getJsonBytes(value),
     ...(planned === undefined ? {} : { planned }),
@@ -348,6 +435,7 @@ export const getMcpTraceResponse = (
     ...(isError === undefined ? {} : { isError }),
     ...(errorCode === undefined ? {} : { errorCode }),
     ...(errorIssues === undefined ? {} : { errorIssues }),
+    ...(guide === undefined ? {} : { guide }),
     ...(formStatus === undefined ? {} : { formStatus }),
     ...(formState === undefined ? {} : { formState }),
   };

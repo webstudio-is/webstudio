@@ -8,6 +8,7 @@ import env from "~/env/env.server";
 type GitHubIssue = {
   number: number;
   html_url: string;
+  body?: string | null;
 };
 
 type GitHubSearchResponse = {
@@ -22,6 +23,18 @@ const getReportMarker = (deduplicationKey: string) =>
 
 const formatItems = (items: readonly string[]) =>
   items.map((item, index) => `${index + 1}. ${item}`).join("\n");
+
+const formatContribution = (
+  contribution: NonNullable<IssueReportInput["contribution"]>
+) => {
+  const fence = "`".repeat(
+    Math.max(
+      3,
+      ...[...contribution.patch.matchAll(/`+/g)].map(([run]) => run.length + 1)
+    )
+  );
+  return `## Proposed fix\n\nBase commit: \`${contribution.baseCommit}\`\n\n### Reproduction\n\n${contribution.reproduction}\n\n### Tests\n\n${contribution.tests}\n\n### Patch\n\n${fence}diff\n${contribution.patch}\n${fence}`;
+};
 
 const formatRuntime = (runtime: IssueReportInput["runtime"]) =>
   [
@@ -135,6 +148,7 @@ const formatFailureDiagnostics = (runtime: IssueReportInput["runtime"]) => {
 export const formatIssueReport = ({
   agent,
   category,
+  contribution,
   deduplicationKey,
   report,
   runtime,
@@ -189,6 +203,7 @@ ${formatFailureDiagnostics(runtime)}
 ## Acceptance criteria
 
 ${formatItems(report.acceptanceCriteria)}
+${contribution === undefined ? "" : `\n${formatContribution(contribution)}\n`}
 `;
 
 const requestGitHub = async <Result>({
@@ -301,8 +316,20 @@ export const publishIssueReport = async (
     request,
     token,
   });
-  const existing = search.items?.[0];
+  const marker = `${getReportMarker(input.deduplicationKey)}\n`;
+  const existing = search.items?.find((issue) =>
+    issue.body?.startsWith(marker)
+  );
   if (existing !== undefined) {
+    if (input.contribution !== undefined) {
+      await requestGitHub({
+        method: "POST",
+        path: `/repos/${reportRepository}/issues/${existing.number}/comments`,
+        request,
+        token,
+        body: { body: formatContribution(input.contribution) },
+      });
+    }
     return {
       status: "existing",
       issueNumber: existing.number,

@@ -72,9 +72,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }} # tag name
-      - uses: ./.github/actions/submodules-checkout
-        with:
-          submodules-ssh-key: ${{ secrets.PRIVATE_GITHUB_DEPLOY_TOKEN }}
 
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
@@ -134,9 +131,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }} # tag name
-      - uses: ./.github/actions/submodules-checkout
-        with:
-          submodules-ssh-key: ${{ secrets.PRIVATE_GITHUB_DEPLOY_TOKEN }}
       - uses: ./.github/actions/ci-setup
 
       - name: Verify exact published CLI against baseline

@@ -17,21 +17,34 @@ export const propsPopoverContent: Record<string, PropMeta> = {
     type: "string",
     defaultValue: "center",
     options: ["center", "start", "end"],
+    description:
+      "The popover stays centered on the trigger. Changing this setting has no effect.",
   },
   alignOffset: {
     required: false,
     control: "number",
     type: "number",
-    description:
-      "The offset in pixels from the “start“ or “end“ alignment options.",
+    description: "This offset has no effect because the popover is centered.",
   },
-  arrowPadding: { required: false, control: "number", type: "number" },
-  avoidCollisions: { required: false, control: "boolean", type: "boolean" },
+  arrowPadding: {
+    required: false,
+    control: "number",
+    type: "number",
+    description:
+      "This setting has no effect because the component has no arrow.",
+  },
+  avoidCollisions: {
+    required: false,
+    control: "boolean",
+    type: "boolean",
+    description: "Adjust the position to keep the content in view.",
+  },
   hideWhenDetached: {
     required: false,
     control: "boolean",
     type: "boolean",
     defaultValue: true,
+    description: "Hide the content when the trigger is out of view.",
   },
   side: {
     required: false,
@@ -53,12 +66,16 @@ export const propsPopoverContent: Record<string, PropMeta> = {
     control: "radio",
     type: "string",
     options: ["partial", "always"],
+    description:
+      "Choose whether the content can move away from the trigger to stay in view.",
   },
   updatePositionStrategy: {
     required: false,
     control: "radio",
     type: "string",
     options: ["always", "optimized"],
+    description:
+      "Choose whether to update the position as needed or on every animation frame.",
   },
 };
 export const propsPopoverClose: Record<string, PropMeta> = {};

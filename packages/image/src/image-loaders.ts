@@ -1,4 +1,5 @@
 import warnOnce from "warn-once";
+import { isAbsoluteUrl } from "@webstudio-is/sdk";
 import { allSizes, type ImageLoader } from "./image-optimize";
 
 const NON_EXISTING_DOMAIN = "https://a3cbcbec-cdb1-4ea4-ad60-43c795308ddc.ddc";
@@ -72,7 +73,10 @@ export type VideoLoader = (options: { src: string }) => string;
 
 export const wsVideoLoader: VideoLoader = ({ src }) => {
   if (src.startsWith("/cgi/asset/")) {
-    src = src.slice("/cgi/asset/".length);
+    return `/cgi/video/${src.slice("/cgi/asset/".length)}`;
+  }
+  if (src.startsWith("/") || isAbsoluteUrl(src)) {
+    return src;
   }
   return `/cgi/video/${src}`;
 };

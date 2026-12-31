@@ -1,3 +1,5 @@
+import { showAttribute } from "@webstudio-is/react-sdk";
+import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 import {
   builderNamespaces,
   pageCopyNamespaces,
@@ -5,6 +7,8 @@ import {
   type BuilderNamespace,
 } from "./contracts/namespaces";
 import {
+  elementComponent,
+  getHtmlTagFromInstance,
   getInputJsonSchemaMetadata,
   getInputJsonSchemaProperties,
   getFileExtension,
@@ -14,6 +18,8 @@ import {
   ROOT_INSTANCE_ID,
   toInputJsonSchemaObject,
   type WsComponentMeta,
+  type PropMeta,
+  type WebstudioFragment,
   type ContentBlockDiagnostic,
   type InputJsonSchema,
   type InputJsonSchemaValue,
@@ -78,6 +84,8 @@ import {
   ReadResourceRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
+import { getInstancePropsMetas, getInitialPropNames } from "./runtime/props";
+import { getContentModePropNamesByTag } from "./runtime/content-mode-capabilities";
 import { readProjectBuildDoc } from "./docs";
 import type { ComponentTemplateRegistry } from "./runtime/component-template";
 import {
@@ -90,6 +98,7 @@ import {
   parseComponentEdge,
 } from "./runtime/components";
 import { getInputSchemaMetadata } from "./contracts/input-schema";
+import { formActionExample } from "./runtime/form-actions";
 import { insertCollectionInput } from "./runtime/collection";
 import {
   isComponentAvailableForDocumentType,
@@ -105,6 +114,7 @@ import {
   getValidationIssues,
   getZodValidationIssues,
   semanticValidationIssuesJsonSchema,
+  throwBuilderRuntimeError,
   throwBuilderValidationError,
   type SemanticValidationIssue,
 } from "./runtime/errors";
@@ -635,9 +645,35 @@ const insertCollectionMcpInput = insertCollectionInput
     "Create a Collection, bind its complete iterable, and insert one repeated-item Webstudio JSX fragment atomically. Internal item parameters are generated automatically."
   );
 
+const sourceSelection = {
+  animationId: z.string().optional(),
+  stateMachine: z.string().optional(),
+  artboard: z.string().optional(),
+};
+const componentSource = z.union([
+  z.strictObject({
+    shader: z.string(),
+    parameterOverrides: z.record(z.string(), z.unknown()).optional(),
+  }),
+  z.strictObject({
+    parameters: z.string(),
+    code: z.string().optional(),
+  }),
+  z.strictObject({ assetId: z.string().min(1), ...sourceSelection }),
+  z.strictObject({ url: z.url(), ...sourceSelection }),
+]);
+export type ComponentSource = z.infer<typeof componentSource>;
+
+export class UnsupportedComponentSourceError extends Error {
+  readonly code = "UNSUPPORTED_COMPONENT_SOURCE";
+}
+
 const componentInputSchema = {
   ...emptyInputSchema,
   properties: {
+    tag: { type: "string", minLength: 1 },
+    includeAttributes: { type: "boolean" },
+    source: getInputSchemaMetadata(componentSource).inputJsonSchema,
     component: {
       type: "string",
       description:
@@ -686,6 +722,12 @@ const componentCoverageInsertNextInputSchema = {
       type: "string",
       description:
         "Optional exact missing root/template component id to insert. When omitted, the first missing root/template component is inserted.",
+    },
+    rootStyleConflictResolution: {
+      type: "string",
+      enum: ["ours", "theirs", "keepBoth"],
+      description:
+        'How to resolve conflicting Global Root @keyframes when inserting a component template: "ours" keeps existing target definitions, "theirs" uses incoming definitions, "keepBoth" renames conflicting incoming @keyframes.',
     },
   },
   required: ["parentInstanceId"],
@@ -1854,6 +1896,12 @@ const screenshotInputSchema = {
       description:
         "Page readiness event to wait for before capture: commit, domcontentloaded, load, or networkidle.",
     },
+    waitForWebGL: {
+      type: "string",
+      minLength: 1,
+      description:
+        "CSS selector for the element that contains the WebGL2 canvas. Scroll it into view and wait for a linked program before capture.",
+    },
     waitForSelector: {
       type: "string",
       description: "CSS selector that must exist before capture.",
@@ -1935,6 +1983,7 @@ const responsiveScreenshotInputSchema = {
     browser: screenshotInputSchema.properties.browser,
     waitUntil: screenshotInputSchema.properties.waitUntil,
     waitForSelector: screenshotInputSchema.properties.waitForSelector,
+    waitForWebGL: screenshotInputSchema.properties.waitForWebGL,
     waitForFonts: screenshotInputSchema.properties.waitForFonts,
     waitForTimeout: screenshotInputSchema.properties.waitForTimeout,
     timeout: screenshotInputSchema.properties.timeout,
@@ -2546,6 +2595,18 @@ export const mcpArgumentExamples: Record<
       parentInstanceId: "parent-id",
       component: "@webstudio-is/sdk-components-react-radix:Switch",
     },
+    {
+      parentInstanceId: "parent-id",
+      component: "@webstudio-is/sdk-components-react-radix:Dialog",
+      rootStyleConflictResolution: "keepBoth",
+    },
+  ],
+  "insert-html": [
+    {
+      parentInstanceId: "parent-id",
+      html: '<style>@keyframes card-pop { from { opacity: 0; } to { opacity: 1; } } .card { animation: card-pop 300ms ease-out; }</style><div class="card">Hello</div>',
+      rootStyleConflictResolution: "keepBoth",
+    },
   ],
   "extract-slot": [
     {
@@ -2666,6 +2727,21 @@ export const mcpArgumentExamples: Record<
         },
       ],
     },
+    {
+      updates: [
+        {
+          instanceId: "form-id",
+          name: "action",
+          type: "json",
+          value: formActionExample,
+        },
+      ],
+    },
+    {
+      updates: [
+        { instanceId: "form-id", name: "action", type: "json", value: [] },
+      ],
+    },
   ],
   "bind-props": [
     {
@@ -2694,6 +2770,13 @@ export const mcpArgumentExamples: Record<
       names: ["--color-primary", "--color-accent", "--space-card"],
       force: true,
     },
+  ],
+  "list-keyframes": [{ breakpoint: "base", withUsage: true, verbose: true }],
+  "rename-keyframes": [{ oldName: "fade-in", newName: "fade-up" }],
+  "delete-keyframes": [
+    { names: ["fade-in"] },
+    { names: ["fade-in"], breakpoint: "mobile" },
+    { names: ["fade-in"], force: true },
   ],
   "create-variable": [
     {
@@ -2729,6 +2812,16 @@ export const mcpArgumentExamples: Record<
     },
   ],
   "create-resource": [
+    {
+      resource: {
+        name: "Submit",
+        method: "post",
+        url: "https://api.example.com/submit",
+        headers: [],
+      },
+      scopeInstanceId: "form-id",
+      exposeAsDataSource: true,
+    },
     {
       resource: {
         name: "Posts",
@@ -2984,13 +3077,37 @@ export const mcpArgumentExamples: Record<
       limit: 20,
     },
   ],
+  "get-styles": [
+    { instanceIds: ["instance-id"], verbose: true },
+    {
+      instanceIds: [":root"],
+      propertyFilter: "@keyframes ",
+      verbose: true,
+    },
+    {
+      instanceIds: [":root"],
+      property: "@keyframes bounce",
+      verbose: true,
+    },
+  ],
   "update-styles": [
     {
       updates: [
         {
           instanceId: "instance-id",
-          property: "color",
-          value: { type: "keyword", value: "red" },
+          css: "color: red;",
+        },
+      ],
+    },
+    {
+      updates: [
+        {
+          instanceId: ":root",
+          css: "@keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-20px); } }",
+        },
+        {
+          instanceId: "instance-id",
+          css: "animation: bounce 1s ease-in-out infinite;",
         },
       ],
     },
@@ -4328,6 +4445,7 @@ type DestructiveConfirmation = {
 type ProjectSessionMcpMeta = {
   session?: ReturnType<typeof serializeProjectSessionMeta>;
   next?: string[];
+  recipe?: ReturnType<typeof emptyTextRecipe>;
   confirmation?: DestructiveConfirmation;
 };
 
@@ -4633,6 +4751,7 @@ const capabilityAreas = [
       "inspect-instance",
       "insert-fragment",
       "insert-fragment-verified",
+      "insert-html",
       "insert-component",
       "move-instance",
       "clone-instance",
@@ -4649,7 +4768,7 @@ const capabilityAreas = [
   },
   {
     area: "styles",
-    goal: "Read and change styles, design tokens, CSS variables, and breakpoints.",
+    goal: "Read and change styles, design tokens, CSS variables, keyframes, and breakpoints.",
     tools: [
       "get-styles",
       "list-tag-styles",
@@ -4671,6 +4790,9 @@ const capabilityAreas = [
       "define-css-variable",
       "delete-css-variable",
       "rewrite-css-variable-refs",
+      "list-keyframes",
+      "rename-keyframes",
+      "delete-keyframes",
       "list-breakpoints",
       "create-breakpoint",
       "update-breakpoint",
@@ -4750,7 +4872,8 @@ const getOptionalStringInput = (
   }
   const value = input[field];
   if (typeof value !== "string") {
-    throw new Error(
+    return throwBuilderRuntimeError(
+      "INVALID_INPUT",
       `${toolName} input.${field} must be a string when provided. Received ${
         Array.isArray(value) ? "array" : typeof value
       }.`
@@ -4848,8 +4971,25 @@ const getToolNamesInput = (input: unknown) => {
   });
 };
 
-const getComponentInput = (input: unknown) =>
-  getRequiredStringInput(input, "component", "components.get");
+const getComponentInput = (input: unknown) => {
+  const component = getRequiredStringInput(
+    input,
+    "component",
+    "components.get"
+  );
+  const tag =
+    component === elementComponent &&
+    getOptionalStringInput(input, "tag", "components.get");
+  return {
+    component,
+    ...(tag && { tag }),
+    includeAttributes: getOptionalBooleanInput(
+      input,
+      "includeAttributes",
+      "components.get"
+    ),
+  };
+};
 
 const registryListSources = ["all", "component", "template"] as const;
 type RegistryListSource = (typeof registryListSources)[number];
@@ -5232,6 +5372,25 @@ const getCoverageInsertNextInput = (input: unknown) => {
     "component",
     "components.coverage-insert-next"
   );
+  const rawRootStyleConflictResolution = getOptionalStringInput(
+    input,
+    "rootStyleConflictResolution",
+    "components.coverage-insert-next"
+  );
+  const rootStyleConflictResolution =
+    rawRootStyleConflictResolution === ""
+      ? undefined
+      : rawRootStyleConflictResolution;
+  if (
+    rootStyleConflictResolution !== undefined &&
+    rootStyleConflictResolution !== "ours" &&
+    rootStyleConflictResolution !== "theirs" &&
+    rootStyleConflictResolution !== "keepBoth"
+  ) {
+    throw new Error(
+      'components.coverage-insert-next input.rootStyleConflictResolution must be one of "ours", "theirs", or "keepBoth".'
+    );
+  }
   return {
     ...statusInput,
     parentInstanceId: getRequiredStringInput(
@@ -5240,6 +5399,7 @@ const getCoverageInsertNextInput = (input: unknown) => {
       "components.coverage-insert-next"
     ),
     component: component === "" ? undefined : component,
+    rootStyleConflictResolution,
   };
 };
 
@@ -5616,11 +5776,16 @@ const filterCapabilities = (tools: readonly ProjectSessionMcpTool[]) => {
   return capabilities;
 };
 
+export const issueFixContributionGuidance = readProjectBuildDoc(
+  "issue-fix-contribution"
+).trim();
+
 const startupGuidance = [
   "For any multi-step authoring task, first call meta.guide with the user's objective and follow its proportional workflow. Small corrections stop after focused assertions. Never start preview, screenshots, diffs, OCR, or rendered audits automatically: ask whether the user wants visual verification unless they explicitly requested it.",
   "Mutation responses can include meta.next. Follow non-visual steps before reporting completion. A visual-consent step pauses the visual workflow until the user opts in; if they decline, stop after the listed focused or static checks.",
   "Every local-capable mutation exposes dryRun. Destructive delete, replace, and replace-all calls plan first; review the transaction, ask the user to confirm, then retry the unchanged call with confirmDestructive: true and meta.confirmation.token. Never retry blindly because changed input, version, or plan invalidates the short-lived token.",
   readProjectBuildDoc("mcp-startup-guidance").trim(),
+  issueFixContributionGuidance,
 ].join("\n\n");
 const formatExpressionMethods = (methods: ReadonlySet<string>) =>
   [...methods]
@@ -5670,15 +5835,45 @@ const getComponentStateUsage = (
     .join(", ")}.`;
 };
 
+const playerGuidance =
+  'Use bind-props with mode "read" to bind a setting to a named animation in an ancestor Animation Group. For a group labeled Animation Group Outer and an animation named Fade, use animationGroupOuter.Fade.progress. A Slot starts a separate scope. Progress uses a default while browser timing is unavailable, including offscreen. With the default starting iteration, it is 0 for forward and 1 for reverse. For a fractional start with non-linear easing, it is 0 until browser timing is available. Current iteration and overall progress can be undefined; play state defaults to idle. Live easing can take progress outside 0–1.';
+
+const nestedPropertyGuidance =
+  'Use components.get to find the property path and inspect-instance to check for an existing row. In one update-props batch, set <prop>-<id>-path to the path with type "string[]" and <prop>-<id>-value to a fixed value or a read expression. Reuse the row ID when editing. For example, set parameterOverrides-a-path to ["amount"] and parameterOverrides-a-value to animationGroupOuter.Fade.progress with type "expression" and mode "read". To remove the row, delete both props with delete-props.';
+
+const missingPropertyGuidance =
+  "If the Builder shows “This property is not available in the selected file.”, inspect the current source with components.get and compare the saved property path with the returned properties before changing the row.";
+
 const animationComponentGuidanceByComponent = new Map<string, string>([
+  [
+    "Rive",
+    `${playerGuidance} ${nestedPropertyGuidance} Call components.get with source.assetId or source.url. Include source.artboard and source.stateMachine to discover modelProperties and stateMachineInputs. Set each property with update-props or bind its value with bind-props. For a number from 0 to 100, use animationGroupOuter.Fade.progress * 100. Leave controls enabled so visitors can pause playback. ${missingPropertyGuidance}`,
+  ],
+  [
+    "Video",
+    `${playerGuidance} Bind progress to seek from 0 to 1. For normal playback, leave progress unset and bind paused to a boolean. True pauses, false plays. Omit both to use autoPlay.`,
+  ],
+  [
+    "Shader",
+    `${playerGuidance} ${nestedPropertyGuidance} Generate the GLSL and its parameters JSON together. To inspect a still frame, set speed to 0 and frame to the time in milliseconds. After visual verification is approved, call screenshot with the page path and waitForWebGL set to the Shader’s CSS selector, then inspect the PNG. Choose a shader from props.shader.options. For a built-in effect, call components.get with source.shader set to its name to discover parameterOverrides. For File, set src to a .frag asset reference or URL. Keep inputs in parameters. Pass the same JSON string as source.parameters to components.get to discover controls without fetching the file. For Inline, set code to a complete GLSL ES 3.00 fragment shader with #version 300 es, float precision, an out vec4 and main(). Use gl_FragCoord.xy / u_resolution, u_time in seconds and u_pixelRatio. Set parameters to a JSON string mapping names to floats, booleans, vectors, matrices or image URLs. Bind individual parameterOverrides values to expressions. To move through three seconds of shader time, set speed to 0 and bind frame to animationGroupOuter.Fade.progress * 3000. Frame uses milliseconds.`,
+  ],
+  [
+    "Lottie",
+    `${playerGuidance} ${nestedPropertyGuidance} To check which player Auto will use for a Lottie file, call components.get with the file as source. For a .lottie file with multiple animations, include animationId in source to check a specific animation. The Player description reports the selection and, when available, the compatibility reason. Include source.stateMachine to inspect inputs. Bind progress to seek through the selected frame range, or leave progress unset and bind isPaused to a boolean. True pauses, false plays. Use animationId to choose a clip. Bind inputs and slots independently. ${missingPropertyGuidance}`,
+  ],
   [
     "@webstudio-is/sdk-components-animation:AnimateChildren",
     [
       "Animation Group is the root animation controller. Put the instances to animate directly inside it, or put Text Animation, Stagger Animation, or Video Animation directly inside it.",
+      playerGuidance,
+      "Use `animationGroupOuter.Fade.progress` in a read-only prop or text binding inside a group labeled Animation Group Outer with a named Fade animation. Each animated child has its own values. Slots reset the scope. Other fields are `currentIteration`, `overallProgress` and `playState`.",
       'Set the action prop to an animationAction. Use type:"view" for visibility-driven entry/exit animations and type:"scroll" for scroll-progress animations.',
+      'To switch an Animation Group timeline, send {"instanceId":"GROUP_ID","name":"action","type":"animationTimeline","value":"scroll"} in update-props updates. Use "view" to switch back. Changing the timeline keeps animations and shared settings, and clears ranges and timeline-specific settings.',
       "For view actions, common settings are axis, subject, insetStart, insetEnd, isPinned, debug, and animations. Use subject only when another element should drive progress.",
       "For scroll actions, common settings are axis, source (nearest, root, or closest), isPinned, debug, and animations.",
-      'Each animation needs keyframes; timing is optional and defaults to {}. In keyframes[].styles, use CSS property names with raw CSS strings such as transform:"translateX(-75%)"; update-props parses them into Webstudio style data. Timing can use rangeStart/rangeEnd, fill, easing, duration, delay, and iterations. Duration makes Range End unnecessary because duration defines when the animation ends.',
+      'Each animation can either reference a Global Root @keyframes definition by setting keyframeName (resolved across matching breakpoints at runtime, matching CSS cascade) or provide inline keyframes; timing is optional and defaults to {} (in both update-props and insert-fragment JSX). In keyframes[].styles, use CSS property names with raw CSS strings such as transform:"translateX(-75%)"; they are parsed into Webstudio style data. Individual stops before the final stop may also set a valid single CSS easing in keyframes[].easing (such as "ease-out", "cubic-bezier(0.2, 0.8, 0.2, 1)", "steps(4, end)", or "var(--ease)"); final-stop easing is stripped automatically. Timing can use rangeStart/rangeEnd, fill, easing, duration, delay, iterations and smoothing. For scroll or view tracking, set timing.smoothing to a nonnegative time such as {"type":"unit","value":300,"unit":"ms"} or a time variable such as {"type":"var","value":"lag"}. Omit it or use zero for direct tracking. Fixed duration and reduced motion bypass smoothing. Duration makes Range End unnecessary because duration defines when the animation ends.',
+      "Animation Group timing supports direction, end delay, iteration start, composite and scroll smoothing. Each keyframe also can set composite and easing. The existing Global Root keyframe selector remains in the Keyframes row.",
+      "Reduced motion: Animation Group entries are off by default under prefers-reduced-motion: reduce for duration, scroll, and view timelines; do not assume automatic fade or motion-property stripping. Check and reuse existing Global Root @keyframes with list-keyframes first. For a reusable alternative, define a Global Root @keyframes variant for the same name on a prefers-reduced-motion:reduce breakpoint using standard CSS in update-styles; it replaces that definition across all widths for both CSS and Animation Group. For a one-off Animation Group alternative, use structured JSON in update-props (type: animationAction) with an entry enabled only on the reduced-motion breakpoint (enabled: [[baseBreakpointId, false], [reducedBreakpointId, true]]). An explicit false at the reduced-motion breakpoint always wins.",
       'Use fill:"backwards" for in animations from animation styles to canvas styles, and fill:"forwards" for out animations from canvas styles to animation styles.',
       "Direct child animations expose --index and --total to support staggered formulas such as calc(var(--index) * 20%).",
       "For polished pages, design the instance's normal canvas styles as the final state, then set the Animation Group keyframes to the starting or ending animated state.",
@@ -5707,9 +5902,7 @@ const animationComponentGuidanceByComponent = new Map<string, string>([
   [
     "@webstudio-is/sdk-components-animation:VideoAnimation",
     [
-      "Video Animation must be a direct child of Animation Group. Prefer insert-component for Video Animation so Webstudio inserts the required Video child template.",
-      "Put a Video component inside Video Animation and configure its video asset/source on that child.",
-      "Settings: timeline boolean. When enabled, the child Video receives timeline/progress data from the Animation Group; when disabled, visibility/progress still comes from the group.",
+      "For new videos, bind progress or paused directly on Video. Existing Video Animation wrappers still support timeline. Keep Video directly inside the wrapper and the wrapper directly inside Animation Group.",
       "Use an Animation Group view action such as rangeStart cover 0% and rangeEnd cover 100% for scroll-linked video progress examples.",
       "Use short, seek-friendly videos for smooth scroll-linked playback.",
     ].join(" "),
@@ -6061,7 +6254,7 @@ const listRegistryItems = ({
   };
 };
 
-const getTemplateRootComponent = (
+const getTemplateRootInstance = (
   templates: ComponentTemplateRegistry,
   name: string
 ) => {
@@ -6070,8 +6263,58 @@ const getTemplateRootComponent = (
     template?.children.length === 1 ? template.children[0] : undefined;
   return child?.type === "id"
     ? template?.instances.find((instance) => instance.id === child.value)
-        ?.component
     : undefined;
+};
+
+const createPageRecipe = {
+  tool: "create-page",
+  input: { name: "<page-name>", path: "/<page-path>" },
+};
+
+const searchFormGuidance =
+  "For a search form, remove unrelated required fields or make them optional so visitors can submit only the search term.";
+
+const emptyTextRecipe = (instanceId: string) => ({
+  childCount: 0,
+  tool: "set-text-content",
+  input: { operation: "set", instanceId, text: "<text>" },
+});
+
+const textElementTags = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6"]);
+
+const formTemplateRecipe = {
+  searchForm: {
+    tool: "update-props",
+    input: {
+      updates: [
+        {
+          instanceId: "<insert.rootInstanceIds[0]>",
+          name: "action",
+          type: "json",
+          value: [],
+        },
+        {
+          instanceId: "<insert.fieldInstanceIds.name>",
+          name: "name",
+          type: "string",
+          value: "q",
+        },
+        {
+          instanceId: "<insert.fieldInstanceIds.name>",
+          name: "type",
+          type: "string",
+          value: "search",
+        },
+        ...["email", "subject", "message"].map((name) => ({
+          instanceId: `<insert.fieldInstanceIds.${name}>`,
+          name: "required",
+          type: "boolean",
+          value: false,
+        })),
+      ],
+    },
+  },
+  emptyText: emptyTextRecipe("<empty-instance-id>"),
 };
 
 const getTemplateDetails = (input: unknown) => {
@@ -6092,8 +6335,8 @@ const getTemplateDetails = (input: unknown) => {
     items.find(
       (candidate) =>
         candidate.meta.source === "template" &&
-        getTemplateRootComponent(templates, candidate.meta.component) ===
-          requested
+        getTemplateRootInstance(templates, candidate.meta.component)
+          ?.component === requested
     );
   if (item === undefined) {
     return {
@@ -6106,13 +6349,40 @@ const getTemplateDetails = (input: unknown) => {
   const template = templates.get(item.meta.component);
   const formUsage =
     item.meta.component === "form"
-      ? " The Form template adds formProgress: status is idle or pending, loaded and total start at 0 and measure bytes for the whole request; total 0 means unknown. Files contain id, fieldName, name, size, and type without per-file transfer counts. Find its ID with list-variables and read webstudio://project/expressions before binding the editable Progress container or its children with bind-props; style them with update-styles. Browser submission supplies live progress; forms.simulate-submission and preview.submit-form report only final outcomes."
+      ? ` ${searchFormGuidance} The Form template adds formProgress: status is idle or pending, loaded and total start at 0 and measure bytes for the whole request; total 0 means unknown. Files contain id, fieldName, name, size, and type without per-file transfer counts. Find its ID with list-variables and read webstudio://project/expressions before binding the editable Progress container or its children with bind-props; style them with update-styles. Browser submission supplies live progress; forms.simulate-submission and preview.submit-form report only final outcomes.`
       : "";
   return {
     found: true,
+    usage: `Use insert-component with component "${item.meta.insert.component}" when you want Webstudio to insert this registered template automatically. The files entry is the shadcn-compatible registry:file representation of the same template payload.${formUsage}`,
+    recipe: {
+      parentPage: {
+        onlyIfTargetUnknown: true,
+        tool: "list-pages",
+        input: {},
+        createIfMissingAndRequested: createPageRecipe,
+      },
+      insert: {
+        tool: "insert-component",
+        input: {
+          component: item.meta.insert.component,
+          ...(item.meta.insert.component === elementComponent
+            ? { tag: item.meta.insert.firstInstance.tag }
+            : {}),
+          parentInstanceId: "<parent-instance-id>",
+        },
+      },
+      discoverChildren: {
+        tool: "list-instances",
+        input: {
+          rootInstanceId: "<insert.rootInstanceIds[0]>",
+          limit: 100,
+          verbose: true,
+        },
+      },
+      ...(item.meta.component === "form" ? formTemplateRecipe : {}),
+    },
     ...item,
     template: template?.template,
-    usage: `Use insert-component with component "${item.meta.insert.component}" when you want Webstudio to insert this registered template automatically. The files entry is the shadcn-compatible registry:file representation of the same template payload.${formUsage}`,
   };
 };
 
@@ -6434,8 +6704,12 @@ const getComponentCoverageInsertNext = async ({
   executeOperation: ExecuteMcpOperation;
   dryRun: boolean;
 }) => {
-  const { parentInstanceId, component, ...statusInput } =
-    getCoverageInsertNextInput(input);
+  const {
+    parentInstanceId,
+    component,
+    rootStyleConflictResolution,
+    ...statusInput
+  } = getCoverageInsertNextInput(input);
   const definedStatusInput = Object.fromEntries(
     Object.entries(statusInput).filter(([, value]) => value !== undefined)
   );
@@ -6503,6 +6777,9 @@ const getComponentCoverageInsertNext = async ({
       parentInstanceId:
         selectedRoot === undefined ? partParentInstanceId : parentInstanceId,
       component: selected.component,
+      ...(rootStyleConflictResolution === undefined
+        ? {}
+        : { rootStyleConflictResolution }),
     },
     dryRun,
   });
@@ -6673,6 +6950,14 @@ const findComponents = async (
   return {
     usage:
       "Search results are ranked, compact, and paged. Standalone/template roots are ranked before child parts. Multi-word searches match any meaningful token. Prefer insert-fragment for authored/styled sections. Use insert-component with insertWith/component only when inserting one standalone template/component. For component details, call components.get with component. For registry-only template results, call templates.get with the returned template id.",
+    ...(pagedComponents[0]?.template === undefined
+      ? {}
+      : {
+          inspectTemplate: {
+            tool: "templates.get",
+            input: { template: pagedComponents[0].template },
+          },
+        }),
     query: brief,
     count: pagedComponents.length,
     totalCount: components.length,
@@ -6689,7 +6974,63 @@ const findComponents = async (
   };
 };
 
-const getComponentDetails = (component: string) => {
+const getComponentProps = (
+  query: ReturnType<typeof getComponentInput>,
+  template: WebstudioFragment | undefined,
+  component = query.component
+) => {
+  const instance = template?.instances.find(
+    (item) => item.component === component
+  );
+  const tag =
+    query.tag ??
+    getHtmlTagFromInstance({
+      instance: instance ?? {
+        type: "instance",
+        id: "",
+        component,
+        children: [],
+      },
+      metas: componentMetas,
+      props: new Map(template?.props.map((prop) => [prop.id, prop])),
+    });
+  const meta = componentMetas.get(component);
+  const metas = getInstancePropsMetas(
+    meta,
+    tag,
+    tag === undefined
+      ? undefined
+      : getContentModePropNamesByTag(componentMetas).get(tag)
+  );
+  const initialProps = getInitialPropNames(meta, metas);
+  const props: Record<string, PropMeta & { hidden?: boolean }> = {};
+  for (const [name, prop] of metas) {
+    if (
+      query.includeAttributes ||
+      name === showAttribute ||
+      initialProps.has(name) ||
+      Object.hasOwn(meta?.props ?? {}, name)
+    ) {
+      props[name] = prop;
+    }
+  }
+  return {
+    initialProps: [...initialProps],
+    props,
+    ...(Object.keys(props).length < metas.size && {
+      moreAttributes: {
+        tool: "components.get",
+        mergeIntoInput: { includeAttributes: true },
+      },
+    }),
+  };
+};
+
+const getComponentDetails = (
+  query: ReturnType<typeof getComponentInput>,
+  choices?: PropOptions
+) => {
+  const { component } = query;
   const templates = getComponentTemplates();
   const entry = getComponentSummaryEntry({
     component,
@@ -6712,21 +7053,26 @@ const getComponentDetails = (component: string) => {
       }
       return (
         item.meta.component === component ||
-        getTemplateRootComponent(templates, item.meta.component) === component
+        getTemplateRootInstance(templates, item.meta.component)?.component ===
+          component
       );
     });
     if (templateItem !== undefined) {
       const template = templates.get(templateItem.meta.component)?.template;
-      const rootComponent = getTemplateRootComponent(
+      const rootComponent = getTemplateRootInstance(
         templates,
         templateItem.meta.component
-      );
+      )?.component;
       const rootMeta = componentMetas.get(rootComponent ?? "");
       return {
         found: true,
         component: rootComponent ?? templateItem.meta.component,
         ...templateItem,
-        props: rootMeta?.props ?? {},
+        ...getComponentProps(
+          query,
+          template,
+          rootComponent ?? templateItem.meta.component
+        ),
         states: rootMeta?.states ?? [],
         template,
         usage: `Use insert-component with component "${templateItem.meta.component}" to insert this template.`,
@@ -6739,13 +7085,56 @@ const getComponentDetails = (component: string) => {
         'Component id was not found in the known registry. Do not insert a guessed component id; use components.search, components.list, or templates.list to discover the exact id. For a native HTML element, use component "ws:element" with its "tag" property instead of inventing an id such as "ws:div".',
     };
   }
+  const settings = getComponentProps(query, templates.get(component)?.template);
+  const { props } = settings;
+  const additionalOptions: PropOptions = {};
+  for (const [name, choice] of Object.entries(choices ?? {})) {
+    let prop = props[name];
+    if (prop && choice.hidden) {
+      prop = { ...prop, hidden: true };
+      props[name] = prop;
+    }
+    if (prop && choice.description) {
+      prop = {
+        ...prop,
+        description: [prop.description, choice.description]
+          .filter(Boolean)
+          .join(" "),
+      };
+      props[name] = prop;
+    }
+    if (
+      prop?.control === "number" &&
+      choice.value !== undefined &&
+      Number.isFinite(Number(choice.value))
+    ) {
+      props[name] = { ...prop, defaultValue: Number(choice.value) };
+    }
+    if (prop?.control === "object" && choice.properties) {
+      props[name] = { ...prop, properties: choice.properties };
+    }
+    if (prop?.control === "select" && prop.options.length === 0) {
+      props[name] = {
+        ...prop,
+        options: choice.options,
+        defaultValue: choice.value,
+      };
+    } else if (choice.options.length > 0) {
+      additionalOptions[name] = { options: choice.options };
+    }
+  }
+  // Sources with their own fields (e.g. Rive) expose the full discovery map.
+  const sourceOptions =
+    choices && Object.keys(choices).some((name) => !Object.hasOwn(props, name))
+      ? choices
+      : additionalOptions;
   return {
     found: true,
     ...entry,
     description: meta.description,
     contentModel: meta.contentModel,
-    initialProps: meta.initialProps ?? [],
-    props: meta.props ?? {},
+    ...settings,
+    ...(Object.keys(sourceOptions).length > 0 && { sourceOptions }),
     states: meta.states ?? [],
     stateUsage,
     animationUsage,
@@ -7112,6 +7501,7 @@ const metaGoalGuides = [
   {
     id: "content-block-source",
     tools: [
+      "list-instances",
       "inspect-instance",
       "connect-content-block-source",
       "inspect-content-block-source",
@@ -7122,26 +7512,36 @@ const metaGoalGuides = [
       "audit",
     ],
     workflow: [
-      "Inspect the designed Content Block and its persistent header instances. Connect the Markdown or MDX Asset with connect-content-block-source, then inspect the source to get the actual document parameter name and scope.",
+      "Use supplied Content Block and header instance IDs when available. If the block ID is missing, find it with list-instances. If header IDs are missing, use inspect-instance on the block to find them. Connect the Markdown or MDX Asset with connect-content-block-source, then inspect the source to get the actual document parameter name and scope.",
       "Before changing frontmatter, bind every requested designed header text value directly to the document parameter with update-text and expressionBindingMode readwrite. Use exact frontmatter paths; keep fixed suffixes and labels as separate static text. Use bind-props only for component properties, not text children.",
       "Update frontmatter with update-content-block-frontmatter, preserving every existing property the user did not ask to change. Do not target MDX-rendered descendants with generic instance mutations.",
       "Reload the connected source, inspect the saved frontmatter and diagnostics, then run audit. Confirm each requested header value is still a direct writable binding and remains outside the MDX body.",
     ],
     recipe: {
+      targetDiscovery: {
+        tool: "inspect-instance",
+        onlyIfTargetUnknown: true,
+        input: { instanceId: "<block-instance-id>", include: ["children"] },
+      },
       executionOrder: [
-        { tool: "inspect-instance", calls: 1 },
         { tool: "connect-content-block-source", calls: 1 },
         { tool: "inspect-content-block-source", calls: 1 },
         {
           tool: "update-text",
           calls: "once per requested designed text field",
         },
-        { tool: "update-content-block-frontmatter", calls: 1 },
+        {
+          tool: "update-content-block-frontmatter",
+          calls: 1,
+          replacesAllProperties: true,
+        },
         { tool: "reload-content-block-source", calls: 1 },
         { tool: "inspect-content-block-source", calls: 1 },
-        { tool: "audit", calls: 1 },
+        { tool: "audit", calls: 1, input: { pagePath: "<page-path>" } },
       ],
       connectSource: {
+        blockInstanceId: "<block-instance-id>",
+        renderScope: "<stable-occurrence-key>",
         source: { type: "asset", assetId: "<md-or-mdx-asset-id>" },
       },
       designedTextBinding: {
@@ -7298,8 +7698,14 @@ const metaGoalGuides = [
         tool: "upload-assets",
         input: {
           assetsDir: ".webstudio/assets",
-          assetFields: ["name", "type", "format", "meta"],
-          excludedAssetFields: ["path"],
+          assets: [
+            {
+              name: "<filename>.woff2",
+              type: "font",
+              format: "woff2",
+              meta: { family: "<font-family>", style: "normal", weight: 400 },
+            },
+          ],
         },
       },
       audit: { tool: "audit", input: {} },
@@ -7322,7 +7728,7 @@ const metaGoalGuides = [
     workflow: [
       "The guide and MCP handshake already provide the required tool schemas. Do not call meta.index or meta.get-more-tools for this workflow.",
       "Interpret the supplied design before mutating: identify page sections, responsive behavior, reusable patterns, assets, typography, color, spacing, and interaction states. Ask for missing source assets rather than inventing brand-critical content.",
-      "Before the first mutation, call inspect-design-context exactly once instead of calling list-pages, list-breakpoints, list-design-tokens, list-assets, or list-variables separately. Use one list-instances call only when needed to inspect a representative existing page pattern. Do not call get-styles: the bounded design context and optional focused instance result provide the reusable design-system evidence needed here without risking an oversized style dump. Reuse exact existing values, breakpoint ids, and patterns; do not create a parallel design system from approximate screenshot colors or spacing.",
+      'Before the first mutation, call inspect-design-context exactly once instead of calling list-pages, list-breakpoints, list-design-tokens, list-assets, or list-variables separately. Use one list-instances call only when needed to inspect a representative existing page pattern. When CSS keyframe motion is needed, inspect existing Global Root @keyframes with list-keyframes (or get-styles with instanceIds: [":root"], propertyFilter: "@keyframes ") and reuse a suitable existing :root @keyframes definition before authoring a new one on ":root". Otherwise the bounded design context and optional focused instance result provide the reusable design-system evidence needed here without risking an oversized style dump. Reuse exact existing values, breakpoint ids, and patterns; do not create a parallel design system from approximate screenshot colors or spacing.',
       "Call create-page exactly once and use its returned rootInstanceId as the insertion parent. Insert the complete semantic page in one fragment when practical, and use the insertion result's instanceIds for follow-up token attachments. Do not call list-instances after the first mutation to rediscover ids already returned by mutations.",
       "After insertion, call attach-design-token at least once with an exact existing style source id returned by inspect-design-context. Attach it where the shared typography, color, or other token is intended. Reusing only the token's current raw value creates a disconnected local copy.",
       "Create semantic editable structure with insert-fragment-verified using only lowercase HTML elements and literal text. Do not include inline styles or ws:style in the fragment; apply fixed CSS with update-styles after insertion. Do not improvise component names, expression syntax, or object-valued style expressions. Use assets for real imagery and text or controls for real content; do not flatten the design into one image or absolute-position every instance.",
@@ -7332,6 +7738,7 @@ const metaGoalGuides = [
       'Call insert-fragment-verified exactly once with {"pagePath":"/summer"} so insertion and persisted binding verification share one bounded call; do not guess a page id or alternate input shape. Treat its verification result as the structural and binding checkpoint before attaching tokens or applying fixed style/page updates. If post-commit verification reports an infrastructure failure, do not repeat the insertion; call verify-bindings separately for /summer. Later fixed-value mutations do not require another binding verification. Finish them before asking whether the user wants visual verification, unless they explicitly requested it. If they decline, run a focused static audit and stop without preview or screenshots. If they opt in, call verify-page-responsive once with path "/summer" and exactly the two supplied viewports, 1440x900 and 390x844. It starts or refreshes preview automatically, captures both viewports, and immediately runs the static page audit. Do not call preview.start, screenshot, screenshot.responsive, or audit separately, and do not add exploratory or intermediate captures. Do not mutate, rediscover, or repeat binding verification after this terminal verification begins. The screenshots are the rendered evidence and the bundled audit is the static evidence. Visual similarity is evidence, not permission to discard accessibility or project conventions.',
     ],
     recipe: {
+      createPage: createPageRecipe,
       insertion: { includeStyles: false },
       tokenReuse: {
         minimumAttachments: 1,
@@ -7368,7 +7775,7 @@ const metaGoalGuides = [
   recipe?: unknown;
 }[];
 
-const metaGuideExampleTools = new Set(["upload-assets"]);
+const metaGuideExampleTools = new Set(["upload-assets", "update-asset"]);
 const workflowOnlyGuideToolNames = new Set([
   "inspect-auth-context",
   "inspect-design-context",
@@ -8071,10 +8478,16 @@ const getSdkSchemaProperty = (
   return result;
 };
 
+const sdkGuidanceFields: Record<string, string[]> = {
+  "insert-component": ["component", "tag", "templateNameConfirmation"],
+  "meta.guide": ["taskScope", "workflow"],
+};
+
 const getSdkInputSchema = (
   schema: ProjectSessionMcpInputSchema,
-  includeOptionalProperties: boolean
+  command: string
 ): ProjectSessionMcpInputSchema => {
+  const includeOptionalProperties = sdkDetailedInputToolNames.has(command);
   const required = new Set(schema.required ?? []);
   const properties = Object.fromEntries(
     Object.entries(schema.properties ?? {}).flatMap(([name, value]) =>
@@ -8082,10 +8495,29 @@ const getSdkInputSchema = (
       includeOptionalProperties ||
       sdkDetailedOptionalSchemaProperties.has(name) ||
       isSdkBooleanSchemaProperty(value)
-        ? [[name, getSdkSchemaProperty(value)]]
+        ? [
+            [
+              name,
+              getSdkSchemaProperty(
+                value,
+                command === "create-resource" && name === "resource"
+              ),
+            ],
+          ]
         : []
     )
   );
+  for (const name of sdkGuidanceFields[command] ?? []) {
+    const source = schema.properties?.[name];
+    const compact = properties[name];
+    if (
+      typeof source === "object" &&
+      typeof compact === "object" &&
+      source.description !== undefined
+    ) {
+      compact.description = source.description;
+    }
+  }
   return {
     type: "object",
     additionalProperties:
@@ -8111,6 +8543,16 @@ const getSdkInputSchema = (
 };
 
 const sdkDetailedInputToolNames = new Set([
+  "audit",
+  "update-text",
+  "create-resource",
+  "update-resource",
+  "templates.get",
+  "inspect-instance",
+  "insert-component",
+  "list-instances",
+  "upload-assets",
+  "upload-asset",
   "meta.index",
   "meta.guide",
   "meta.get-more-tools",
@@ -8134,10 +8576,7 @@ const toSdkTool = (tool: ProjectSessionMcpTool): SdkTool => {
   return {
     name: tool.name,
     description: tool.description,
-    inputSchema: getSdkInputSchema(
-      tool.inputSchema,
-      sdkDetailedInputToolNames.has(tool.name)
-    ),
+    inputSchema: getSdkInputSchema(tool.inputSchema, tool.annotations.command),
     ...(annotations === undefined ? {} : { annotations }),
   };
 };
@@ -8248,6 +8687,7 @@ const toCallResult = (
     verboseSession?: boolean;
     error?: McpStructuredError;
     next?: string[];
+    recipe?: ProjectSessionMcpMeta["recipe"];
     confirmation?: DestructiveConfirmation;
   } = {}
 ): ProjectSessionMcpToolResult => {
@@ -8256,6 +8696,7 @@ const toCallResult = (
       verbose: options.verboseSession,
     }),
     ...(options.next === undefined ? {} : { next: options.next }),
+    ...(options.recipe === undefined ? {} : { recipe: options.recipe }),
     ...(options.confirmation === undefined
       ? {}
       : { confirmation: options.confirmation }),
@@ -8516,6 +8957,12 @@ const getScreenshotInput = (input: unknown): ProjectSessionScreenshotInput => {
   ) {
     throw new Error("screenshot timeout must be a positive integer.");
   }
+  const waitForWebGL = z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .parse(input.waitForWebGL);
   const waitForSelector = input.waitForSelector;
   if (waitForSelector !== undefined) {
     if (typeof waitForSelector !== "string" || waitForSelector.length === 0) {
@@ -8584,6 +9031,7 @@ const getScreenshotInput = (input: unknown): ProjectSessionScreenshotInput => {
       typeof input.browserPath === "string" ? input.browserPath : undefined,
     waitUntil,
     waitForSelector,
+    waitForWebGL,
     waitForFonts: input.waitForFonts,
     waitForTimeout,
     timeout,
@@ -8875,6 +9323,11 @@ type ProjectSessionMcpCoreOptions<Command extends string> = {
   importProject?: ImportProject;
   copyPage?: CopyPage;
   downloadAsset?: DownloadAsset;
+  resolveComponentOptions?: (
+    component: string,
+    source: ComponentSource,
+    signal?: AbortSignal
+  ) => Promise<PropOptions | undefined>;
   captureScreenshot?: CaptureScreenshot;
   capturePageScreenshots?: CapturePageScreenshots;
   diffScreenshots?: DiffScreenshots;
@@ -8911,6 +9364,7 @@ export const createProjectSessionMcpCore = <Command extends string = string>({
   executeOperation,
   importProject,
   copyPage,
+  resolveComponentOptions,
   downloadAsset,
   captureScreenshot,
   capturePageScreenshots,
@@ -9356,7 +9810,19 @@ export const createProjectSessionMcpCore = <Command extends string = string>({
         return toMetaResult(await findComponents(input, "components.search"));
       }
       if (name === "components.get") {
-        return toMetaResult(getComponentDetails(getComponentInput(input)));
+        const query = getComponentInput(input);
+        if (!isRecord(input) || input.source === undefined) {
+          return toMetaResult(getComponentDetails(query));
+        }
+        if (!resolveComponentOptions) {
+          throw new UnsupportedComponentSourceError();
+        }
+        const choices = await resolveComponentOptions(
+          query.component,
+          componentSource.parse(input.source),
+          signal
+        );
+        return toMetaResult(getComponentDetails(query, choices));
       }
       if (name === "templates.list") {
         return toMetaResult(
@@ -9930,7 +10396,50 @@ export const createProjectSessionMcpCore = <Command extends string = string>({
       const needsVisualVerification = operation.writeNamespaces.some(
         (namespace) => visualVerificationWriteNamespaces.has(namespace)
       );
+      let recipe;
+      if (
+        name === "insert-component" &&
+        toolNameIndex.get("set-text-content") !== undefined &&
+        envelope.state.committed &&
+        isPlainRecord(operationInput) &&
+        typeof operationInput.component === "string" &&
+        isPlainRecord(envelope.result) &&
+        Array.isArray(envelope.result.rootInstanceIds)
+      ) {
+        const root = getTemplateRootInstance(
+          getComponentTemplates(),
+          operationInput.component
+        );
+        const tag = operationInput.tag ?? root?.tag;
+        const [instanceId] = envelope.result.rootInstanceIds;
+        if (
+          root?.component === elementComponent &&
+          root.children.length === 0 &&
+          typeof tag === "string" &&
+          textElementTags.has(tag) &&
+          typeof instanceId === "string"
+        ) {
+          recipe = emptyTextRecipe(instanceId);
+        }
+      }
+      const clearedFormAction =
+        name === "update-props" &&
+        envelope.state.committed &&
+        envelope.transaction?.payload.some(
+          ({ namespace, patches }) =>
+            namespace === "props" &&
+            patches.some(
+              (patch) =>
+                "value" in patch &&
+                isPlainRecord(patch.value) &&
+                patch.value.name === "action" &&
+                patch.value.type === "json" &&
+                Array.isArray(patch.value.value) &&
+                patch.value.value.length === 0
+            )
+        );
       const next = [
+        ...(clearedFormAction ? [searchFormGuidance] : []),
         ...(needsBindingVerification
           ? [
               "After changing props, variables, or resources, run verify-bindings for the changed page or instance and resolve every finding.",
@@ -9948,6 +10457,7 @@ export const createProjectSessionMcpCore = <Command extends string = string>({
           : []),
       ];
       return toCallResult(envelope, {
+        recipe,
         ...(operation.method !== "mutation" || dryRun || next.length === 0
           ? {}
           : { next }),
@@ -10059,6 +10569,7 @@ export const createProjectSessionMcpServer = async <
   executeOperation,
   importProject,
   copyPage,
+  resolveComponentOptions,
   captureScreenshot,
   capturePageScreenshots,
   diffScreenshots,
@@ -10133,6 +10644,7 @@ export const createProjectSessionMcpServer = async <
     executeOperation,
     importProject,
     copyPage,
+    resolveComponentOptions,
     captureScreenshot,
     capturePageScreenshots,
     diffScreenshots,

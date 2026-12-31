@@ -5,6 +5,7 @@ import {
   $selectedOrLastStyleSourceSelector,
   $selectedStyleSource,
 } from "~/shared/nano-states";
+import { $styleSources } from "~/shared/sync/data-stores";
 import { $ephemeralStyles } from "~/canvas/stores";
 import { $selectedInstance } from "~/shared/nano-states";
 import { isStyleSourceLocked } from "@webstudio-is/project-build/runtime";
@@ -13,18 +14,24 @@ import {
   type RuntimeMutationOperation,
 } from "~/shared/instance-utils/data";
 
-type StyleUpdate =
+export type StyleUpdate =
   | {
       operation: "delete";
       property: CssProperty;
+      stateless?: boolean;
     }
   | {
       operation: "set";
       property: CssProperty;
       value: StyleValue;
+      stateless?: boolean;
     };
 
-export type StyleUpdateOptions = { isEphemeral?: boolean; listed?: boolean };
+export type StyleUpdateOptions = {
+  isEphemeral?: boolean;
+  listed?: boolean;
+  stateless?: boolean;
+};
 
 export type SetValue = (
   style: StyleValue,
@@ -39,9 +46,23 @@ export type DeleteProperty = (
 ) => void;
 
 export type CreateBatchUpdate = () => {
-  setProperty: (property: CssProperty) => (style: StyleValue) => void;
-  deleteProperty: (property: CssProperty) => void;
+  setProperty: (
+    property: CssProperty,
+    options?: { stateless?: boolean }
+  ) => (style: StyleValue) => void;
+  deleteProperty: (
+    property: CssProperty,
+    options?: { stateless?: boolean }
+  ) => void;
   publish: (options?: StyleUpdateOptions) => void;
+};
+
+export const publishStyleUpdates = (
+  updates: StyleUpdate[],
+  options: StyleUpdateOptions = { isEphemeral: false }
+) => {
+  const type = options.isEphemeral ? "preview" : "update";
+  publishUpdates(type, updates, options);
 };
 
 const publishUpdates = (
@@ -74,14 +95,28 @@ const publishUpdates = (
     return;
   }
 
+  const resolveTarget = (update: StyleUpdate) => {
+    const rawState =
+      update.stateless || options.stateless
+        ? undefined
+        : styleSourceSelector.state;
+    const state =
+      rawState !== undefined && rawState !== "" ? rawState : undefined;
+    return {
+      breakpoint: selectedBreakpoint.id,
+      state,
+    };
+  };
+
   if (type === "preview") {
     const ephemeralStyles: ReturnType<typeof $ephemeralStyles.get> = [];
     for (const update of updates) {
       if (update.operation === "set") {
+        const { breakpoint, state } = resolveTarget(update);
         ephemeralStyles.push({
-          breakpointId: selectedBreakpoint.id,
+          breakpointId: breakpoint,
           styleSourceId: styleSourceSelector.styleSourceId,
-          state: styleSourceSelector.state,
+          state,
           property: camelCaseProperty(update.property),
           value: update.value,
           listed: options.listed,
@@ -94,60 +129,67 @@ const publishUpdates = (
 
   $ephemeralStyles.set([]);
   const instanceId = selectedInstance.id;
-  const breakpoint = selectedBreakpoint.id;
-  const state = styleSourceSelector.state;
+  const isImplicitLocalStyleSource =
+    selectedStyleSource.type === "local" &&
+    $styleSources.get().has(selectedStyleSource.id) === false;
   const setUpdates = updates.filter((update) => update.operation === "set");
   const deleteUpdates = updates.filter(
     (update) => update.operation === "delete"
   );
 
+  // Run deletions before updates inside the atomic mutation sequence so
+  // replacing a key or rewriting a shorthand (including shorthands kept
+  // unexpanded due to var()) never deletes the newly written value.
   const operations: RuntimeMutationOperation[] = [];
-  if (setUpdates.length > 0) {
-    const inputUpdates = setUpdates.map((update) => ({
-      instanceId,
-      breakpoint,
-      state,
-      property: camelCaseProperty(update.property),
-      value: update.value,
-      listed: options.listed,
-    }));
+  if (deleteUpdates.length > 0) {
+    const inputDeletions = deleteUpdates.map((update) => {
+      const { breakpoint, state } = resolveTarget(update);
+      return {
+        instanceId,
+        breakpoint,
+        ...(state !== undefined ? { state } : {}),
+        property: camelCaseProperty(update.property),
+      };
+    });
     operations.push({
-      id:
-        selectedStyleSource.type === "local"
-          ? "styles.updateDeclarations"
-          : "styles.updateSelectedDeclarations",
+      id: isImplicitLocalStyleSource
+        ? "styles.deleteDeclarations"
+        : "styles.deleteSelectedDeclarations",
       input: {
-        updates:
-          selectedStyleSource.type === "local"
-            ? inputUpdates
-            : inputUpdates.map((update) => ({
-                ...update,
-                styleSourceId: selectedStyleSource.id,
-              })),
+        deletions: isImplicitLocalStyleSource
+          ? inputDeletions
+          : inputDeletions.map((deletion) => ({
+              ...deletion,
+              styleSourceId: selectedStyleSource.id,
+            })),
       },
     });
   }
 
-  if (deleteUpdates.length > 0) {
-    const inputDeletions = deleteUpdates.map((update) => ({
-      instanceId,
-      breakpoint,
-      state,
-      property: camelCaseProperty(update.property),
-    }));
+  if (setUpdates.length > 0) {
+    const inputUpdates = setUpdates.map((update) => {
+      const { breakpoint, state } = resolveTarget(update);
+      const listed = options.listed;
+      return {
+        instanceId,
+        breakpoint,
+        ...(state !== undefined ? { state } : {}),
+        property: camelCaseProperty(update.property),
+        value: update.value,
+        ...(listed !== undefined ? { listed } : {}),
+      };
+    });
     operations.push({
-      id:
-        selectedStyleSource.type === "local"
-          ? "styles.deleteDeclarations"
-          : "styles.deleteSelectedDeclarations",
+      id: isImplicitLocalStyleSource
+        ? "styles.updateDeclarations"
+        : "styles.updateSelectedDeclarations",
       input: {
-        deletions:
-          selectedStyleSource.type === "local"
-            ? inputDeletions
-            : inputDeletions.map((deletion) => ({
-                ...deletion,
-                styleSourceId: selectedStyleSource.id,
-              })),
+        updates: isImplicitLocalStyleSource
+          ? inputUpdates
+          : inputUpdates.map((update) => ({
+              ...update,
+              styleSourceId: selectedStyleSource.id,
+            })),
       },
     });
   }
@@ -176,18 +218,33 @@ export const deleteProperty = (
 export const createBatchUpdate = () => {
   let updates: StyleUpdate[] = [];
 
-  const setProperty = (property: CssProperty) => {
+  const setProperty = (
+    property: CssProperty,
+    options?: { stateless?: boolean }
+  ) => {
     const setValue = (value: StyleValue) => {
       if (value.type === "invalid") {
         return;
       }
-      updates.push({ operation: "set", property, value });
+      updates.push({
+        operation: "set",
+        property,
+        value,
+        stateless: options?.stateless,
+      });
     };
     return setValue;
   };
 
-  const deleteProperty = (property: CssProperty) => {
-    updates.push({ operation: "delete", property });
+  const deleteProperty = (
+    property: CssProperty,
+    options?: { stateless?: boolean }
+  ) => {
+    updates.push({
+      operation: "delete",
+      property,
+      stateless: options?.stateless,
+    });
   };
 
   const publish = (options: StyleUpdateOptions = { isEphemeral: false }) => {

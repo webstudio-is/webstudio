@@ -30,6 +30,8 @@ export const propsTooltipContent: Record<string, PropMeta> = {
     control: "radio",
     type: "string",
     options: ["center", "start", "end"],
+    description:
+      "Align the content with the start, center or end of the trigger.",
   },
   alignOffset: {
     required: false,
@@ -44,13 +46,25 @@ export const propsTooltipContent: Record<string, PropMeta> = {
     control: "text",
     type: "string",
   },
-  arrowPadding: { required: false, control: "number", type: "number" },
-  avoidCollisions: { required: false, control: "boolean", type: "boolean" },
+  arrowPadding: {
+    required: false,
+    control: "number",
+    type: "number",
+    description:
+      "This setting has no effect because the component has no arrow.",
+  },
+  avoidCollisions: {
+    required: false,
+    control: "boolean",
+    type: "boolean",
+    description: "Adjust the position to keep the content in view.",
+  },
   hideWhenDetached: {
     required: false,
     control: "boolean",
     type: "boolean",
     defaultValue: true,
+    description: "Hide the content when the trigger is out of view.",
   },
   side: {
     required: false,
@@ -72,11 +86,15 @@ export const propsTooltipContent: Record<string, PropMeta> = {
     control: "radio",
     type: "string",
     options: ["partial", "always"],
+    description:
+      "Choose whether the content can move away from the trigger to stay in view.",
   },
   updatePositionStrategy: {
     required: false,
     control: "radio",
     type: "string",
     options: ["always", "optimized"],
+    description:
+      "Choose whether to update the position as needed or on every animation frame.",
   },
 };

@@ -12,7 +12,6 @@ import { BreakpointsMenu } from "./breakpoints-menu";
 import { BreakpointsEditor } from "./breakpoints-editor";
 import { ConfirmationDialog } from "./confirmation-dialog";
 import { $breakpointsMenuView } from "~/shared/breakpoints";
-import { isBaseBreakpoint } from "@webstudio-is/project-build/runtime";
 import { setCanvasWidth } from "../../shared/calc-canvas-width";
 import type { Breakpoint } from "@webstudio-is/sdk";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
@@ -46,11 +45,11 @@ export const BreakpointsContainer = () => {
       breakpointToDelete.id === selectedBreakpoint?.id &&
       selectedBreakpoint
     ) {
-      const breakpointsArray = Array.from(breakpoints.values());
-      const base =
-        breakpointsArray.find(isBaseBreakpoint) ?? breakpointsArray[0];
-      $selectedBreakpointId.set(base.id);
-      setCanvasWidth(base.id);
+      const fallback = $selectedBreakpoint.get();
+      $selectedBreakpointId.set(fallback?.id);
+      if (fallback) {
+        setCanvasWidth(fallback.id);
+      }
     }
     setBreakpointToDelete(undefined);
     $breakpointsMenuView.set(undefined);

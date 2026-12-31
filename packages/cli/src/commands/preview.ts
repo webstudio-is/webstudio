@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { execFile } from "node:child_process";
 import {
   access,
   copyFile,
@@ -15,7 +14,6 @@ import {
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { chdir, cwd } from "node:process";
-import { promisify } from "node:util";
 import { log } from "@clack/prompts";
 import {
   projectPreviewSources,
@@ -32,7 +30,9 @@ import {
   previewProcessOwnerFile,
   runPreviewBuild,
   resolvePreviewPackageManager,
+  spawnSupervisedPreviewProcess,
   startPreviewServer,
+  stopPreviewProcess,
   waitForPreviewExit,
 } from "../preview-server";
 import type {
@@ -160,10 +160,153 @@ export const getNodeModulesSearchPaths = (moduleUrl: string) =>
   createRequire(moduleUrl).resolve.paths("webstudio-preview") ?? [];
 
 const cliNodeModulesCandidates = getNodeModulesSearchPaths(import.meta.url);
-const execFileAsync = promisify(execFile);
 const dependencyMarker = ".webstudio-preview-dependencies";
 const developmentCliVersion = "0.0.0-webstudio-version";
 const previewDependencyInstallTimeout = 2 * 60_000;
+const maxInstallOutputChars = 16_384;
+
+export const execSupervisedPreviewInstall = async (
+  file: string,
+  args: string[],
+  options: {
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+    timeout: number;
+  },
+  spawnProcess = spawnSupervisedPreviewProcess
+) => {
+  const child = spawnProcess({
+    command: file,
+    args,
+    cwd: options.cwd,
+    env: options.env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const ipcClosed = child.connected
+    ? new Promise<void>((resolve) => child.once("disconnect", resolve))
+    : Promise.resolve();
+  let stdout = "";
+  let stderr = "";
+  let timedOut = false;
+  let previewResult:
+    | {
+        type: "preview-child-exit";
+        code: number | null;
+        signal: NodeJS.Signals | null;
+      }
+    | { type: "preview-child-error"; code?: string }
+    | undefined;
+  child.on("message", (value: unknown) => {
+    if (
+      typeof value === "object" &&
+      value !== null &&
+      (("type" in value && value.type === "preview-child-exit") ||
+        ("type" in value && value.type === "preview-child-error"))
+    ) {
+      previewResult = value as typeof previewResult;
+    }
+  });
+  child.stdout?.on("data", (chunk: unknown) => {
+    stdout = `${stdout}${String(chunk)}`.slice(-maxInstallOutputChars);
+  });
+  child.stderr?.on("data", (chunk: unknown) => {
+    stderr = `${stderr}${String(chunk)}`.slice(-maxInstallOutputChars);
+  });
+  const waitForStreamClose = (stream: NodeJS.ReadableStream | null) =>
+    stream === null
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => {
+          stream.once("close", resolve);
+          stream.once("error", resolve);
+        });
+  const streamsClosed = Promise.all([
+    waitForStreamClose(child.stdout),
+    waitForStreamClose(child.stderr),
+    ipcClosed,
+  ]);
+  return await new Promise<{ stdout: string; stderr: string }>(
+    (resolve, reject) => {
+      const timeoutId = setTimeout(() => {
+        timedOut = true;
+        stopPreviewProcess(child);
+      }, options.timeout);
+      child.once("error", (error) => {
+        clearTimeout(timeoutId);
+        reject(error);
+      });
+      child.once("exit", (code, signal) => {
+        clearTimeout(timeoutId);
+        streamsClosed.then(() => {
+          if (timedOut) {
+            reject(
+              Object.assign(
+                new Error(
+                  `Command timed out after ${options.timeout}ms: ${file}`
+                ),
+                {
+                  code: null,
+                  killed: true,
+                  timedOut: true,
+                  stdout,
+                  stderr,
+                }
+              )
+            );
+            return;
+          }
+          if (
+            code === 0 &&
+            signal === null &&
+            previewResult?.type === "preview-child-exit" &&
+            previewResult.code === 0 &&
+            previewResult.signal === null
+          ) {
+            resolve({ stdout, stderr });
+            return;
+          }
+          const failedChildExit =
+            previewResult?.type === "preview-child-exit" &&
+            (previewResult.code !== 0 || previewResult.signal !== null)
+              ? previewResult
+              : undefined;
+          const missingChildResult =
+            previewResult === undefined && code === 0 && signal === null;
+          const supervisorCode = code === 0 ? null : code;
+          const childErrorCode =
+            previewResult?.type === "preview-child-error"
+              ? previewResult.code
+              : undefined;
+          reject(
+            Object.assign(
+              new Error(
+                missingChildResult
+                  ? `Preview supervisor exited without reporting the package-manager result: ${file}`
+                  : `Command failed: ${file}`
+              ),
+              {
+                code:
+                  failedChildExit !== undefined
+                    ? failedChildExit.code
+                    : (childErrorCode ?? supervisorCode),
+                signal:
+                  failedChildExit !== undefined
+                    ? failedChildExit.signal
+                    : signal,
+                killed:
+                  failedChildExit !== undefined
+                    ? failedChildExit.signal !== null
+                    : signal !== null,
+                stdout,
+                stderr,
+              }
+            )
+          );
+        });
+      });
+    }
+  );
+};
+
 type PreviewDependencyOperations = {
   access: (path: string) => Promise<void>;
   execFile: (
@@ -175,6 +318,7 @@ type PreviewDependencyOperations = {
       timeout: number;
     }
   ) => Promise<unknown>;
+  installTimeoutMs?: number;
   lstat: (path: string) => Promise<{ isSymbolicLink: () => boolean }>;
   readFile: (path: string, encoding: "utf8") => Promise<string>;
   readPackageFile?: (path: string) => string;
@@ -196,7 +340,10 @@ type PreviewDependencyOperations = {
   env: NodeJS.ProcessEnv;
 };
 
-const getPreviewInstallFailureDiagnostics = (error: unknown) => {
+const getPreviewInstallFailureDiagnostics = (
+  error: unknown,
+  timeoutMs = previewDependencyInstallTimeout
+) => {
   if (typeof error !== "object" || error === null) {
     return sanitizeValidationDetail(String(error)).trim().slice(-2000);
   }
@@ -209,12 +356,22 @@ const getPreviewInstallFailureDiagnostics = (error: unknown) => {
   )
     .trim()
     .slice(-2000);
+  const signal =
+    typeof record.signal === "string" && record.signal.length > 0
+      ? record.signal
+      : undefined;
   const codeDiagnostics =
-    typeof record.code === "number"
-      ? `package-manager exit code ${record.code}. `
-      : typeof record.code === "string"
-        ? `package-manager process error ${record.code}. `
-        : "";
+    record.timedOut === true
+      ? `package-manager install timed out after ${Math.round(timeoutMs / 1000)}s${signal === undefined ? "" : ` (${signal})`}. `
+      : typeof record.code === "number"
+        ? `package-manager exit code ${record.code}. `
+        : typeof record.code === "string"
+          ? `package-manager process error ${record.code}. `
+          : signal !== undefined
+            ? `package-manager process terminated by signal ${signal}. `
+            : record.killed === true
+              ? "package-manager process terminated. "
+              : "";
   return `${codeDiagnostics}${diagnostics}`;
 };
 
@@ -275,7 +432,7 @@ export const ensurePreviewDependencies = async (
 ) => {
   const operations: PreviewDependencyOperations = {
     access,
-    execFile: execFileAsync,
+    execFile: execSupervisedPreviewInstall,
     lstat,
     readFile,
     rm,
@@ -287,6 +444,8 @@ export const ensurePreviewDependencies = async (
     env: process.env,
     ...dependencies,
   };
+  const installTimeoutMs =
+    operations.installTimeoutMs ?? previewDependencyInstallTimeout;
   const previewNodeModules = join(previewProjectDir, "node_modules");
   const packageJson = JSON.parse(
     await operations.readFile(join(previewProjectDir, "package.json"), "utf8")
@@ -411,11 +570,11 @@ export const ensurePreviewDependencies = async (
     await operations.execFile(invocation.command, invocation.args, {
       cwd: previewProjectDir,
       env: installEnv,
-      timeout: previewDependencyInstallTimeout,
+      timeout: installTimeoutMs,
     });
   } catch (error) {
     throw new PreviewDependencyInstallError(
-      `PREVIEW_DEPENDENCY_INSTALL_FAILED: Could not install the generated preview dependencies with ${packageManager.name} at ${packageManagerPath}. For npm cache permission errors, unset npm_config_cache to use the preview-local cache, then retry. Check the package-manager/network configuration, then reinstall or update webstudio if the problem persists.\n\nPackage-manager diagnostics:\n${getPreviewInstallFailureDiagnostics(error)}`,
+      `PREVIEW_DEPENDENCY_INSTALL_FAILED: Could not install the generated preview dependencies with ${packageManager.name} at ${packageManagerPath}. For npm cache permission errors, unset npm_config_cache to use the preview-local cache, then retry. Check the package-manager/network configuration, then reinstall or update webstudio if the problem persists.\n\nPackage-manager diagnostics:\n${getPreviewInstallFailureDiagnostics(error, installTimeoutMs)}`,
       { cause: error }
     );
   }

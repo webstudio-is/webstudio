@@ -1,13 +1,17 @@
 import { enableMapSet } from "immer";
-import { beforeEach, describe, expect, test } from "vitest";
-import type {
-  DataSource,
-  Prop,
-  Resource,
-  StyleDecl,
-  StyleSource,
-  StyleSourceSelection,
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { toValue } from "@webstudio-is/css-engine";
+import {
+  getStyleDeclKey,
+  ROOT_INSTANCE_ID,
+  type DataSource,
+  type Prop,
+  type Resource,
+  type StyleDecl,
+  type StyleSource,
+  type StyleSourceSelection,
 } from "@webstudio-is/sdk";
+import { __testing__ as builderApiTesting } from "~/shared/builder-api";
 import { coreMetas } from "@webstudio-is/sdk";
 import type { Project } from "@webstudio-is/project";
 import { createDefaultPages } from "@webstudio-is/project-build";
@@ -88,7 +92,7 @@ describe("commitCanvasDragDrop", () => {
     resetStores();
   });
 
-  test("reparents existing subtree through runtime bridge and preserves related data", () => {
+  test("reparents existing subtree through runtime bridge and preserves related data", async () => {
     const data = renderData(
       <Body ws:id="body">
         <Box ws:id="source">
@@ -146,7 +150,7 @@ describe("commitCanvasDragDrop", () => {
     serverSyncStore.popAll();
 
     expect(
-      commitCanvasDragDrop({
+      await commitCanvasDragDrop({
         dragPayload: {
           origin: "canvas",
           type: "reparent",
@@ -212,13 +216,13 @@ describe("commitCanvasDragDrop", () => {
     ]);
   });
 
-  test("inserts dragged component through runtime bridge", () => {
+  test("inserts dragged component through runtime bridge", async () => {
     const data = renderData(<Body ws:id="body"></Body>);
     $instances.set(data.instances);
     serverSyncStore.popAll();
 
     expect(
-      commitCanvasDragDrop({
+      await commitCanvasDragDrop({
         dragPayload: {
           origin: "panel",
           type: "insert",
@@ -247,13 +251,13 @@ describe("commitCanvasDragDrop", () => {
     expect($instances.get().get("body")?.children[0]?.value).toEqual(buttonId);
   });
 
-  test("inserts an Image with its source bound to the dragged asset", () => {
+  test("inserts an Image with its source bound to the dragged asset", async () => {
     const data = renderData(<Body ws:id="body"></Body>);
     $instances.set(data.instances);
     serverSyncStore.popAll();
 
     expect(
-      commitCanvasDragDrop({
+      await commitCanvasDragDrop({
         dragPayload: {
           origin: "panel",
           type: "insertImageAsset",
@@ -278,16 +282,120 @@ describe("commitCanvasDragDrop", () => {
     expect($props.get()).toEqual(new Map());
   });
 
-  test("does not commit incomplete drag state", () => {
+  test("does not commit incomplete drag state", async () => {
     const data = renderData(<Body ws:id="body"></Body>);
     $instances.set(data.instances);
 
     expect(
-      commitCanvasDragDrop({
+      await commitCanvasDragDrop({
         dragPayload: undefined,
         dropTarget: createDropTarget(["body"]),
       })
     ).toBe(false);
     expect($instances.get()).toEqual(data.instances);
+  });
+
+  test("resolves Global Root keyframe conflicts when dragging a Radix component onto the canvas", async () => {
+    const customFadeIn: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fade-in",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.2 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const setupCanvasWithCustomFadeIn = () => {
+      const data = renderData(<Body ws:id="body"></Body>);
+      $instances.set(data.instances);
+      $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+      $styleSources.set(
+        new Map([["root-local", { type: "local", id: "root-local" }]])
+      );
+      $styleSourceSelections.set(
+        new Map([
+          [
+            ROOT_INSTANCE_ID,
+            { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+          ],
+        ])
+      );
+      $styles.set(new Map([[getStyleDeclKey(customFadeIn), customFadeIn]]));
+      serverSyncStore.popAll();
+    };
+
+    const restoreApi = builderApiTesting.useLocalApi();
+    const dialogSpy = vi.spyOn(
+      builderApiTesting.api,
+      "showRootStyleConflictDialog"
+    );
+    try {
+      setupCanvasWithCustomFadeIn();
+      dialogSpy.mockResolvedValueOnce("cancel");
+      expect(
+        await commitCanvasDragDrop({
+          dragPayload: {
+            origin: "panel",
+            type: "insert",
+            dragComponent: "@webstudio-is/sdk-components-react-radix:Dialog",
+          },
+          dropTarget: createDropTarget(["body"]),
+        })
+      ).toBe(false);
+      expect(dialogSpy).toHaveBeenLastCalledWith(
+        [
+          expect.objectContaining({
+            breakpointLabel: "Base",
+            incomingStyle: expect.objectContaining({
+              property: "@keyframes fade-in",
+            }),
+          }),
+        ],
+        { allowKeepBoth: true, source: "component" }
+      );
+      expect($instances.get().get("body")?.children).toEqual([]);
+
+      setupCanvasWithCustomFadeIn();
+      dialogSpy.mockResolvedValueOnce("keepBoth");
+      expect(
+        await commitCanvasDragDrop({
+          dragPayload: {
+            origin: "panel",
+            type: "insert",
+            dragComponent: "@webstudio-is/sdk-components-react-radix:Dialog",
+          },
+          dropTarget: createDropTarget(["body"]),
+        })
+      ).toBe(true);
+      expect($instances.get().get("body")?.children).toHaveLength(1);
+      expect($styles.get().get(getStyleDeclKey(customFadeIn))).toEqual(
+        customFadeIn
+      );
+      expect(
+        Array.from($styles.get().values()).some(
+          (decl) => decl.property === "@keyframes fade-in-1"
+        )
+      ).toBe(true);
+      expect(
+        Array.from($styles.get().values()).some(
+          (decl) =>
+            decl.property === "animationName" &&
+            decl.state === '[data-state="open"]' &&
+            toValue(decl.value) === "fade-in-1"
+        )
+      ).toBe(true);
+    } finally {
+      dialogSpy.mockRestore();
+      restoreApi();
+    }
   });
 });

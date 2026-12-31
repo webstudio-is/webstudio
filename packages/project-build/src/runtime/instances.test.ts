@@ -47,6 +47,7 @@ import {
   isTextContentChild,
   listInstances,
   deleteInstances,
+  reparentInstanceMutable,
   moveInstancesInput,
   moveInstances,
   replaceTextInput,
@@ -61,6 +62,7 @@ import {
   updateTextInstance,
   wrapInstance,
 } from "./instances";
+import { encodeDataVariableName } from "./data";
 import { applyBuilderPatchPayloadMutable } from "../state/patch";
 import { createDefaultPages } from "@webstudio-is/project-build";
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
@@ -3284,3 +3286,176 @@ test("lists instances in tree order", () => {
     ).instances.map((instance) => instance.id)
   ).toEqual(["root", "child-a", "child-b"]);
 });
+
+test.each([
+  ["move", true],
+  ["reparent", true],
+  ["reparent", false],
+] as const)(
+  "%s keeps in-scope bindings and unsets lost groups (local variable: %s)",
+  (operation, local) => {
+    const section = createInstance(
+      "section",
+      "Box",
+      ["video", "rive", "shared"].map((value) => ({
+        type: "id",
+        value,
+      }))
+    );
+    const instances = [
+      createInstance(
+        "root",
+        "@webstudio-is/sdk-components-animation:AnimateChildren",
+        [createInstanceChild("group"), createInstanceChild("other")]
+      ),
+      createInstance(
+        "group",
+        "@webstudio-is/sdk-components-animation:AnimateChildren",
+        [createInstanceChild("section"), createInstanceChild("second")]
+      ),
+      section,
+      createInstance("other", "Box"),
+      createInstance("video", "Video"),
+      createInstance("rive", "Rive"),
+      createInstance("shared", "Slot", [createInstanceChild("fragment")]),
+      createInstance("second", "Slot", [createInstanceChild("fragment")]),
+      createInstance("fragment", "Fragment", [createInstanceChild("inner")]),
+      createInstance(
+        "inner",
+        "@webstudio-is/sdk-components-animation:AnimateChildren",
+        [createInstanceChild("player")]
+      ),
+      createInstance("player", "Lottie"),
+    ];
+    const data = {
+      instances: new Map(instances.map((instance) => [instance.id, instance])),
+      props: new Map<string, Prop>(),
+      dataSources: new Map<string, DataSource>([
+        [
+          "local",
+          {
+            id: "local",
+            type: "variable",
+            name: "animationGroup",
+            scopeInstanceId: "video",
+            value: { type: "number", value: 1 },
+          },
+        ],
+      ]),
+      resources: new Map(),
+    };
+    if (!local) {
+      data.dataSources.clear();
+    }
+    for (const [instanceId, name, group] of [
+      ["video", "progress", "group"],
+      ["section", "title", "root"],
+      ["rive", "modelProperties-a-value", "group"],
+      ["player", "progress", "inner"],
+    ]) {
+      data.props.set(instanceId, {
+        id: instanceId,
+        instanceId,
+        name,
+        type: "expression",
+        value: encodeDataVariableId("$animation$" + group) + ".Intro.progress",
+      });
+    }
+    data.props.set("path", {
+      id: "path",
+      instanceId: "rive",
+      name: "modelProperties-a-path",
+      type: "string[]",
+      value: ["size"],
+    });
+    if (operation === "reparent") {
+      reparentInstanceMutable({
+        data: {
+          ...data,
+          breakpoints: new Map(),
+          assets: new Map(),
+          styleSources: new Map(),
+          styles: new Map(),
+          styleSourceSelections: new Map(),
+        },
+        sourceInstanceSelector: ["section", "group", "root"],
+        dropTarget: { parentSelector: ["other", "root"], position: "end" },
+        createId: runtimeContext.createId,
+      });
+    } else {
+      const result = moveInstances(data, {
+        moves: [{ instanceId: "section", parentInstanceId: "other" }],
+      });
+      applyBuilderPatchPayloadMutable(
+        (namespace) => data[namespace as keyof typeof data],
+        result.payload
+      );
+    }
+    expect(data.props.get("section")?.value).toBe(
+      encodeDataVariableId("$animation$root") + ".Intro.progress"
+    );
+    expect(data.props.get("path")?.value).toEqual(["size"]);
+    expect(data.props.get("video")?.value).toBe(
+      encodeDataVariableName(local ? "animationGroup_2" : "animationGroup_1") +
+        ".Intro.progress"
+    );
+    expect(data.props.get("rive")?.value).toBe(
+      encodeDataVariableName("animationGroup_1") + ".Intro.progress"
+    );
+    expect(data.props.get("player")?.value).toBe(
+      encodeDataVariableId("$animation$inner") + ".Intro.progress"
+    );
+  }
+);
+
+test.each(["section", "video"])(
+  "moving overlapping subtrees with %s first leaves a lost binding unbound",
+  (first) => {
+    const group = "@webstudio-is/sdk-components-animation:AnimateChildren";
+    const instances = [
+      createInstance("root", "Body", [
+        createInstanceChild("old"),
+        createInstanceChild("new"),
+      ]),
+      {
+        ...createInstance("old", group, [
+          createInstanceChild("section"),
+          createInstanceChild("video"),
+        ]),
+        label: "Hero",
+      },
+      { ...createInstance("new", group), label: "Hero" },
+      createInstance("section", "Box"),
+      createInstance("video", "Video"),
+    ];
+    const data = {
+      instances: new Map(instances.map((instance) => [instance.id, instance])),
+      props: new Map<string, Prop>([
+        [
+          "progress",
+          {
+            id: "progress",
+            instanceId: "video",
+            name: "progress",
+            type: "expression",
+            value: encodeDataVariableId("$animation$old") + ".Fade.progress",
+          },
+        ],
+      ]),
+      dataSources: new Map(),
+      resources: new Map(),
+    };
+    const moves = [
+      { instanceId: "section", parentInstanceId: "new" },
+      { instanceId: "video", parentInstanceId: "section" },
+    ];
+    const result = moveInstances(data, {
+      moves: first === "section" ? moves : moves.reverse(),
+    });
+    applyBuilderPatchPayloadMutable(
+      (namespace) => data[namespace as keyof typeof data],
+      result.payload
+    );
+    expect(data.props.get("progress")?.value).toBe("hero.Fade.progress");
+  }
+);

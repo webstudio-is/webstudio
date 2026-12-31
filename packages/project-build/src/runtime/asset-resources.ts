@@ -26,6 +26,7 @@ import {
   resourceScopeInstanceIdInput,
   unsetExpressionVariables,
   updateResource,
+  variableDescriptionInput,
 } from "./data";
 import { throwBuilderRuntimeError } from "./errors";
 import { paginateOutput, paginatedOutputInputSchema } from "./output";
@@ -42,21 +43,28 @@ export const assetsResourceCreateInput = z.object({
   query: assetQueryResourceConfigurationInput.optional(),
   scopeInstanceId: resourceScopeInstanceIdInput,
   dataSourceName: z.string().optional(),
+  dataSourceDescription: variableDescriptionInput,
 });
 
-export const assetsResourceUpdateInput = z.object({
-  resourceId: z.string(),
-  values: z
-    .object({
+export const assetsResourceUpdateInput = z
+  .object({
+    resourceId: z.string(),
+    values: z.object({
       name: z.string().min(1).optional(),
       query: assetQueryResourceConfigurationPatchInput.nullable().optional(),
-    })
-    .refine((values) => Object.keys(values).length > 0, {
-      error: "At least one Assets resource value is required.",
     }),
-  scopeInstanceId: optionalResourceScopeInstanceIdInput,
-  dataSourceName: z.string().optional(),
-});
+    scopeInstanceId: optionalResourceScopeInstanceIdInput,
+    dataSourceName: z.string().optional(),
+    dataSourceDescription: variableDescriptionInput,
+  })
+  .refine(
+    ({ values, dataSourceDescription }) =>
+      dataSourceDescription !== undefined || Object.keys(values).length > 0,
+    {
+      path: ["values"],
+      error: "At least one Assets resource value is required.",
+    }
+  );
 
 const normalizeWhere = (
   where: AssetQueryWhereExpression
@@ -157,6 +165,7 @@ const serializeAssetResource = ({
     scopeInstanceId: dataSource?.scopeInstanceId,
     dataSourceId: dataSource?.id,
     dataSourceName: dataSource?.name,
+    dataSourceDescription: dataSource?.description,
     mode: (configuration === undefined ? "invalid" : "query") as
       | "invalid"
       | "query",
@@ -261,6 +270,7 @@ export const createAssetsResource = (
       resource: createStoredAssetsResource({ name, query: configuration }),
       scopeInstanceId,
       dataSourceName: dataSourceName ?? name,
+      dataSourceDescription: input.dataSourceDescription,
       exposeAsDataSource: true,
     },
     context
@@ -326,6 +336,7 @@ export const updateAssetsResource = (
       }),
       scopeInstanceId: input.scopeInstanceId,
       dataSourceName: input.dataSourceName,
+      dataSourceDescription: input.dataSourceDescription,
       exposeAsDataSource: true,
     },
     context,

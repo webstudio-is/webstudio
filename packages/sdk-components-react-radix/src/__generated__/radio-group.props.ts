@@ -1,7 +1,12 @@
 import type { PropMeta } from "@webstudio-is/sdk";
 
 export const propsRadioGroup: Record<string, PropMeta> = {
-  defaultValue: { required: false, control: "text", type: "string" },
+  defaultValue: {
+    required: false,
+    control: "text",
+    type: "string",
+    description: "Set the value of the option selected initially.",
+  },
   dir: {
     required: false,
     control: "radio",
@@ -19,7 +24,8 @@ export const propsRadioGroup: Record<string, PropMeta> = {
     required: false,
     control: "boolean",
     type: "boolean",
-    description: "Whether to loop the media resource",
+    description:
+      "Let the arrow keys move from the last option to the first and from the first to the last.",
   },
   name: {
     required: false,
@@ -33,6 +39,8 @@ export const propsRadioGroup: Record<string, PropMeta> = {
     control: "radio",
     type: "string",
     options: ["horizontal", "vertical"],
+    description:
+      "Choose whether the arrow keys move between options horizontally or vertically.",
   },
   required: {
     required: false,

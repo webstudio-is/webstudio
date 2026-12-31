@@ -12,13 +12,18 @@ import { z } from "zod";
 import { parseDirectPathExpression } from "@webstudio-is/expression";
 import {
   coreMetas,
+  encodeDataVariableId,
   ROOT_INSTANCE_ID,
   rootComponent,
+  type Prop,
   type WsComponentMeta,
 } from "@webstudio-is/sdk";
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 import { validateAssetQuery } from "@webstudio-is/content-engine";
 import { builderPatchTransactionSchema } from "./contracts/patch";
+import { readProjectBuildDoc } from "./docs";
+import { applyBuilderPatchTransactions } from "./state/patch";
+import type { BuilderState } from "./state/builder-state";
 import { runtimeOperationContracts } from "./contracts/builder-runtime";
 import { getInputSchemaMetadata } from "./contracts/input-schema";
 import { imageDescriptionsSetInput } from "./runtime/assets";
@@ -39,7 +44,14 @@ import {
   type ProjectSessionScreenshotInput,
 } from "./mcp";
 import { getComponentTemplates } from "./runtime/component-templates";
+import {
+  flattenBuilderComponentPanelItems,
+  listBuilderComponentPanelItems,
+} from "./runtime/component-catalog";
 import { insertFragmentInput } from "./runtime/components";
+import { propUpdatesInput, updateProps } from "./runtime/props";
+import { resourceCreateInput } from "./runtime/data";
+import { setTextContentInput } from "./runtime/instances";
 import { createEmptyWebstudioFragment } from "./runtime/component-template";
 import {
   projectSessionBusyMessage,
@@ -1159,6 +1171,7 @@ describe("project session mcp adapter", () => {
       "parentInstanceId",
       "fragment",
       "conflictResolution",
+      "rootStyleConflictResolution",
       "contentMode",
       "mode",
       "insertIndex",
@@ -3330,6 +3343,223 @@ describe("project session mcp adapter", () => {
     });
   });
 
+  test("passes global keyframe declarations through update-styles", async () => {
+    const updates = [
+      {
+        instanceId: ROOT_INSTANCE_ID,
+        property: "@keyframes bounce",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: {
+                transform: { type: "unparsed", value: "translateY(0)" },
+              },
+            },
+            {
+              offset: 1,
+              styles: {
+                transform: {
+                  type: "unparsed",
+                  value: "translateY(-20px)",
+                },
+              },
+            },
+          ],
+        },
+      },
+    ];
+    const { adapter, executeOperation } = createTestMcpCore({
+      operationId: "styles.updateDeclarations",
+      result: { styleKeys: [] },
+    });
+
+    await adapter.callTool({
+      name: "update-styles",
+      input: { updates },
+    });
+
+    expect(executeOperation).toHaveBeenCalledWith({
+      command: "update-styles",
+      input: { updates },
+      dryRun: false,
+    });
+  });
+
+  test("passes CSS-string global keyframe updates on Global Root through update-styles without hashes", async () => {
+    const updates = [
+      {
+        instanceId: ROOT_INSTANCE_ID,
+        css: "@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }",
+      },
+      {
+        instanceId: "instance-id",
+        css: "animation: fade-in 300ms ease-out;",
+      },
+    ];
+    const { adapter, executeOperation } = createTestMcpCore({
+      operationId: "styles.updateDeclarations",
+      result: { styleKeys: [] },
+    });
+
+    await adapter.callTool({
+      name: "update-styles",
+      input: { updates },
+    });
+
+    expect(executeOperation).toHaveBeenCalledWith({
+      command: "update-styles",
+      input: { updates },
+      dryRun: false,
+    });
+  });
+
+  test("executes CSS-string global keyframe and shorthand var() updates through the real runtime update-styles contract", async () => {
+    const contract = runtimeOperationContracts.find(
+      ({ command }) => command === "update-styles"
+    )!;
+    const state = {
+      breakpoints: new Map([["base", { id: "base", label: "Base" }]]),
+      instances: new Map([
+        [
+          "box-1",
+          {
+            type: "instance" as const,
+            id: "box-1",
+            component: "Box",
+            children: [],
+          },
+        ],
+      ]),
+      styleSources: new Map(),
+      styleSourceSelections: new Map(),
+      styles: new Map(),
+    };
+    const adapter = createProjectSessionMcpCore({
+      operations: [
+        publicOperation({
+          ...contract,
+          description: contract.command,
+          method: "mutation",
+        }),
+      ],
+      createProjectSession: createSessionFactory(),
+      executeOperation: async ({ input }) =>
+        createEnvelope({
+          operationId: contract.id,
+          result: await executeBuilderRuntimeOperation({
+            id: contract.id,
+            state,
+            input,
+          }),
+        }),
+    });
+
+    const response = await adapter.callTool({
+      name: "update-styles",
+      input: {
+        updates: [
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            css: "@keyframes pulse { from { border: 1px solid var(--accent); } to { opacity: 1; } }",
+          },
+          {
+            instanceId: "box-1",
+            css: "animation: pulse 300ms ease-out; padding: var(--space-md);",
+          },
+        ],
+      },
+    });
+
+    expect(response.isError).not.toBe(true);
+    const data = response.structuredContent.data as {
+      result?: { styleKeys?: string[] };
+    };
+    const styleKeys = data.result?.styleKeys ?? [];
+    expect(styleKeys.some((key) => key.includes("@keyframes pulse"))).toBe(
+      true
+    );
+    expect(styleKeys.some((key) => key.includes(":animationName:"))).toBe(true);
+    expect(styleKeys.some((key) => key.includes(":paddingTop:"))).toBe(true);
+  });
+
+  test("surfaces Global Root CSS-string keyframes examples in meta.get-more-tools for update-styles and get-styles", async () => {
+    const adapter = createProjectSessionMcpCore({
+      operations: ["update-styles", "get-styles"].map((command) => {
+        const contract = runtimeOperationContracts.find(
+          (candidate) => candidate.command === command
+        )!;
+        return publicOperation({
+          ...contract,
+          description: contract.command,
+          method: command === "get-styles" ? "query" : "mutation",
+        });
+      }),
+      createProjectSession: createSessionFactory(),
+      executeOperation: async () =>
+        createEnvelope({ operationId: "styles.getDeclarations", result: {} }),
+    });
+    const discovery = await adapter.callTool({
+      name: "meta.get-more-tools",
+      input: { tools: ["update-styles", "get-styles"] },
+    });
+    const { tools } = discovery.structuredContent.data as {
+      tools: Array<{
+        name: string;
+        mcpExamples: Array<Record<string, unknown>>;
+      }>;
+    };
+
+    const updateStyles = tools.find((tool) => tool.name === "update-styles");
+    const getStyles = tools.find((tool) => tool.name === "get-styles");
+
+    expect(updateStyles?.mcpExamples).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          updates: expect.arrayContaining([
+            expect.objectContaining({
+              instanceId: ROOT_INSTANCE_ID,
+              css: expect.stringContaining("@keyframes bounce"),
+            }),
+            expect.objectContaining({
+              instanceId: "instance-id",
+              css: expect.stringContaining("animation: bounce"),
+            }),
+          ]),
+        }),
+      ])
+    );
+    expect(
+      updateStyles?.mcpExamples.some((example) =>
+        (
+          example.updates as
+            | Array<{ instanceId?: string; css?: string }>
+            | undefined
+        )?.some(
+          (update) =>
+            update.instanceId !== ROOT_INSTANCE_ID &&
+            update.css?.includes("@keyframes")
+        )
+      )
+    ).toBe(false);
+    expect(JSON.stringify(updateStyles?.mcpExamples)).not.toMatch(
+      /fade-in-[a-f0-9]{8}/
+    );
+    expect(getStyles?.mcpExamples).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          instanceIds: [ROOT_INSTANCE_ID],
+          propertyFilter: "@keyframes ",
+        }),
+        expect.objectContaining({
+          instanceIds: [ROOT_INSTANCE_ID],
+          property: "@keyframes bounce",
+        }),
+      ])
+    );
+  });
+
   test("bounds large style mutation results at the MCP boundary", async () => {
     const styleKeys = Array.from(
       { length: 100 },
@@ -4306,6 +4536,7 @@ describe("project session mcp adapter", () => {
       "list-assets",
       "list-variables",
       "get-asset",
+      "list-instances",
     ].map((command) =>
       publicOperation({
         command,
@@ -4317,6 +4548,13 @@ describe("project session mcp adapter", () => {
       operations: [
         ...publicMcpOperations,
         uploadAssetsOperation,
+        publicOperation({
+          command: "update-asset",
+          id: "assets.update",
+          method: "mutation",
+          permit: "edit",
+          description: "Update an asset",
+        }),
         ...contextOperations,
       ],
       createProjectSession: createSessionFactory(session),
@@ -5121,20 +5359,30 @@ describe("project session mcp adapter", () => {
         matchedBy: "explicit-workflow",
       },
       recipe: {
+        targetDiscovery: {
+          tool: "inspect-instance",
+          onlyIfTargetUnknown: true,
+          input: { instanceId: "<block-instance-id>", include: ["children"] },
+        },
         executionOrder: [
-          { tool: "inspect-instance", calls: 1 },
           { tool: "connect-content-block-source", calls: 1 },
           { tool: "inspect-content-block-source", calls: 1 },
           {
             tool: "update-text",
             calls: "once per requested designed text field",
           },
-          { tool: "update-content-block-frontmatter", calls: 1 },
+          {
+            tool: "update-content-block-frontmatter",
+            calls: 1,
+            replacesAllProperties: true,
+          },
           { tool: "reload-content-block-source", calls: 1 },
           { tool: "inspect-content-block-source", calls: 1 },
-          { tool: "audit", calls: 1 },
+          { tool: "audit", calls: 1, input: { pagePath: "<page-path>" } },
         ],
         connectSource: {
+          blockInstanceId: expect.any(String),
+          renderScope: expect.any(String),
           source: { type: "asset", assetId: "<md-or-mdx-asset-id>" },
         },
         designedTextBinding: {
@@ -5149,6 +5397,7 @@ describe("project session mcp adapter", () => {
         },
       },
       tools: expect.arrayContaining([
+        expect.objectContaining({ name: "list-instances" }),
         expect.objectContaining({ name: "update-text" }),
         expect.objectContaining({ name: "audit" }),
       ]),
@@ -5229,6 +5478,15 @@ describe("project session mcp adapter", () => {
       expect.objectContaining({
         tools: expect.arrayContaining([
           expect.objectContaining({ name: "verify-font-assets" }),
+          expect.objectContaining({
+            name: "update-asset",
+            mcpExamples: expect.arrayContaining([
+              expect.objectContaining({
+                assetId: expect.any(String),
+                values: expect.objectContaining({ meta: expect.any(Object) }),
+              }),
+            ]),
+          }),
         ]),
       })
     );
@@ -5240,8 +5498,18 @@ describe("project session mcp adapter", () => {
             tool: "upload-assets",
             input: {
               assetsDir: ".webstudio/assets",
-              assetFields: ["name", "type", "format", "meta"],
-              excludedAssetFields: ["path"],
+              assets: [
+                {
+                  name: "<filename>.woff2",
+                  type: "font",
+                  format: "woff2",
+                  meta: {
+                    family: "<font-family>",
+                    style: "normal",
+                    weight: 400,
+                  },
+                },
+              ],
             },
           },
           audit: { tool: "audit", input: {} },
@@ -5254,12 +5522,18 @@ describe("project session mcp adapter", () => {
       }
     ).tools) {
       expect(Object.keys(tool)).toEqual(
-        tool.name === "upload-assets" ? ["name", "mcpExamples"] : ["name"]
+        ["upload-assets", "update-asset"].includes(String(tool.name))
+          ? ["name", "mcpExamples"]
+          : ["name"]
       );
     }
     expect(designInputGuide.structuredContent.data).toEqual(
       expect.objectContaining({
         recipe: {
+          createPage: {
+            tool: "create-page",
+            input: { name: "<page-name>", path: "/<page-path>" },
+          },
           insertion: { includeStyles: false },
           tokenReuse: {
             minimumAttachments: 1,
@@ -6009,15 +6283,9 @@ describe("project session mcp adapter", () => {
         }),
       })
     );
-    expect(videoAnimationDetails.structuredContent.data).toEqual(
-      expect.objectContaining({
-        component: "@webstudio-is/sdk-components-animation:VideoAnimation",
-        hasTemplate: true,
-        props: expect.objectContaining({
-          timeline: expect.objectContaining({ type: "boolean" }),
-        }),
-      })
-    );
+    expect(videoAnimationDetails.structuredContent.data).toMatchObject({
+      found: false,
+    });
     expect(selectDetails.structuredContent.data).toEqual(
       expect.objectContaining({
         component: "@webstudio-is/sdk-components-react-radix:Select",
@@ -6086,6 +6354,204 @@ describe("project session mcp adapter", () => {
     );
   });
 
+  test("includes a scoped POST example with no custom headers", () => {
+    const contract = runtimeContractById.get("resources.create")!;
+    const [tool] = listProjectSessionMcpTools([
+      publicOperation({
+        ...contract,
+        description: contract.command,
+        method: "mutation",
+        permit: "edit",
+      }),
+    ]);
+    const examples = tool!.mcpExamples!.map((example) =>
+      resourceCreateInput.parse(example)
+    );
+    expect(examples).toContainEqual(
+      expect.objectContaining({
+        resource: expect.objectContaining({ method: "post", headers: [] }),
+        scopeInstanceId: expect.any(String),
+        exposeAsDataSource: true,
+      })
+    );
+  });
+
+  test("returns search guidance only when committing a cleared Form action", async () => {
+    const template = getComponentTemplates().get("form")!.template;
+    const state = {
+      instances: new Map(template.instances.map((item) => [item.id, item])),
+      props: new Map(template.props.map((item) => [item.id, item])),
+    };
+    const instanceId = template.instances.find(
+      (item) => item.component === "ResourceForm"
+    )!.id;
+    const contract = runtimeContractById.get("instances.updateProps")!;
+    const adapter = createProjectSessionMcpCore({
+      operations: [
+        publicOperation({
+          ...contract,
+          description: contract.command,
+          method: "mutation",
+          permit: "edit",
+        }),
+      ],
+      createProjectSession: createSessionFactory(),
+      executeOperation: async ({ input, dryRun }) => {
+        const { payload, result } = updateProps(
+          state,
+          propUpdatesInput.parse(input),
+          { createId: () => "new-prop" }
+        );
+        return createEnvelope({
+          operationId: contract.id,
+          result,
+          state: { committed: !dryRun, freshness: {} },
+          transaction: { id: "tx", payload },
+        });
+      },
+    });
+    const next = async (value: unknown[], dryRun = false) =>
+      (
+        await adapter.callTool({
+          name: "update-props",
+          input: {
+            dryRun,
+            updates: [{ instanceId, name: "action", type: "json", value }],
+          },
+        })
+      ).structuredContent.meta.next;
+    const contact = await next([{ dataSourceId: "contact" }]);
+    expect(await next([])).toHaveLength((contact?.length ?? 0) + 1);
+    expect(await next([], true)).toBeUndefined();
+  });
+
+  test("retains workflow and insertion guidance on the compact SDK inputs", async () => {
+    const server = await createProjectSessionMcpServer({
+      operations: [
+        publicOperation({
+          ...runtimeContractById.get("instances.insertComponent")!,
+          description: "insert-component",
+          method: "mutation",
+          permit: "edit",
+        }),
+      ],
+      createProjectSession: createSessionFactory(),
+      executeOperation: createExecuteOperation(async () =>
+        createEnvelope({
+          operationId: "instances.insertComponent",
+          state: { committed: true, freshness: {} },
+          result: { rootInstanceIds: ["heading-id"] },
+        })
+      ),
+    });
+    const { client, close } = await createConnectedClient(server);
+    try {
+      const { tools } = await client.listTools();
+      expect(
+        tools.find((t) => t.name === "meta.guide")?.inputSchema.properties
+      ).toMatchObject({
+        taskScope: { description: expect.any(String) },
+        workflow: { description: expect.any(String) },
+      });
+      expect(
+        tools.find((t) => t.name === "insert-component")?.inputSchema.properties
+      ).toMatchObject({
+        component: { description: expect.any(String) },
+        tag: { description: expect.any(String) },
+        templateNameConfirmation: {
+          description: expect.stringContaining(
+            "template_name_change_requires_confirmation"
+          ),
+        },
+      });
+      expect(tools.some(({ name }) => name === "set-text-content")).toBe(false);
+      const inserted = await client.callTool({
+        name: "insert-component",
+        arguments: { component: "heading", parentInstanceId: "body" },
+      });
+      expect(inserted.structuredContent).toMatchObject({
+        ok: true,
+        data: { rootInstanceIds: ["heading-id"] },
+      });
+      expect(inserted.structuredContent).not.toHaveProperty("meta.recipe");
+    } finally {
+      await close();
+    }
+  });
+
+  test("reports invalid discovery input as INVALID_INPUT through MCP", async () => {
+    const server = await createProjectSessionMcpServer({
+      operations: publicMcpOperations,
+      createProjectSession: createSessionFactory(),
+      executeOperation: createExecuteOperation(),
+    });
+    const { client, close } = await createConnectedClient(server);
+    try {
+      const result = await client.callTool({
+        name: "meta.guide",
+        arguments: { brief: {} },
+      });
+      expect(result.structuredContent).toMatchObject({
+        ok: false,
+        error: {
+          code: "INVALID_INPUT",
+          message:
+            "meta.guide input.brief must be a string when provided. Received object.",
+        },
+      });
+    } finally {
+      await close();
+    }
+  });
+
+  test("exposes optional page discovery before template insertion through MCP", async () => {
+    const executeOperation = createExecuteOperation();
+    const server = await createProjectSessionMcpServer({
+      operations: publicMcpOperations,
+      createProjectSession: createSessionFactory(),
+      executeOperation,
+    });
+    const { client, close } = await createConnectedClient(server);
+    try {
+      for (const component of [
+        "form",
+        "@webstudio-is/sdk-components-react-radix:Select",
+      ]) {
+        const result = await client.callTool({
+          name: "templates.get",
+          arguments: { component },
+        });
+        expect(result.structuredContent).toMatchObject({
+          ok: true,
+          data: {
+            recipe: {
+              parentPage: {
+                onlyIfTargetUnknown: true,
+                tool: "list-pages",
+                input: {},
+                createIfMissingAndRequested: {
+                  tool: "create-page",
+                  input: { name: "<page-name>", path: "/<page-path>" },
+                },
+              },
+              ...(component === "form"
+                ? {
+                    emptyText: {
+                      tool: "set-text-content",
+                      input: { operation: "set" },
+                    },
+                  }
+                : {}),
+            },
+          },
+        });
+      }
+      expect(executeOperation).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  });
+
   test("searches registry-only templates without duplicating component templates", async () => {
     const adapter = createProjectSessionMcpCore({
       operations: publicMcpOperations,
@@ -6130,12 +6596,61 @@ describe("project session mcp adapter", () => {
       expect.objectContaining({
         found: true,
         name: "template:form",
+        recipe: {
+          parentPage: expect.any(Object),
+          insert: {
+            tool: "insert-component",
+            input: {
+              component: "form",
+              parentInstanceId: "<parent-instance-id>",
+            },
+          },
+          searchForm: expect.objectContaining({ tool: "update-props" }),
+          emptyText: expect.objectContaining({
+            childCount: 0,
+            tool: "set-text-content",
+          }),
+          discoverChildren: {
+            tool: "list-instances",
+            input: {
+              rootInstanceId: "<insert.rootInstanceIds[0]>",
+              limit: 100,
+              verbose: true,
+            },
+          },
+        },
         meta: expect.objectContaining({
           source: "template",
           component: "form",
         }),
       })
     );
+    const { recipe } = formDetails.structuredContent.data as {
+      recipe: { searchForm: { input: unknown }; emptyText: { input: unknown } };
+    };
+    expect(setTextContentInput.parse(recipe.emptyText.input).operation).toBe(
+      "set"
+    );
+    const { updates } = propUpdatesInput.parse(recipe.searchForm.input);
+    expect(updates).toContainEqual(
+      expect.objectContaining({ name: "action", type: "json", value: [] })
+    );
+    const template = getComponentTemplates().get("form")!.template;
+    const requiredFields = template.props.filter(
+      (prop) => prop.name === "required" && prop.value === true
+    );
+    expect(requiredFields.length).toBeGreaterThan(0);
+    for (const field of requiredFields) {
+      const fieldName = template.props.find(
+        (prop) => prop.instanceId === field.instanceId && prop.name === "name"
+      )?.value;
+      const instanceId = `<insert.fieldInstanceIds.${fieldName}>`;
+      expect(updates).toContainEqual(
+        fieldName === "name"
+          ? { instanceId, name: "type", type: "string", value: "search" }
+          : { instanceId, name: "required", type: "boolean", value: false }
+      );
+    }
     const formIdSearch = await adapter.callTool({
       name: "components.search",
       input: { brief: "template:form" },
@@ -7322,6 +7837,7 @@ describe("project session mcp adapter", () => {
         browser: "auto",
         waitUntil: "networkidle",
         waitForSelector: "#ready",
+        waitForWebGL: "#hero",
         waitForFonts: false,
         waitForTimeout: 500,
         timeout: 10_000,
@@ -7348,6 +7864,7 @@ describe("project session mcp adapter", () => {
         browserPath: undefined,
         waitUntil: "networkidle",
         waitForSelector: "#ready",
+        waitForWebGL: "#hero",
         waitForFonts: false,
         waitForTimeout: 500,
         timeout: 10_000,
@@ -8774,6 +9291,32 @@ describe("project session mcp adapter", () => {
     }
   );
 
+  test("MCP initialization and the project guide expose the issue-fix guide", async () => {
+    const server = await createProjectSessionMcpServer({
+      operations: publicMcpOperations,
+      createProjectSession: createSessionFactory(),
+      executeOperation: createExecuteOperation(),
+    });
+    const { client, close } = await createConnectedClient(server);
+
+    try {
+      const { contents } = await client.readResource({
+        uri: "webstudio://project/guide",
+      });
+      const { readThisFirst } = JSON.parse(String(contents[0]?.text));
+      const guide = readProjectBuildDoc("issue-fix-contribution").trim();
+
+      expect
+        .soft(client.getInstructions()?.endsWith(guide), "MCP initialization")
+        .toBe(true);
+      expect
+        .soft(readThisFirst.endsWith(guide), "MCP guide resource")
+        .toBe(true);
+    } finally {
+      await close();
+    }
+  });
+
   test("reads MCP resources from the long-lived project session", async () => {
     const session = createSession({
       initialize: vi.fn(async () =>
@@ -9068,13 +9611,56 @@ describe("project session mcp adapter", () => {
       ),
       readNamespaces: ["styles"],
     });
+    const renameKeyframesOperation = styleOperation({
+      command: "rename-keyframes",
+      id: "keyframes.rename",
+      description:
+        "Rename Global Root `@keyframes` definitions and update matching Webstudio animation styles across the project.",
+      inputSchema: getTestInputSchema(
+        z.object({ oldName: z.string(), newName: z.string() })
+      ),
+      readNamespaces: [
+        "styles",
+        "styleSources",
+        "styleSourceSelections",
+        "breakpoints",
+      ],
+    });
+    const deleteKeyframesOperation = styleOperation({
+      command: "delete-keyframes",
+      id: "keyframes.delete",
+      description:
+        "Delete Global Root `@keyframes` definitions. If animation styles still reference them, deletion fails unless `force` is true.",
+      inputSchema: getTestInputSchema(
+        z.object({ names: z.array(z.string()), force: z.boolean().optional() })
+      ),
+      readNamespaces: [
+        "styles",
+        "styleSources",
+        "styleSourceSelections",
+        "breakpoints",
+      ],
+    });
     const server = await createProjectSessionMcpServer({
       operations: [
         ...publicMcpOperations,
+        publicOperation({
+          command: "upload-assets",
+          id: "assets.upload",
+          description: "Upload assets",
+          inputSchema: getTestInputSchema(
+            z.object({
+              assets: z.array(z.object({ name: z.string() })),
+              assetsDir: z.string().optional(),
+            })
+          ),
+        }),
         setTextContentOperation,
         listCssVariablesOperation,
         defineCssVariablesOperation,
         deleteCssVariablesOperation,
+        renameKeyframesOperation,
+        deleteKeyframesOperation,
       ],
       createProjectSession: createSessionFactory(),
       executeOperation: createExecuteOperation(),
@@ -9100,6 +9686,20 @@ describe("project session mcp adapter", () => {
         "For any multi-step authoring task"
       );
       const listedTools = await client.listTools();
+      expect(
+        listedTools.tools.find(({ name }) => name === "upload-assets")
+          ?.inputSchema.properties
+      ).toMatchObject({
+        assetsDir: { type: "string" },
+      });
+      expect(
+        listedTools.tools.find(({ name }) => name === "templates.get")
+          ?.inputSchema.properties
+      ).toEqual({
+        template: { type: "string" },
+        component: { type: "string" },
+        name: { type: "string" },
+      });
       expect(
         listedTools.tools.find(({ name }) => name === "list-pages")?.annotations
       ).toEqual({ readOnlyHint: true, openWorldHint: false });
@@ -9198,7 +9798,11 @@ describe("project session mcp adapter", () => {
         getSchemaProperties(
           listedTools.tools.find(({ name }) => name === "audit")?.inputSchema
         )
-      ).toEqual({ verbose: { type: "boolean" } });
+      ).toMatchObject({
+        pagePath: { type: "string" },
+        pageId: { type: "string" },
+        verbose: { type: "boolean" },
+      });
       expect(
         getSchemaProperties(
           listedTools.tools.find(({ name }) => name === "define-css-variable")
@@ -9212,11 +9816,31 @@ describe("project session mcp adapter", () => {
         ).force
       ).toEqual({ type: "boolean" });
       expect(
-        getSchemaProperties(
-          listedTools.tools.find(({ name }) => name === "list-instances")
-            ?.inputSchema
-        ).maxDepth
-      ).toBeUndefined();
+        listedTools.tools.find(({ name }) => name === "rename-keyframes")
+      ).toMatchObject({
+        description:
+          "Rename Global Root `@keyframes` definitions and update matching Webstudio animation styles across the project.",
+        inputSchema: {
+          properties: {
+            oldName: { type: "string" },
+            newName: { type: "string" },
+          },
+          required: ["oldName", "newName"],
+        },
+      });
+      expect(
+        listedTools.tools.find(({ name }) => name === "delete-keyframes")
+      ).toMatchObject({
+        description:
+          "Delete Global Root `@keyframes` definitions. If animation styles still reference them, deletion fails unless `force` is true.",
+        inputSchema: {
+          properties: {
+            names: { type: "array", items: { type: "string" } },
+            force: { type: "boolean" },
+          },
+          required: ["names"],
+        },
+      });
       expect(
         getSchemaProperties(
           listedTools.tools.find(({ name }) => name === "publish")?.inputSchema
@@ -9271,6 +9895,20 @@ describe("project session mcp adapter", () => {
         listedTools.tools.every(({ name }) => /^[a-zA-Z0-9_]+$/.test(name))
       ).toBe(true);
 
+      expect(
+        listedTools.tools.find(({ name }) => name === "templates_get")
+          ?.inputSchema.properties
+      ).toMatchObject({
+        template: { type: "string" },
+      });
+      const template = await client.callTool({
+        name: "templates_get",
+        arguments: { template: "template:form" },
+      });
+      expect(template.structuredContent).toMatchObject({
+        ok: true,
+        data: { found: true, name: "template:form" },
+      });
       await client.callTool({ name: "list_pages", arguments: {} });
 
       expect(executeOperation).toHaveBeenCalledWith(
@@ -10651,5 +11289,2497 @@ test("meta.get-more-tools discovers copy-page for copy page searches and pages a
     tools: expect.arrayContaining([
       expect.objectContaining({ name: "copy-page" }),
     ]),
+  });
+});
+
+test("exposes list-keyframes, insert-html, breakpoint delete-keyframes, and rootStyleConflictResolution through MCP tools", async () => {
+  const operations: PublicMcpOperation[] = [
+    "list-keyframes",
+    "insert-html",
+    "delete-keyframes",
+    "insert-component",
+    "list-instances",
+    "list-pages",
+  ].map((command) => {
+    const contract = runtimeOperationContracts.find(
+      (entry) => entry.command === command
+    );
+    if (contract === undefined) {
+      throw new Error(`Missing runtime contract for ${command}`);
+    }
+    return {
+      command: contract.command,
+      id: contract.id,
+      method: contract.kind === "read" ? "query" : "mutation",
+      permit: contract.permit ?? "build",
+      description: `${contract.command} operation`,
+      inputSchema: contract.inputSchema,
+      outputSchema: contract.outputSchema,
+      localCapable: true,
+      serverOnly: false,
+      readNamespaces: contract.readNamespaces,
+      writeNamespaces: contract.writeNamespaces,
+      invalidatesNamespaces: contract.invalidatesNamespaces,
+      retryOnConflict: contract.retryOnConflict,
+      requiresConfirm: contract.requiresConfirm,
+    };
+  });
+  const executeOperation = createExecuteOperation(async ({ command, input }) =>
+    createEnvelope({
+      operationId: command,
+      result:
+        command === "list-instances"
+          ? {
+              instances: [
+                { id: "body", component: "Body", parentId: undefined },
+              ],
+            }
+          : command === "list-pages"
+            ? { pages: [{ id: "home", path: "/", rootInstanceId: "body" }] }
+            : { ok: true, command, input },
+    })
+  );
+  const adapter = createProjectSessionMcpCore({
+    operations,
+    createProjectSession: createSessionFactory(),
+    executeOperation,
+  });
+
+  const tools = adapter.listTools();
+  const toolNames = tools.map((tool) => tool.name);
+  expect(toolNames).toEqual(
+    expect.arrayContaining([
+      "list-keyframes",
+      "insert-html",
+      "delete-keyframes",
+      "insert-component",
+    ])
+  );
+
+  const coverageTool = tools.find(
+    (tool) => tool.name === "components.coverage-insert-next"
+  );
+  expect(
+    coverageTool?.inputSchema.properties?.rootStyleConflictResolution
+  ).toEqual(
+    expect.objectContaining({
+      type: "string",
+      enum: ["ours", "theirs", "keepBoth"],
+    })
+  );
+
+  const deleteKeyframesTool = tools.find(
+    (tool) => tool.name === "delete-keyframes"
+  );
+  expect(deleteKeyframesTool).toBeDefined();
+  const deleteKeyframesSchema = getDetailedProjectSessionMcpInputSchema(
+    deleteKeyframesTool!
+  );
+  expect(deleteKeyframesSchema.properties?.breakpoint).toEqual(
+    expect.objectContaining({ type: "string" })
+  );
+
+  await adapter.callTool({
+    name: "components.coverage-insert-next",
+    input: {
+      pagePath: "/",
+      parentInstanceId: "body",
+      component: "@webstudio-is/sdk-components-react-radix:Dialog",
+      rootStyleConflictResolution: "keepBoth",
+    },
+  });
+  expect(executeOperation).toHaveBeenCalledWith(
+    expect.objectContaining({
+      command: "insert-component",
+      input: {
+        parentInstanceId: "body",
+        component: "@webstudio-is/sdk-components-react-radix:Dialog",
+        rootStyleConflictResolution: "keepBoth",
+      },
+    })
+  );
+});
+
+test("aligns Animation Group per-stop easing validation, final-stop stripping, raw CSS stop styles, and optional timing across update-props and insert-fragment JSX", async () => {
+  const validAction = {
+    type: "view",
+    animations: [
+      {
+        keyframes: [
+          {
+            offset: 0,
+            easing: "  ease-out  ",
+            styles: { opacity: "0", transform: "translateY(16px)" },
+          },
+          {
+            offset: 1,
+            easing: "ease-in",
+            styles: { opacity: "1", transform: "translateY(0)" },
+          },
+        ],
+      },
+    ],
+  };
+
+  const jsxFragment = await parseWebstudioJsxFragment(
+    `<AnimateChildren action={${JSON.stringify(validAction)}}><div /></AnimateChildren>`
+  );
+  const jsxActionProp = jsxFragment.props.find(
+    (prop) => prop.name === "action" && prop.type === "animationAction"
+  );
+  expect(jsxActionProp).toBeDefined();
+  expect(
+    jsxActionProp?.type === "animationAction" && jsxActionProp.value
+  ).toMatchObject({
+    type: "view",
+    animations: [
+      {
+        timing: {},
+        keyframes: [
+          {
+            offset: 0,
+            easing: "ease-out",
+            styles: {
+              opacity: { type: "unit", unit: "number", value: 0 },
+            },
+          },
+          {
+            offset: 1,
+            styles: {
+              opacity: { type: "unit", unit: "number", value: 1 },
+            },
+          },
+        ],
+      },
+    ],
+  });
+  // Final-stop easing must be stripped
+  if (jsxActionProp?.type === "animationAction") {
+    expect(jsxActionProp.value.animations[0].keyframes[1]).not.toHaveProperty(
+      "easing"
+    );
+  }
+
+  // Invalid easing is rejected in both insert-fragment JSX and update-props
+  const invalidAction = {
+    type: "view",
+    animations: [
+      {
+        keyframes: [
+          {
+            offset: 0,
+            easing: "steps(1, jump-none)",
+            styles: { opacity: "0" },
+          },
+          { offset: 1, styles: { opacity: "1" } },
+        ],
+      },
+    ],
+  };
+  await expect(
+    parseWebstudioJsxFragment(
+      `<AnimateChildren action={${JSON.stringify(invalidAction)}}><div /></AnimateChildren>`
+    )
+  ).rejects.toThrow(/Invalid CSS easing value/);
+
+  const state = {
+    instances: new Map([
+      [
+        "anim",
+        {
+          type: "instance" as const,
+          id: "anim",
+          component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+          children: [],
+        },
+      ],
+    ]),
+    props: new Map(),
+    assets: new Map(),
+    pages: {
+      homePageId: "home",
+      rootFolderId: "root",
+      pages: new Map([
+        [
+          "home",
+          {
+            id: "home",
+            name: "Home",
+            path: "",
+            title: "Home",
+            meta: {},
+            rootInstanceId: "anim",
+          },
+        ],
+      ]),
+      folders: new Map([
+        ["root", { id: "root", name: "Root", slug: "", children: ["home"] }],
+      ]),
+    },
+    dataSources: new Map(),
+    resources: new Map(),
+  };
+
+  let invalidError: unknown;
+  try {
+    await executeBuilderRuntimeOperation({
+      id: "instances.updateProps",
+      state,
+      input: {
+        updates: [
+          {
+            instanceId: "anim",
+            name: "action",
+            type: "animationAction",
+            value: invalidAction,
+          },
+        ],
+      },
+      context: { createId: () => "prop-1", projectId: "project-1" },
+    });
+  } catch (error) {
+    invalidError = error;
+  }
+  expect(invalidError).toBeInstanceOf(BuilderRuntimeError);
+  expect(
+    JSON.stringify((invalidError as BuilderRuntimeError).issues)
+  ).toContain("Invalid CSS easing value");
+
+  const validUpdate = (await executeBuilderRuntimeOperation({
+    id: "instances.updateProps",
+    state,
+    input: {
+      updates: [
+        {
+          instanceId: "anim",
+          name: "action",
+          type: "animationAction",
+          value: validAction,
+        },
+      ],
+    },
+    context: { createId: () => "prop-1", projectId: "project-1" },
+  })) as {
+    payload: Array<{
+      patches: Array<{
+        value?: {
+          value: {
+            animations: Array<{
+              timing: Record<string, unknown>;
+              keyframes: Array<Record<string, unknown>>;
+            }>;
+          };
+        };
+      }>;
+    }>;
+  };
+  const addedProp = validUpdate.payload[0].patches[0].value!;
+  expect(addedProp.value.animations[0].timing).toEqual({});
+  expect(addedProp.value.animations[0].keyframes[0].easing).toBe("ease-out");
+  expect(addedProp.value.animations[0].keyframes[1]).not.toHaveProperty(
+    "easing"
+  );
+
+  // Legacy saved action with invalid timing/stop/final-stop easings through public runtime instances.updateProps:
+  // unrelated edit succeeds while stripping invalid final-stop easing, changed invalid easing is rejected,
+  // and valid changed easing succeeds.
+  const legacyState = {
+    ...state,
+    props: new Map([
+      [
+        "prop-legacy",
+        {
+          id: "prop-legacy",
+          instanceId: "anim",
+          name: "action",
+          type: "animationAction" as const,
+          value: {
+            type: "view" as const,
+            isPinned: false,
+            animations: [
+              {
+                name: "Legacy",
+                timing: { easing: "legacy-invalid-timing" },
+                keyframes: [
+                  { offset: 0, easing: "legacy-invalid-stop", styles: {} },
+                  { offset: 1, easing: "legacy-invalid-final", styles: {} },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]),
+  };
+
+  const legacyUnrelated = (await executeBuilderRuntimeOperation({
+    id: "instances.updateProps",
+    state: legacyState,
+    input: {
+      updates: [
+        {
+          instanceId: "anim",
+          name: "action",
+          type: "animationAction",
+          value: {
+            type: "view",
+            isPinned: true,
+            animations: [
+              {
+                name: "Legacy",
+                timing: { easing: "legacy-invalid-timing" },
+                keyframes: [
+                  { offset: 0, easing: "legacy-invalid-stop", styles: {} },
+                  { offset: 1, easing: "legacy-invalid-final", styles: {} },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    },
+    context: { createId: () => "prop-legacy", projectId: "project-1" },
+  })) as typeof validUpdate;
+  const legacySaved = legacyUnrelated.payload[0].patches[0].value!;
+  expect(legacySaved.value.animations[0].timing.easing).toBe(
+    "legacy-invalid-timing"
+  );
+  expect(legacySaved.value.animations[0].keyframes[0].easing).toBe(
+    "legacy-invalid-stop"
+  );
+  expect(legacySaved.value.animations[0].keyframes[1]).not.toHaveProperty(
+    "easing"
+  );
+
+  await expect(async () =>
+    executeBuilderRuntimeOperation({
+      id: "instances.updateProps",
+      state: legacyState,
+      input: {
+        updates: [
+          {
+            instanceId: "anim",
+            name: "action",
+            type: "animationAction",
+            value: {
+              type: "view",
+              animations: [
+                {
+                  name: "Legacy",
+                  timing: { easing: "legacy-invalid-timing" },
+                  keyframes: [
+                    { offset: 0, easing: "changed-invalid-stop", styles: {} },
+                    { offset: 1, styles: {} },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      },
+      context: { createId: () => "prop-legacy", projectId: "project-1" },
+    })
+  ).rejects.toThrow(/Invalid CSS easing value "changed-invalid-stop"/);
+
+  const legacyFixed = (await executeBuilderRuntimeOperation({
+    id: "instances.updateProps",
+    state: legacyState,
+    input: {
+      updates: [
+        {
+          instanceId: "anim",
+          name: "action",
+          type: "animationAction",
+          value: {
+            type: "view",
+            animations: [
+              {
+                name: "Legacy",
+                timing: { easing: " ease-in " },
+                keyframes: [
+                  { offset: 0, easing: " ease-out ", styles: {} },
+                  { offset: 1, easing: "bad-final-ignored", styles: {} },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    },
+    context: { createId: () => "prop-legacy", projectId: "project-1" },
+  })) as typeof validUpdate;
+  const legacyFixedSaved = legacyFixed.payload[0].patches[0].value!;
+  expect(legacyFixedSaved.value.animations[0].timing.easing).toBe("ease-in");
+  expect(legacyFixedSaved.value.animations[0].keyframes[0].easing).toBe(
+    "ease-out"
+  );
+  expect(legacyFixedSaved.value.animations[0].keyframes[1]).not.toHaveProperty(
+    "easing"
+  );
+});
+
+test("executes real adapter.callTool flows for list-keyframes, rename-keyframes, delete-keyframes (all and breakpoint-scoped with confirmation/conflict), and insert-html", async () => {
+  let state: BuilderState = {
+    pages: {
+      homePageId: "home",
+      rootFolderId: "root",
+      pages: new Map([
+        [
+          "home",
+          {
+            id: "home",
+            name: "Home",
+            path: "",
+            title: "Home",
+            meta: {},
+            rootInstanceId: "body",
+          },
+        ],
+      ]),
+      folders: new Map([
+        ["root", { id: "root", name: "Root", slug: "", children: ["home"] }],
+      ]),
+    },
+    instances: new Map([
+      [
+        "body",
+        {
+          type: "instance",
+          id: "body",
+          component: "Body",
+          children: [{ type: "id", value: "card" }],
+        },
+      ],
+      [
+        "card",
+        { type: "instance", id: "card", component: "Box", children: [] },
+      ],
+    ]),
+    props: new Map(),
+    dataSources: new Map(),
+    resources: new Map(),
+    assets: new Map(),
+    breakpoints: new Map([
+      ["base", { id: "base", label: "Base" }],
+      ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
+    ]),
+    styleSources: new Map([
+      ["root-local", { type: "local", id: "root-local" }],
+      ["card-local", { type: "local", id: "card-local" }],
+    ]),
+    styleSourceSelections: new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+      ["card", { instanceId: "card", values: ["card-local"] }],
+    ]),
+    styles: new Map([
+      [
+        "root-local:base:@keyframes fade:",
+        {
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fade",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+              },
+              {
+                offset: 1,
+                styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+              },
+            ],
+          },
+        },
+      ],
+      [
+        "root-local:mobile:@keyframes fade:",
+        {
+          styleSourceId: "root-local",
+          breakpointId: "mobile",
+          property: "@keyframes fade",
+          value: {
+            type: "keyframes",
+            hidden: true,
+            value: [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.4 },
+                },
+              },
+              {
+                offset: 1,
+                styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+              },
+            ],
+          },
+        },
+      ],
+      [
+        "card-local:base:animationName:",
+        {
+          styleSourceId: "card-local",
+          breakpointId: "base",
+          property: "animationName",
+          value: { type: "unparsed", value: "fade" },
+        },
+      ],
+    ]),
+  };
+
+  let nextId = 1;
+  let version = 1;
+  const commands = [
+    "list-keyframes",
+    "rename-keyframes",
+    "delete-keyframes",
+    "insert-html",
+  ] as const;
+  const operations: PublicMcpOperation[] = commands.map((command) => {
+    const contract = runtimeOperationContracts.find(
+      (entry) => entry.command === command
+    );
+    if (contract === undefined) {
+      throw new Error(`Missing contract for ${command}`);
+    }
+    return {
+      command: contract.command,
+      id: contract.id,
+      method: contract.kind === "read" ? "query" : "mutation",
+      permit: contract.permit ?? "build",
+      description: `${contract.command} operation`,
+      inputSchema: contract.inputSchema,
+      outputSchema: contract.outputSchema,
+      localCapable: true,
+      serverOnly: false,
+      readNamespaces: contract.readNamespaces,
+      writeNamespaces: contract.writeNamespaces,
+      invalidatesNamespaces: contract.invalidatesNamespaces,
+      retryOnConflict: contract.retryOnConflict,
+      requiresConfirm: contract.requiresConfirm,
+    };
+  });
+
+  const adapter = createProjectSessionMcpCore({
+    operations,
+    createProjectSession: createSessionFactory(),
+    executeOperation: async ({ command, input, dryRun }) => {
+      const contract = runtimeOperationContracts.find(
+        (entry) => entry.command === command
+      )!;
+      const executed = await executeBuilderRuntimeOperation({
+        id: contract.id,
+        state,
+        input,
+        context: {
+          createId: () => `gen-${nextId++}`,
+          projectId: "project-1",
+        },
+      });
+      if (contract.kind === "mutation") {
+        const mutation = executed as {
+          payload: Parameters<
+            typeof applyBuilderPatchTransactions
+          >[1][number]["payload"];
+          result: unknown;
+        };
+        const transaction = {
+          id: `tx-${version}`,
+          payload: mutation.payload,
+        };
+        if (dryRun === false) {
+          state = applyBuilderPatchTransactions(state, [transaction])
+            .state as BuilderState;
+          version += 1;
+        }
+        return createEnvelope({
+          operationId: contract.id,
+          version,
+          source: dryRun ? "dry-run" : "local",
+          state: { committed: dryRun === false, freshness: {} },
+          transaction,
+          result: mutation.result,
+        });
+      }
+      return createEnvelope({
+        operationId: contract.id,
+        version,
+        result: executed,
+      });
+    },
+  });
+
+  // 1. list-keyframes with breakpoint, includeHidden: false (falls back to visible base), withUsage: true
+  const listed = await adapter.callTool({
+    name: "list-keyframes",
+    input: {
+      breakpoint: "mobile",
+      includeHidden: false,
+      withUsage: true,
+      verbose: true,
+    },
+  });
+  expect(listed.structuredContent.data).toMatchObject({
+    keyframes: [
+      {
+        name: "fade",
+        breakpoint: "base",
+        hidden: false,
+        usage: {
+          count: 1,
+          styleSourceIds: ["card-local"],
+          instanceIds: ["card"],
+        },
+      },
+    ],
+  });
+
+  // 2. rename-keyframes renames :root definitions and card's animationName
+  const renamed = await adapter.callTool({
+    name: "rename-keyframes",
+    input: { oldName: "fade", newName: "fade-up" },
+  });
+  expect(renamed.structuredContent.data).toMatchObject({
+    oldName: "fade",
+    newName: "fade-up",
+    referenceCount: 1,
+  });
+  expect(state.styles?.get("card-local:base:animationName:")?.value).toEqual({
+    type: "unparsed",
+    value: "fade-up",
+  });
+
+  // 3. delete-keyframes requires destructive confirmation token before committing
+  // Breakpoint-scoped delete plans cleanly without force because visible base fallback exists
+  const mobilePlanned = await adapter.callTool({
+    name: "delete-keyframes",
+    input: { names: ["fade-up"], breakpoint: "mobile" },
+  });
+  expect(mobilePlanned).toMatchObject({
+    isError: true,
+    structuredContent: {
+      ok: false,
+      error: { code: "DESTRUCTIVE_CONFIRMATION_REQUIRED" },
+      meta: {
+        confirmation: {
+          required: true,
+          operation: "delete-keyframes",
+          token: expect.any(String),
+        },
+      },
+    },
+  });
+  expect(state.styles?.has("root-local:mobile:@keyframes fade-up:")).toBe(true);
+  const mobileToken = mobilePlanned.structuredContent.meta.confirmation?.token;
+  expect(mobileToken).toBeTruthy();
+
+  const mobileDeleted = await adapter.callTool({
+    name: "delete-keyframes",
+    input: {
+      names: ["fade-up"],
+      breakpoint: "mobile",
+      confirmDestructive: true,
+      confirmationToken: mobileToken,
+    },
+  });
+  expect(mobileDeleted.isError).toBeUndefined();
+  expect(mobileDeleted.structuredContent.data).toMatchObject({
+    names: ["fade-up"],
+    styleKeys: ["root-local:mobile:@keyframes fade-up:"],
+    references: [],
+  });
+  expect(state.styles?.has("root-local:mobile:@keyframes fade-up:")).toBe(
+    false
+  );
+  expect(state.styles?.has("root-local:base:@keyframes fade-up:")).toBe(true);
+
+  // All-breakpoint delete without force fails with CONFLICT because card still references fade-up
+  await expect(
+    adapter.callTool({
+      name: "delete-keyframes",
+      input: { names: ["fade-up"], dryRun: true },
+    })
+  ).rejects.toThrow(/referenced by 1 animation styles/);
+
+  // 4. insert-html reports CONFLICT when omitted, honors keepBoth, and returns skippedSelectors
+  const conflictingHtml =
+    '<style>@keyframes fade-up { from { opacity: 0.2; } to { opacity: 1; } } .parent > .child { color: red; } .box { animation: fade-up 200ms linear; }</style><div class="box">Hi</div>';
+  await expect(
+    adapter.callTool({
+      name: "insert-html",
+      input: { parentInstanceId: "body", html: conflictingHtml },
+    })
+  ).rejects.toThrow(/rootStyleConflictResolution/);
+
+  const inserted = await adapter.callTool({
+    name: "insert-html",
+    input: {
+      parentInstanceId: "body",
+      html: conflictingHtml,
+      rootStyleConflictResolution: "keepBoth",
+    },
+  });
+  expect(inserted.structuredContent.data).toMatchObject({
+    parentInstanceId: "body",
+    skippedSelectors: [".parent > .child"],
+  });
+  expect(state.styles?.has("root-local:base:@keyframes fade-up-1:")).toBe(true);
+
+  // Empty/plain-text HTML and invalid parentInstanceId fail cleanly through MCP
+  await expect(
+    adapter.callTool({
+      name: "insert-html",
+      input: { parentInstanceId: "body", html: "plain text only" },
+    })
+  ).rejects.toThrow(/did not produce any Webstudio elements or styles/);
+  await expect(
+    adapter.callTool({
+      name: "insert-html",
+      input: { parentInstanceId: "missing-id", html: "<div>Hi</div>" },
+    })
+  ).rejects.toThrow(/Instance not found/);
+
+  // All-breakpoint delete with force: true + confirmation removes remaining fade-up
+  const allDryRun = await adapter.callTool({
+    name: "delete-keyframes",
+    input: { names: ["fade-up"], force: true, dryRun: true },
+  });
+  expect(allDryRun.isError).toBeUndefined();
+  const allToken = allDryRun.structuredContent.meta.confirmation?.token;
+  expect(allToken).toBeTruthy();
+
+  const allDeleted = await adapter.callTool({
+    name: "delete-keyframes",
+    input: {
+      names: ["fade-up"],
+      force: true,
+      confirmDestructive: true,
+      confirmationToken: allToken,
+    },
+  });
+  expect(allDeleted.isError).toBeUndefined();
+  expect(allDeleted.structuredContent.data).toMatchObject({
+    names: ["fade-up"],
+    styleKeys: ["root-local:base:@keyframes fade-up:"],
+    references: [{ name: "fade-up", count: 1 }],
+  });
+  expect(state.styles?.has("root-local:base:@keyframes fade-up:")).toBe(false);
+});
+
+test("round-trips Global Root @keyframes per-stop animation-timing-function and WAAPI direction/composite options via public MCP tools", async () => {
+  let state: BuilderState = {
+    pages: {
+      homePageId: "home",
+      rootFolderId: "root",
+      pages: new Map([
+        [
+          "home",
+          {
+            id: "home",
+            name: "Home",
+            path: "",
+            title: "Home",
+            meta: {},
+            rootInstanceId: "anim-group",
+          },
+        ],
+      ]),
+      folders: new Map([
+        ["root", { id: "root", name: "Root", slug: "", children: ["home"] }],
+      ]),
+    },
+    instances: new Map([
+      [
+        "anim-group",
+        {
+          type: "instance",
+          id: "anim-group",
+          component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+          children: [],
+        },
+      ],
+    ]),
+    props: new Map(),
+    dataSources: new Map(),
+    resources: new Map(),
+    assets: new Map(),
+    breakpoints: new Map([["base", { id: "base", label: "Base" }]]),
+    styleSources: new Map(),
+    styleSourceSelections: new Map(),
+    styles: new Map(),
+  };
+
+  let nextId = 1;
+  let version = 1;
+  const contractsByCommand = new Map(
+    ["update-styles", "list-keyframes", "update-props", "inspect-instance"].map(
+      (command) => [
+        command,
+        runtimeOperationContracts.find((entry) => entry.command === command)!,
+      ]
+    )
+  );
+  const adapter = createProjectSessionMcpCore({
+    operations: Array.from(contractsByCommand.values(), (contract) =>
+      publicOperation({
+        ...contract,
+        description: contract.command,
+        method: contract.kind === "read" ? "query" : "mutation",
+      })
+    ),
+    createProjectSession: createSessionFactory(),
+    executeOperation: async ({ command, input, dryRun }) => {
+      const contract = contractsByCommand.get(command)!;
+      const executed = await executeBuilderRuntimeOperation({
+        id: contract.id,
+        state,
+        input,
+        context: { createId: () => `gen-${nextId++}`, projectId: "project-1" },
+      });
+      if (contract.kind === "mutation") {
+        const mutation = executed as {
+          payload: Parameters<
+            typeof applyBuilderPatchTransactions
+          >[1][number]["payload"];
+          result: unknown;
+        };
+        const transaction = {
+          id: `tx-${version}`,
+          payload: mutation.payload,
+        };
+        if (dryRun === false) {
+          state = applyBuilderPatchTransactions(state, [transaction])
+            .state as BuilderState;
+          version += 1;
+        }
+        return createEnvelope({
+          operationId: contract.id,
+          version,
+          transaction,
+          result: mutation.result,
+        });
+      }
+      return createEnvelope({
+        operationId: contract.id,
+        version,
+        result: executed,
+      });
+    },
+  });
+
+  // Global Root CSS @keyframes per-stop animation-timing-function preserves final stop
+  const cssUpdate = await adapter.callTool({
+    name: "update-styles",
+    input: {
+      updates: [
+        {
+          instanceId: ROOT_INSTANCE_ID,
+          css: "@keyframes ease-flow { 0% { opacity: 0; animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1); } 100% { opacity: 1; animation-timing-function: ease-in; } }",
+        },
+      ],
+    },
+  });
+  expect(cssUpdate.isError).toBeUndefined();
+
+  const listed = await adapter.callTool({
+    name: "list-keyframes",
+    input: { name: "ease-flow", verbose: true },
+  });
+  expect(listed.structuredContent.data).toMatchObject({
+    keyframes: [
+      {
+        name: "ease-flow",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: {
+                "animation-timing-function": {
+                  type: "function",
+                  name: "cubic-bezier",
+                },
+              },
+            },
+            {
+              offset: 1,
+              styles: {
+                "animation-timing-function": {
+                  type: "keyword",
+                  value: "ease-in",
+                },
+              },
+            },
+          ],
+        },
+      },
+    ],
+  });
+
+  await expect(
+    adapter.callTool({
+      name: "update-styles",
+      input: {
+        updates: [
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            css: "@keyframes bad-ease { 0% { animation-timing-function: not-an-easing; } 100% { opacity: 1; } }",
+          },
+        ],
+      },
+    })
+  ).rejects.toThrow(
+    /Invalid CSS value for property "animation-timing-function"/
+  );
+
+  // WAAPI direction, endDelay, iterationStart, timing composite, and keyframe composite via MCP
+  const waapiUpdate = await adapter.callTool({
+    name: "update-props",
+    input: {
+      updates: [
+        {
+          instanceId: "anim-group",
+          name: "action",
+          type: "animationAction",
+          value: {
+            type: "view",
+            animations: [
+              {
+                timing: {
+                  duration: { type: "unit", value: 600, unit: "ms" },
+                  endDelay: { type: "unit", value: 150, unit: "ms" },
+                  smoothing: { type: "var", value: "lag" },
+                  direction: "alternate-reverse",
+                  iterationStart: 0.5,
+                  composite: "add",
+                },
+                keyframes: [
+                  { offset: 0, composite: "replace", styles: { opacity: "0" } },
+                  {
+                    offset: 1,
+                    composite: "accumulate",
+                    styles: { opacity: "1" },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    },
+  });
+  expect(waapiUpdate.isError).toBeUndefined();
+
+  const inspected = await adapter.callTool({
+    name: "inspect-instance",
+    input: { instanceId: "anim-group", include: ["props"] },
+  });
+  expect(inspected.structuredContent.data).toMatchObject({
+    props: [
+      {
+        name: "action",
+        type: "animationAction",
+        value: {
+          animations: [
+            {
+              timing: {
+                duration: { type: "unit", value: 600, unit: "ms" },
+                endDelay: { type: "unit", value: 150, unit: "ms" },
+                smoothing: { type: "var", value: "lag" },
+                direction: "alternate-reverse",
+                iterationStart: 0.5,
+                composite: "add",
+              },
+              keyframes: [
+                { offset: 0, composite: "replace" },
+                { offset: 1, composite: "accumulate" },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  });
+});
+
+const createAnimationMcp = (assets: BuilderState["assets"] = new Map()) => {
+  let state: BuilderState = {
+    pages: {
+      homePageId: "home",
+      rootFolderId: "root",
+      pages: new Map([
+        [
+          "home",
+          {
+            id: "home",
+            name: "Home",
+            path: "",
+            title: "Home",
+            meta: {},
+            rootInstanceId: "anim-group",
+          },
+        ],
+      ]),
+      folders: new Map([
+        ["root", { id: "root", name: "Root", slug: "", children: ["home"] }],
+      ]),
+    },
+    instances: new Map([
+      [
+        "anim-group",
+        {
+          type: "instance",
+          id: "anim-group",
+          component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+          children: [],
+        },
+      ],
+    ]),
+    props: new Map(),
+    dataSources: new Map(),
+    resources: new Map(),
+    assets,
+    breakpoints: new Map([["base", { id: "base", label: "Base" }]]),
+    styleSources: new Map(),
+    styleSourceSelections: new Map(),
+    styles: new Map(),
+  };
+
+  let nextId = 1;
+  let version = 1;
+  const contractsByCommand = new Map(
+    [
+      "bind-props",
+      "verify-bindings",
+      "create-variable",
+      "update-variable",
+      "list-variables",
+      "create-resource",
+      "update-resource",
+      "create-assets-resource",
+      "update-assets-resource",
+      "get-assets-resource",
+      "list-resources",
+      "insert-collection",
+      "list-breakpoints",
+      "create-breakpoint",
+      "list-keyframes",
+      "update-styles",
+      "update-props",
+      "inspect-instance",
+      "insert-component",
+      "delete-props",
+    ].map((command) => [
+      command,
+      runtimeOperationContracts.find((entry) => entry.command === command)!,
+    ])
+  );
+  const adapter = createProjectSessionMcpCore({
+    operations: Array.from(contractsByCommand.values(), (contract) =>
+      publicOperation({
+        ...contract,
+        description: contract.command,
+        method: contract.kind === "read" ? "query" : "mutation",
+      })
+    ),
+    createProjectSession: createSessionFactory(),
+    executeOperation: async ({ command, input, dryRun }) => {
+      const contract = contractsByCommand.get(command)!;
+      const executed = await executeBuilderRuntimeOperation({
+        id: contract.id,
+        state,
+        input,
+        context: { createId: () => `gen-${nextId++}`, projectId: "project-1" },
+      });
+      if (contract.kind === "mutation") {
+        const mutation = executed as {
+          payload: Parameters<
+            typeof applyBuilderPatchTransactions
+          >[1][number]["payload"];
+          result: unknown;
+        };
+        const transaction = {
+          id: `tx-${version}`,
+          payload: mutation.payload,
+        };
+        if (dryRun === false) {
+          state = applyBuilderPatchTransactions(state, [transaction])
+            .state as BuilderState;
+          version += 1;
+        }
+        return createEnvelope({
+          operationId: contract.id,
+          version,
+          transaction,
+          result: mutation.result,
+        });
+      }
+      return createEnvelope({
+        operationId: contract.id,
+        version,
+        result: executed,
+      });
+    },
+  });
+
+  return adapter;
+};
+
+test("round-trips variable descriptions through MCP without changing binding values", async () => {
+  const mcp = createAnimationMcp();
+  const scopeInstanceId = "anim-group";
+  const call = async (name: string, input: Record<string, unknown> = {}) =>
+    (await mcp.callTool({ name, input })).structuredContent.data;
+  const value = { type: "number", value: 42 };
+  await call("create-variable", {
+    scopeInstanceId,
+    name: "speed",
+    description: "Playback speed",
+    value,
+  });
+  const list = async () => {
+    const { variables } = (await call("list-variables", { verbose: true })) as {
+      variables: { id: string; description?: string }[];
+    };
+    return variables[0];
+  };
+  const variable = await list();
+  expect(variable).toMatchObject({ description: "Playback speed", value });
+  const update = (description: string) =>
+    call("update-variable", {
+      dataSourceId: variable.id,
+      values: { description },
+    });
+  await update("x".repeat(1000));
+  await expect(update("x".repeat(1001))).rejects.toMatchObject({
+    code: "INVALID_INPUT",
+  });
+  expect((await list()).description).toHaveLength(1000);
+  await update("Frames per second");
+  expect(await call("list-variables")).toMatchObject({
+    variables: [{ description: "Frames per second" }],
+  });
+  const inspection = (await call("inspect-instance", {
+    instanceId: scopeInstanceId,
+    include: ["variables"],
+  })) as { variables: { name: string; description?: string }[] };
+  expect(inspection.variables).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        name: "system",
+        type: "parameter",
+        description: expect.any(String),
+      }),
+      expect.objectContaining({
+        name: "speed",
+        description: "Frames per second",
+      }),
+    ])
+  );
+  for (const metadata of inspection.variables) {
+    expect(metadata).not.toHaveProperty("value");
+  }
+  await update("");
+  const cleared = await list();
+  expect(cleared).toMatchObject({ value });
+  expect(cleared.description).toBeUndefined();
+});
+
+test("MCP keeps a resource variable description across resource edits", async () => {
+  const mcp = createAnimationMcp();
+  const call = async (name: string, input: Record<string, unknown> = {}) =>
+    (await mcp.callTool({ name, input })).structuredContent.data;
+  await call("create-resource", {
+    scopeInstanceId: "anim-group",
+    dataSourceDescription: "Latest posts",
+    resource: {
+      name: "Posts",
+      method: "get",
+      url: '"https://example.com/posts"',
+      headers: [],
+    },
+  });
+  const {
+    resources: [resource],
+  } = (await call("list-resources")) as {
+    resources: { id: string; dataSourceDescription?: string }[];
+  };
+  expect(resource.dataSourceDescription).toBe("Latest posts");
+  await expect(
+    call("update-resource", {
+      resourceId: resource.id,
+      values: {},
+      dataSourceDescription: "x".repeat(1001),
+    })
+  ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  await call("update-resource", {
+    resourceId: resource.id,
+    values: { name: "News" },
+  });
+  expect(await call("list-resources")).toMatchObject({
+    resources: [{ name: "News", dataSourceDescription: "Latest posts" }],
+  });
+  await call("update-resource", {
+    resourceId: resource.id,
+    values: {},
+    dataSourceDescription: "Updates",
+  });
+  expect(await call("list-resources")).toMatchObject({
+    resources: [{ dataSourceDescription: "Updates" }],
+  });
+});
+
+test("MCP edits only the Assets resource description without changing its query", async () => {
+  const mcp = createAnimationMcp();
+  const created = await mcp.callTool({
+    name: "create-assets-resource",
+    input: {
+      scopeInstanceId: "anim-group",
+      name: "posts",
+      query: { limit: "50" },
+    },
+  });
+  const { resourceId } = created.structuredContent.data as {
+    resourceId: string;
+  };
+  await mcp.callTool({
+    name: "update-assets-resource",
+    input: { resourceId, values: {}, dataSourceDescription: "Latest posts" },
+  });
+  const result = await mcp.callTool({
+    name: "get-assets-resource",
+    input: { resourceId },
+  });
+  expect(result.structuredContent.data).toMatchObject({
+    resource: {
+      dataSourceDescription: "Latest posts",
+      query: { limit: "50" },
+    },
+  });
+});
+
+test("MCP adds and clears a description on a renamed collection parameter", async () => {
+  const mcp = createAnimationMcp();
+  const inserted = await mcp.callTool({
+    name: "insert-collection",
+    input: {
+      parentInstanceId: "anim-group",
+      data: { type: "json", value: ["red"] },
+      itemFragment: "<div />",
+    },
+  });
+  const { itemRootInstanceId, itemParameterId } = inserted.structuredContent
+    .data as { itemRootInstanceId: string; itemParameterId: string };
+  const inspectItem = async () => {
+    const inspected = await mcp.callTool({
+      name: "inspect-instance",
+      input: { instanceId: itemRootInstanceId, include: ["variables"] },
+    });
+    const { variables } = inspected.structuredContent.data as {
+      variables: { id: string; description?: string }[];
+    };
+    return variables.find(({ id }) => id === itemParameterId);
+  };
+  const initial = await inspectItem();
+  expect(initial).toMatchObject({
+    name: "collectionItem",
+    type: "parameter",
+    description: expect.any(String),
+  });
+  await mcp.callTool({
+    name: "update-variable",
+    input: {
+      dataSourceId: itemParameterId,
+      values: { name: "color", description: "Swatch" },
+    },
+  });
+  expect(await inspectItem()).toMatchObject({
+    name: "color",
+    description: "Swatch",
+  });
+  await mcp.callTool({
+    name: "update-variable",
+    input: { dataSourceId: itemParameterId, values: { description: "" } },
+  });
+  expect((await inspectItem())?.description).toBe(initial?.description);
+});
+
+test("reports unsupported source discovery on hosts without a component reader", async () => {
+  const adapter = createAnimationMcp();
+  await expect(
+    adapter.callTool({
+      name: "components.get",
+      input: { component: "Lottie", source: { assetId: "asset" } },
+    })
+  ).rejects.toMatchObject({ code: "UNSUPPORTED_COMPONENT_SOURCE" });
+});
+
+test("MCP switches Animation Group timelines without replacing shared settings", async () => {
+  const mcp = createAnimationMcp();
+  const instanceId = "anim-group";
+  const update = (type: string, value: unknown, id = instanceId) =>
+    mcp.callTool({
+      name: "update-props",
+      input: { updates: [{ instanceId: id, name: "action", type, value }] },
+    });
+  const inspect = async () => {
+    const result = await mcp.callTool({
+      name: "inspect-instance",
+      input: { instanceId, include: ["props"] },
+    });
+    const { props } = result.structuredContent.data as { props: Prop[] };
+    expect(props).toMatchObject([{ name: "action", type: "animationAction" }]);
+    return props[0].value;
+  };
+  await update("animationTimeline", "view");
+  expect(await inspect()).toEqual({ type: "view", animations: [] });
+
+  const percent = { type: "unit", value: 10, unit: "%" };
+  const shared = { axis: "x", isPinned: true, debug: false };
+  const animation = {
+    name: "Fade",
+    keyframeName: "fade",
+    keyframes: [],
+    enabled: [["base", false]],
+    timing: { direction: "reverse", easing: "ease-in" },
+  };
+  for (const [type, next, settings, start, end] of [
+    [
+      "view",
+      "scroll",
+      { subject: "target", insetStart: percent },
+      "entry",
+      "exit",
+    ],
+    ["scroll", "view", { source: "root" }, "start", "end"],
+  ] as const) {
+    const value = {
+      ...shared,
+      type,
+      ...settings,
+      animations: [
+        {
+          ...animation,
+          timing: {
+            ...animation.timing,
+            rangeStart: [start, percent],
+            rangeEnd: [end, percent],
+          },
+        },
+      ],
+    };
+    await update("animationAction", value);
+    await update("animationTimeline", type);
+    expect(await inspect()).toEqual(value);
+    await update("animationTimeline", next);
+    expect(await inspect()).toEqual({
+      ...shared,
+      type: next,
+      animations: [animation],
+    });
+  }
+  const inserted = await mcp.callTool({
+    name: "insert-component",
+    input: { parentInstanceId: instanceId, component: "Video" },
+  });
+  const { rootInstanceIds } = inserted.structuredContent.data as {
+    rootInstanceIds: string[];
+  };
+  await expect(
+    update("animationTimeline", "view", rootInstanceIds[0])
+  ).rejects.toMatchObject({
+    code: "INVALID_INPUT",
+  });
+});
+
+test("MCP rejects duplicate animation names inside a Group without blocking unnamed entries", async () => {
+  const adapter = createAnimationMcp();
+  const update = (names: string[]) =>
+    adapter.callTool({
+      name: "update-props",
+      input: {
+        updates: [
+          {
+            instanceId: "anim-group",
+            name: "action",
+            type: "animationAction",
+            value: {
+              type: "view",
+              animations: names.map((name) => ({ name })),
+            },
+          },
+        ],
+      },
+    });
+  await expect(
+    parseWebstudioJsxFragment(
+      '<AnimateChildren action={{type:"view",animations:[{name:"Fade"},{name:"Fade"}]}}><div /></AnimateChildren>'
+    )
+  ).rejects.toThrow(
+    "An animation with this name already exists in this group."
+  );
+  await update(["Fade", "Fade 2", "", ""]);
+  await expect(update(["Fade", " Fade "])).rejects.toMatchObject({
+    issues: [
+      expect.objectContaining({
+        code: "DUPLICATE_ANIMATION_NAME",
+        path: ["updates", "0", "value", "animations", "1", "name"],
+      }),
+    ],
+  });
+});
+
+test("keeps saved Video Animation wrappers available outside the picker", () => {
+  const templates = getComponentTemplates();
+  const panel = listBuilderComponentPanelItems({
+    metas: componentMetas,
+    templates,
+    showDeprecatedSection: true,
+  });
+  const legacy = "@webstudio-is/sdk-components-animation:VideoAnimation";
+  expect(
+    flattenBuilderComponentPanelItems(panel).map(({ name }) => name)
+  ).not.toContain(legacy);
+  expect(componentMetas.get(legacy)?.props?.timeline.type).toBe("boolean");
+  expect(
+    templates.get(legacy)?.template.instances.map(({ component }) => component)
+  ).toEqual([legacy, "Video"]);
+});
+
+test("components.get retains discovered uniforms outside the Shader code control", async () => {
+  const mcp = createProjectSessionMcpCore({
+    operations: [],
+    createProjectSession: createSessionFactory(),
+    executeOperation: createExecuteOperation(),
+    resolveComponentOptions: async () => ({
+      parameters: { options: ["u_scale"] },
+      parameterOverrides: {
+        options: [],
+        properties: {
+          u_scale: { type: "number", control: "number", required: false },
+        },
+      },
+      speed: { options: [], value: "0.5" },
+    }),
+  });
+  const result = await mcp.callTool({
+    name: "components.get",
+    input: {
+      component: "Shader",
+      source: { parameters: "{}", code: "uniform float u_scale;" },
+    },
+  });
+  const details = result.structuredContent.data;
+  expect(details).toMatchObject({
+    props: {
+      parameters: { control: "code" },
+      parameterOverrides: { properties: { u_scale: { type: "number" } } },
+      speed: { defaultValue: 0.5 },
+    },
+  });
+  expect(details).toHaveProperty("sourceOptions", {
+    parameters: { options: ["u_scale"] },
+  });
+});
+
+test("components.get keeps initial and declared settings compact and links to all attributes", async () => {
+  const mcp = createAnimationMcp();
+  const details = await mcp.callTool({
+    name: "components.get",
+    input: { component: "Image" },
+  });
+  const image = details.structuredContent.data;
+  expect(image).toMatchObject({
+    props: {
+      src: {
+        control: "file",
+        contentMode: true,
+        description: expect.any(String),
+      },
+      alt: { control: "text", description: expect.any(String) },
+      width: { control: "number", contentMode: false },
+      quality: { type: "number" },
+      "data-ws-show": { control: "boolean" },
+    },
+    moreAttributes: {
+      tool: "components.get",
+      mergeIntoInput: { includeAttributes: true },
+    },
+  });
+  expect(image).not.toHaveProperty("props.aria-label");
+  const full = await mcp.callTool({
+    name: "components.get",
+    input: { component: "Image", includeAttributes: true },
+  });
+  expect(full.structuredContent.data).toMatchObject({
+    props: {
+      src: { control: "file", contentMode: true },
+      "aria-label": { type: "string" },
+    },
+  });
+  expect(full.structuredContent.data).not.toHaveProperty("moreAttributes");
+});
+
+test("components.get resolves native HTML and SVG attributes by tag", async () => {
+  const mcp = createAnimationMcp();
+  const inspect = async (tag: string, includeAttributes = true) =>
+    (
+      await mcp.callTool({
+        name: "components.get",
+        input: { component: "ws:element", tag, includeAttributes },
+      })
+    ).structuredContent.data;
+  expect(await inspect("input")).toMatchObject({
+    props: { type: { control: "select", defaultValue: "text" } },
+  });
+  expect(await inspect("img")).toMatchObject({
+    props: { alt: { contentMode: true } },
+  });
+  const circle = await inspect("circle");
+  expect(circle).toMatchObject({
+    props: { r: { description: expect.any(String) } },
+  });
+  expect(circle).not.toHaveProperty("props.aria-label");
+  expect(await inspect("my-element", false)).toMatchObject({
+    initialProps: expect.arrayContaining(["id", "class"]),
+    props: { id: { type: "string" }, class: { type: "string" } },
+    moreAttributes: { mergeIntoInput: { includeAttributes: true } },
+  });
+  expect(await inspect("my-element")).toHaveProperty("props.aria-label");
+  for (const tag of ["constructor", "font-face"]) {
+    const unknown = await inspect(tag, false);
+    expect(unknown).not.toHaveProperty("props.aria-label");
+    expect(unknown).not.toHaveProperty("moreAttributes");
+  }
+});
+
+test("offers a standalone Video with native playback controls", async () => {
+  const panel = flattenBuilderComponentPanelItems(
+    listBuilderComponentPanelItems({
+      metas: componentMetas,
+      templates: getComponentTemplates(),
+    })
+  );
+  expect(panel.filter(({ name }) => name === "Video")).toHaveLength(1);
+  const adapter = createAnimationMcp();
+  const details = await adapter.callTool({
+    name: "components.get",
+    input: { component: "Video" },
+  });
+  expect(details.structuredContent.data).toMatchObject({
+    found: true,
+    standaloneInsertable: true,
+    hasTemplate: true,
+    props: {
+      controls: { control: "boolean" },
+      loop: { control: "boolean" },
+      muted: { control: "boolean" },
+      autoplay: { control: "boolean" },
+      playsinline: { control: "boolean" },
+    },
+    initialProps: expect.arrayContaining(["autoplay", "playsinline"]),
+  });
+  expect(getComponentTemplates().get("Video")?.template.props).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: "controls", value: true }),
+    ])
+  );
+});
+
+test("inserts a Rive player and binds model properties and state machine inputs through MCP", async () => {
+  const mcp = createAnimationMcp();
+  const details = await mcp.callTool({
+    name: "components.get",
+    input: { component: "Rive" },
+  });
+  expect(details.structuredContent.data).toMatchObject({
+    props: {
+      renderer: {
+        defaultValue: "Canvas",
+        options: ["Canvas", "WebGL2"],
+      },
+    },
+  });
+  const inserted = await mcp.callTool({
+    name: "insert-component",
+    input: { component: "Rive", parentInstanceId: "anim-group" },
+  });
+  const [instanceId] = (
+    inserted.structuredContent.data as { rootInstanceIds: string[] }
+  ).rootInstanceIds;
+  await mcp.callTool({
+    name: "update-props",
+    input: {
+      updates: [
+        {
+          instanceId: "anim-group",
+          name: "action",
+          type: "animationAction",
+          value: { type: "scroll", animations: [{ name: "Gauge" }] },
+        },
+        {
+          instanceId,
+          name: "src",
+          type: "string",
+          value: "https://example.com/gauge.riv",
+        },
+        { instanceId, name: "renderer", type: "string", value: "WebGL2" },
+        {
+          instanceId,
+          name: "modelProperties-a-path",
+          type: "string[]",
+          value: ["width"],
+        },
+        {
+          instanceId,
+          name: "modelProperties-b-path",
+          type: "string[]",
+          value: ["apple", "stockChange"],
+        },
+        {
+          instanceId,
+          name: "stateMachineInputs-c-path",
+          type: "string[]",
+          value: ["level"],
+        },
+      ],
+    },
+  });
+  await mcp.callTool({
+    name: "create-variable",
+    input: {
+      scopeInstanceId: "anim-group",
+      name: "gaugeValue",
+      value: { type: "number", value: 42 },
+    },
+  });
+  await mcp.callTool({
+    name: "bind-props",
+    input: {
+      bindings: [
+        {
+          instanceId,
+          name: "modelProperties-a-value",
+          binding: {
+            type: "expression",
+            value: "animationGroup.Gauge.progress",
+          },
+        },
+        {
+          instanceId,
+          name: "modelProperties-b-value",
+          binding: { type: "expression", value: "gaugeValue" },
+        },
+        {
+          instanceId,
+          name: "stateMachineInputs-c-value",
+          binding: {
+            type: "expression",
+            value: "20 + animationGroup.Gauge.progress * 60",
+          },
+        },
+      ],
+    },
+  });
+  await expect(
+    mcp.callTool({
+      name: "bind-props",
+      input: {
+        bindings: [
+          {
+            instanceId,
+            name: "modelProperties",
+            binding: { type: "expression", value: "gaugeValue" },
+          },
+        ],
+      },
+    })
+  ).rejects.toMatchObject({
+    issues: [expect.objectContaining({ code: "NESTED_PROPERTY_CONFLICT" })],
+  });
+  const inspected = await mcp.callTool({
+    name: "inspect-instance",
+    input: { instanceId, include: ["props"] },
+  });
+  expect(inspected.structuredContent.data).toMatchObject({
+    props: expect.arrayContaining([
+      expect.objectContaining({
+        name: "modelProperties-a-value",
+        type: "expression",
+        value:
+          encodeDataVariableId("$animation$anim-group") + ".Gauge.progress",
+      }),
+      expect.objectContaining({
+        name: "modelProperties-b-path",
+        value: ["apple", "stockChange"],
+      }),
+      expect.objectContaining({
+        name: "modelProperties-b-value",
+        type: "expression",
+      }),
+      expect.objectContaining({
+        name: "stateMachineInputs-c-path",
+        value: ["level"],
+      }),
+      expect.objectContaining({
+        name: "stateMachineInputs-c-value",
+        type: "expression",
+        value:
+          "20 + " +
+          encodeDataVariableId("$animation$anim-group") +
+          ".Gauge.progress * 60",
+      }),
+      expect.objectContaining({ name: "renderer", value: "WebGL2" }),
+    ]),
+  });
+});
+
+test("inserts Shader and preserves source, parameters and playback settings through MCP", async () => {
+  const adapter = createAnimationMcp(new Map());
+  const details = await adapter.callTool({
+    name: "components.get",
+    input: { component: "Shader" },
+  });
+  for (const name of ["uniform", "uniforms", "uniformOverrides"]) {
+    expect(details.structuredContent.data).not.toHaveProperty(["props", name]);
+  }
+  expect(details.structuredContent.data).toMatchObject({
+    found: true,
+    standaloneInsertable: true,
+    props: {
+      shader: {
+        control: "select",
+        options: expect.arrayContaining(["Inline", "File", "Mesh Gradient"]),
+        defaultValue: "Inline",
+      },
+      src: { control: "file", accept: ".frag" },
+      code: { control: "code", label: "Fragment" },
+      parameters: { language: "json", label: "Parameters" },
+      parameterOverrides: { label: "Parameters", control: "object" },
+      frame: { type: "number" },
+      speed: { type: "number" },
+    },
+  });
+  const result = await adapter.callTool({
+    name: "insert-component",
+    input: { component: "Shader", parentInstanceId: "anim-group" },
+  });
+  const [instanceId] = (
+    result.structuredContent.data as { rootInstanceIds: string[] }
+  ).rootInstanceIds;
+  const settings = {
+    shader: "Mesh Gradient",
+    src: "https://example.org/water.frag",
+    code: "#version 300 es\ninvalid code",
+    parameters: '{"amount":0}',
+    frame: 250,
+    speed: 2,
+  };
+  const updates = Object.entries(settings).map(([name, value]) => ({
+    instanceId,
+    name,
+    type: typeof value,
+    value,
+  }));
+  await adapter.callTool({ name: "update-props", input: { updates } });
+  const inspection = await adapter.callTool({
+    name: "inspect-instance",
+    input: { instanceId, include: ["props"] },
+  });
+  expect(inspection.structuredContent.data).toMatchObject({
+    props: expect.arrayContaining([
+      ...updates.map(({ name, type, value }) =>
+        expect.objectContaining({ name, type, value })
+      ),
+    ]),
+  });
+});
+
+test("Shader parameters bind to different groups and reject duplicate paths through MCP", async () => {
+  const mcp = createAnimationMcp();
+  const insert = async (component: string, parentInstanceId: string) => {
+    const result = await mcp.callTool({
+      name: "insert-component",
+      input: { component, parentInstanceId },
+    });
+    return (result.structuredContent.data as { rootInstanceIds: string[] })
+      .rootInstanceIds[0];
+  };
+  const outer = "anim-group";
+  const inner = await insert(
+    "@webstudio-is/sdk-components-animation:AnimateChildren",
+    outer
+  );
+  const instanceId = await insert("Shader", inner);
+  const updates = [
+    [outer, "Fade"],
+    [inner, "Zoom"],
+  ].map(([instanceId, name]) => ({
+    instanceId,
+    name: "action",
+    type: "animationAction",
+    value: { type: "scroll", animations: [{ name }] },
+  }));
+  await mcp.callTool({ name: "update-props", input: { updates } });
+  const path = (id: string, name: string) => ({
+    instanceId,
+    name: "parameterOverrides-" + id + "-path",
+    type: "string[]",
+    value: [name],
+  });
+  const binding = (id: string, value: string) => ({
+    instanceId,
+    name: "parameterOverrides-" + id + "-value",
+    type: "expression",
+    mode: "read",
+    value,
+  });
+  await mcp.callTool({
+    name: "update-props",
+    input: {
+      updates: [
+        {
+          instanceId,
+          name: "parameters",
+          type: "string",
+          value: '{"amount":3,"scale":1}',
+        },
+        path("a", "amount"),
+        binding("a", "animationGroup.Fade.progress"),
+        path("b", "scale"),
+        binding("b", "animationGroup_1.Zoom.progress"),
+      ],
+    },
+  });
+  const inspect = async () =>
+    (
+      await mcp.callTool({
+        name: "inspect-instance",
+        input: { instanceId, include: ["props"] },
+      })
+    ).structuredContent.data;
+  const selection = (id: string, group: string, animation: string) =>
+    expect.objectContaining({
+      name: "parameterOverrides-" + id + "-value",
+      type: "expression",
+      value:
+        encodeDataVariableId("$animation$" + group) +
+        "." +
+        animation +
+        ".progress",
+    });
+  expect(await inspect()).toMatchObject({
+    props: expect.arrayContaining([
+      selection("a", outer, "Fade"),
+      selection("b", inner, "Zoom"),
+    ]),
+  });
+  await expect(
+    mcp.callTool({
+      name: "update-props",
+      input: { updates: [path("c", "amount")] },
+    })
+  ).rejects.toMatchObject({
+    issues: [expect.objectContaining({ code: "NESTED_PROPERTY_CONFLICT" })],
+  });
+  const deletions = [{ instanceId, name: "parameterOverrides-a-value" }];
+  const plan = await mcp.callTool({
+    name: "delete-props",
+    input: { deletions, dryRun: true },
+  });
+  await mcp.callTool({
+    name: "delete-props",
+    input: {
+      deletions,
+      confirmDestructive: true,
+      confirmationToken: plan.structuredContent.meta.confirmation?.token,
+    },
+  });
+  const result = await inspect();
+  expect(result).toMatchObject({
+    props: expect.arrayContaining([selection("b", inner, "Zoom")]),
+  });
+  expect(result).toMatchObject({
+    props: expect.not.arrayContaining([
+      expect.objectContaining({ name: "parameterOverrides-a-value" }),
+    ]),
+  });
+});
+
+test("inserts Lottie and round-trips its source and playback settings through MCP", async () => {
+  const panelItems = flattenBuilderComponentPanelItems(
+    listBuilderComponentPanelItems({
+      metas: componentMetas,
+      templates: getComponentTemplates(),
+    })
+  );
+  expect(panelItems.filter(({ name }) => name === "Lottie")).toHaveLength(1);
+  const adapter = createAnimationMcp(
+    new Map(
+      ["lottie", "json", "pdf"].map((format) => [
+        format,
+        {
+          id: format,
+          projectId: "project-1",
+          type: "file" as const,
+          size: 100,
+          name: "file." + format,
+          format,
+          meta: {},
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+      ])
+    )
+  );
+  const details = await adapter.callTool({
+    name: "components.get",
+    input: { component: "Lottie" },
+  });
+  expect(details.structuredContent.data).toMatchObject({
+    found: true,
+    standaloneInsertable: true,
+    props: {
+      src: { control: "file", accept: ".json,.lottie" },
+      autoplay: { defaultValue: true },
+      loop: { defaultValue: true },
+      speed: { defaultValue: 1 },
+      direction: { defaultValue: "forward" },
+      fit: { defaultValue: "contain" },
+      animationId: { control: "select" },
+      stateMachine: { type: "string", control: "select" },
+      inputs: {
+        control: "object",
+      },
+      slots: {
+        control: "object",
+      },
+      player: {
+        label: "Player",
+        type: "string",
+        options: ["Auto", "Lightweight", "Full"],
+        defaultValue: "Full",
+      },
+      progress: { type: "number" },
+      isPaused: { type: "boolean" },
+      startFrame: { type: "number" },
+      endFrame: { type: "number" },
+    },
+  });
+  const inserted = await adapter.callTool({
+    name: "insert-component",
+    input: { component: "Lottie", parentInstanceId: "anim-group" },
+  });
+  const [instanceId] = (
+    inserted.structuredContent.data as { rootInstanceIds: string[] }
+  ).rootInstanceIds;
+  const inspect = async () =>
+    (
+      await adapter.callTool({
+        name: "inspect-instance",
+        input: { instanceId, include: ["props"] },
+      })
+    ).structuredContent.data;
+  expect(await inspect()).toMatchObject({
+    props: expect.arrayContaining([
+      expect.objectContaining({ name: "player", value: "Auto" }),
+      expect.objectContaining({ name: "stateMachine", value: "Auto" }),
+    ]),
+  });
+  const settings = {
+    player: "Lightweight",
+    animationId: "logo",
+    stateMachine: "switch",
+    alt: "Company logo",
+    autoplay: false,
+    loop: false,
+    speed: 2,
+    direction: "reverse",
+    fit: "cover",
+    startFrame: 5,
+    endFrame: 20,
+  };
+  const updates = [
+    ...Object.entries(settings).map(([name, value]) => ({
+      instanceId,
+      name,
+      type: typeof value,
+      value,
+    })),
+    { instanceId, name: "slots-a-path", type: "string[]", value: ["paint"] },
+    { instanceId, name: "slots-a-value", type: "string", value: "#ff0000" },
+  ];
+  const setSource = (value: string, type = "asset") =>
+    adapter.callTool({
+      name: "update-props",
+      input: { updates: [{ instanceId, name: "src", type, value }] },
+    });
+  const setAnimations = (
+    names: string[],
+    rename?: { oldName: string; newName: string }
+  ) =>
+    adapter.callTool({
+      name: "update-props",
+      input: {
+        updates: [
+          {
+            type: "animationAction",
+            name: "action",
+            instanceId: "anim-group",
+            value: {
+              type: "view",
+              animations: names.map((name) => ({ name })),
+            },
+            rename,
+          },
+        ],
+      },
+    });
+  await setAnimations(["Intro", "Hold"]);
+  await adapter.callTool({ name: "update-props", input: { updates } });
+  await adapter.callTool({
+    name: "bind-props",
+    input: {
+      bindings: [
+        {
+          instanceId,
+          name: "progress",
+          binding: {
+            type: "expression",
+            value: "animationGroup.Intro.progress",
+          },
+        },
+        {
+          instanceId,
+          name: "isPaused",
+          binding: {
+            type: "expression",
+            value: 'animationGroup.Intro.playState !== "running"',
+          },
+        },
+      ],
+    },
+  });
+  for (const [type, value] of [
+    ["asset", "lottie"],
+    ["asset", "json"],
+    ["string", "https://example.com/logo.lottie"],
+  ]) {
+    await setSource(value, type);
+    const result = await inspect();
+    expect(result).toMatchObject({
+      props: expect.arrayContaining([
+        expect.objectContaining({ name: "src", type, value }),
+        ...updates
+          .filter(({ name }) => name !== "alt")
+          .map(({ name, type, value }) =>
+            expect.objectContaining({ name, type, value })
+          ),
+      ]),
+    });
+    if (type === "asset") {
+      expect(result).toMatchObject({
+        props: expect.arrayContaining([
+          expect.objectContaining({ name: "alt", type: "asset", value }),
+        ]),
+      });
+    } else {
+      expect(result).not.toMatchObject({
+        props: expect.arrayContaining([
+          expect.objectContaining({ name: "alt" }),
+        ]),
+      });
+    }
+  }
+  await adapter.callTool({
+    name: "update-props",
+    input: {
+      updates: [{ instanceId, name: "player", type: "string", value: "Full" }],
+    },
+  });
+  expect(await inspect()).toMatchObject({
+    props: expect.arrayContaining([
+      expect.objectContaining({ name: "player", value: "Full" }),
+    ]),
+  });
+  await setAnimations(["Hold", "Reveal"], {
+    oldName: "Intro",
+    newName: "Reveal",
+  });
+  expect(await inspect()).toMatchObject({
+    props: expect.arrayContaining([
+      expect.objectContaining({
+        name: "progress",
+        value:
+          encodeDataVariableId("$animation$anim-group") + ".Reveal.progress",
+      }),
+      expect.objectContaining({
+        name: "isPaused",
+        value:
+          encodeDataVariableId("$animation$anim-group") +
+          '.Reveal.playState !== "running"',
+      }),
+    ]),
+  });
+  await expect(
+    setAnimations(["Hold", "Outro"], { oldName: "Missing", newName: "Outro" })
+  ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  expect(await inspect()).toMatchObject({
+    props: expect.arrayContaining([
+      expect.objectContaining({
+        name: "progress",
+        value:
+          encodeDataVariableId("$animation$anim-group") + ".Reveal.progress",
+      }),
+    ]),
+  });
+  await expect(setSource("pdf")).rejects.toBeInstanceOf(BuilderRuntimeError);
+  const deletions = [{ instanceId, name: "animationId" }];
+  const plan = await adapter.callTool({
+    name: "delete-props",
+    input: { deletions, dryRun: true },
+  });
+  await adapter.callTool({
+    name: "delete-props",
+    input: {
+      deletions,
+      confirmDestructive: true,
+      confirmationToken: plan.structuredContent.meta.confirmation?.token,
+    },
+  });
+  expect(await inspect()).toMatchObject({
+    props: expect.not.arrayContaining([
+      expect.objectContaining({ name: "animationId" }),
+    ]),
+  });
+});
+
+test("supports reduced-motion breakpoint, Global Root @keyframes replacement, and reduce-only Animation Group enabled tuples through public MCP tools", async () => {
+  const adapter = createAnimationMcp();
+  const listed = await adapter.callTool({
+    name: "list-breakpoints",
+    input: {},
+  });
+  const baseBreakpointId = (
+    listed.structuredContent.data as {
+      breakpoints: Array<{
+        id: string;
+        minWidth?: number;
+        maxWidth?: number;
+        condition?: string;
+      }>;
+    }
+  ).breakpoints.find(
+    (bp) =>
+      bp.minWidth === undefined &&
+      bp.maxWidth === undefined &&
+      bp.condition === undefined
+  )!.id;
+
+  const created = await adapter.callTool({
+    name: "create-breakpoint",
+    input: {
+      label: "Reduced motion",
+      condition: "prefers-reduced-motion:reduce",
+    },
+  });
+  expect(created.isError).toBeUndefined();
+  const reducedBreakpointId = (
+    created.structuredContent.data as { breakpointId: string }
+  ).breakpointId;
+
+  const createdCompound = await adapter.callTool({
+    name: "create-breakpoint",
+    input: {
+      label: "Mobile reduced",
+      condition: "(max-width: 767px) and (prefers-reduced-motion: reduce)",
+    },
+  });
+  expect(createdCompound.isError).toBeUndefined();
+  const compoundReducedBreakpointId = (
+    createdCompound.structuredContent.data as { breakpointId: string }
+  ).breakpointId;
+
+  const stylesResult = await adapter.callTool({
+    name: "update-styles",
+    input: {
+      updates: [
+        {
+          instanceId: ROOT_INSTANCE_ID,
+          css: "@keyframes heroReveal { 0% { opacity: 0; translate: 0 40px; } 100% { opacity: 1; translate: 0 0; } }",
+        },
+        {
+          instanceId: ROOT_INSTANCE_ID,
+          breakpoint: reducedBreakpointId,
+          css: "@keyframes heroReveal { 0% { opacity: 0; } 100% { opacity: 1; } }",
+        },
+      ],
+    },
+  });
+  expect(stylesResult.isError).toBeUndefined();
+
+  const propsResult = await adapter.callTool({
+    name: "update-props",
+    input: {
+      updates: [
+        {
+          instanceId: "anim-group",
+          name: "action",
+          type: "animationAction",
+          value: {
+            type: "view",
+            animations: [
+              {
+                name: "Hero reveal",
+                keyframeName: "heroReveal",
+                timing: { fill: "backwards" },
+                keyframes: [],
+              },
+              {
+                name: "Fade fallback",
+                enabled: [
+                  [baseBreakpointId, false],
+                  [reducedBreakpointId, true],
+                ],
+                timing: { fill: "backwards" },
+                keyframes: [{ offset: 0, styles: { opacity: "0" } }],
+              },
+            ],
+          },
+        },
+      ],
+    },
+  });
+  expect(propsResult.isError).toBeUndefined();
+
+  const inspected = await adapter.callTool({
+    name: "inspect-instance",
+    input: { instanceId: "anim-group", include: ["props"] },
+  });
+  expect(inspected.structuredContent.data).toMatchObject({
+    props: [
+      {
+        name: "action",
+        type: "animationAction",
+        value: {
+          animations: [
+            { name: "Hero reveal", keyframeName: "heroReveal" },
+            {
+              name: "Fade fallback",
+              enabled: [
+                [baseBreakpointId, false],
+                [reducedBreakpointId, true],
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  });
+
+  // list-keyframes on both pure reduce and compound mobile-reduced breakpoints returns the fade replacement
+  const expectedFadeKeyframe = {
+    name: "heroReveal",
+    breakpoint: reducedBreakpointId,
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: { type: "unit", value: 0, unit: "number" },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: { type: "unit", value: 1, unit: "number" },
+          },
+        },
+      ],
+    },
+  };
+
+  const listedPureReduce = await adapter.callTool({
+    name: "list-keyframes",
+    input: { breakpoint: reducedBreakpointId, verbose: true },
+  });
+  expect(listedPureReduce.isError).toBeUndefined();
+  expect(listedPureReduce.structuredContent.data).toMatchObject({
+    keyframes: [expectedFadeKeyframe],
+  });
+
+  const listedCompoundReduce = await adapter.callTool({
+    name: "list-keyframes",
+    input: { breakpoint: compoundReducedBreakpointId, verbose: true },
+  });
+  expect(listedCompoundReduce.isError).toBeUndefined();
+  expect(listedCompoundReduce.structuredContent.data).toMatchObject({
+    keyframes: [expectedFadeKeyframe],
+  });
+});
+
+test.each(["scroll", "view"] as const)(
+  "validates newly authored %s iterations in JSX and update-props while retaining saved values",
+  async (type) => {
+    const instance = {
+      id: "group",
+      type: "instance" as const,
+      component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+      children: [],
+    };
+    const update = async (
+      timings: Array<{
+        iterations: number | "infinite";
+        duration?: { type: "unit"; value: number; unit: "ms" };
+      }>,
+      saved?: typeof timings
+    ) => {
+      const action = (values: typeof timings) => ({
+        type,
+        animations: values.map((timing) => ({ timing, keyframes: [] })),
+      });
+      const prop = {
+        id: "action",
+        name: "action",
+        instanceId: instance.id,
+        type: "animationAction" as const,
+      };
+      return executeBuilderRuntimeOperation({
+        id: "instances.updateProps",
+        state: {
+          instances: new Map([[instance.id, instance]]),
+          props: new Map(
+            saved ? [[prop.id, { ...prop, value: action(saved) }]] : []
+          ),
+          assets: new Map(),
+        },
+        input: {
+          updates: [
+            {
+              instanceId: instance.id,
+              name: "action",
+              type: "animationAction",
+              value: action(timings),
+            },
+          ],
+        },
+        context: { createId: () => "id" },
+      });
+    };
+    for (const iterations of [-1, "infinite"] as const) {
+      const timing = { iterations };
+      await expect.soft(update([timing])).rejects.toMatchObject({
+        code: "INVALID_INPUT",
+        issues: [
+          expect.objectContaining({
+            path: [
+              "updates",
+              "0",
+              "value",
+              "animations",
+              "0",
+              "timing",
+              "iterations",
+            ],
+          }),
+        ],
+      });
+      const value = { type, animations: [{ timing }] };
+      await expect
+        .soft(
+          parseWebstudioJsxFragment(
+            `<AnimateChildren action={${JSON.stringify(value)}}><div /></AnimateChildren>`
+          )
+        )
+        .rejects.toThrow();
+      await expect
+        .soft(update([{ iterations: 0 }, timing], [timing]))
+        .resolves.toBeDefined();
+      await expect
+        .soft(update([timing, timing], [timing]))
+        .rejects.toMatchObject({ code: "INVALID_INPUT" });
+    }
+    const loop = {
+      iterations: "infinite" as const,
+      duration: { type: "unit" as const, value: 10, unit: "ms" as const },
+    };
+    await expect(update([{ iterations: 2.5 }, loop])).resolves.toBeDefined();
+    const savedLoop = { iterations: "infinite" as const };
+    await expect(update([loop, savedLoop], [savedLoop])).resolves.toBeDefined();
+    await expect(update([savedLoop, loop], [loop])).rejects.toMatchObject({
+      code: "INVALID_INPUT",
+    });
+    await expect(update([loop, savedLoop], [loop])).rejects.toMatchObject({
+      code: "INVALID_INPUT",
+    });
+    await expect(
+      update([{ iterations: "infinite" }], [loop])
+    ).resolves.toBeDefined();
+  }
+);
+
+test("MCP binds and verifies a named animation on a child without creating a variable", async () => {
+  const mcp = createAnimationMcp();
+  const inserted = await mcp.callTool({
+    name: "insert-component",
+    input: { component: "Video", parentInstanceId: "anim-group" },
+  });
+  const [instanceId] = (
+    inserted.structuredContent.data as { rootInstanceIds: string[] }
+  ).rootInstanceIds;
+  await mcp.callTool({
+    name: "update-props",
+    input: {
+      updates: [
+        {
+          instanceId: "anim-group",
+          name: "action",
+          type: "animationAction",
+          value: { type: "scroll", animations: [{ name: "Fade" }] },
+        },
+      ],
+    },
+  });
+  await mcp.callTool({
+    name: "bind-props",
+    input: {
+      bindings: [
+        {
+          instanceId,
+          name: "title",
+          binding: {
+            type: "expression",
+            value: "animationGroup.Fade.playState",
+            mode: "read",
+          },
+        },
+      ],
+    },
+  });
+  const inspected = await mcp.callTool({
+    name: "inspect-instance",
+    input: { instanceId, include: ["props"] },
+  });
+  expect(inspected.structuredContent.data).toMatchObject({
+    props: expect.arrayContaining([
+      expect.objectContaining({
+        name: "title",
+        type: "expression",
+        value:
+          encodeDataVariableId("$animation$anim-group") + ".Fade.playState",
+      }),
+    ]),
+  });
+  const report = await mcp.callTool({
+    name: "verify-bindings",
+    input: { instanceId },
+  });
+  expect(report.structuredContent.data).toMatchObject({
+    summary: { bindingsChecked: 1, findings: 0 },
   });
 });

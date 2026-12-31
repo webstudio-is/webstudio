@@ -34,6 +34,7 @@ import {
   createVariable,
   deleteDesignTokenStyles,
   deleteCssVariables,
+  deleteGlobalKeyframes,
   deleteAssetFolder,
   deleteAssets,
   deleteProjectAsset,
@@ -76,6 +77,7 @@ import {
   insertCollection,
   insertComponent,
   insertFragment,
+  insertHtml,
   importProjectBundle,
   importProjectBundleWithAssets,
   listAssets,
@@ -87,6 +89,7 @@ import {
   listDomains,
   listFolders,
   listCssVariables,
+  listGlobalKeyframes,
   listInstances,
   listPages,
   listPageTemplates,
@@ -116,6 +119,7 @@ import {
   replaceAsset,
   replaceStyleValues,
   rewriteCssVariableRefs,
+  renameGlobalKeyframes,
   updateDesignTokenStyles,
   updateAssetFolder,
   updateProjectAsset,
@@ -717,6 +721,11 @@ test("wraps project api trpc calls in named functions", async () => {
       parentInstanceId: "parent-id",
       fragment: createFragmentPayload(),
     });
+    await insertHtml({
+      ...params,
+      parentInstanceId: "parent-id",
+      html: "<div>Hello</div>",
+    });
     await moveInstance({
       ...params,
       moves: [{ instanceId: "instance-id", parentInstanceId: "parent-id" }],
@@ -847,6 +856,22 @@ test("wraps project api trpc calls in named functions", async () => {
       ...params,
       map: { "--brand-color": "--accent-color" },
       scopeRegex: "body",
+    });
+    await listGlobalKeyframes({
+      ...params,
+      breakpoint: "base",
+      withUsage: true,
+    });
+    await renameGlobalKeyframes({
+      ...params,
+      oldName: "fade-in",
+      newName: "fade-up",
+    });
+    await deleteGlobalKeyframes({
+      ...params,
+      names: ["fade-up"],
+      breakpoint: "base",
+      force: true,
     });
     await listVariables({
       ...params,
@@ -1079,6 +1104,10 @@ test("wraps project api trpc calls in named functions", async () => {
       "/trpc/api.instances.insertFragment",
       '"fragment":{"children":[]'
     ),
+    expectBodyRequest(
+      "/trpc/api.instances.insertHtml",
+      '"html":"<div>Hello</div>"'
+    ),
     expectBodyRequest("/trpc/api.instances.move", '"instanceId":"instance-id"'),
     expectBodyRequest(
       "/trpc/api.instances.clone",
@@ -1126,6 +1155,9 @@ test("wraps project api trpc calls in named functions", async () => {
       "/trpc/api.cssVariables.rewriteRefs",
       '"scopeRegex":"body"'
     ),
+    expectRequest("/trpc/api.keyframes.list"),
+    expectBodyRequest("/trpc/api.keyframes.rename", '"newName":"fade-up"'),
+    expectBodyRequest("/trpc/api.keyframes.delete", '"confirm":true'),
     expectRequest("/trpc/api.variables.list"),
     expectRequest("/trpc/api.resources.list"),
     expectRequest("/trpc/api.publish.list"),

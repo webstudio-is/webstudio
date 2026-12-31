@@ -81,6 +81,12 @@ test("marks the limit input rather than placing its error in the Fields heading"
     '[aria-label="Title maximum length"]'
   )!;
   await vi.waitFor(() => expect(maximum.disabled).toBe(false));
+  expect([maximum.min, maximum.step]).toEqual(["1", "1"]);
+  expect(
+    document.querySelector<HTMLInputElement>(
+      '[aria-label="Title minimum length"]'
+    )!.max
+  ).toBe("120");
   input(maximum, "0");
   expect(maximum.getAttribute("aria-invalid")).toBe("true");
   expect(
@@ -89,6 +95,82 @@ test("marks the limit input rather than placing its error in the Fields heading"
       ?.getAttribute("aria-invalid")
   ).not.toBe("true");
   expect(document.querySelector('[role="alert"]')).toBeNull();
+});
+
+test("decimal limits on whole numbers must allow at least one integer", async () => {
+  const schema = JSON.parse(createDefaultCollectionConfig());
+  schema.properties.count = {
+    type: "integer",
+    title: "Count",
+    minimum: 1.2,
+    maximum: 4.9,
+  };
+  render(
+    <CollectionSettingsDialog
+      open
+      onOpenChange={vi.fn()}
+      collection={{
+        status: "ready",
+        folderId: "posts",
+        configAsset: createAsset({
+          id: "config",
+          filename: "collection",
+          format: "json",
+        }),
+        templateAsset: createAsset({
+          id: "template",
+          filename: "template",
+          format: "mdx",
+        }),
+        config: parseCollectionConfig(JSON.stringify(schema)),
+        templateProperties: { draft: true },
+      }}
+    />
+  );
+  const edit = document.querySelector<HTMLButtonElement>(
+    '[aria-label="Edit Count"]'
+  )!;
+  act(() => edit.click());
+  const min = document.querySelector<HTMLInputElement>(
+    '[aria-label="Count minimum"]'
+  )!;
+  const max = document.querySelector<HTMLInputElement>(
+    '[aria-label="Count maximum"]'
+  )!;
+  await vi.waitFor(() => expect(max.disabled).toBe(false));
+  expect([min.step, max.step, min.max, max.min]).toEqual([
+    "any",
+    "any",
+    "4",
+    "2",
+  ]);
+  input(max, "1.3");
+  expect(max.value).toBe("1.3");
+  expect(max.getAttribute("aria-invalid")).toBe("true");
+  const capture = vi
+    .spyOn(max.parentElement!, "setPointerCapture")
+    .mockImplementation(() => {});
+  try {
+    const drag = (type: string, movementX = 0) => {
+      act(() => {
+        max.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
+        );
+      });
+    };
+    drag("pointerdown");
+    drag("pointermove", 3);
+    drag("pointermove", 1);
+    expect(max.value).toBe("2.3");
+    drag("pointermove", 1);
+    expect(max.value).toBe("3.3");
+    drag("pointercancel");
+    expect(max.value).toBe("1.3");
+  } finally {
+    capture.mockRestore();
+  }
+  input(min, "0.9");
+  expect(max.getAttribute("aria-invalid")).not.toBe("true");
 });
 
 test("does not commit collection settings after the active project changes", async () => {

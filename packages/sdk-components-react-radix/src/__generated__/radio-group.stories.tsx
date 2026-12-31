@@ -19,7 +19,9 @@ const Component = () => {
             value={"default"}
             className={`w-radio-group-item w-radio-group-item-1`}
           >
-            <RadioGroupIndicator className={`w-radio-group-indicator`}>
+            <RadioGroupIndicator
+              className={`w-radio-group-indicator w-radio-group-indicator-1`}
+            >
               <HtmlEmbed
                 code={
                   '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 16 16" width="100%" height="100%" style="display: block;"><path fill="currentColor" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" d="M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/></svg>'
@@ -35,7 +37,9 @@ const Component = () => {
             value={"comfortable"}
             className={`w-radio-group-item w-radio-group-item-2`}
           >
-            <RadioGroupIndicator className={`w-radio-group-indicator`}>
+            <RadioGroupIndicator
+              className={`w-radio-group-indicator w-radio-group-indicator-2`}
+            >
               <HtmlEmbed
                 code={
                   '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 16 16" width="100%" height="100%" style="display: block;"><path fill="currentColor" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" d="M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/></svg>'
@@ -51,7 +55,9 @@ const Component = () => {
             value={"compact"}
             className={`w-radio-group-item w-radio-group-item-3`}
           >
-            <RadioGroupIndicator className={`w-radio-group-indicator`}>
+            <RadioGroupIndicator
+              className={`w-radio-group-indicator w-radio-group-indicator-3`}
+            >
               <HtmlEmbed
                 code={
                   '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 16 16" width="100%" height="100%" style="display: block;"><path fill="currentColor" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" d="M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/></svg>'
@@ -112,6 +118,26 @@ const Story = {
     padding: 0px
   }
 }
+@keyframes zoom-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.95)
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1)
+  }
+}
+@keyframes zoom-out {
+  0% {
+    opacity: 1;
+    transform: scale(1)
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.95)
+  }
+}
 @media all {
   .w-radio-group-1 {
     display: flex;
@@ -144,6 +170,19 @@ const Story = {
     box-shadow: 0 0 0 2px rgb(255 255 255 / 1), 0 0 0 calc(2px + 2px) rgb(148,163,184);
     outline: medium none currentcolor
   }
+  .w-radio-group-indicator-1 {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    animation-duration: var(--radix-radio-group-duration, 150ms)
+  }
+  .w-radio-group-indicator-1[data-state="checked"] {
+    animation-name: zoom-in
+  }
+  .w-radio-group-indicator-1[data-state="unchecked"] {
+    animation-name: zoom-out;
+    animation-fill-mode: forwards
+  }
   .w-indicator-icon {
     display: block;
     width: 100%;
@@ -174,6 +213,19 @@ const Story = {
   .w-radio-group-item-2:focus-visible {
     box-shadow: 0 0 0 2px rgb(255 255 255 / 1), 0 0 0 calc(2px + 2px) rgb(148,163,184);
     outline: medium none currentcolor
+  }
+  .w-radio-group-indicator-2 {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    animation-duration: var(--radix-radio-group-duration, 150ms)
+  }
+  .w-radio-group-indicator-2[data-state="checked"] {
+    animation-name: zoom-in
+  }
+  .w-radio-group-indicator-2[data-state="unchecked"] {
+    animation-name: zoom-out;
+    animation-fill-mode: forwards
   }
   .w-indicator-icon-1 {
     display: block;
@@ -206,11 +258,44 @@ const Story = {
     box-shadow: 0 0 0 2px rgb(255 255 255 / 1), 0 0 0 calc(2px + 2px) rgb(148,163,184);
     outline: medium none currentcolor
   }
+  .w-radio-group-indicator-3 {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    animation-duration: var(--radix-radio-group-duration, 150ms)
+  }
+  .w-radio-group-indicator-3[data-state="checked"] {
+    animation-name: zoom-in
+  }
+  .w-radio-group-indicator-3[data-state="unchecked"] {
+    animation-name: zoom-out;
+    animation-fill-mode: forwards
+  }
   .w-indicator-icon-2 {
     display: block;
     width: 100%;
     height: 100%;
     line-height: 0
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .w-radio-group-indicator-1[data-state="checked"] {
+    animation-name: none
+  }
+  .w-radio-group-indicator-1[data-state="unchecked"] {
+    animation-name: none
+  }
+  .w-radio-group-indicator-2[data-state="checked"] {
+    animation-name: none
+  }
+  .w-radio-group-indicator-2[data-state="unchecked"] {
+    animation-name: none
+  }
+  .w-radio-group-indicator-3[data-state="checked"] {
+    animation-name: none
+  }
+  .w-radio-group-indicator-3[data-state="unchecked"] {
+    animation-name: none
   }
 }
       `}

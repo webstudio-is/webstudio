@@ -355,9 +355,10 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "insert-component",
     description:
-      "Insert a component by id; Webstudio uses its registered template automatically when available.",
+      'Insert a component by id; Webstudio uses its registered template automatically when available. If a component template defines Global Root `@keyframes` that conflict with existing `:root` definitions, pass `rootStyleConflictResolution` ("ours", "theirs", or "keepBoth").',
     examples: [
       'MCP tool: insert-component {"parentInstanceId":"parent-id","component":"Box"}',
+      'MCP tool: insert-component {"parentInstanceId":"parent-id","component":"@webstudio-is/sdk-components-react-radix:Dialog","rootStyleConflictResolution":"keepBoth"}',
     ],
   },
   {
@@ -366,6 +367,15 @@ const curatedPublicApiOperationDocumentation = [
       "Insert authored/styled Webstudio JSX with components, text, props, tokens, and styles. The CLI converts the JSX string to structured Webstudio data before mutation.",
     examples: [
       'MCP tool: insert-fragment {"parentInstanceId":"parent-id","fragment":"<section />"}',
+    ],
+  },
+  {
+    command: "insert-html",
+    description:
+      'Insert pasted HTML (including `<style>` blocks with CSS rules, `@media` breakpoints, and `@keyframes`) using the same parser and conflict resolution ("ours", "theirs", or "keepBoth") as Builder HTML paste.',
+    examples: [
+      'MCP/API: insert-html {"parentInstanceId":"parent-id","html":"<style>@keyframes pop { from { opacity: 0; } to { opacity: 1; } } .card { animation: pop 300ms ease-out; }</style><div class=\\"card\\">Hello</div>"}',
+      'MCP/API: insert-html {"parentInstanceId":"parent-id","html":"<style>@keyframes pop { from { opacity: 0; } to { opacity: 1; } }</style><div class=\\"card\\">Hello</div>","rootStyleConflictResolution":"keepBoth"}',
     ],
   },
   {
@@ -409,7 +419,7 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "update-props",
     description:
-      'Create or update direct instance prop values; match value to type, for example textarea placeholder uses { "name": "placeholder", "type": "string", "value": "..." }. Use this for fixed strings, numbers, booleans, JSON, assets, and pages. Parameters are internal scoped runtime values, not a public authoring surface. Editor tokens are limited to content-mode props',
+      'Create or update direct instance prop values; match value to type, for example textarea placeholder uses { "name": "placeholder", "type": "string", "value": "..." }. Use this for fixed strings, numbers, booleans, JSON, assets, pages, and animationAction (including Global Root keyframeName references and validated per-keyframe easing). To switch an Animation Group timeline, send {"instanceId":"GROUP_ID","name":"action","type":"animationTimeline","value":"scroll"} in update-props updates. Use "view" to switch back. Changing the timeline keeps animations and shared settings, and clears ranges and timeline-specific settings. Animation Group timing supports direction, end delay, iteration start, composite and scroll smoothing. Each keyframe also can set composite and easing. The existing Global Root keyframe selector remains in the Keyframes row. Animation Group entries are off by default under prefers-reduced-motion: reduce (duration, scroll, and view; no automatic fade or property stripping); opt in with a Global Root reduced-motion @keyframes variant (standard CSS via update-styles) or a reduce-only entry with enabled false at Base and true at reduce (explicit false at reduce wins). Parameters are internal scoped runtime values, not a public authoring surface. Editor tokens are limited to content-mode props',
     requiredOptions: ["input", "json"],
     examples: ["webstudio update-props --input props.json --json"],
   },
@@ -423,7 +433,7 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "bind-props",
     description:
-      "Bind instance props to dynamic expressions, resources, actions, or existing scoped runtime context such as system. Do not create parameter records, and do not use bindings for fixed string values; use update-props instead",
+      "Bind instance props to dynamic expressions, resources, actions, or existing scoped runtime context such as system. Inside an Animation Group, read a named animation with animationGroup.Fade.progress, currentIteration, overallProgress or playState. Do not create parameter records, and do not use bindings for fixed string values; use update-props instead",
     requiredOptions: ["input", "json"],
     examples: ["webstudio bind-props --input bindings.json --json"],
   },
@@ -435,7 +445,7 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "update-text",
     description:
-      'Update a text or expression child on an instance; mode must be "text" or "expression" when provided, never "replace"; editor tokens are limited to content-mode text',
+      'Update an existing text or expression child by index. For an empty instance, use set-text-content. Mode must be "text" or "expression" when provided, never "replace". Editor tokens are limited to content-mode text.',
     requiredOptions: ["instance", "child-index", "text", "json"],
     examples: [
       'webstudio update-text --instance instance-id --child-index 0 --text "Launch faster" --mode text --json',
@@ -445,7 +455,7 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "set-text-content",
     description:
-      'Replace all text content on an instance with operation "set", or remove it with operation "reset"',
+      'Use operation "set" to add text to an empty instance or replace all children, including nested elements, with text. Use "reset" to remove all children.',
     examples: [
       'MCP tool: set-text-content {"operation":"set","instanceId":"instance-id","text":"Launch faster","mode":"text"}',
       'MCP tool: set-text-content {"operation":"reset","instanceId":"instance-id"}',
@@ -477,8 +487,13 @@ const curatedPublicApiOperationDocumentation = [
   },
   {
     command: "get-styles",
-    description: "List style declarations",
-    examples: ["webstudio get-styles --instance instance-id --json"],
+    description:
+      'List style declarations, including global @keyframes defined on Global Root (":root")',
+    examples: [
+      "webstudio get-styles --instance instance-id --json",
+      'MCP tool: get-styles {"instanceIds":[":root"],"propertyFilter":"@keyframes ","verbose":true}',
+      'MCP tool: get-styles {"instanceIds":[":root"],"property":"@keyframes bounce","verbose":true}',
+    ],
   },
   {
     command: "list-tag-styles",
@@ -490,9 +505,13 @@ const curatedPublicApiOperationDocumentation = [
   },
   {
     command: "update-styles",
-    description: "Create or update local style declarations",
+    description:
+      'Create or update style declarations with standard CSS strings (preferred) or structured JSON StyleValue entries (which also support `hidden: true` on `@keyframes`/declarations and per-layer `hidden: true` inside `layers` on `animation*` longhands). CSS `@keyframes` are global and defined only on Global Root (`":root"`); inspect existing `:root` `@keyframes` with `list-keyframes` first and reuse a suitable definition before authoring a new one on `":root"`.',
     requiredOptions: ["input", "json"],
-    examples: ["webstudio update-styles --input styles.json --json"],
+    examples: [
+      "webstudio update-styles --input styles.json --json",
+      'MCP tool: update-styles {"updates":[{"instanceId":":root","css":"@keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-20px); } }"},{"instanceId":"instance-id","css":"animation: bounce 1s ease-in-out infinite;"}]}',
+    ],
   },
   {
     command: "update-selected-styles",
@@ -593,6 +612,33 @@ const curatedPublicApiOperationDocumentation = [
     requiredOptions: ["input", "confirm", "json"],
     examples: [
       "webstudio delete-css-variable --input names.json --confirm --json",
+    ],
+  },
+  {
+    command: "list-keyframes",
+    description:
+      "List Global Root `@keyframes` definitions (optionally cascaded for a target `breakpoint`, filtered by `name` or `includeHidden`, with full stops via `verbose`, and project-wide referencing style sources and instance IDs via `withUsage`).",
+    examples: [
+      "MCP/API: list-keyframes {}",
+      'MCP/API: list-keyframes {"breakpoint":"base","withUsage":true,"verbose":true}',
+    ],
+  },
+  {
+    command: "rename-keyframes",
+    description:
+      "Rename Global Root `@keyframes` definitions and update matching Webstudio animation styles and Animation Group `keyframeName` references across the project.",
+    examples: [
+      'MCP/API: rename-keyframes {"oldName":"fade-in","newName":"fade-up"}',
+    ],
+  },
+  {
+    command: "delete-keyframes",
+    description:
+      "Delete Global Root `@keyframes` definitions across all breakpoints or only on a specified `breakpoint` (with fallback-aware reference checking). If animation styles or Animation Group props still reference them without an applicable fallback, deletion fails unless `force` is true.",
+    examples: [
+      'MCP/API: delete-keyframes {"names":["fade-in"]}',
+      'MCP/API: delete-keyframes {"names":["fade-in"],"breakpoint":"mobile"}',
+      'MCP/API: delete-keyframes {"names":["fade-in"],"force":true}',
     ],
   },
   {
@@ -898,7 +944,7 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "update-asset-content",
     description:
-      "Replace a text Asset's content or extension without changing its ID. Provide path or content and its current name as expectedName. Markdown and MDX validation diagnostics are returned without blocking the save",
+      "Replace a text Asset's content or extension without changing its ID. Provide path or content. Use the current stored asset name from get-asset or list-assets as expectedName; the display name from asset queries is not accepted. Markdown and MDX validation diagnostics are returned without blocking the save",
     examples: [
       `MCP/API: update-asset-content {"assetId":"asset-id","expectedName":"settings_hash.json","content":"{theme:'dark'}"}`,
       `MCP/API: update-asset-content {"assetId":"asset-id","expectedName":"settings_hash.md","extension":"json","content":"{theme:'dark'}"}`,

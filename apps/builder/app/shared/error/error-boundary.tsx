@@ -1,5 +1,5 @@
 import { useRouteError } from "@remix-run/react";
-import { ClientOnly } from "../client-only";
+import { ClientOnly } from "@webstudio-is/react-sdk/runtime";
 import { lazy } from "react";
 import { parseError } from "./error-parse";
 

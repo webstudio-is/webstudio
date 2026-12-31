@@ -84,6 +84,7 @@ import type { BuilderApiCapability } from "@webstudio-is/project-build/contracts
 import {
   buildGetInput,
   buildPatchInput,
+  hasNewDuplicateStyleSourceReferences,
   commitBuildPatch,
   commitBuildTransactions,
   createBuildSnapshot,
@@ -1027,6 +1028,14 @@ export const apiRouter = router({
             transactions: input.transactions,
             scope: "text-and-props",
           });
+          if (
+            hasNewDuplicateStyleSourceReferences(
+              build.styleSourceSelections,
+              input.transactions
+            )
+          ) {
+            return throwApiError("BAD_REQUEST", "Invalid style source data");
+          }
         }
         return commitBuildTransactions({
           ctx,

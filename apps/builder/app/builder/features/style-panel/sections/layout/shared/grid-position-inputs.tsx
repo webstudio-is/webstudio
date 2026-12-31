@@ -1,7 +1,7 @@
 import {
   Flex,
   Grid,
-  InputField,
+  NumberField,
   Text,
   theme,
 } from "@webstudio-is/design-system";
@@ -36,14 +36,19 @@ export const validateGridPosition = (
   const maxRow = inclusiveEnd ? gridRows : gridRows + 1;
   const result = {
     isColumnStartValid:
+      Number.isInteger(position.columnStart) &&
       position.columnStart >= 1 &&
       endOp(position.columnEnd, position.columnStart),
     isColumnEndValid:
+      Number.isInteger(position.columnEnd) &&
       endOp(position.columnEnd, position.columnStart) &&
       (!checkBounds || position.columnEnd <= maxCol),
     isRowStartValid:
-      position.rowStart >= 1 && endOp(position.rowEnd, position.rowStart),
+      Number.isInteger(position.rowStart) &&
+      position.rowStart >= 1 &&
+      endOp(position.rowEnd, position.rowStart),
     isRowEndValid:
+      Number.isInteger(position.rowEnd) &&
       endOp(position.rowEnd, position.rowStart) &&
       (!checkBounds || position.rowEnd <= maxRow),
   };
@@ -91,43 +96,37 @@ const PositionInputGroup = ({
   isStartValid: boolean;
   isEndValid: boolean;
   minStart: number;
-  maxStart: number;
+  maxStart?: number;
   minEnd: number;
-  maxEnd: number;
+  maxEnd?: number;
   label: string;
   disabled?: boolean;
   onKeyDown?: (event: React.KeyboardEvent) => void;
 }) => (
   <Flex direction="column" gap="1" css={{ flex: 1 }}>
     <Grid css={{ gridTemplateColumns: "1fr 1fr", gap: theme.spacing[3] }}>
-      <InputField
+      <NumberField
         disabled={disabled}
-        type="number"
-        value={String(startValue)}
-        onChange={(event) => {
-          const num = Number(event.target.value);
-          if (!isNaN(num)) {
-            onStartChange(num);
-          }
-        }}
+        step={1}
+        clampOnCommit={false}
+        value={startValue}
+        onValueChange={(value) => onStartChange(Number(value))}
         onBlur={onBlur}
         onKeyDown={onKeyDown}
+        aria-invalid={!isStartValid || undefined}
         color={isStartValid ? undefined : "error"}
         min={minStart}
         max={maxStart}
       />
-      <InputField
+      <NumberField
         disabled={disabled}
-        type="number"
-        value={String(endValue)}
-        onChange={(event) => {
-          const num = Number(event.target.value);
-          if (!isNaN(num)) {
-            onEndChange(num);
-          }
-        }}
+        step={1}
+        clampOnCommit={false}
+        value={endValue}
+        onValueChange={(value) => onEndChange(Number(value))}
         onBlur={onBlur}
         onKeyDown={onKeyDown}
+        aria-invalid={!isEndValid || undefined}
         color={isEndValid ? undefined : "error"}
         min={minEnd}
         max={maxEnd}
@@ -172,9 +171,9 @@ export const GridPositionInputs = ({
         isStartValid={validation.isColumnStartValid}
         isEndValid={validation.isColumnEndValid}
         minStart={1}
-        maxStart={gridColumns}
+        maxStart={checkBounds ? gridColumns : undefined}
         minEnd={minEnd}
-        maxEnd={colMaxEnd}
+        maxEnd={checkBounds ? colMaxEnd : undefined}
         label="Column: start/end"
       />
       <PositionInputGroup
@@ -188,9 +187,9 @@ export const GridPositionInputs = ({
         isStartValid={validation.isRowStartValid}
         isEndValid={validation.isRowEndValid}
         minStart={1}
-        maxStart={gridRows}
+        maxStart={checkBounds ? gridRows : undefined}
         minEnd={minEnd}
-        maxEnd={rowMaxEnd}
+        maxEnd={checkBounds ? rowMaxEnd : undefined}
         label="Row: start/end"
       />
     </Flex>

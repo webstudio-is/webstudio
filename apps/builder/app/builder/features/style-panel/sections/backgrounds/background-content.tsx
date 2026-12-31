@@ -28,7 +28,6 @@ import {
   styled,
   Box,
   EnhancedTooltip,
-  ScrollArea,
 } from "@webstudio-is/design-system";
 import { SelectControl } from "../../controls";
 import { ToggleGroupTooltip } from "../../controls/toggle-group/toggle-group-control";
@@ -447,34 +446,32 @@ export const BackgroundContent = ({ index }: { index: number }) => {
 
       <Separator />
 
-      <ScrollArea>
-        <Box css={{ maxHeight: 500 }}>
-          {(backgroundType === "linearGradient" ||
-            backgroundType === "conicGradient" ||
-            backgroundType === "radialGradient" ||
-            backgroundType === "solid") && (
-            <BackgroundGradient
-              index={index}
-              type={
-                backgroundType === "conicGradient"
-                  ? "conic"
-                  : backgroundType === "radialGradient"
-                    ? "radial"
-                    : "linear"
-              }
-              variant={backgroundType === "solid" ? "solid" : "default"}
-            />
-          )}
+      <Box css={{ overflow: "hidden auto", maxHeight: 500 }}>
+        {(backgroundType === "linearGradient" ||
+          backgroundType === "conicGradient" ||
+          backgroundType === "radialGradient" ||
+          backgroundType === "solid") && (
+          <BackgroundGradient
+            index={index}
+            type={
+              backgroundType === "conicGradient"
+                ? "conic"
+                : backgroundType === "radialGradient"
+                  ? "radial"
+                  : "linear"
+            }
+            variant={backgroundType === "solid" ? "solid" : "default"}
+          />
+        )}
 
-          {backgroundType === "image" && (
-            <BackgroundImage index={index} disabled={readonly} />
-          )}
+        {backgroundType === "image" && (
+          <BackgroundImage index={index} disabled={readonly} />
+        )}
 
-          <Separator />
+        <Separator />
 
-          <OtherLayerProperties index={index} />
-        </Box>
-      </ScrollArea>
+        <OtherLayerProperties index={index} />
+      </Box>
     </>
   );
 };

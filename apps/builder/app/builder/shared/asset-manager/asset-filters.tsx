@@ -47,6 +47,7 @@ const EXTENSION_TO_DISPLAY_CATEGORY: Record<
   pptx: "Documents",
 
   // Code
+  frag: "Code",
   txt: "Code",
   md: "Code",
   mdx: "Code",
@@ -59,6 +60,7 @@ const EXTENSION_TO_DISPLAY_CATEGORY: Record<
 
   // Archives
   zip: "Archives",
+  lottie: "Archives",
   rar: "Archives",
 
   // Audio
@@ -74,6 +76,7 @@ const EXTENSION_TO_DISPLAY_CATEGORY: Record<
   webm: "Video",
 
   // Images
+  riv: "Images",
   jpg: "Images",
   jpeg: "Images",
   png: "Images",

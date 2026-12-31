@@ -24,6 +24,16 @@ Notes:
 - Destination share link must allow build/import access.
 - Use `--skip-assets` only when asset rows and files should not be imported.
 
+## Inspect a Rive artboard
+
+Commands:
+
+- MCP tool: components.get {"component":"Rive","source":{"assetId":"ASSET_ID","artboard":"Gauge"}}
+
+Notes:
+
+- Read `props.stateMachine.options` and `props.number.options`. Use the exact property path, including any nested View Model names, when configuring the player.
+
 ## Identify current token
 
 Commands:
@@ -98,11 +108,11 @@ MCP lets agents work on one configured Webstudio project. Agents can:
 - Create and edit pages, folders, redirects, breakpoints, and page templates.
 - Create pages from reusable templates.
 - Update page metadata, SEO fields, auth settings, and marketplace metadata.
-- Insert components and styled JSX sections.
+- Insert components, styled JSX sections, and pasted HTML snippets (including `<style>` `@keyframes`).
 - Create data-driven lists, grids, cards, and similar repeated UI from array or object data in one Collection operation.
 - Move, copy, wrap, unwrap, convert, rename, retag, and delete instances.
 - Update text, rich text, props, bindings, and actions.
-- Create and update local styles, design tokens, style sources, and CSS variables.
+- Create and update local styles, design tokens, style sources, CSS variables, and Global Root `@keyframes`.
 - Create static data variables and JSON variables.
 - Create HTTP, GraphQL, and system resources.
 - Use system resources for sitemap, current date, and assets.
@@ -605,7 +615,7 @@ Commands:
 
 Notes:
 
-- This changes only static string props such as href, alt, aria-label, title, and HTML embed code. It never changes expressions, resources, actions, assets, or other dynamic bindings. Use names or instanceIds and a limit to narrow the change.
+- This changes only static string props such as href, alt, aria-label, title, and HTML embed code. It replaces only static strings. Changing an Image or Lottie source also clears its previous Alt, including an Alt binding. Use names or instanceIds and a limit to narrow the change.
 
 ## Replace bounded resource text
 
@@ -701,6 +711,64 @@ Notes:
 Commands:
 
 - MCP tool: update-styles {"updates":"styles.json contents"}
+
+## Add a shader
+
+Call `components.get` for `Shader` and choose a name from `props.shader.options`. For a built-in effect, pass the name as `source.shader` to see the available inputs under `props.parameterOverrides.properties`. Insert the component and set its `shader` prop to that name.
+
+For `File`, set `src` to a `.frag` asset reference or URL. Keep inputs in `parameters`. Pass the same JSON string as `source.parameters` to `components.get` to discover controls without fetching the file.
+
+For `Inline`, set `code` to a complete GLSL ES 3.00 fragment shader with `#version 300 es`, precision, an `out vec4` and `main()`. Set `parameters` to a JSON string containing the shader inputs. Use `u_resolution` for pixel size and `u_time` for seconds. Bind individual `parameterOverrides` values to expressions. To move through three seconds of shader time, set `speed` to `0` and bind `frame` to `animationGroupOuter.Fade.progress * 3000`. Frame uses milliseconds.
+
+Generate the GLSL and its parameters JSON together. To inspect a still frame, set speed to 0 and frame to the time in milliseconds. After visual verification is approved, call screenshot with the page path and waitForWebGL set to the Shader’s CSS selector, then inspect the PNG.
+
+Commands:
+
+- MCP tool: components.get {"component":"Shader"}
+- MCP tool: components.get {"component":"Shader","source":{"shader":"Mesh Gradient"}}
+- MCP tool: insert-component {"component":"Shader","parentInstanceId":"<parentInstanceId>"}
+- MCP tool: update-props {"updates":[{"instanceId":"<shaderInstanceId>","name":"code","type":"string","value":"#version 300 es\nprecision mediump float;\nuniform float amount;\nout vec4 color;\nvoid main() { color = vec4(amount, 0.0, 0.0, 1.0); }"},{"instanceId":"<shaderInstanceId>","name":"parameters","type":"string","value":"{\"amount\":0.5}"}]}
+
+## Bind a property to a named animation
+
+Use `components.get` to find the property path and `inspect-instance` to check for an existing row. In one `update-props` batch, set `<prop>-<id>-path` to the path with type `"string[]"` and `<prop>-<id>-value` to a fixed value or a read expression. Reuse the row ID when editing. For example, set `parameterOverrides-a-path` to `["amount"]` and `parameterOverrides-a-value` to `animationGroupOuter.Fade.progress` with type `"expression"` and mode `"read"`. To remove the row, delete both props with `delete-props`.
+
+Use `animationGroupOuter.Fade.progress` in a read-only prop or text binding inside a group labeled Animation Group Outer with a named Fade animation. Each animated child has its own values. Slots reset the scope. Other fields are `currentIteration`, `overallProgress` and `playState`. Progress uses a default while browser timing is unavailable, including offscreen. With the default starting iteration, it is 0 for forward and 1 for reverse. For a fractional start with non-linear easing, it is 0 until browser timing is available. Current iteration and overall progress can be undefined; play state defaults to idle. Live easing can take progress outside 0–1.
+
+Commands:
+
+- MCP tool: bind-props {"bindings":[{"instanceId":"<childInstanceId>","name":"title","binding":{"type":"expression","mode":"read","value":"animationGroupOuter.Fade.playState"}}]}
+
+## Create and use keyframe animations
+
+Prefer standard CSS strings in `update-styles` instead of hand-writing JSON `StyleValue` objects (use structured typed `StyleValue` JSON when setting or toggling `hidden: true` on `@keyframes` or individual `animation*` `layers` items).
+
+CSS `@keyframes` are standard named global CSS rules and can only be defined on Global Root (`":root"`). Whenever keyframe motion is needed, inspect existing `:root` `@keyframes` with `list-keyframes` first (use `breakpoint` for cascaded definitions and `withUsage: true` to find referencing instances and style sources) and reuse a suitable existing definition where possible. Only author a new `@keyframes <name>` rule on `":root"` when no suitable definition exists, then reference its literal name with `animation` / `animation-name` on animated elements or `keyframeName` on Animation Group (`animationAction`) animations. Do not define `@keyframes` on non-root instances, design tokens, or tag styles, and never invent hashes. Use `insert-html` to import pasted HTML containing `<style>` `@keyframes` with the same conflict resolution (`ours`, `theirs`, `keepBoth`) as Builder paste.
+
+Commands:
+
+- MCP tool: list-keyframes {"breakpoint":"base","withUsage":true,"verbose":true}
+- MCP tool: get-styles {"instanceIds":[":root"],"propertyFilter":"@keyframes ","verbose":true}
+- MCP tool: get-styles {"instanceIds":[":root"],"property":"@keyframes bounce","verbose":true}
+- MCP tool: update-styles {"updates":[{"instanceId":":root","css":"@keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-20px); } }"},{"instanceId":"<instanceId>","css":"animation: bounce 1s ease-in-out infinite;"}]}
+- MCP tool: insert-html {"parentInstanceId":"<parentId>","html":"<style>@keyframes pop { from { opacity: 0; } to { opacity: 1; } } .card { animation: pop 300ms ease-out; }</style><div class=\"card\">Hello</div>","rootStyleConflictResolution":"keepBoth"}
+- MCP tool: rename-keyframes {"oldName":"bounce","newName":"spring"}
+- MCP tool: delete-keyframes {"names":["bounce"],"breakpoint":"mobile"}
+- MCP tool: delete-keyframes {"names":["bounce"]}
+- MCP tool: delete-keyframes {"names":["bounce"],"force":true}
+- MCP tool: create-breakpoint {"label":"Reduced motion","condition":"prefers-reduced-motion:reduce"}
+- MCP tool: update-styles {"updates":[{"instanceId":":root","breakpoint":"<reducedBreakpointId>","css":"@keyframes bounce { 0% { opacity: 0; } 100% { opacity: 1; } }"}]}
+- MCP tool: update-props {"updates":[{"instanceId":"<animationGroupId>","name":"action","type":"animationAction","value":{"type":"view","animations":[{"name":"Fade in","enabled":[["<baseBreakpointId>",false],["<reducedBreakpointId>",true]],"timing":{"fill":"backwards"},"keyframes":[{"offset":0,"styles":{"opacity":"0"}}]}]}}]}
+
+Notes:
+
+- To switch an Animation Group timeline, send `{"instanceId":"GROUP_ID","name":"action","type":"animationTimeline","value":"scroll"}` in `update-props` updates. Use `"view"` to switch back. Changing the timeline keeps animations and shared settings, and clears ranges and timeline-specific settings.
+- Reduced motion: Animation Group entries are off by default under `prefers-reduced-motion: reduce` for duration, scroll, and view timelines. Do not assume automatic fade or motion-property stripping.
+- Check and reuse existing Global Root `@keyframes` with `list-keyframes` first.
+- For a reusable reduced-motion alternative, define a `@keyframes` variant for the existing animation name on a `prefers-reduced-motion:reduce` breakpoint with standard CSS in `update-styles`; it replaces that keyframe definition across all widths for both CSS and Animation Group.
+- For a one-off Animation Group alternative, use structured JSON in `update-props` (`type: "animationAction"`) with `enabled` set to `false` at Base and `true` at the reduced-motion breakpoint. An explicit `false` at the reduced-motion breakpoint always wins.
+
+- To smooth a scroll or view animation, set its `timing.smoothing` to `{"type":"unit","value":300,"unit":"ms"}` or `{"type":"var","value":"lag"}` for `var(--lag)`. Omit it or use zero for direct tracking. Fixed duration and reduced motion bypass smoothing.
 
 ## Delete local styles
 

@@ -1,11 +1,13 @@
 import {
   collectionEntryFieldClearValue,
+  getCollectionNumberBounds,
   type CollectionField,
   type ContentCollectionConfig,
 } from "@webstudio-is/content-engine";
 import {
   Grid,
   InputField,
+  NumberField,
   ResettableLabel,
   ToggleGroup,
   ToggleGroupButton,
@@ -50,6 +52,14 @@ export const CollectionEntryFields = ({
       const hasFieldError = error !== undefined;
       const errorId = hasFieldError ? `${id}-error` : undefined;
       const booleanField = field.type === "boolean";
+      const inputProps = {
+        id,
+        required: field.required,
+        "aria-required": field.required,
+        "aria-describedby": errorId,
+        "aria-invalid": hasFieldError || undefined,
+        disabled: disabled || (readOnlySlug && field.key === config.slugField),
+      };
       return (
         <Grid
           key={field.key}
@@ -107,47 +117,28 @@ export const CollectionEntryFields = ({
             </ToggleGroup>
           ) : field.control === "textarea" ? (
             <TextArea
-              id={id}
-              required={field.required}
-              aria-required={field.required}
-              aria-describedby={errorId}
-              aria-invalid={hasFieldError || undefined}
+              {...inputProps}
               value={typeof value === "string" ? value : ""}
-              disabled={
-                disabled || (readOnlySlug && field.key === config.slugField)
-              }
               onChange={(value) => onChange(field, value)}
+            />
+          ) : field.type === "number" || field.type === "integer" ? (
+            <NumberField
+              {...inputProps}
+              {...getCollectionNumberBounds(field)}
+              step={field.type === "integer" ? 1 : "any"}
+              clampOnCommit={false}
+              color={hasFieldError ? "error" : undefined}
+              value={hasValue ? Number(value) : ""}
+              onValueChange={(value) =>
+                value === "" ? onReset(field) : onChange(field, String(value))
+              }
             />
           ) : (
             <InputField
-              id={id}
-              type={
-                field.type === "number" || field.type === "integer"
-                  ? "number"
-                  : "text"
-              }
-              min={field.minimum}
-              max={field.maximum}
-              step={field.type === "integer" ? 1 : undefined}
-              required={field.required}
-              aria-required={field.required}
-              aria-describedby={errorId}
-              aria-invalid={hasFieldError || undefined}
+              {...inputProps}
               color={hasFieldError ? "error" : undefined}
-              value={typeof value === "string" ? value : String(value ?? "")}
-              disabled={
-                disabled || (readOnlySlug && field.key === config.slugField)
-              }
-              onChange={(event) => {
-                if (
-                  (field.type === "number" || field.type === "integer") &&
-                  event.target.value === ""
-                ) {
-                  onReset(field);
-                  return;
-                }
-                onChange(field, event.target.value);
-              }}
+              value={String(value ?? "")}
+              onChange={(event) => onChange(field, event.target.value)}
             />
           )}
           {hasFieldError && (

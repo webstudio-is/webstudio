@@ -1,6 +1,7 @@
 import {
   type Asset,
   collectionComponent,
+  createScope,
   dataSourceVariableValue,
   decodeDataVariableId,
   decodeDataSourceVariable,
@@ -10,6 +11,9 @@ import {
   findTreeInstanceIdsExcludingSlotDescendants,
   getAllPages,
   getParentInstanceById,
+  animationVariableId,
+  getAnimationParameter,
+  isAnimationVariableId,
   getStyleDeclKey,
   isAssetsResource,
   isFormSubmission,
@@ -83,8 +87,8 @@ import {
 import {
   createPropUpsertPayload,
   createValidatedPropValueFromInput,
-  findProp,
 } from "./props";
+import { findProp } from "./prop-utils";
 
 const getRequiredDataSources = (state: Pick<BuilderState, "dataSources">) => {
   if (state.dataSources === undefined) {
@@ -193,6 +197,7 @@ export const serializeDataVariables = ({
     .map((dataSource) => ({
       id: dataSource.id,
       name: dataSource.name,
+      description: dataSource.description,
       scopeInstanceId: dataSource.scopeInstanceId,
       value: dataSource.value,
     })),
@@ -213,6 +218,7 @@ export const listDataVariables = (
         compact: {
           id: variable.id,
           name: variable.name,
+          description: variable.description,
           scopeInstanceId: variable.scopeInstanceId,
           valueType: variable.value.type,
         },
@@ -238,10 +244,18 @@ export const optionalResourceScopeInstanceIdInput = z
   .optional()
   .describe(resourceScopeInstanceIdDescription);
 
+export const variableDescriptionMaxLength = 1000;
+export const variableDescriptionInput = z
+  .string()
+  .max(variableDescriptionMaxLength)
+  .trim()
+  .optional();
+
 export const dataVariableCreateInput = z.object({
   dataSourceId: runtimeGeneratedIdInput,
   scopeInstanceId: resourceScopeInstanceIdInput,
   name: z.string().min(1),
+  description: variableDescriptionInput,
   value: dataVariableValueInput,
 });
 
@@ -250,6 +264,7 @@ export const dataVariableUpdateInput = z.object({
   values: z.object({
     scopeInstanceId: optionalResourceScopeInstanceIdInput,
     name: z.string().min(1).optional(),
+    description: variableDescriptionInput,
     value: dataVariableValueInput.optional(),
   }),
 });
@@ -514,7 +529,8 @@ export const evaluateExpressionSync = (
       const proxiedValue =
         isPlainObject(value) && !isStringifyProxy(value)
           ? createJsonStringifyProxy(
-              Object.isFrozen(value) ? structuredClone(value) : value
+              Object.isFrozen(value) ? structuredClone(value) : value,
+              isAnimationVariableId(key) ? { readOnly: true } : undefined
             )
           : value;
       proxiedVariables.set(key, proxiedValue);
@@ -626,6 +642,7 @@ const getDataSourcesByScopeInstanceId = (dataSources: DataSources) => {
 };
 
 const findVariablesByInstanceId = ({
+  forChildren,
   startingInstanceId,
   parentInstanceById,
   instances,
@@ -636,6 +653,7 @@ const findVariablesByInstanceId = ({
   parentInstanceById: Map<Instance["id"], Instance["id"]>;
   instances: Instances;
   dataSources: DataSources;
+  forChildren?: boolean;
   dataSourcesByScopeInstanceId?: Map<Instance["id"], Array<DataSource>>;
 }) => {
   let currentId: undefined | string = startingInstanceId;
@@ -650,14 +668,21 @@ const findVariablesByInstanceId = ({
     SYSTEM_VARIABLE_ID,
   ]);
   maskedIdByName.set("system", SYSTEM_VARIABLE_ID);
+  const animationParameters = new Map<string, DataSource>();
   for (const instanceId of instanceIdsPath.reverse()) {
     const instance = instances.get(instanceId);
+    const animation = getAnimationParameter(instance);
+    if (animation && (forChildren || instanceId !== startingInstanceId)) {
+      animationParameters.set(animation.id, animation);
+      availableDataSourceIds.add(animation.id);
+    }
     const scopedDataSources = dataSourcesByScopeInstanceId.get(instanceId);
     if (scopedDataSources === undefined) {
       continue;
     }
     for (const dataSource of scopedDataSources) {
       if (
+        !forChildren &&
         instanceId === startingInstanceId &&
         instance?.component === collectionComponent &&
         dataSource.type === "parameter"
@@ -668,7 +693,16 @@ const findVariablesByInstanceId = ({
       availableDataSourceIds.add(dataSource.id);
     }
   }
-  return { maskedIdByName, availableDataSourceIds };
+  if (animationParameters.size) {
+    // Preserve authored variables and system. Give nested groups distinct,
+    // valid aliases in the same outer-to-inner order used by the picker.
+    const scope = createScope([...maskedIdByName.keys()]);
+    for (const parameter of animationParameters.values()) {
+      parameter.name = scope.getName(parameter.id, parameter.name);
+      maskedIdByName.set(parameter.name, parameter.id);
+    }
+  }
+  return { maskedIdByName, availableDataSourceIds, animationParameters };
 };
 
 export const createFindAvailableVariables = ({
@@ -684,8 +718,9 @@ export const createFindAvailableVariables = ({
   const dataSourcesByScopeInstanceId =
     getDataSourcesByScopeInstanceId(dataSources);
 
-  return (startingInstanceId: Instance["id"]) => {
-    const { maskedIdByName } = findVariablesByInstanceId({
+  return (startingInstanceId: Instance["id"], forChildren = false) => {
+    const { maskedIdByName, animationParameters } = findVariablesByInstanceId({
+      forChildren,
       startingInstanceId,
       parentInstanceById,
       instances,
@@ -694,7 +729,8 @@ export const createFindAvailableVariables = ({
     });
     const availableVariables: DataSource[] = [];
     for (const dataSourceId of maskedIdByName.values()) {
-      const dataSource = dataSources.get(dataSourceId);
+      const dataSource =
+        dataSources.get(dataSourceId) ?? animationParameters.get(dataSourceId);
       if (dataSource) {
         availableVariables.push(dataSource);
       }
@@ -708,15 +744,18 @@ export const createFindAvailableVariables = ({
 
 export const findAvailableVariables = ({
   startingInstanceId,
+  forChildren,
   instances,
   dataSources,
 }: {
   startingInstanceId: Instance["id"];
+  forChildren?: boolean;
   instances: Instances;
   dataSources: DataSources;
 }) => {
   return createFindAvailableVariables({ instances, dataSources })(
-    startingInstanceId
+    startingInstanceId,
+    forChildren
   );
 };
 
@@ -803,7 +842,7 @@ const traverseExpressions = ({
   resources,
   update,
 }: {
-  startingInstanceId: undefined | Instance["id"];
+  startingInstanceId: undefined | Instance["id"] | Instance["id"][];
   pages: undefined | Pages;
   instances: Instances;
   props: Props;
@@ -833,25 +872,36 @@ const traverseExpressions = ({
     }
   };
 
+  // Visit overlapping moves once, in the final tree. Rebinding a second time
+  // could resolve an unset name to an unrelated group with the same label.
+  const roots = new Set(
+    typeof startingInstanceId === "string"
+      ? [startingInstanceId]
+      : startingInstanceId
+  );
   let instanceIds =
     startingInstanceId === undefined
       ? new Set(instances.keys())
-      : findTreeInstanceIdsExcludingSlotDescendants(
-          instances,
-          startingInstanceId
-        );
+      : new Set<string>();
+  for (const root of roots) {
+    if (!instanceIds.has(root)) {
+      for (const id of findTreeInstanceIdsExcludingSlotDescendants(
+        instances,
+        root
+      )) {
+        instanceIds.add(id);
+      }
+    }
+  }
   for (const page of pagesList) {
-    if (startingInstanceId === ROOT_INSTANCE_ID) {
+    if (roots.has(ROOT_INSTANCE_ID)) {
       instanceIds = setUnion(
         instanceIds,
         findTreeInstanceIds(instances, page.rootInstanceId)
       );
     }
 
-    if (
-      startingInstanceId === page.rootInstanceId ||
-      startingInstanceId === ROOT_INSTANCE_ID
-    ) {
+    if (roots.has(page.rootInstanceId) || roots.has(ROOT_INSTANCE_ID)) {
       const { rootInstanceId } = page;
       updateExpression({
         expression: page.title,
@@ -1088,13 +1138,17 @@ export const findVariableUsagesByInstance = ({
 
 export const rebindTreeVariablesMutable = ({
   startingInstanceId,
+  previousVariables,
+  preserveOrdinaryBindings = false,
   pages,
   instances,
   props,
   dataSources,
   resources,
 }: {
-  startingInstanceId: Instance["id"];
+  startingInstanceId: Instance["id"] | Instance["id"][];
+  previousVariables?: ReturnType<typeof createFindAvailableVariables>;
+  preserveOrdinaryBindings?: boolean;
   pages: undefined | Pages;
   instances: Instances;
   props: Props;
@@ -1108,6 +1162,8 @@ export const rebindTreeVariablesMutable = ({
   const parentInstanceById = getParentInstanceById(instances);
   const dataSourcesByScopeInstanceId =
     getDataSourcesByScopeInstanceId(dataSources);
+  const animationPrefix = encodeDataVariableId(animationVariableId(""));
+  const lostNamesByOwner = new Map<string, Map<string, string>>();
   traverseExpressions({
     startingInstanceId,
     pages,
@@ -1116,27 +1172,43 @@ export const rebindTreeVariablesMutable = ({
     dataSources,
     resources,
     update: (expression, instanceId, args) => {
-      const { maskedIdByName: maskedVariables } = findVariablesByInstanceId({
-        startingInstanceId: instanceId,
-        parentInstanceById,
-        instances,
-        dataSources,
-        dataSourcesByScopeInstanceId,
-      });
-      const maskedIdByName = new Map(maskedVariables);
-      if (args) {
-        for (const arg of args) {
+      const hasAnimation =
+        previousVariables && expression.includes(animationPrefix);
+      if (preserveOrdinaryBindings && !hasAnimation) {
+        return;
+      }
+      const { maskedIdByName, availableDataSourceIds } =
+        findVariablesByInstanceId({
+          startingInstanceId: instanceId,
+          parentInstanceById,
+          instances,
+          dataSources,
+          dataSourcesByScopeInstanceId,
+        });
+      if (!preserveOrdinaryBindings) {
+        for (const arg of args ?? []) {
           maskedIdByName.delete(arg);
         }
+        expression = unsetExpressionVariables({ expression, unsetNameById });
+        expression = restoreExpressionVariables({ expression, maskedIdByName });
       }
-      expression = unsetExpressionVariables({
-        expression,
-        unsetNameById,
-      });
-      expression = restoreExpressionVariables({
-        expression,
-        maskedIdByName,
-      });
+      // Restore lost names last so a new group cannot capture the binding.
+      // Local variables can change a group's alias below the moved root.
+      if (hasAnimation) {
+        let names = lostNamesByOwner.get(instanceId);
+        if (!names) {
+          names = new Map();
+          for (const { id, name } of previousVariables(instanceId)) {
+            if (isAnimationVariableId(id) && !availableDataSourceIds.has(id)) {
+              names.set(id, name);
+            }
+          }
+          lostNamesByOwner.set(instanceId, names);
+        }
+        if (names.size) {
+          return unsetExpressionVariables({ expression, unsetNameById: names });
+        }
+      }
       return expression;
     },
   });
@@ -1233,6 +1305,7 @@ export const deleteVariableMutable = (
 export const createTreeVariableRebindPayload = ({
   startingInstanceId,
   startingInstanceIds,
+  previousVariables,
   pages,
   instances,
   props,
@@ -1244,6 +1317,7 @@ export const createTreeVariableRebindPayload = ({
 > & {
   startingInstanceId?: Instance["id"];
   startingInstanceIds?: Instance["id"][];
+  previousVariables?: ReturnType<typeof createFindAvailableVariables>;
 }) => {
   if (
     instances === undefined ||
@@ -1253,7 +1327,7 @@ export const createTreeVariableRebindPayload = ({
   ) {
     return [];
   }
-  if (dataSources.size === 0) {
+  if (dataSources.size === 0 && !previousVariables) {
     return [];
   }
   const instanceIds =
@@ -1262,12 +1336,12 @@ export const createTreeVariableRebindPayload = ({
   return produceWebstudioDataMutation(
     { pages, instances, props, dataSources, resources },
     (draft) => {
-      for (const instanceId of instanceIds) {
-        rebindTreeVariablesMutable({
-          startingInstanceId: instanceId,
-          ...draft,
-        });
-      }
+      rebindTreeVariablesMutable({
+        startingInstanceId: instanceIds,
+        previousVariables,
+        preserveOrdinaryBindings: dataSources.size === 0,
+        ...draft,
+      });
     }
   ).payload;
 };
@@ -1391,16 +1465,19 @@ const createDataVariableValue = ({
   dataSourceId,
   scopeInstanceId,
   name,
+  description,
   value,
 }: {
   dataSourceId: DataSource["id"];
   scopeInstanceId: Instance["id"];
   name: DataSource["name"];
+  description?: string;
   value: DataVariable["value"];
 }): DataVariable => ({
   id: dataSourceId,
   scopeInstanceId,
   name,
+  ...(description && { description }),
   type: "variable",
   value,
 });
@@ -1409,12 +1486,14 @@ export const createDataVariableCreatePayload = ({
   dataSourceId,
   scopeInstanceId,
   name,
+  description,
   value,
   dataSources,
 }: {
   dataSourceId: DataSource["id"];
   scopeInstanceId: Instance["id"];
   name: DataSource["name"];
+  description?: string;
   value: DataVariable["value"];
   dataSources: Iterable<DataSource>;
 }) => {
@@ -1450,6 +1529,7 @@ export const createDataVariableCreatePayload = ({
               dataSourceId,
               scopeInstanceId,
               name,
+              description,
               value,
             }),
           },
@@ -1509,7 +1589,9 @@ export const createDataVariableUpdatePayload = ({
   dataSources,
 }: {
   variable: Pick<DataSource, "id" | "name" | "scopeInstanceId">;
-  values: Partial<Pick<DataVariable, "scopeInstanceId" | "name" | "value">>;
+  values: Partial<
+    Pick<DataVariable, "scopeInstanceId" | "name" | "description" | "value">
+  >;
   dataSources: Iterable<DataSource>;
 }) => {
   if (values.name !== undefined || values.scopeInstanceId !== undefined) {
@@ -1551,6 +1633,7 @@ export const createDataVariable = (
     dataSourceId,
     scopeInstanceId: input.scopeInstanceId,
     name: input.name,
+    description: input.description,
     value: input.value,
     dataSources: dataSources.values(),
   });
@@ -1568,6 +1651,7 @@ export const createDataVariable = (
     dataSourceId,
     scopeInstanceId: input.scopeInstanceId,
     name: input.name,
+    description: input.description,
     value: input.value,
   });
   return createRuntimeMutation({
@@ -1664,9 +1748,10 @@ export const updateDataVariable = (
   if (error) {
     return throwBuilderRuntimeError("BAD_REQUEST", error.message);
   }
-  const { value, ...metadataValues } = input.values;
+  const { value, description, ...metadataValues } = input.values;
   if (
     dataSource.type === "resource" &&
+    description === undefined &&
     value === undefined &&
     (metadataValues.scopeInstanceId === undefined ||
       metadataValues.scopeInstanceId === dataSource.scopeInstanceId)
@@ -1684,6 +1769,7 @@ export const updateDataVariable = (
             dataSourceId: dataSource.id,
             scopeInstanceId,
             name: dataSource.name,
+            description: dataSource.description,
             value,
           }),
           ...metadataValues,
@@ -1693,6 +1779,12 @@ export const updateDataVariable = (
           ...metadataValues,
           ...(value === undefined ? {} : { value }),
         };
+  if (description) {
+    nextDataSource.description = description;
+  }
+  if (description === "") {
+    delete nextDataSource.description;
+  }
   return createRuntimeMutation({
     payload: createDataSourceUpsertPayload({
       ...state,
@@ -1986,6 +2078,7 @@ export const resourceCreateInput = z
     dataSourceId: runtimeGeneratedIdInput,
     scopeInstanceId: optionalResourceScopeInstanceIdInput,
     dataSourceName: z.string().optional(),
+    dataSourceDescription: variableDescriptionInput,
     exposeAsDataSource: exposeAsDataSourceInput,
   })
   .superRefine((input, context) => {
@@ -2007,6 +2100,7 @@ export const resourceUpdateInput = z.object({
   resourceId: z.string(),
   values: resourceFieldsUpdateInput,
   dataSourceName: z.string().optional(),
+  dataSourceDescription: variableDescriptionInput,
   scopeInstanceId: optionalResourceScopeInstanceIdInput,
   exposeAsDataSource: exposeAsDataSourceInput,
 });
@@ -2045,6 +2139,7 @@ export const resourceUpsertInput = z.object({
   dataSourceId: z.string().optional(),
   scopeInstanceId: z.string(),
   dataSourceName: z.string().optional(),
+  dataSourceDescription: variableDescriptionInput,
 });
 
 export const resourcePropUpsertInput = z.object({
@@ -2540,16 +2635,19 @@ const createResourceDataSource = ({
   dataSourceId,
   scopeInstanceId,
   name,
+  description,
   resourceId,
 }: {
   dataSourceId: DataSource["id"];
   scopeInstanceId: Instance["id"];
   name: DataSource["name"];
+  description?: string;
   resourceId: Resource["id"];
 }): DataSource => ({
   id: dataSourceId,
   scopeInstanceId,
   name,
+  ...(description && { description }),
   type: "resource",
   resourceId,
 });
@@ -2618,6 +2716,7 @@ export const upsertResourceMutable = ({
   dataSourceId,
   scopeInstanceId,
   dataSourceName,
+  dataSourceDescription,
   exposeAsDataSource = scopeInstanceId !== undefined,
 }: {
   data: Pick<
@@ -2630,6 +2729,7 @@ export const upsertResourceMutable = ({
   dataSourceId?: DataSource["id"];
   scopeInstanceId?: Instance["id"];
   dataSourceName?: DataSource["name"];
+  dataSourceDescription?: string;
   exposeAsDataSource?: boolean;
 }) => {
   data.resources.set(resource.id, resource);
@@ -2658,9 +2758,12 @@ export const upsertResourceMutable = ({
     dataSourceId !== undefined &&
     scopeInstanceId !== undefined
   ) {
+    const description =
+      dataSourceDescription ?? data.dataSources.get(dataSourceId)?.description;
     data.dataSources.set(
       dataSourceId,
       createResourceDataSource({
+        description,
         dataSourceId,
         scopeInstanceId,
         name: dataSourceName ?? resource.name,
@@ -2687,6 +2790,7 @@ export const createResourceUpsertPatchPayload = ({
   dataSourceId,
   scopeInstanceId,
   dataSourceName,
+  dataSourceDescription,
   exposeAsDataSource,
 }: {
   build: Pick<
@@ -2705,6 +2809,7 @@ export const createResourceUpsertPatchPayload = ({
   dataSourceId?: DataSource["id"];
   scopeInstanceId?: Instance["id"];
   dataSourceName?: DataSource["name"];
+  dataSourceDescription?: string;
   exposeAsDataSource?: boolean;
 }) => {
   const before = createWebstudioDataFromBuild({ build });
@@ -2715,6 +2820,7 @@ export const createResourceUpsertPatchPayload = ({
       dataSourceId,
       scopeInstanceId,
       dataSourceName,
+      dataSourceDescription,
       exposeAsDataSource,
     });
   }).payload;
@@ -2990,6 +3096,7 @@ export const serializeResources = ({
           url: resource.url,
           scopeInstanceId: dataSource?.scopeInstanceId,
           exposedAsDataSource: dataSource !== undefined,
+          dataSourceDescription: dataSource?.description,
           dataSourceId: dataSource?.id,
         };
       }),
@@ -3100,6 +3207,7 @@ export const createResource = (
       dataSourceId,
       scopeInstanceId: input.scopeInstanceId,
       dataSourceName: input.dataSourceName,
+      dataSourceDescription: input.dataSourceDescription,
       exposeAsDataSource,
     }),
     result: {
@@ -3150,6 +3258,7 @@ export const updateResource = (
     clearBody === false &&
     Object.values(values).every((value) => value === undefined) &&
     input.dataSourceName === undefined &&
+    input.dataSourceDescription === undefined &&
     input.scopeInstanceId === undefined &&
     input.exposeAsDataSource === undefined
   ) {
@@ -3240,6 +3349,7 @@ export const updateResource = (
       dataSourceId,
       scopeInstanceId,
       dataSourceName: input.dataSourceName ?? dataSource?.name,
+      dataSourceDescription: input.dataSourceDescription,
       exposeAsDataSource,
     }),
     result: {
@@ -3399,6 +3509,7 @@ export const upsertResource = (
       dataSourceId,
       scopeInstanceId: input.scopeInstanceId,
       dataSourceName: input.dataSourceName,
+      dataSourceDescription: input.dataSourceDescription,
     }),
     result: { resourceId, dataSourceId },
     invalidatesNamespaces: [
@@ -3488,6 +3599,7 @@ export const upsertResourceProp = (
     return throwBuilderRuntimeError("BAD_REQUEST", nextProp.errors.join("\n"));
   }
   const { payload: propPayload, propIds } = createPropUpsertPayload({
+    instances: state.instances!,
     props: build.props,
     nextProps: [nextProp.prop],
   });

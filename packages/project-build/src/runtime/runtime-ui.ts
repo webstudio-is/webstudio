@@ -48,6 +48,8 @@ const fragmentStructureInput = z.object({
   type: z.literal("fragment"),
   fragment: components.insertFragmentInput.shape.fragment,
   conflictResolution: components.insertFragmentInput.shape.conflictResolution,
+  rootStyleConflictResolution:
+    components.insertFragmentInput.shape.rootStyleConflictResolution,
   contentMode: components.insertFragmentInput.shape.contentMode,
   mode: components.insertFragmentInput.shape.mode,
   insertIndex: components.insertFragmentInput.shape.insertIndex,
@@ -57,6 +59,8 @@ const collectionStructureInput = z.object({
   type: z.literal("collection"),
   data: collection.insertCollectionInput.shape.data,
   itemFragment: collection.insertCollectionInput.shape.itemFragment,
+  rootStyleConflictResolution:
+    collection.insertCollectionInput.shape.rootStyleConflictResolution,
   mode: collection.insertCollectionInput.shape.mode,
   insertIndex: collection.insertCollectionInput.shape.insertIndex,
 });
@@ -248,6 +252,8 @@ export const integrateRuntimeUi = (
           parentInstanceId: input.parentInstanceId,
           data: input.structure.data,
           itemFragment: input.structure.itemFragment,
+          rootStyleConflictResolution:
+            input.structure.rootStyleConflictResolution,
           mode: input.structure.mode,
           insertIndex: input.structure.insertIndex,
         },
@@ -262,6 +268,8 @@ export const integrateRuntimeUi = (
           parentInstanceId: input.parentInstanceId,
           fragment: input.structure.fragment,
           conflictResolution: input.structure.conflictResolution,
+          rootStyleConflictResolution:
+            input.structure.rootStyleConflictResolution,
           contentMode: input.structure.contentMode,
           mode: input.structure.mode,
           insertIndex: input.structure.insertIndex,

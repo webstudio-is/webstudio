@@ -6,6 +6,7 @@ import {
 } from "react";
 import * as Primitive from "@radix-ui/react-popover";
 import { css, rawTheme, theme, styled, type CSS } from "../stitches.config";
+import { floatingBackground, withFloatingSurface } from "./floating-surface";
 import { Separator } from "./separator";
 import { PanelTitle } from "./panel-title";
 import { Flex } from "./flex";
@@ -19,12 +20,12 @@ export const PopoverPortal = Primitive.Portal;
 
 export const PopoverAnchor = Primitive.Anchor;
 
+const Surface = withFloatingSurface(Primitive.Content);
+
 const contentStyle = css({
   border: `1px solid ${cssVar("--border-default")}`,
-  boxShadow: `${theme.shadows.menuDropShadow}, inset 0 0 0 1px ${cssVar(
-    "--background-floating-raised"
-  )}`,
-  background: cssVar("--background-floating-raised"),
+  boxShadow: `${theme.shadows.menuDropShadow}, inset 0 0 0 1px ${floatingBackground}`,
+  background: floatingBackground,
   borderRadius: theme.borderRadius[6],
   display: "flex",
   flexDirection: "column",
@@ -76,7 +77,7 @@ export const PopoverContent = forwardRef(
     ref: Ref<HTMLDivElement>
   ) => (
     <Primitive.Portal>
-      <Primitive.Content
+      <Surface
         sideOffset={sideOffset ?? Number.parseFloat(rawTheme.spacing[5])}
         collisionPadding={4}
         className={contentStyle({ className, css })}
@@ -84,7 +85,7 @@ export const PopoverContent = forwardRef(
         ref={ref}
       >
         {children}
-      </Primitive.Content>
+      </Surface>
     </Primitive.Portal>
   )
 );

@@ -2162,6 +2162,105 @@ describe("content mode permissions", () => {
     ).toBe(false);
   });
 
+  test("only allows editing declared nested content values inside a content block", () => {
+    const saved: Prop[] = [
+      {
+        id: "path",
+        instanceId: "link",
+        name: "data-options-a-path",
+        type: "string[]",
+        value: ["cta", "text/label"],
+      },
+      {
+        id: "value",
+        instanceId: "link",
+        name: "data-options-a-value",
+        type: "string",
+        value: "Buy",
+      },
+      {
+        id: "group",
+        instanceId: "link",
+        name: "data-options-a-group",
+        type: "string",
+        value: "group",
+      },
+      {
+        id: "privatePath",
+        instanceId: "link",
+        name: "data-options-b-path",
+        type: "string[]",
+        value: ["cta", "private"],
+      },
+      {
+        id: "private",
+        instanceId: "link",
+        name: "data-options-b-value",
+        type: "string",
+        value: "locked",
+      },
+    ];
+    const capabilities = getContentModeCapabilities({
+      instances,
+      metas: new Map([
+        [
+          "Link",
+          {
+            props: {
+              "data-options": {
+                type: "object",
+                required: false,
+                control: "object",
+                properties: {
+                  cta: {
+                    type: "object",
+                    required: false,
+                    control: "object",
+                    properties: {
+                      "text/label": {
+                        type: "string",
+                        required: false,
+                        control: "text",
+                        contentMode: true,
+                      },
+                      private: {
+                        type: "string",
+                        required: false,
+                        control: "text",
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      ]),
+      props: new Map(saved.map((prop) => [prop.id, prop])),
+      styleSources,
+    });
+    expect([...capabilities.editablePropIds]).toEqual(["value"]);
+    const canChange = (
+      value: Prop,
+      editableInstanceIds = capabilities.editableInstanceIds
+    ) =>
+      isContentModePropTransition({
+        capabilities,
+        editableInstanceIds,
+        expectedPropId: value.id,
+        value,
+      });
+    const text = { ...saved[1], type: "string" as const, value: "Update" };
+    expect(canChange(text)).toBe(true);
+    expect(canChange(text, new Set())).toBe(false);
+    expect(canChange({ ...text, type: "expression", value: "variable" })).toBe(
+      false
+    );
+    expect(
+      canChange({ ...saved[0], type: "string[]", value: ["cta", "private"] })
+    ).toBe(false);
+  });
+
   test("explains why a prop is not editable in content mode", () => {
     const capabilities = getContentModeCapabilities({
       instances,

@@ -1,11 +1,32 @@
-import { createContext, useContext, useMemo } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useMemo,
+  useSyncExternalStore,
+} from "react";
 import type { ImageLoader, VideoLoader } from "@webstudio-is/image";
+import type { GlobalKeyframesMap, PropMeta } from "@webstudio-is/sdk";
 import {
   createJsonStringifyProxy,
   isPlainObject,
+  type RuntimeBreakpoint,
 } from "@webstudio-is/sdk/runtime";
 
+export type PropOptions = Record<
+  string,
+  {
+    options: string[];
+    value?: string;
+    description?: string;
+    hidden?: boolean;
+    properties?: Record<string, PropMeta>;
+  }
+>;
+
 export type Params = {
+  /** Canvas components can supply select options discovered after loading their source. */
+  setPropOptions?: (selector: string, options: PropOptions | undefined) => void;
   /**
    * When rendering a published version, there is no renderer defined.
    * - canvas is the builder canvas in dev mode
@@ -40,7 +61,8 @@ export const defaultReactSdkContext: Params & {
   // resources need to be any to support accessing unknown fields without extra checks
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   resources: Record<string, any>;
-  breakpoints: { id: string; minWidth?: number; maxWidth?: number }[];
+  breakpoints: RuntimeBreakpoint[];
+  keyframes?: GlobalKeyframesMap;
   onError: (error: unknown) => void;
 } = {
   assetBaseUrl: "/",
@@ -48,6 +70,7 @@ export const defaultReactSdkContext: Params & {
   videoLoader: ({ src }) => src,
   resources: {},
   breakpoints: [],
+  keyframes: {},
   onError: (error) => {
     console.error(error);
   },
@@ -74,4 +97,29 @@ export const renderText = (value: unknown) => {
     : Array.isArray(value)
       ? value.join(",")
       : "";
+};
+
+const emptySubscribe = () => () => {};
+
+export const useIsServer = () => {
+  // https://tkdodo.eu/blog/avoiding-hydration-mismatches-with-use-sync-external-store
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => false,
+    () => true
+  );
+};
+
+export const ClientOnly = ({
+  fallback,
+  children,
+}: {
+  fallback?: ReactNode;
+  children: ReactNode;
+}) => {
+  const isServer = useIsServer();
+  if (isServer) {
+    return fallback;
+  }
+  return children;
 };

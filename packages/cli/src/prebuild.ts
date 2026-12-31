@@ -19,6 +19,7 @@ import { log, spinner } from "@clack/prompts";
 import merge from "deepmerge";
 import deepEqual from "fast-deep-equal";
 import {
+  createAnimationBindingPolicy,
   generateManagedFormComponent,
   type PublishedContentBlock,
   type Params,
@@ -46,7 +47,10 @@ import {
   decodeDataSourceVariable,
   findTreeInstanceIdsExcludingBlockTemplates,
   SYSTEM_VARIABLE_ID,
+  collectGlobalRootAnimationKeyframes,
+  createImageValueTransformer,
   generateCss,
+  toRuntimeBreakpoints,
   ROOT_INSTANCE_ID,
   elementComponent,
   toAssetReferenceRuntimeData,
@@ -83,11 +87,11 @@ import {
   getProjectCustomCodeValidation,
   getUnsafeDynamicPublishedMdxDiagnostic,
   materializePublishedMdx,
+  parseGeneratedStyleDeclaration,
   PrePublishAuditError,
   getZodValidationIssues,
   createAssetUrlsByPath,
 } from "@webstudio-is/project-build/runtime";
-import { parseGeneratedStyleDeclaration } from "@webstudio-is/project-build/persistence";
 import {
   createPublishedBuildContentCompilationPlan,
   getDynamicPublishedMdxSourceBlockIds,
@@ -140,7 +144,6 @@ import {
   writeFileIfChanged,
 } from "./fs-utils";
 import { htmlToJsx } from "./html-to-jsx";
-import { compareMedia } from "@webstudio-is/css-engine";
 import {
   getLocalAssetPath,
   LOCAL_ASSETS_DIR,
@@ -1788,6 +1791,20 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
       })
     );
   }
+  const globalKeyframes = collectGlobalRootAnimationKeyframes({
+    transformValue: createImageValueTransformer(assets, { assetBaseUrl }),
+    styles: publishableStyles.values(),
+    styleSources: publishedStyleSources,
+    styleSourceSelections: publishedStyleSourceSelections,
+    breakpoints: publishedBreakpoints,
+  });
+  // Computed keys keep "__proto__" an ordinary property in generated JavaScript.
+  const keyframeEntries = Object.entries(globalKeyframes)
+    .map(
+      ([name, variants]) =>
+        `[${JSON.stringify(name)}]:${JSON.stringify(variants)}`
+    )
+    .join(",");
   const cssConfig = {
     instances: publishedInstances,
     props: publishedProps,
@@ -1840,6 +1857,7 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
       "useResource",
       "useVariableState",
       "formatManagedFormErrors",
+      "AnimationBindings",
       "Page",
       "_props",
     ]);
@@ -1981,9 +1999,10 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
       })
     );
     const usedRuntimeHelpers = new Set<
-      "renderText" | "formatManagedFormErrors"
+      "renderText" | "formatManagedFormErrors" | "AnimationBindings"
     >();
     const pageComponent = generateManagedFormComponent({
+      policy: createAnimationBindingPolicy({ instances, props, scope }),
       usedRuntimeHelpers,
       scope,
       name: "Page",
@@ -2014,6 +2033,11 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
       publishedContentBlocks: pageData.publishedContentBlocks,
     });
 
+    if (usedRuntimeHelpers.has("AnimationBindings")) {
+      importsString +=
+        'import { AnimationBindings } from "@webstudio-is/sdk-components-react/player-progress";\n';
+    }
+
     const projectMeta = siteData.build.projectSettings?.meta ?? pages.meta;
     // The generated contactEmail export serves only saved Webhook Forms.
     // projectMeta.contactEmail itself also serves managed Email Resources.
@@ -2024,13 +2048,9 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
 
     const pagePath = getPagePath(page.id, pages);
 
-    const breakpoints = siteData.build.breakpoints
-      .map(([_, value]) => ({
-        id: value.id,
-        minWidth: value.minWidth,
-        maxWidth: value.maxWidth,
-      }))
-      .sort(compareMedia);
+    const breakpoints = toRuntimeBreakpoints(
+      siteData.build.breakpoints.map(([, value]) => value)
+    );
 
     // MARK: - TODO: XML GENERATION
     const pageExports = `/* eslint-disable */
@@ -2061,6 +2081,8 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
       export const siteName = ${JSON.stringify(projectMeta?.siteName)};
 
       export const breakpoints = ${JSON.stringify(breakpoints)};
+
+      export const keyframes = {${keyframeEntries}};
 
       export const favIconAsset: string | undefined =
         ${JSON.stringify(favIconAsset)};

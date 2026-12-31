@@ -6,7 +6,11 @@ import {
   token,
   ws,
 } from "@webstudio-is/template";
-import type { WebstudioFragment } from "@webstudio-is/sdk";
+import {
+  generateCss,
+  getStyleDeclKey,
+  type WebstudioFragment,
+} from "@webstudio-is/sdk";
 import { generateFragmentFromHtml as _generateFragmentFromHtml } from "./html";
 
 const HtmlEmbed = createTemplateComponentFixture("HtmlEmbed");
@@ -1576,7 +1580,7 @@ describe("style tag to tokens", () => {
   });
 
   describe("at-rules and special CSS", () => {
-    test("@keyframes stays as html embed", () => {
+    test("@keyframes is imported into style sources instead of html embed", () => {
       const fragment = generateFragmentFromHtml(`
         <style>
           @keyframes spin {
@@ -1587,23 +1591,60 @@ describe("style tag to tokens", () => {
         </style>
         <div class="spinner">Loading</div>
       `);
-      // .spinner class should still become a token
+      // .spinner class should become a token
       const tokenSource = fragment.styleSources.find(
         (s) => s.type === "token" && s.name === "spinner"
       );
       expect(tokenSource).toBeDefined();
-      // @keyframes should remain as html embed
-      const htmlEmbed = fragment.instances.find(
-        (i) => i.component === "HtmlEmbed"
+      // @keyframes should NOT create an html embed
+      expect(fragment.instances.some((i) => i.component === "HtmlEmbed")).toBe(
+        false
       );
-      expect(htmlEmbed).toBeDefined();
-      const codeProp = fragment.props.find(
-        (p) => p.instanceId === htmlEmbed!.id && p.name === "code"
+      // @keyframes should be stored on ROOT_INSTANCE_ID local style source
+      const rootSelection = fragment.styleSourceSelections.find(
+        (sel) => sel.instanceId === ":root"
       );
-      expect(codeProp).toBeDefined();
-      expect(codeProp!.type === "string" && codeProp!.value).toContain(
-        "@keyframes"
+      expect(rootSelection).toBeDefined();
+      const rootStyleSourceId = rootSelection!.values[0];
+      const keyframesDecl = fragment.styles.find(
+        (s) =>
+          s.styleSourceId === rootStyleSourceId &&
+          s.property === "@keyframes spin" &&
+          s.value.type === "keyframes"
       );
+      expect(keyframesDecl).toBeDefined();
+      expect(keyframesDecl!.value.type).toBe("keyframes");
+      if (keyframesDecl!.value.type === "keyframes") {
+        expect(keyframesDecl!.value.value).toHaveLength(2);
+        expect(keyframesDecl!.value.value[0].offset).toBe(0);
+        expect(keyframesDecl!.value.value[1].offset).toBe(1);
+      }
+    });
+
+    test("standalone <style> with only @keyframes imports without html embed", () => {
+      const fragment = generateFragmentFromHtml(`
+        <style>
+          @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+          }
+        </style>
+      `);
+      expect(fragment.instances).toHaveLength(0);
+      const rootSelection = fragment.styleSourceSelections.find(
+        (sel) => sel.instanceId === ":root"
+      );
+      expect(rootSelection).toBeDefined();
+      const keyframesDecl = fragment.styles.find(
+        (s) => s.property === "@keyframes pulse" && s.value.type === "keyframes"
+      );
+      expect(keyframesDecl).toBeDefined();
+      expect(keyframesDecl!.value.type).toBe("keyframes");
+      if (keyframesDecl!.value.type === "keyframes") {
+        expect(keyframesDecl!.value.value.map((item) => item.offset)).toEqual([
+          0, 0.5, 1,
+        ]);
+      }
     });
 
     test("@font-face stays as html embed", () => {
@@ -1859,6 +1900,40 @@ describe("style tag to tokens", () => {
       expect(bp!.maxWidth).toBe(1024);
       expect(bp!.condition).toBeUndefined();
     });
+
+    test.each([
+      "(min-width: 400px)",
+      "(max-width: 1200px)",
+      "(min-width: 600px) and (max-width: 950px)",
+      "(min-width: 601px)",
+      "(max-width: 899px)",
+    ])(
+      "keeps a valid keyframe range when clamping against %s would empty it",
+      (query) => {
+        const fragment = generateFragmentFromHtml(`
+        <style>
+          @media (min-width: 600px) and (max-width: 900px) {
+            @keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+          }
+          @media ${query} { .box { color: red } }
+        </style>
+      `);
+        const fade = fragment.styles.find(
+          (style) => style.property === "@keyframes fade"
+        );
+        expect(
+          fragment.breakpoints.find(({ id }) => id === fade?.breakpointId)
+        ).toMatchObject({
+          minWidth: 600,
+          maxWidth: 900,
+        });
+        for (const { minWidth, maxWidth } of fragment.breakpoints) {
+          if (minWidth !== undefined && maxWidth !== undefined) {
+            expect(minWidth).toBeLessThan(maxWidth);
+          }
+        }
+      }
+    );
 
     test("overlapping min/max-width breakpoints get rounded to non-overlapping values", () => {
       const fragment = generateFragmentFromHtml(`
@@ -2229,6 +2304,43 @@ describe("style tag to tokens", () => {
   });
 
   describe("nested at-rules", () => {
+    test("preserves interleaved embeds and nested media leftovers in source order", () => {
+      const fragment = generateFragmentFromHtml(`
+        <style>.card { color: red; }</style>
+        <script defer>
+          run();
+        </script>
+        <style>
+        @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+        @media (min-width: 500px) { @media (max-width: 800px) { .card, div { color: blue; } } }
+        </style>
+        <style media="print">p { color: black; }</style>
+        `);
+      const embeds = fragment.instances.filter(
+        (i) => i.component === "HtmlEmbed"
+      );
+      expect(embeds.map((i) => i.label)).toEqual(["Script", "Style", "Style"]);
+      expect(
+        embeds.map((i) =>
+          fragment.props
+            .filter((p) => p.instanceId === i.id)
+            .map((p) => [p.name, p.value])
+        )
+      ).toEqual([
+        [
+          ["clientOnly", true],
+          ["code", "<script defer>\n  run();\n</script>"],
+        ],
+        [
+          [
+            "code",
+            "<style>@media (min-width:500px){@media (max-width:800px){div{color:blue}}}</style>",
+          ],
+        ],
+        [["code", '<style media="print">p { color: black; }</style>']],
+      ]);
+    });
+
     test("nested @media rules extract class with flattened condition", () => {
       const fragment = generateFragmentFromHtml(`
         <style>
@@ -2920,7 +3032,19 @@ describe("style tag to tokens", () => {
           (s) => s.type === "token" && s.name === "fade-in"
         )
       ).toBeDefined();
-      // @keyframes and #app should remain as html embed
+      // @keyframes should be imported into :root style source, only #app stays as html embed
+      const rootSelection = fragment.styleSourceSelections.find(
+        (sel) => sel.instanceId === ":root"
+      );
+      expect(rootSelection).toBeDefined();
+      expect(
+        fragment.styles.find(
+          (s) =>
+            s.styleSourceId === rootSelection!.values[0] &&
+            s.property === "@keyframes fadeIn" &&
+            s.value.type === "keyframes"
+        )
+      ).toBeDefined();
       const htmlEmbed = fragment.instances.find(
         (i) => i.component === "HtmlEmbed"
       );
@@ -2928,10 +3052,201 @@ describe("style tag to tokens", () => {
       const codeProp = fragment.props.find(
         (p) => p.instanceId === htmlEmbed!.id && p.name === "code"
       );
-      expect(codeProp!.type === "string" && codeProp!.value).toContain(
+      expect(codeProp!.type === "string" && codeProp!.value).not.toContain(
         "@keyframes"
       );
       expect(codeProp!.type === "string" && codeProp!.value).toContain("#app");
+    });
+
+    test("extracts @keyframes to Global Root while keeping literal animation references in leftover HtmlEmbed CSS", () => {
+      const fragment = generateFragmentFromHtml(`
+        <style>
+          div { animation: pulse 1s infinite, externalSpin 2s linear; color: red; }
+          #app { display: grid; }
+          @keyframes pulse {
+            from { opacity: 0; }
+            to { opacity: 1; }
+          }
+        </style>
+        <style>
+          span { animation-name: pulse; font-weight: bold; }
+        </style>
+        <div>Hello</div>
+      `);
+
+      // @keyframes pulse should be imported on :root
+      const rootSelection = fragment.styleSourceSelections.find(
+        (sel) => sel.instanceId === ":root"
+      );
+      expect(rootSelection).toBeDefined();
+      expect(
+        fragment.styles.some(
+          (s) =>
+            s.styleSourceId === rootSelection!.values[0] &&
+            s.property === "@keyframes pulse" &&
+            s.value.type === "keyframes"
+        )
+      ).toBe(true);
+
+      // Both leftover HtmlEmbed style blocks keep literal animation references
+      // because Global Root @keyframes emit literal names
+      const embedCodes = fragment.instances
+        .filter((i) => i.component === "HtmlEmbed")
+        .map((embed) => {
+          const prop = fragment.props.find(
+            (p) => p.instanceId === embed.id && p.name === "code"
+          );
+          return prop?.type === "string" ? prop.value : "";
+        });
+
+      expect(embedCodes).toHaveLength(2);
+      expect(embedCodes[0]).not.toContain("@keyframes");
+      expect(embedCodes[0]).toContain("animation:pulse 1s infinite");
+      expect(embedCodes[0]).toContain("externalSpin 2s linear");
+      expect(embedCodes[0]).toContain("color:red");
+      expect(embedCodes[0]).toContain("#app{display:grid}");
+      expect(embedCodes[1]).toContain("animation-name: pulse");
+      expect(embedCodes[1]).toContain("font-weight: bold");
+    });
+
+    test("preserves @keyframes inside unrepresentable @media queries (such as range syntax) in HtmlEmbed", () => {
+      const standalone = generateFragmentFromHtml(`
+        <style>
+          @media (width > 600px) {
+            @keyframes pulse {
+              from { opacity: 0; }
+              to { opacity: 1; }
+            }
+          }
+        </style>
+      `);
+      expect(standalone.styles).toHaveLength(0);
+      expect(standalone.breakpoints).toHaveLength(0);
+      const standaloneEmbed = standalone.instances.find(
+        (i) => i.component === "HtmlEmbed"
+      );
+      expect(standaloneEmbed).toBeDefined();
+      const standaloneCode = standalone.props.find(
+        (p) => p.instanceId === standaloneEmbed!.id && p.name === "code"
+      );
+      expect(
+        standaloneCode?.type === "string" && standaloneCode.value
+      ).toContain("@media (width > 600px)");
+      expect(
+        standaloneCode?.type === "string" && standaloneCode.value
+      ).toContain("@keyframes pulse");
+
+      const mixed = generateFragmentFromHtml(`
+        <style>
+          .card { color: red; }
+          @media (width > 600px) {
+            @keyframes pulse {
+              from { opacity: 0; }
+              to { opacity: 1; }
+            }
+          }
+          div { animation: pulse 1s; }
+        </style>
+        <div class="card">Hello</div>
+      `);
+      expect(
+        mixed.styleSources.some((s) => s.type === "token" && s.name === "card")
+      ).toBe(true);
+      expect(mixed.styles.some((s) => s.property === "@keyframes pulse")).toBe(
+        false
+      );
+      const mixedEmbed = mixed.instances.find(
+        (i) => i.component === "HtmlEmbed"
+      );
+      expect(mixedEmbed).toBeDefined();
+      const mixedCode = mixed.props.find(
+        (p) => p.instanceId === mixedEmbed!.id && p.name === "code"
+      );
+      expect(mixedCode?.type === "string" && mixedCode.value).toContain(
+        "@keyframes pulse"
+      );
+      expect(mixedCode?.type === "string" && mixedCode.value).toContain(
+        "animation:pulse 1s"
+      );
+    });
+
+    test("keeps every definition of a @keyframes name in HtmlEmbed when also defined in an unsupported context like @supports", () => {
+      const fragment = generateFragmentFromHtml(`
+        <style>
+          @keyframes pulse {
+            from { opacity: 0; }
+            to { opacity: 1; }
+          }
+          @supports (display: grid) {
+            @keyframes pulse {
+              from { opacity: 0.2; }
+              to { opacity: 0.8; }
+            }
+          }
+          @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+          }
+          .box { animation: pulse 1s infinite; }
+          .fade { animation: fadeIn 500ms ease; }
+          div { animation-name: pulse; }
+        </style>
+        <div class="box">Pulse</div>
+        <div class="fade">Fade</div>
+      `);
+
+      // Conflicting `pulse` must NOT be extracted; non-conflicting `fadeIn` IS extracted
+      expect(
+        fragment.styles.some(
+          (s) =>
+            s.property === "@keyframes pulse" && s.value.type === "keyframes"
+        )
+      ).toBe(false);
+      expect(
+        fragment.styles.some(
+          (s) =>
+            s.property === "@keyframes fadeIn" && s.value.type === "keyframes"
+        )
+      ).toBe(true);
+
+      // HtmlEmbed retains BOTH base @keyframes pulse and @supports @keyframes pulse,
+      // strips extracted @keyframes fadeIn, and keeps div's raw pulse reference intact
+      const embed = fragment.instances.find((i) => i.component === "HtmlEmbed");
+      expect(embed).toBeDefined();
+      const embedCodeProp = fragment.props.find(
+        (p) => p.instanceId === embed!.id && p.name === "code"
+      );
+      const embedCode =
+        embedCodeProp?.type === "string" ? embedCodeProp.value : "";
+      expect(embedCode).toContain(
+        "@keyframes pulse{from{opacity:0}to{opacity:1}}"
+      );
+      expect(embedCode).toContain("@supports (display:grid){@keyframes pulse");
+      expect(embedCode).toContain("animation-name:pulse");
+      expect(embedCode).not.toContain("@keyframes fadeIn");
+      expect(embedCode).not.toContain("--ws-kf-pulse");
+
+      // End-to-end build CSS: `.box` keeps raw `pulse` so @supports override works,
+      // while `.fade` binds scoped `fadeIn`
+      const { cssText } = generateCss({
+        assets: new Map(),
+        instances: new Map(fragment.instances.map((i) => [i.id, i])),
+        props: new Map(fragment.props.map((p) => [p.id, p])),
+        breakpoints: new Map(fragment.breakpoints.map((b) => [b.id, b])),
+        styles: new Map(fragment.styles.map((s) => [getStyleDeclKey(s), s])),
+        styleSources: new Map(fragment.styleSources.map((s) => [s.id, s])),
+        styleSourceSelections: new Map(
+          fragment.styleSourceSelections.map((s) => [s.instanceId, s])
+        ),
+        componentMetas: new Map(),
+        assetBaseUrl: "/",
+        atomic: false,
+      });
+
+      expect(cssText).not.toContain("--ws-kf-");
+      expect(cssText).toContain("animation-name: pulse");
+      expect(cssText).toContain("@keyframes fadeIn {");
+      expect(cssText).toContain("animation-name: fadeIn");
     });
 
     test("navigation component with multiple states and breakpoints", () => {
@@ -3315,5 +3630,169 @@ describe("style tag to tokens", () => {
         expect.objectContaining({ type: "var", value: "border-color" })
       );
     });
+
+    test("preserves @keyframes with unparseable stop declarations in HtmlEmbed instead of stripping them", () => {
+      const fragment = generateFragmentFromHtml(
+        `<style>
+          @keyframes broken {
+            from { color: not-a-real-color-123; }
+            to { color: red; }
+          }
+          .box { animation: broken 1s ease; }
+        </style>
+        <div class="box">Hi</div>`
+      );
+
+      expect(
+        fragment.styles.some((style) => style.property === "@keyframes broken")
+      ).toBe(false);
+      const htmlEmbed = fragment.instances.find(
+        (instance) => instance.component === "HtmlEmbed"
+      );
+      expect(htmlEmbed).toBeDefined();
+      const codeProp = fragment.props.find(
+        (prop) => prop.instanceId === htmlEmbed?.id && prop.name === "code"
+      );
+      expect(codeProp?.type === "string" ? codeProp.value : "").toContain(
+        "color:not-a-real-color-123"
+      );
+    });
+
+    test("extracts @keyframes with border shorthand var() referencing a destination-only custom property", () => {
+      const fragment = generateFragmentFromHtml(
+        `<style>
+          @keyframes borderPulse {
+            from { opacity: 0; border: 1px solid var(--border-color); }
+            to { opacity: 1; }
+          }
+          .box { animation: borderPulse 1s ease; }
+        </style>
+        <div class="box">Hi</div>`
+      );
+
+      const extracted = fragment.styles.find(
+        (style) => style.property === "@keyframes borderPulse"
+      );
+      expect(extracted?.value).toEqual({
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: {
+              opacity: { type: "unit", value: 0, unit: "number" },
+              "border-top-width": { type: "unit", value: 1, unit: "px" },
+              "border-right-width": { type: "unit", value: 1, unit: "px" },
+              "border-bottom-width": { type: "unit", value: 1, unit: "px" },
+              "border-left-width": { type: "unit", value: 1, unit: "px" },
+              "border-top-style": { type: "keyword", value: "solid" },
+              "border-right-style": { type: "keyword", value: "solid" },
+              "border-bottom-style": { type: "keyword", value: "solid" },
+              "border-left-style": { type: "keyword", value: "solid" },
+              "border-top-color": { type: "var", value: "border-color" },
+              "border-right-color": { type: "var", value: "border-color" },
+              "border-bottom-color": { type: "var", value: "border-color" },
+              "border-left-color": { type: "var", value: "border-color" },
+            },
+          },
+          {
+            offset: 1,
+            styles: {
+              opacity: { type: "unit", value: 1, unit: "number" },
+            },
+          },
+        ],
+      });
+      expect(
+        fragment.instances.some(
+          (instance) => instance.component === "HtmlEmbed"
+        )
+      ).toBe(false);
+    });
+
+    test("does not duplicate extracted compound @media rules into leftover HtmlEmbed after extracting @keyframes while preserving unrelated rules", () => {
+      const pureExtracted = generateFragmentFromHtml(`
+        <style>
+          @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+          }
+          .card { animation: fadeIn 300ms ease; }
+          @media (min-width: 768px) and (prefers-color-scheme: dark) {
+            .card { color: white; }
+          }
+        </style>
+        <div class="card">Hello</div>
+      `);
+
+      expect(
+        pureExtracted.styles.some((s) => s.property === "@keyframes fadeIn")
+      ).toBe(true);
+      expect(
+        pureExtracted.breakpoints.some(
+          (bp) =>
+            bp.condition === "(min-width:768px) and (prefers-color-scheme:dark)"
+        )
+      ).toBe(true);
+      expect(
+        pureExtracted.instances.some((i) => i.component === "HtmlEmbed")
+      ).toBe(false);
+
+      const mixed = generateFragmentFromHtml(`
+        <style>
+          @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+          }
+          @media (min-width: 768px) and (prefers-color-scheme: dark) {
+            .card { color: white; }
+            div { background-color: black; }
+            @keyframes darkPulse {
+              from { opacity: 0.2; }
+              to { opacity: 1; }
+            }
+          }
+        </style>
+        <div class="card">Hello</div>
+      `);
+
+      expect(mixed.styles.some((s) => s.property === "@keyframes fadeIn")).toBe(
+        true
+      );
+      expect(
+        mixed.styles.some((s) => s.property === "@keyframes darkPulse")
+      ).toBe(false);
+      const embed = mixed.instances.find((i) => i.component === "HtmlEmbed");
+      expect(embed).toBeDefined();
+      const embedCodeProp = mixed.props.find(
+        (p) => p.instanceId === embed!.id && p.name === "code"
+      );
+      const embedCode =
+        embedCodeProp?.type === "string" ? embedCodeProp.value : "";
+      expect(embedCode).toContain(
+        "@media (min-width:768px) and (prefers-color-scheme:dark)"
+      );
+      expect(embedCode).toContain("div{background-color:black}");
+      expect(embedCode).toContain("@keyframes darkPulse");
+      expect(embedCode).not.toContain(".card");
+      expect(embedCode).not.toContain("@keyframes fadeIn");
+    });
   });
+});
+
+test("repeated HTML classes attach each token once", () => {
+  const fragment = generateFragmentFromHtml(
+    `<style>.a { color: red } .b { color: blue }</style><div class="a b a">Hi</div>`
+  );
+  const selection = fragment.styleSourceSelections.find(
+    (item) => item.values.length > 0
+  );
+  expect(selection).toBeDefined();
+  expect(selection?.values).toEqual([
+    fragment.styleSources.find(
+      (source) => source.type === "token" && source.name === "b"
+    )?.id,
+    fragment.styleSources.find(
+      (source) => source.type === "token" && source.name === "a"
+    )?.id,
+  ]);
 });

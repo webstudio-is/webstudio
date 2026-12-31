@@ -755,6 +755,19 @@ export const listBuilderComponentPanelItems = ({
     if (deprecated && templates.has(name)) {
       continue;
     }
+    const template = templates.get(name);
+    if (
+      template !== undefined &&
+      template.category === (meta.category ?? "hidden") &&
+      (template.label ?? meta.label ?? getFallbackLabel(name)) ===
+        getMetaLabel(name, meta) &&
+      !isComponentMetaUnavailableInCatalog(meta, {
+        includeDeprecated: deprecated,
+        showInternal: deprecated && showInternal,
+      })
+    ) {
+      continue;
+    }
     items.push({
       name,
       category: deprecated ? "deprecated" : (meta.category ?? "hidden"),

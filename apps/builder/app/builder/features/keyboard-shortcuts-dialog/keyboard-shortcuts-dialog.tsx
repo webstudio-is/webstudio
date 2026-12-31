@@ -8,7 +8,6 @@ import {
   Text,
   Kbd,
   filterHotkeyByOs,
-  ScrollArea,
   theme,
   Box,
   cssVar,
@@ -325,12 +324,12 @@ export const KeyboardShortcutsDialog = () => {
         }}
       >
         <DialogTitle>Keyboard shortcuts</DialogTitle>
-        <ScrollArea>
+        <Box css={{ overflow: "hidden auto" }}>
           <PanelContent as={Grid} columns={2} gap={3}>
             <Grid gap={5}>{leftCategories.map(renderCategory)}</Grid>
             <Grid gap={5}>{rightCategories.map(renderCategory)}</Grid>
           </PanelContent>
-        </ScrollArea>
+        </Box>
       </DialogContent>
     </Dialog>
   );

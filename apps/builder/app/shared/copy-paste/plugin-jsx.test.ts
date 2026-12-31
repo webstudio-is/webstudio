@@ -70,6 +70,34 @@ describe("jsx paste plugin", () => {
     expect(result).toEqual(pasteHandled);
   });
 
+  test("skips root style conflict resolution for rootless fragments with local styles", async () => {
+    createFragmentResponse = {
+      ...createEmptyWebstudioFragment(),
+      children: [{ type: "id", value: "box-1" }],
+      instances: [
+        {
+          type: "instance",
+          id: "box-1",
+          component: "Box",
+          children: [],
+        },
+      ],
+      styleSources: [{ type: "local", id: "local-1" }],
+      styleSourceSelections: [{ instanceId: "box-1", values: ["local-1"] }],
+      styles: [
+        {
+          styleSourceId: "local-1",
+          breakpointId: "base",
+          property: "color",
+          value: { type: "unparsed", value: "red" },
+        },
+      ],
+    };
+
+    const result = await jsx.onPaste?.("<Box />");
+    expect(result).toEqual(pasteHandled);
+  });
+
   test("does not claim non-Webstudio JSX text", async () => {
     await expect(jsx.onPaste?.("<section>HTML</section>")).resolves.toEqual(
       pasteIgnored

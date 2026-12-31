@@ -4,13 +4,15 @@ import {
   useEffect,
   useRef,
   type ForwardedRef,
-  useSyncExternalStore,
   useState,
-  type ReactNode,
   useMemo,
 } from "react";
 import { mergeRefs } from "@react-aria/utils";
-import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
+import {
+  ClientOnly,
+  ReactSdkContext,
+  useIsServer,
+} from "@webstudio-is/react-sdk/runtime";
 import { executeDomEvents, patchDomEvents } from "./html-embed-patchers";
 import { resolveHtmlEmbedAssetUrls } from "./html-embed-assets";
 
@@ -142,25 +144,6 @@ const Placeholder = (props: ChildProps) => {
       {'Open the "Settings" panel to insert HTML code.'}
     </div>
   );
-};
-
-const useIsServer = () => {
-  // https://tkdodo.eu/blog/avoiding-hydration-mismatches-with-use-sync-external-store
-  const isServer = useSyncExternalStore(
-    () => () => {},
-    () => false,
-    () => true
-  );
-  return isServer;
-};
-
-const ClientOnly = (props: { children: ReactNode }) => {
-  const isServer = useIsServer();
-
-  if (isServer) {
-    return;
-  }
-  return props.children;
 };
 
 /**

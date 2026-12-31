@@ -1,3 +1,4 @@
+import { getInitialAnimationValues } from "@webstudio-is/sdk/runtime";
 import { atom, computed } from "nanostores";
 import type {
   DataSource,
@@ -7,17 +8,18 @@ import type {
   Resource,
 } from "@webstudio-is/sdk";
 import {
-  decodeDataSourceVariable,
+  generateActionSteps,
   encodeDataSourceVariable,
   collectionComponent,
   blockComponent,
   contentBlockDocumentProp,
+  getAnimationParameter,
+  isAnimationVariableId,
   getPageResourceRootIds,
   portalComponent,
   ROOT_INSTANCE_ID,
   SYSTEM_VARIABLE_ID,
 } from "@webstudio-is/sdk";
-import { transpileExpression } from "@webstudio-is/expression";
 import {
   normalizeProps,
   textContentAttribute,
@@ -115,31 +117,14 @@ const setContentBlockDocumentValue = ({
  * }
  */
 const generateAction = (prop: Extract<Prop, { type: "action" }>) => {
-  const getters = new Set<DataSource["id"]>();
-  const setters = new Set<DataSource["id"]>();
-  // important to fallback to empty argumets to render empty function
-  let args: string[] = [];
-  let assignersCode = "";
-  for (const value of prop.value) {
-    args = value.args;
-    assignersCode += transpileExpression({
-      expression: value.code,
-      executable: true,
-      replaceVariable: (identifier, assignee) => {
-        if (args?.includes(identifier)) {
-          return;
-        }
-        const depId = decodeDataSourceVariable(identifier);
-        if (depId) {
-          getters.add(depId);
-          if (assignee) {
-            setters.add(depId);
-          }
-        }
-      },
-    });
-    assignersCode += `\n`;
+  const action = generateActionSteps({
+    steps: prop.value,
+    canWrite: (id) => !isAnimationVariableId(id),
+  });
+  if (!action) {
+    return;
   }
+  const { args, assignersCode, getters, setters } = action;
   let gettersCode = "";
   for (const dataSourceId of getters) {
     const valueName = encodeDataSourceVariable(dataSourceId);
@@ -159,11 +144,14 @@ const generateAction = (prop: Extract<Prop, { type: "action" }>) => {
   return generated;
 };
 
-const getAction = (
+export const getAction = (
   prop: Extract<Prop, { type: "action" }>,
   values: Map<string, unknown>
 ) => {
   const generatedAction = generateAction(prop);
+  if (generatedAction === undefined) {
+    return;
+  }
   try {
     const executeFn = new Function(
       "_getVariable",
@@ -350,73 +338,98 @@ export const $unscopedVariableValues = computed(
  * essential to support collections which provide different values in each item
  * for same variables
  */
+export const $normalizedPropsByInstanceId = computed(
+  [$props, $pages, $assets, $uploadingFilesDataStore],
+  (props, pages, assets, uploadingFilesDataStore) => {
+    let propsList = Array.from(props.values());
+
+    // ignore asset and page props when params is not provided
+    if (pages) {
+      const uploadingImageAssets = uploadingFilesDataStore
+        .map(uploadingFileDataToAsset)
+        .filter(<T>(value: T): value is NonNullable<T> => value !== undefined)
+        .filter((asset): asset is ImageAsset => asset.type === "image");
+
+      // use whole props list to let access hash props from other pages and instances
+      propsList = normalizeProps({
+        props: propsList,
+        assetBaseUrl,
+        assets,
+        uploadingImageAssets,
+        pages,
+        source: "canvas",
+      });
+    }
+    return mapGroupBy(propsList, (prop) => prop.instanceId);
+  }
+);
+
 const $propValuesInput = computed(
   [
     $instances,
-    $props,
+    $normalizedPropsByInstanceId,
     $selectedPage,
     $unscopedVariableValues,
-    $pages,
-    $assets,
-    $uploadingFilesDataStore,
     $externalContentRoots,
   ],
   (
     instances,
-    props,
+    propsByInstanceId,
     page,
     unscopedVariableValues,
-    pages,
-    assets,
-    uploadingFilesDataStore,
     externalContentRoots
   ) => ({
     instances,
-    props,
+    propsByInstanceId,
     page,
     unscopedVariableValues,
-    pages,
-    assets,
-    uploadingFilesDataStore,
     externalContentRoots,
   })
 );
 
+const computeInstanceProps = async (
+  props: readonly Prop[] | undefined,
+  variables: Map<string, unknown>,
+  createAction?: typeof getAction
+) => {
+  const propValues = new Map<Prop["name"], unknown>();
+  const parameters = new Map<Prop["name"], DataSource["id"]>();
+  for (const prop of props ?? []) {
+    // Assets and pages have already been normalized or should be ignored.
+    if (prop.type === "asset" || prop.type === "page") {
+      continue;
+    }
+    if (prop.type === "parameter") {
+      parameters.set(prop.name, prop.value);
+      continue;
+    }
+    if (prop.type === "expression") {
+      const value = await computeExpression(prop.value, variables);
+      if (value !== undefined) {
+        propValues.set(prop.name, value);
+      }
+      continue;
+    }
+    if (prop.type === "action") {
+      const action = createAction?.(prop, variables);
+      if (typeof action === "function") {
+        propValues.set(prop.name, action);
+      }
+      continue;
+    }
+    propValues.set(prop.name, prop.value);
+  }
+  return { propValues, parameters };
+};
+
 const computePropValues = async ({
   instances,
-  props,
+  propsByInstanceId,
   page,
   unscopedVariableValues,
-  pages,
-  assets,
-  uploadingFilesDataStore,
   externalContentRoots,
 }: ReturnType<typeof $propValuesInput.get>) => {
-  // already includes global variables
   const variableValues = new Map<string, unknown>(unscopedVariableValues);
-
-  let propsList = Array.from(props.values());
-
-  // ignore asset and page props when params is not provided
-  if (pages) {
-    const uploadingImageAssets = uploadingFilesDataStore
-      .map(uploadingFileDataToAsset)
-      .filter(<T>(value: T): value is NonNullable<T> => value !== undefined)
-      .filter((asset): asset is ImageAsset => asset.type === "image");
-
-    // use whole props list to let access hash props from other pages and instances
-    propsList = normalizeProps({
-      props: propsList,
-      assetBaseUrl,
-      assets,
-      uploadingImageAssets,
-      pages,
-      source: "canvas",
-    });
-  }
-  // collect props and group by instances
-  const propsByInstanceId = mapGroupBy(propsList, (prop) => prop.instanceId);
-
   // traverse instances tree and compute props within each instance
   const propValuesByInstanceSelector = new Map<
     Instance["id"],
@@ -428,42 +441,16 @@ const computePropValues = async ({
   const traverseInstances = async (instanceSelector: InstanceSelector) => {
     const [instanceId] = instanceSelector;
     const instance = instances.get(instanceId);
-    if (instance === undefined) {
+    // An in-flight traversal can still see the tree from before cycle repair.
+    if (instance === undefined || instanceSelector.includes(instanceId, 1)) {
       return;
     }
 
-    const propValues = new Map<Prop["name"], unknown>();
-    const props = propsByInstanceId.get(instanceId);
-    const parameters = new Map<Prop["name"], DataSource["id"]>();
-
-    if (props) {
-      for (const prop of props) {
-        // at this point asset and page either already converted to string
-        // or can be ignored
-        if (prop.type === "asset" || prop.type === "page") {
-          continue;
-        }
-        if (prop.type === "expression") {
-          const value = await computeExpression(prop.value, variableValues);
-          if (value !== undefined) {
-            propValues.set(prop.name, value);
-          }
-          continue;
-        }
-        if (prop.type === "action") {
-          const action = getAction(prop, variableValues);
-          if (typeof action === "function") {
-            propValues.set(prop.name, action);
-          }
-          continue;
-        }
-        if (prop.type === "parameter") {
-          parameters.set(prop.name, prop.value);
-          continue;
-        }
-        propValues.set(prop.name, prop.value);
-      }
-    }
+    const { propValues, parameters } = await computeInstanceProps(
+      propsByInstanceId.get(instanceId),
+      variableValues,
+      getAction
+    );
 
     setContentBlockDocumentValue({
       instance,
@@ -605,9 +592,7 @@ const $variableValuesInput = computed(
     $props,
     $selectedPage,
     $dataSources,
-    $dataSourceVariables,
-    $resourceRequestPlan,
-    $currentSystem,
+    $unscopedVariableValues,
     $externalContentRoots,
   ],
   (
@@ -615,18 +600,14 @@ const $variableValuesInput = computed(
     props,
     page,
     dataSources,
-    dataSourceVariables,
-    resourceRequestPlan,
-    system,
+    unscopedVariableValues,
     externalContentRoots
   ) => ({
     instances,
     props,
     page,
     dataSources,
-    dataSourceVariables,
-    resourceRequestPlan,
-    system,
+    unscopedVariableValues,
     externalContentRoots,
   })
 );
@@ -636,9 +617,7 @@ const computeVariableValues = async ({
   props,
   page,
   dataSources,
-  dataSourceVariables,
-  resourceRequestPlan,
-  system,
+  unscopedVariableValues,
   externalContentRoots,
 }: ReturnType<typeof $variableValuesInput.get>) => {
   const propsByInstanceId = mapGroupBy(
@@ -670,32 +649,14 @@ const computeVariableValues = async ({
       getInstanceKey(instanceSelector),
       variableValues
     );
-    const variables = variablesByInstanceId.get(instanceId);
-    // set global system value
     if (instanceId === ROOT_INSTANCE_ID) {
-      variableValues.set(SYSTEM_VARIABLE_ID, system);
+      variableValues.set(
+        SYSTEM_VARIABLE_ID,
+        unscopedVariableValues.get(SYSTEM_VARIABLE_ID)
+      );
     }
-    if (variables) {
-      for (const variable of variables) {
-        if (variable.type === "variable") {
-          const value = dataSourceVariables.get(variable.id);
-          variableValues.set(variable.id, value ?? variable.value.value);
-        }
-        if (variable.type === "parameter") {
-          const value = dataSourceVariables.get(variable.id);
-          variableValues.set(variable.id, value);
-          // set page system value
-          if (variable.id === page.systemDataSourceId) {
-            variableValues.set(variable.id, system);
-          }
-        }
-        if (variable.type === "resource") {
-          variableValues.set(
-            variable.id,
-            resourceRequestPlan.documents.get(variable.resourceId)
-          );
-        }
-      }
+    for (const { id } of variablesByInstanceId.get(instanceId) ?? []) {
+      variableValues.set(id, unscopedVariableValues.get(id));
     }
     return variableValues;
   };
@@ -704,38 +665,20 @@ const computeVariableValues = async ({
     instanceSelector: InstanceSelector,
     parentVariableValues = new Map<string, unknown>()
   ) => {
+    const [instanceId] = instanceSelector;
+    if (instanceSelector.includes(instanceId, 1)) {
+      return;
+    }
     let variableValues = collectVariables(
       instanceSelector,
       parentVariableValues
     );
 
-    const [instanceId] = instanceSelector;
-    const propValues = new Map<Prop["name"], unknown>();
     const props = propsByInstanceId.get(instanceId);
-    const parameters = new Map<Prop["name"], DataSource["id"]>();
-    if (props) {
-      for (const prop of props) {
-        if (
-          prop.type === "asset" ||
-          prop.type === "page" ||
-          prop.type === "action"
-        ) {
-          continue;
-        }
-        if (prop.type === "expression") {
-          const value = await computeExpression(prop.value, variableValues);
-          if (value !== undefined) {
-            propValues.set(prop.name, value);
-          }
-          continue;
-        }
-        if (prop.type === "parameter") {
-          parameters.set(prop.name, prop.value);
-          continue;
-        }
-        propValues.set(prop.name, prop.value);
-      }
-    }
+    const { propValues, parameters } = await computeInstanceProps(
+      props,
+      variableValues
+    );
 
     const instance = instances.get(instanceId);
     if (instance === undefined) {
@@ -783,6 +726,15 @@ const computeVariableValues = async ({
         }
       }
       return;
+    }
+    const parameter = getAnimationParameter(instance);
+    if (parameter) {
+      const action = props?.find((prop) => prop.type === "animationAction");
+      variableValues = new Map(variableValues);
+      variableValues.set(
+        parameter.id,
+        getInitialAnimationValues(action?.value)
+      );
     }
     // reset values for slot children to let slots behave as isolated components
     if (instance.component === portalComponent) {

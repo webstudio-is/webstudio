@@ -3,12 +3,11 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const packageDir = dirname(dirname(fileURLToPath(import.meta.url)));
-const repoRoot = resolve(packageDir, "../..");
 const typesDir = resolve(packageDir, "lib/types");
 const indexPath = resolve(typesDir, "index.d.ts");
 
 await copyFile(
-  resolve(repoRoot, "@types/css-tree.d.ts"),
+  resolve(packageDir, "src/css-tree.d.ts"),
   resolve(typesDir, "css-tree.d.ts")
 );
 

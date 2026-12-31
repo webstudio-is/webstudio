@@ -1,4 +1,13 @@
-import { compareMedia, equalMedia } from "@webstudio-is/css-engine";
+import {
+  normalizeMediaCondition,
+  normalizeMediaOptions,
+} from "@webstudio-is/css-data";
+import {
+  compareMedia,
+  equalMedia,
+  evaluateReducedMotionMediaCondition,
+  isReducedMotionMediaCondition,
+} from "@webstudio-is/css-engine";
 import type { Breakpoint, Breakpoints } from "@webstudio-is/sdk";
 
 export const maxBreakpoints = 8;
@@ -28,6 +37,79 @@ export const isBaseWidthBreakpoint = (breakpoint: {
   condition?: string;
 }) => breakpoint.condition === undefined && isBaseBreakpoint(breakpoint);
 
+export const doesBreakpointApplyTo = (
+  defBreakpointId: string,
+  targetBreakpointId: string,
+  breakpoints: ReadonlyMap<string, Breakpoint>
+): boolean => {
+  if (defBreakpointId === targetBreakpointId) {
+    return true;
+  }
+  const defBp = breakpoints.get(defBreakpointId);
+  if (defBp === undefined) {
+    return false;
+  }
+  if (isBaseWidthBreakpoint(defBp)) {
+    return true;
+  }
+  const targetBp = breakpoints.get(targetBreakpointId);
+  if (targetBp === undefined) {
+    return false;
+  }
+  if (defBp.condition !== undefined) {
+    if (targetBp.condition === undefined) {
+      return false;
+    }
+    if (
+      normalizeMediaCondition(defBp.condition) ===
+      normalizeMediaCondition(targetBp.condition)
+    ) {
+      return true;
+    }
+    return (
+      evaluateReducedMotionMediaCondition(defBp.condition).kind ===
+        "reduce-unconditional" &&
+      isReducedMotionMediaCondition(targetBp.condition)
+    );
+  }
+  if (targetBp.condition !== undefined) {
+    return false;
+  }
+  if (
+    defBp.minWidth !== undefined &&
+    (targetBp.minWidth === undefined || targetBp.minWidth < defBp.minWidth)
+  ) {
+    return false;
+  }
+  if (
+    defBp.maxWidth !== undefined &&
+    (targetBp.maxWidth === undefined || targetBp.maxWidth > defBp.maxWidth)
+  ) {
+    return false;
+  }
+  return true;
+};
+
+export const getApplicableBreakpointIds = (
+  breakpoints: ReadonlyMap<Breakpoint["id"], Breakpoint>,
+  targetBreakpointId: Breakpoint["id"]
+): Breakpoint["id"][] => {
+  if (breakpoints.has(targetBreakpointId) === false) {
+    return [];
+  }
+  const sortedBreakpoints = Array.from(breakpoints.values()).sort(compareMedia);
+  const applicableBreakpointIds: Breakpoint["id"][] = [];
+  for (const breakpoint of sortedBreakpoints) {
+    if (doesBreakpointApplyTo(breakpoint.id, targetBreakpointId, breakpoints)) {
+      applicableBreakpointIds.push(breakpoint.id);
+    }
+    if (breakpoint.id === targetBreakpointId) {
+      break;
+    }
+  }
+  return applicableBreakpointIds;
+};
+
 /**
  * Group breakpoints into width-based and custom condition categories.
  * Width-based breakpoints are ordered: min-width (largest to smallest), base, max-width (largest to smallest).
@@ -49,7 +131,10 @@ export const groupBreakpoints = <
   );
 
   const sorted = [...widthBased].sort(compareMedia);
-  const maxs = sorted.filter((breakpoint) => breakpoint.maxWidth !== undefined);
+  const maxs = sorted.filter(
+    (breakpoint) =>
+      breakpoint.maxWidth !== undefined && breakpoint.minWidth === undefined
+  );
   const mins = sorted
     .filter((breakpoint) => breakpoint.minWidth !== undefined)
     .reverse();
@@ -99,7 +184,7 @@ export const findClosestBreakpoint = (
 
 /**
  * Build a map of merged breakpoint IDs from fragment breakpoints to existing breakpoints.
- * Breakpoints are merged when they have matching minWidth, maxWidth, condition, and label.
+ * Breakpoints are merged by normalized media, regardless of label.
  * Note: minWidth/maxWidth and condition are mutually exclusive.
  *
  * @param fragmentBreakpoints - Breakpoints from the fragment being inserted
@@ -113,15 +198,21 @@ export const buildMergedBreakpointIds = (
   options?: {
     maxBreakpointCount?: number;
     onBreakpointMergedDueToLimit?: () => void;
+    insertBreakpoint?: (breakpoint: Breakpoint) => string;
   }
 ): Map<Breakpoint["id"], Breakpoint["id"]> => {
   const mergedBreakpointIds = new Map<Breakpoint["id"], Breakpoint["id"]>();
   const acceptedBreakpoints = Array.from(existingBreakpoints.values());
+  const normalizedAccepted = acceptedBreakpoints.map(normalizeMediaOptions);
 
   for (const newBreakpoint of fragmentBreakpoints) {
-    for (const breakpoint of acceptedBreakpoints) {
-      if (equalMedia(breakpoint, newBreakpoint)) {
-        mergedBreakpointIds.set(newBreakpoint.id, breakpoint.id);
+    const normalizedNew = normalizeMediaOptions(newBreakpoint);
+    for (let index = 0; index < acceptedBreakpoints.length; index += 1) {
+      if (equalMedia(normalizedAccepted[index], normalizedNew)) {
+        mergedBreakpointIds.set(
+          newBreakpoint.id,
+          acceptedBreakpoints[index].id
+        );
         break;
       }
     }
@@ -144,7 +235,13 @@ export const buildMergedBreakpointIds = (
       continue;
     }
 
-    acceptedBreakpoints.push(newBreakpoint);
+    // Resolve collisions before subsequent declarations can reuse this ID.
+    const id = options?.insertBreakpoint?.(newBreakpoint) ?? newBreakpoint.id;
+    if (id !== newBreakpoint.id) {
+      mergedBreakpointIds.set(newBreakpoint.id, id);
+    }
+    acceptedBreakpoints.push({ ...newBreakpoint, id });
+    normalizedAccepted.push(normalizedNew);
   }
   return mergedBreakpointIds;
 };

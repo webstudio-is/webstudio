@@ -10,7 +10,7 @@ const rootDir = ["..", "../..", "../../.."]
 const hasPrivateComponents = existsSync(
   path.join(
     rootDir ?? "",
-    "packages/sdk-components-animation/private-src/components.ts"
+    "packages/sdk-components-animation/src/runtime/components.ts"
   )
 );
 

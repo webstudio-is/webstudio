@@ -17,6 +17,8 @@ import { compileContentSource } from "@webstudio-is/content-engine/compiler";
 import { createReachableAssetContentCompilationPlan } from "@webstudio-is/sdk";
 import {
   fontAssetsFixture,
+  formModesAuthoringFixture,
+  managedFormAuthoringFixture,
   highImpactFixtures,
   markdownBlogFixture,
   markdownReferencesDiscoveryFixture,
@@ -59,6 +61,11 @@ const require = createRequire(import.meta.url);
 const fixtureById = new Map<string, HighImpactFixture>(
   highImpactFixtures.map((fixture) => [fixture.id, fixture])
 );
+
+// Legacy CLI selections run the current scenario. Results and baselines
+// always use the selected fixture's canonical ID.
+fixtureById.set("managed-form-authoring-v1", managedFormAuthoringFixture);
+fixtureById.set("form-modes-authoring-v1", formModesAuthoringFixture);
 
 type AgentEvaluationReport = AgentEvaluationResult & {
   comparison: EvaluationComparison;
@@ -123,6 +130,7 @@ const getMcpProxyArgs = (
 ];
 
 export const __testing__ = {
+  selectFixtures,
   getEvaluationContentCompilationInput,
   getEvaluationPrompt,
   getMcpProxyArgs,
@@ -360,7 +368,6 @@ const runFixture = async ({
 };
 
 const run = async () => {
-  const fixtureIds = highImpactFixtures.map(({ id }) => id);
   const args = hideBin(process.argv);
   if (args[0] === "--") {
     args.shift();
@@ -368,7 +375,7 @@ const run = async () => {
   const options = await yargs(args)
     .option("fixture", {
       type: "string",
-      choices: fixtureIds,
+      choices: [...fixtureById.keys()],
       description: "Run one evaluation fixture instead of the complete suite",
     })
     .option("baseline-directory", {

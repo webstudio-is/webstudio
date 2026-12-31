@@ -1,13 +1,18 @@
 import {
   type ReactNode,
+  createContext,
   forwardRef,
   Children,
   type ComponentProps,
   type ComponentPropsWithoutRef,
+  useContext,
   useState,
   useEffect,
 } from "react";
 import { Root, Trigger, Content } from "@radix-ui/react-collapsible";
+import { useForceMountContentProps } from "./shared/disclosure-content";
+
+const CollapsibleOpenContext = createContext<boolean | undefined>(undefined);
 
 export const Collapsible = forwardRef<
   HTMLDivElement,
@@ -17,7 +22,11 @@ export const Collapsible = forwardRef<
   const [open, setOpen] = useState(currentOpen);
   // synchronize external value with local one when changed
   useEffect(() => setOpen(currentOpen), [currentOpen]);
-  return <Root {...props} ref={ref} open={open} onOpenChange={setOpen} />;
+  return (
+    <CollapsibleOpenContext.Provider value={open}>
+      <Root {...props} ref={ref} open={open} onOpenChange={setOpen} />
+    </CollapsibleOpenContext.Provider>
+  );
 });
 
 /**
@@ -44,7 +53,14 @@ export const CollapsibleContent = forwardRef<
     /** Used to force mounting when more control is needed. Useful when controlling animation with React animation libraries or keeping content available in the DOM. */
     forceMount?: boolean;
   }
->(({ forceMount, ...props }, ref) => {
-  const contentProps = forceMount ? { forceMount: true as const } : {};
-  return <Content ref={ref} {...contentProps} {...props} />;
+>(({ forceMount, style, ...props }, ref) => {
+  const isOpen = useContext(CollapsibleOpenContext);
+  const { contentProps, style: resolvedStyle } = useForceMountContentProps({
+    forceMount,
+    isOpen,
+    style,
+  });
+  return (
+    <Content ref={ref} {...contentProps} {...props} style={resolvedStyle} />
+  );
 });

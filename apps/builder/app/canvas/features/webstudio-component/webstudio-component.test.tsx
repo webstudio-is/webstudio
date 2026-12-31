@@ -1,15 +1,50 @@
+import { createRef } from "react";
+import { CanvasAnimationBindings } from "../animation-bindings";
+import { Button } from "@webstudio-is/sdk-components-react/components";
+import {
+  Dialog,
+  DialogTrigger,
+  DialogOverlay,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from "@webstudio-is/sdk-components-react-radix";
+import { $dataSourceVariables } from "~/shared/nano-states/variables";
+import { atom } from "nanostores";
+import {
+  AnimationGroupContext,
+  AnimationBindings,
+  type AnimationValues,
+} from "@webstudio-is/sdk-components-react/player-progress";
+import { $propValuesByInstanceSelector } from "~/shared/nano-states/props";
 import { $syncStatus } from "@webstudio-is/sync-client";
 import { submitPreviewForm } from "~/shared/preview-form-bridge";
 import { describe, test, expect, vi } from "vitest";
-import { __testing__ } from "./webstudio-component";
+import {
+  __testing__,
+  WebstudioComponentPreview,
+  WebstudioComponentCanvas,
+} from "./webstudio-component";
 import { act } from "react-dom/test-utils";
 import { createRoot } from "react-dom/client";
-import { $pages } from "~/shared/sync/data-stores";
+import {
+  $pages,
+  $instances,
+  $props,
+  $dataSources,
+} from "~/shared/sync/data-stores";
 import { $selectedPageId, $selectedPageHash } from "~/shared/nano-states/pages";
 import { $systemDataByPage } from "~/shared/system";
 import { registerContainers } from "~/shared/sync/sync-stores";
 import type { ManagedFormResponse } from "@webstudio-is/sdk/runtime";
-import type { System } from "@webstudio-is/sdk";
+import {
+  collectionComponent,
+  type Prop,
+  elementComponent,
+  encodeDataVariableId,
+  type Instance,
+  type System,
+} from "@webstudio-is/sdk";
 
 vi.mock("~/shared/preview-form-bridge", () => ({ submitPreviewForm: vi.fn() }));
 
@@ -308,6 +343,460 @@ test.each(["query", "hash", "params"] as const)(
       $selectedPageId.set(savedPageId);
       $systemDataByPage.set(savedSystemData);
       $selectedPageHash.set(savedHash);
+    }
+  }
+);
+
+test.each([WebstudioComponentPreview, WebstudioComponentCanvas])(
+  "updates a bound prop and text on the rendered animation target",
+  async (Component) => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const target: Instance = {
+      type: "instance",
+      id: "target",
+      component: elementComponent,
+      tag: "section",
+      children: [
+        {
+          type: "expression" as const,
+          value:
+            encodeDataVariableId("$animation$group") +
+            ".toString.progress ?? 0",
+        },
+      ],
+    };
+    const $values = atom<AnimationValues | undefined>();
+    const previous = {
+      instances: $instances.get(),
+      props: $props.get(),
+      variables: $dataSourceVariables.get(),
+      values: $propValuesByInstanceSelector.get(),
+    };
+    const group = {
+      instanceId: "group",
+      connect: () => {
+        throw Error();
+      },
+      subscribeValues: (
+        element: Element,
+        listener: (values?: AnimationValues) => void
+      ) => {
+        expect(element).toBe(host.firstElementChild);
+        return $values.subscribe(listener);
+      },
+    };
+    try {
+      $instances.set(
+        new Map([
+          ["target", target],
+          [
+            "group",
+            {
+              type: "instance",
+              id: "group",
+              component:
+                "@webstudio-is/sdk-components-animation:AnimateChildren",
+              children: [{ type: "id", value: "target" }],
+            },
+          ],
+        ])
+      );
+      $props.set(
+        new Map<string, Prop>([
+          [
+            "click",
+            {
+              id: "click",
+              instanceId: "target",
+              name: "onClick",
+              type: "action",
+              value: [
+                {
+                  type: "execute",
+                  args: [],
+                  code:
+                    encodeDataVariableId("saved") +
+                    " = " +
+                    encodeDataVariableId("$animation$group") +
+                    ".toString.progress",
+                },
+              ],
+            },
+          ],
+          [
+            "title",
+            {
+              type: "expression",
+              name: "title",
+              instanceId: "target",
+              id: "title",
+              value:
+                encodeDataVariableId("$animation$group") +
+                '.toString.playState ?? "waiting"',
+            },
+          ],
+        ])
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      $propValuesByInstanceSelector.set(
+        new Map([[JSON.stringify(["target", "group"]), new Map()]])
+      );
+      await act(async () =>
+        root.render(
+          <AnimationGroupContext.Provider value={group}>
+            <CanvasAnimationBindings>
+              <Component
+                instance={target}
+                instanceSelector={["target", "group"]}
+                components={new Map()}
+              />
+            </CanvasAnimationBindings>
+          </AnimationGroupContext.Provider>
+        )
+      );
+      const sample = {
+        progress: 1.2,
+        currentIteration: 1,
+        overallProgress: undefined,
+        playState: "running",
+      } as const;
+      await act(async () => $values.set({ toString: sample }));
+      expect(host.firstElementChild?.getAttribute("title")).toBe("running");
+      expect(host.textContent).toBe("1.2");
+      if (Component === WebstudioComponentPreview) {
+        await act(async () => host.querySelector("section")!.click());
+        expect($dataSourceVariables.get().get("saved")).toBe(1.2);
+      }
+      const listeners = $instances.lc;
+      for (let index = 0; index < 10; index++) {
+        await act(async () =>
+          $values.set({ toString: { ...sample, progress: index } })
+        );
+      }
+      expect($instances.lc).toBe(listeners);
+      await act(async () => $values.set(undefined));
+      expect(host.firstElementChild?.getAttribute("title")).toBe("waiting");
+      expect(host.textContent).toBe("0");
+    } finally {
+      await act(async () => root.unmount());
+      $dataSourceVariables.set(previous.variables);
+      $instances.set(previous.instances);
+      $props.set(previous.props);
+      $propValuesByInstanceSelector.set(previous.values);
+    }
+    expect($values.lc).toBe(0);
+  }
+);
+
+test("a bound Dialog trigger keeps its click, ref and group while portal content has no target", async () => {
+  const host = document.createElement("section");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const trigger = createRef<HTMLButtonElement>();
+  const authored = createRef<HTMLButtonElement>();
+  const onClick = vi.fn();
+  const values = atom<AnimationValues | undefined>({
+    Fade: {
+      progress: 0.75,
+      currentIteration: 0,
+      overallProgress: undefined,
+      playState: "running",
+    },
+  });
+  const group = {
+    instanceId: "group",
+    connect: () => {
+      throw Error();
+    },
+    subscribeValues: (
+      element: Element,
+      listener: (values?: AnimationValues) => void
+    ) => (host.contains(element) ? values.subscribe(listener) : () => {}),
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <AnimationGroupContext.Provider value={group}>
+          <AnimationBindings target groups={[]}>
+            {() => (
+              <Dialog>
+                <DialogTrigger
+                  ref={trigger}
+                  {...{
+                    title: "trigger",
+                    style: { opacity: 0.4 },
+                    className: "trigger",
+                  }}
+                >
+                  <AnimationBindings groups={["group"]}>
+                    {([source]) => (
+                      <>
+                        <Button
+                          ref={authored}
+                          type="submit"
+                          className="button"
+                          style={{ color: "red" }}
+                          onClick={onClick}
+                          title={String(source?.Fade.progress)}
+                        >
+                          Open
+                        </Button>
+                      </>
+                    )}
+                  </AnimationBindings>
+                </DialogTrigger>
+                <DialogOverlay>
+                  <DialogContent>
+                    <DialogTitle>Title</DialogTitle>
+                    <DialogDescription>Description</DialogDescription>
+                    <AnimationBindings groups={["group"]}>
+                      {([source]) => (
+                        <>
+                          <output>{String(source?.Fade.progress)}</output>
+                        </>
+                      )}
+                    </AnimationBindings>
+                  </DialogContent>
+                </DialogOverlay>
+              </Dialog>
+            )}
+          </AnimationBindings>
+        </AnimationGroupContext.Provider>
+      )
+    );
+    const button = host.querySelector("button")!;
+    expect.soft(button.title).toBe("0.75");
+    expect.soft(button.type).toBe("submit");
+    expect.soft(button.className).toBe("trigger button");
+    expect.soft(button.style.opacity).toBe("0.4");
+    expect.soft(button.style.color).toBe("red");
+    expect.soft(trigger.current).toBe(button);
+    expect(authored.current).toBe(button);
+    expect.soft(button.getAttribute("aria-haspopup")).toBe("dialog");
+    await act(async () => button.click());
+    expect(onClick).toHaveBeenCalledOnce();
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector('[role="dialog"] output')?.textContent
+      ).toBe("undefined")
+    );
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+test.each([WebstudioComponentPreview, WebstudioComponentCanvas])(
+  "renders live collection items from an animation-bound iterable",
+  async (Component) => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const target: Instance = {
+      type: "instance",
+      id: "target",
+      component: elementComponent,
+      tag: "section",
+      children: [{ type: "id", value: "list" }],
+    };
+    const instances = new Map<string, Instance>([
+      [
+        "group",
+        {
+          type: "instance",
+          id: "group",
+          component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+          children: [{ type: "id", value: "target" }],
+        },
+      ],
+      ["target", target],
+      [
+        "list",
+        {
+          type: "instance",
+          id: "list",
+          component: collectionComponent,
+          children: [{ type: "id", value: "row" }],
+        },
+      ],
+      [
+        "row",
+        {
+          type: "instance",
+          id: "row",
+          component: elementComponent,
+          tag: "span",
+          children: [
+            {
+              type: "expression",
+              value:
+                encodeDataVariableId("prefix") +
+                " + " +
+                encodeDataVariableId("item"),
+            },
+          ],
+        },
+      ],
+    ]);
+    const previous = {
+      instances: $instances.get(),
+      props: $props.get(),
+      sources: $dataSources.get(),
+      values: $propValuesByInstanceSelector.get(),
+    };
+    const values = atom<AnimationValues | undefined>();
+    const group = {
+      instanceId: "group",
+      connect: () => {
+        throw Error();
+      },
+      subscribeValues: (
+        _: Element,
+        listener: (value?: AnimationValues) => void
+      ) => values.subscribe(listener),
+    };
+    try {
+      $instances.set(instances);
+      $dataSources.set(
+        new Map([
+          [
+            "prefix",
+            {
+              id: "prefix",
+              scopeInstanceId: "row",
+              name: "prefix",
+              type: "variable",
+              value: { type: "string", value: "Name" },
+            },
+          ],
+        ])
+      );
+      $props.set(
+        new Map<string, Prop>([
+          [
+            "data",
+            {
+              type: "expression",
+              name: "data",
+              instanceId: "list",
+              id: "data",
+              value:
+                encodeDataVariableId("$animation$group") +
+                '.Fade.progress > 0.5 ? ["A", "B"] : []',
+            },
+          ],
+          [
+            "item",
+            {
+              type: "parameter",
+              name: "item",
+              instanceId: "list",
+              id: "item",
+              value: "item",
+            },
+          ],
+          [
+            "title",
+            {
+              type: "expression",
+              name: "title",
+              instanceId: "row",
+              id: "title",
+              value: encodeDataVariableId("item") + ' + "!"',
+            },
+          ],
+        ])
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      $propValuesByInstanceSelector.set(
+        new Map([
+          [JSON.stringify(["target", "group"]), new Map()],
+          [
+            JSON.stringify(["list", "target", "group"]),
+            new Map([["data", []]]),
+          ],
+        ])
+      );
+      await act(async () =>
+        root.render(
+          <AnimationGroupContext.Provider value={group}>
+            <CanvasAnimationBindings>
+              <Component
+                instance={target}
+                instanceSelector={["target", "group"]}
+                components={new Map()}
+              />
+            </CanvasAnimationBindings>
+          </AnimationGroupContext.Provider>
+        )
+      );
+      await act(async () =>
+        values.set({
+          Fade: {
+            progress: 0.75,
+            overallProgress: undefined,
+            currentIteration: 0,
+            playState: "running",
+          },
+        })
+      );
+      expect(
+        Array.from(host.querySelectorAll("span"), (element) => [
+          element.textContent,
+          element.title,
+        ])
+      ).toEqual([
+        ["NameA", "A!"],
+        ["NameB", "B!"],
+      ]);
+      await act(async () => values.set(undefined));
+      expect(host.querySelectorAll("span")).toHaveLength(0);
+    } finally {
+      await act(async () => root.unmount());
+      $instances.set(previous.instances);
+      $props.set(previous.props);
+      $dataSources.set(previous.sources);
+      $propValuesByInstanceSelector.set(previous.values);
+    }
+  }
+);
+
+test.each([WebstudioComponentCanvas, WebstudioComponentPreview])(
+  "preserves anchor refs and mode-specific fallbacks for missing components",
+  async (Render) => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const ref = createRef<HTMLElement>();
+    const instance: Instance = {
+      type: "instance",
+      id: "anchor",
+      component: elementComponent,
+      tag: "a",
+      children: [],
+    };
+    const props = { instanceSelector: [instance.id], components: new Map() };
+    try {
+      await act(async () =>
+        root.render(<Render {...props} instance={instance} ref={ref} />)
+      );
+      expect(ref.current).toBe(host.querySelector("a"));
+      const preview = Render === WebstudioComponentPreview;
+      expect(ref.current?.getAttribute("href")).toBe(preview ? "#" : null);
+      await act(async () =>
+        root.render(
+          <Render
+            {...props}
+            instance={{ ...instance, component: "Unavailable" }}
+          />
+        )
+      );
+      if (preview) {
+        expect(host.childElementCount).toBe(0);
+      } else {
+        expect(host.textContent).toContain("Unavailable");
+      }
+    } finally {
+      await act(async () => root.unmount());
     }
   }
 );

@@ -4,13 +4,18 @@ import {
   PlaceholderValue,
   type TemplateMeta,
 } from "@webstudio-is/template";
-import { Button, Text } from "@webstudio-is/sdk-components-react/components";
+import {
+  Box,
+  Button,
+  Text,
+} from "@webstudio-is/sdk-components-react/components";
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "./components";
 import { getButtonStyle } from "./shared/styles";
+import { getDisclosureMotionStyles } from "./shared/animation-keyframes";
 
 export const meta: TemplateMeta = {
   category: "radix",
@@ -26,17 +31,16 @@ export const meta: TemplateMeta = {
       </CollapsibleTrigger>
       <CollapsibleContent
         forceMount={true}
-        ws:style={css`
-          overflow: hidden;
-          &[data-state="closed"] {
-            height: 0;
-          }
-          &[data-state="open"] {
-            height: var(--radix-collapsible-content-height);
-          }
-        `}
+        ws:style={getDisclosureMotionStyles("--radix-collapsible-duration")}
       >
-        <Text>{new PlaceholderValue("Collapsible Content")}</Text>
+        <Box
+          ws:style={css`
+            min-height: 0;
+            overflow: hidden;
+          `}
+        >
+          <Text>{new PlaceholderValue("Collapsible Content")}</Text>
+        </Box>
       </CollapsibleContent>
     </Collapsible>
   ),

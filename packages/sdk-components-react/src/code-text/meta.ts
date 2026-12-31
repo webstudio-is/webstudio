@@ -73,6 +73,7 @@ export const meta: WsComponentMeta = {
   props: {
     language: {
       label: "Language",
+      description: "Choose the language used to highlight the code.",
       required: false,
       control: "select",
       type: "string",
@@ -82,6 +83,7 @@ export const meta: WsComponentMeta = {
     },
     theme: {
       label: "Theme",
+      description: "Choose the colors for syntax highlighting.",
       required: false,
       control: "select",
       type: "string",

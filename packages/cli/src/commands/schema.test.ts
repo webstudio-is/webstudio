@@ -160,15 +160,40 @@ test("prints compact mcp tool summaries as json by default", () => {
     })
   );
   // Publish validation and execution occupy about 1.5k characters. The copy
-  // tool adds its focused cross-project inputs to the overall handshake.
-  expect(JSON.stringify(handshakePayload).length).toBeLessThan(226_500);
+  // tool adds its focused cross-project inputs to the overall handshake. The
+  // CSS-string update form and insert-fragment/insert-component/insert-html
+  // rootStyleConflictResolution add compact schema fields. Keyframe list,
+  // rename, and deletion add their inputs. Issue fix contributions add an
+  // optional reviewed patch and reproduction details. Shader discovery adds
+  // a parameters source on components.get. Named animation guidance adds
+  // 133 characters to the bind-props description in both payloads.
+  // Built-in Shader parameterOverrides add 99 characters to both payloads.
+  // Timeline updates and component attribute options bring the two payloads
+  // to 239,910 and 238,640 characters. Allow 256 more for attribute guidance.
+  expect(JSON.stringify(handshakePayload).length).toBeLessThan(240_167);
   expect(
     JSON.stringify(
       handshakePayload.filter(
         ({ name }) => name !== "validate-publish" && name !== "get-publish-log"
       )
     ).length
-  ).toBeLessThan(225_500);
+  ).toBeLessThan(238_897);
+  const componentTool = expectedTools.find(
+    ({ name }) => name === "components.get"
+  );
+  expect(componentTool?.inputSchema.properties?.source).toMatchObject({
+    anyOf: expect.arrayContaining([
+      {
+        type: "object",
+        properties: {
+          parameters: { type: "string" },
+          code: { type: "string" },
+        },
+        required: ["parameters"],
+        additionalProperties: false,
+      },
+    ]),
+  });
   const screenshotTool = expectedTools.find(
     ({ name }) => name === "screenshot"
   );
@@ -268,6 +293,7 @@ test("prints full mcp tool input schemas when requested", () => {
     "parentInstanceId",
     "fragment",
     "conflictResolution",
+    "rootStyleConflictResolution",
     "contentMode",
     "mode",
     "insertIndex",

@@ -1,6 +1,13 @@
+import type { KeyframesProperty } from "@webstudio-is/css-engine";
+import { keywordValues as generatedKeywordValues } from "./__generated__/keyword-values";
+import { properties as generatedProperties } from "./__generated__/properties";
+
 export { html } from "./__generated__/html";
 export * from "./html-elements";
-export * from "./__generated__/keyword-values";
+export const keywordValues: typeof generatedKeywordValues &
+  Record<KeyframesProperty, undefined> =
+  generatedKeywordValues as typeof generatedKeywordValues &
+    Record<KeyframesProperty, undefined>;
 export * from "./__generated__/units";
 export {
   properties as propertyDescriptions,
@@ -20,14 +27,20 @@ export * from "./property-parsers";
 // shorthand property parsers
 export * from "./parse-css-value";
 export * from "./parse-css";
+export * from "./easing-validation";
+export * from "./keyframes";
 export * from "./shorthands";
 export * from "./media-condition-simulator";
 export { shorthandProperties } from "./__generated__/shorthand-properties";
 
-export { properties as propertiesData } from "./__generated__/properties";
+export const propertiesData: typeof generatedProperties &
+  Record<KeyframesProperty, undefined> =
+  generatedProperties as typeof generatedProperties &
+    Record<KeyframesProperty, undefined>;
 
 // Utility functions
 import { pseudoElements } from "./__generated__/pseudo-elements";
+import { isLegacySingleColonPseudoElement } from "./selector-validation";
 
 /**
  * Check if a state string represents a pseudo-element (e.g., "::before", "::after")
@@ -38,10 +51,14 @@ export const isPseudoElement = (state: string): boolean => {
     return false;
   }
 
-  // Pseudo-elements start with :: (or single : for legacy syntax)
-  // Remove the colons and check against the list
-  const normalized = state.replace(/^::?/, "");
-  return (pseudoElements as readonly string[]).includes(normalized);
+  // Pseudo-elements start with :: (or single : for legacy CSS1/2 syntax)
+  if (state.startsWith("::")) {
+    return (pseudoElements as readonly string[]).includes(state.slice(2));
+  }
+  if (state.startsWith(":")) {
+    return isLegacySingleColonPseudoElement(state.slice(1));
+  }
+  return false;
 };
 
 export {

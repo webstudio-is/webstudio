@@ -1,5 +1,6 @@
 import type { ExoticComponent } from "react";
 import { atom, computed } from "nanostores";
+import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 import type { AnyComponent } from "@webstudio-is/react-sdk";
 import {
   getIndexesWithinAncestors,
@@ -7,12 +8,48 @@ import {
   type WsComponentMeta,
 } from "@webstudio-is/sdk";
 import { $instances } from "../sync/data-stores";
+import { $selectedInstanceSelector } from "./instance-selection";
 import { $selectedPage } from "./pages";
 import {
   renderTemplate,
   type GeneratedTemplateMeta,
   type TemplateMeta,
 } from "@webstudio-is/template";
+
+export const $instancePropOptions = atom(new Map<string, PropOptions>());
+
+// Keep the full set in the canvas. Only the selected placement needs to
+// cross the iframe boundary when a component loads or selection changes.
+const canvasOptions = new Map<string, PropOptions>();
+const publishSelection = () => {
+  const selector = $selectedInstanceSelector.get()?.join(",");
+  const options = selector && canvasOptions.get(selector);
+  if (selector && options) {
+    $instancePropOptions.set(new Map([[selector, options]]));
+  } else if ($instancePropOptions.get().size) {
+    $instancePropOptions.set(new Map());
+  }
+};
+let unsubscribe: (() => void) | undefined;
+
+export const setPropOptions = (
+  selector: string,
+  options: PropOptions | undefined
+) => {
+  if (options === undefined) {
+    canvasOptions.delete(selector);
+    if (canvasOptions.size === 0) {
+      unsubscribe?.();
+      unsubscribe = undefined;
+    }
+  } else {
+    canvasOptions.set(selector, options);
+    unsubscribe ??= $selectedInstanceSelector.listen(publishSelection);
+  }
+  if (selector === $selectedInstanceSelector.get()?.join(",")) {
+    publishSelection();
+  }
+};
 
 export const $registeredComponents = atom(new Map<string, AnyComponent>());
 

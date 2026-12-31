@@ -12,7 +12,6 @@ import {
   PopoverContent,
   PopoverTitle,
   PopoverTrigger,
-  ScrollAreaNative,
   Text,
   Tooltip,
   css,
@@ -193,8 +192,9 @@ export const NotificationPopover = (
       </PopoverTrigger>
       <PopoverContent align="start" sideOffset={4}>
         <PopoverTitle>All notifications</PopoverTitle>
-        <ScrollAreaNative
+        <Box
           css={{
+            overflow: "auto",
             maxHeight: theme.spacing[33],
             width: theme.spacing[34],
           }}
@@ -223,7 +223,7 @@ export const NotificationPopover = (
               </Box>
             </List>
           )}
-        </ScrollAreaNative>
+        </Box>
       </PopoverContent>
     </Popover>
   );

@@ -9,7 +9,6 @@ import {
   Button,
   Chip,
   css,
-  cssVar,
   InteractiveListArrowFocus,
   InteractiveListItem,
   Flex,
@@ -22,7 +21,7 @@ import {
   Kbd,
   theme,
 } from "@webstudio-is/design-system";
-import { AlertIcon, PlusIcon, TrashIcon } from "@webstudio-is/icons";
+import { PlusIcon, TrashIcon } from "@webstudio-is/icons";
 import { ROOT_INSTANCE_ID, type DataSource } from "@webstudio-is/sdk";
 import { $variablesSectionRequested } from "~/builder/shared/nano-states";
 import { $variableValuesByInstanceSelector } from "~/shared/nano-states";
@@ -39,6 +38,7 @@ import {
 } from "~/builder/shared/collapsible-section";
 import { formatValuePreview } from "~/builder/shared/expression-editor";
 import { VariablePopoverTrigger } from "./variable-popover";
+import { VariableShadowWarning } from "./variable-editors/dialog/fields";
 import {
   canDeleteVariable,
   VariableContextMenu,
@@ -58,6 +58,7 @@ import {
 } from "~/shared/nano-states";
 import {
   findAvailableVariables,
+  getVariableDescription,
   findUsedVariables,
 } from "@webstudio-is/project-build/runtime";
 import {
@@ -80,7 +81,7 @@ const $availableVariables = computed(
       dataSources,
     });
     // order local variables first
-    return Array.from(availableVariables.values()).sort((left, right) => {
+    return availableVariables.sort((left, right) => {
       const leftRank = left.scopeInstanceId === selectedInstance.id ? 0 : 1;
       const rightRank = right.scopeInstanceId === selectedInstance.id ? 0 : 1;
       return leftRank - rightRank;
@@ -150,19 +151,6 @@ const getVariableBadge = (variable: DataSource) => {
       text: "D",
     };
   }
-};
-
-const formVariableDescriptions: Record<string, string> = {
-  formData: "Submitted field values from this Form, keyed by input name.",
-  browserInfo:
-    "Visitor IP address, browser, language, and referrer available to this Form.",
-  formState: "The current Form state: initial, success, or error.",
-  formProgress:
-    "Submission activity, upload byte counts, and selected file details.",
-  results:
-    "Responses from selected actions, in order. Each includes the resource name, HTTP status code, and response body.",
-  errors:
-    "Errors from failed actions, in order. Each includes the resource name, HTTP status code, response body, and message.",
 };
 
 const DataVariableBadge = ({ variable }: { variable: DataSource }) => {
@@ -236,33 +224,19 @@ const VariablesItem = ({
   const liveFormValues = useStore($livePreviewFormValues);
   const liveBrowserInfo = useStore($livePreviewBrowserInfo);
   const selectedInstanceSelector = useStore($selectedInstanceSelector);
-  const dataSources = useStore($dataSources);
   const valueSourceId = variable.scopeInstanceId ?? ROOT_INSTANCE_ID;
   const valueSource = instances.get(valueSourceId);
-  const formVariableDescription =
-    valueSource?.component === "ResourceForm"
-      ? formVariableDescriptions[variable.name]
-      : undefined;
+  const description = getVariableDescription({
+    variable,
+    instances,
+    resources: useStore($resources),
+    props: useStore($props),
+    pages: useStore($pages),
+  });
   const valueSourceName =
     valueSourceId === ROOT_INSTANCE_ID
       ? "Global root"
       : (valueSource?.label ?? valueSource?.component ?? "System");
-  const shadowed =
-    source === "local" && variable.scopeInstanceId
-      ? findAvailableVariables({
-          startingInstanceId: variable.scopeInstanceId,
-          instances,
-          dataSources: new Map(
-            [...dataSources].filter(
-              ([, other]) => other.scopeInstanceId !== variable.scopeInstanceId
-            )
-          ),
-        }).find(
-          (other) =>
-            other.scopeInstanceId !== variable.scopeInstanceId &&
-            other.name === variable.name
-        )
-      : undefined;
   value =
     resolveFormParameterPreview(variable, {
       instances,
@@ -325,9 +299,7 @@ const VariablesItem = ({
                     </Text>
                     <DataVariableBadge variable={variable} />
                   </Flex>
-                  {formVariableDescription && (
-                    <Text>{formVariableDescription}</Text>
-                  )}
+                  {description && <Text>{description}</Text>}
                   <Text color="moreSubtle">Value comes from</Text>
                   <Flex gap="1" wrap="wrap">
                     {source === "local" && (
@@ -377,16 +349,11 @@ const VariablesItem = ({
                 {variable.name}
               </Label>
             </Tooltip>
-            {shadowed && (
-              <Tooltip
-                content={`This variable shadows ${shadowed.name} from ${
-                  instances.get(shadowed.scopeInstanceId ?? "")?.label ??
-                  instances.get(shadowed.scopeInstanceId ?? "")?.component ??
-                  "an ancestor"
-                }. Delete the local variable to reveal it.`}
-              >
-                <AlertIcon color={cssVar("--foreground-warning")} />
-              </Tooltip>
+            {source === "local" && (
+              <VariableShadowWarning
+                scopeInstanceId={variable.scopeInstanceId}
+                name={variable.name}
+              />
             )}
             {value !== undefined && (
               <span

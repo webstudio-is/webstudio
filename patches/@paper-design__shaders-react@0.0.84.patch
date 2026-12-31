@@ -1,0 +1,98 @@
+diff --git a/dist/shader-mount.js b/dist/shader-mount.js
+index 956aa8b6658e013ce78e4a75727ef98fce533816..4c59abad78e8fbe60164668641053ba2962d6b9f 100644
+--- a/dist/shader-mount.js
++++ b/dist/shader-mount.js
+@@ -4,6 +4,7 @@
+  * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ 
+ "use client";
++// Modified by Webstudio to reuse a host, report async errors and cancel stale initialization.
+ import { useEffect, useRef, forwardRef, useState } from "react";
+ import {
+   ShaderMount as ShaderMountVanilla,
+@@ -51,8 +52,7 @@ async function processUniforms(uniformsProp) {
+           resolve();
+         };
+         img.onerror = () => {
+-          console.error(`Could not set uniforms. Failed to load image at ${url}`);
+-          reject();
++          reject(new Error(`Could not load the image for ${key}.`));
+         };
+         img.src = url;
+       });
+@@ -73,6 +73,9 @@ async function processUniforms(uniformsProp) {
+ const ShaderMount = forwardRef(
+   function ShaderMountImpl({
+     fragmentShader,
++    hostRef,
++    onShaderError,
++    onShaderReady,
+     uniforms: uniformsProp,
+     webGlContextAttributes,
+     speed = 0,
+@@ -90,11 +93,13 @@ const ShaderMount = forwardRef(
+     const shaderMountRef = useRef(null);
+     const webGlContextAttributesRef = useRef(webGlContextAttributes);
+     useEffect(() => {
++      let stale = false;
+       const initShader = async () => {
+         const uniforms = await processUniforms(uniformsProp);
+-        if (divRef.current && !shaderMountRef.current) {
++        const host = (hostRef ?? divRef).current;
++        if (!stale && host && !shaderMountRef.current) {
+           shaderMountRef.current = new ShaderMountVanilla(
+-            divRef.current,
++            host,
+             fragmentShader,
+             uniforms,
+             webGlContextAttributesRef.current,
+@@ -104,28 +109,37 @@ const ShaderMount = forwardRef(
+             maxPixelCount,
+             mipmaps
+           );
++          if (hostRef) shaderMountRef.current.canvasElement.setAttribute("aria-hidden", "true");
+           setIsInitialized(true);
++          onShaderReady(shaderMountRef.current);
+         }
+       };
+-      initShader();
++      initShader().catch((error) => {
++        if (!stale) onShaderError(error);
++      });
+       return () => {
++        stale = true;
++        if (hostRef) shaderMountRef.current?.parentElement.removeAttribute("data-paper-shader");
+         shaderMountRef.current?.dispose();
+         shaderMountRef.current = null;
+       };
+-    }, [fragmentShader]);
++    }, [fragmentShader, hostRef]);
+     useEffect(() => {
+       let isStale = false;
+       const updateUniforms = async () => {
++        if (!shaderMountRef.current) return;
+         const uniforms = await processUniforms(uniformsProp);
+         if (!isStale) {
+           shaderMountRef.current?.setUniforms(uniforms);
+         }
+       };
+-      updateUniforms();
++      updateUniforms().catch((error) => {
++        if (!isStale) onShaderError(error);
++      });
+       return () => {
+         isStale = true;
+       };
+-    }, [uniformsProp, isInitialized]);
++    }, [uniformsProp]);
+     useEffect(() => {
+       shaderMountRef.current?.setSpeed(speed);
+     }, [speed, isInitialized]);
+@@ -139,6 +153,7 @@ const ShaderMount = forwardRef(
+       shaderMountRef.current?.setFrame(frame);
+     }, [frame, isInitialized]);
+     const mergedRef = useMergeRefs([divRef, forwardedRef]);
++    if (hostRef) return null;
+     return /* @__PURE__ */ jsx(
+       "div",
+       {

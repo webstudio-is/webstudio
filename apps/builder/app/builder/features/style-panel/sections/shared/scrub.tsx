@@ -128,6 +128,7 @@ export const useScrub = <P extends CssProperty>(props: {
     };
 
     return numericScrubControl(finalTarget.element, {
+      nativeHoverCursor: true,
       direction:
         property.toLowerCase().endsWith("left") ||
         property.toLowerCase().endsWith("right")

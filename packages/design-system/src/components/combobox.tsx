@@ -26,6 +26,7 @@ import {
 } from "downshift";
 import { matchSorter } from "match-sorter";
 import { styled, theme } from "../stitches.config";
+import { withFloatingSurface } from "./floating-surface";
 import { focusFirstCollectionItem } from "../utilities";
 import {
   menuItemCss,
@@ -35,7 +36,6 @@ import {
   separatorCss,
   MenuCheckedIcon,
 } from "./menu";
-import { ScrollArea } from "./scroll-area";
 import { Box } from "./box";
 import { Flex } from "./flex";
 import { NestedInputButton } from "./nested-input-button";
@@ -60,21 +60,11 @@ export const ComboboxListbox = styled(
   menuCss
 );
 
-export const ComboboxScrollArea = forwardRef(
-  (
-    { children, ...props }: ComponentProps<typeof ScrollArea>,
-    forwardRef: Ref<HTMLDivElement>
-  ) => {
-    return (
-      <ScrollArea css={{ order: 1 }} {...props}>
-        <Grid ref={forwardRef} css={{ maxHeight: theme.spacing[34] }}>
-          {children}
-        </Grid>
-      </ScrollArea>
-    );
-  }
-);
-ComboboxScrollArea.displayName = "ComboboxScrollArea";
+export const ComboboxOptions = styled(Grid, {
+  order: 1,
+  maxHeight: theme.spacing[34],
+  overflow: "hidden auto",
+});
 
 const ListboxItem = styled("li", menuItemCss);
 
@@ -174,7 +164,7 @@ export const ComboboxRoot = (props: ComponentProps<typeof Popover>) => {
   return <Popover modal {...props} />;
 };
 
-const StyledPopoverContent = styled(PopoverContent, {
+const StyledPopoverContent = styled(withFloatingSurface(PopoverContent), {
   minWidth: cssVar(popperAnchorWidth),
   '& [data-combobox-description$="separator"]': {
     display: "none",
@@ -536,7 +526,7 @@ export const Combobox = <Item,>({
           }}
         >
           <ComboboxListbox {...combobox.getMenuProps()}>
-            <ComboboxScrollArea>
+            <ComboboxOptions>
               {combobox.isOpen &&
                 combobox.items.map((item, index) => {
                   return (
@@ -549,7 +539,7 @@ export const Combobox = <Item,>({
                     </ComboboxListboxItem>
                   );
                 })}
-            </ComboboxScrollArea>
+            </ComboboxOptions>
             {descriptions.some(Boolean) && (
               <ComboboxItemDescription descriptions={descriptions}>
                 {description ?? " "}

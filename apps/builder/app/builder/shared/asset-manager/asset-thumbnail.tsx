@@ -13,6 +13,9 @@ import {
   AlertCircleIcon,
   PageIcon,
   TextCapitalizeIcon,
+  LottieIcon,
+  RiveIcon,
+  ShaderIcon,
 } from "@webstudio-is/icons";
 import { wsVideoLoader } from "@webstudio-is/image";
 import { UploadingAnimation } from "./uploading-animation";
@@ -53,6 +56,11 @@ const FORMAT_CATEGORIES = FILE_EXTENSIONS_BY_CATEGORY;
 
 const CATEGORY_ICON_MAP: Partial<Record<MimeCategory, IconComponent>> = {
   font: TextCapitalizeIcon,
+};
+const FILE_TYPE_ICON_MAP: Partial<Record<string, IconComponent>> = {
+  lottie: LottieIcon,
+  riv: RiveIcon,
+  frag: ShaderIcon,
 };
 const unavailableOpenOnCanvas = {
   disabledDescription: collectionEntryCanvasUnavailableMessage,
@@ -112,11 +120,12 @@ const GenericFilePreview = ({
 }) => {
   const Icon = getFileIcon(format);
   const showExtension = Icon === PageIcon;
+  const FileTypeIcon = FILE_TYPE_ICON_MAP[format.toLowerCase()];
 
   return (
     <Box css={{ position: "relative" }}>
       <Icon size={48} strokeWidth={0.5} />
-      {isCollectionFile ? (
+      {isCollectionFile || FileTypeIcon ? (
         <Box
           css={{
             position: "absolute",
@@ -125,7 +134,11 @@ const GenericFilePreview = ({
             placeItems: "center",
           }}
         >
-          <ListViewIcon size={16} aria-label="Collection file" />
+          {isCollectionFile ? (
+            <ListViewIcon size={16} aria-label="Collection file" />
+          ) : (
+            FileTypeIcon && <FileTypeIcon size={16} aria-hidden />
+          )}
         </Box>
       ) : (
         showExtension && (

@@ -1,4 +1,5 @@
 import { describe, test, expect } from "vitest";
+import { isPseudoElement } from "./index";
 import { validateSelector } from "./selector-validation";
 
 describe("validateSelector", () => {
@@ -63,10 +64,59 @@ describe("validateSelector", () => {
       expect(validateSelector(selector)).toMatchObject({
         success: true,
         scopedState,
+        pseudoElement: "",
         descendant,
       });
     }
   );
+
+  test.each([
+    ['[data-state="closed"]::before', '[data-state="closed"]', "::before"],
+    [":hover::after", ":hover", "::after"],
+    ["::before", "", "::before"],
+    [":hover:before", ":hover", ":before"],
+    [":hover:after", ":hover", ":after"],
+    [":hover:first-line", ":hover", ":first-line"],
+    [":hover:first-letter", ":hover", ":first-letter"],
+    ['[data-state="closed"]:before', '[data-state="closed"]', ":before"],
+    [
+      '[data-state="closed"]:hover:first-letter',
+      '[data-state="closed"]:hover',
+      ":first-letter",
+    ],
+    ["::part(button):hover", "", "::part(button):hover"],
+    [":hover::placeholder", ":hover", "::placeholder"],
+    [":hover::backdrop", ":hover", "::backdrop"],
+    [":hover::selection", ":hover", "::selection"],
+    [":hover::part(button)", ":hover", "::part(button)"],
+    [":hover::slotted(span)", ":hover", "::slotted(span)"],
+  ])(
+    "separates element state from pseudo-element suffix: %s",
+    (selector, scopedState, pseudoElement) => {
+      expect(validateSelector(selector)).toMatchObject({
+        success: true,
+        type: "pseudo-element",
+        scopedState,
+        pseudoElement,
+        descendant: "",
+      });
+    }
+  );
+
+  test.each([
+    "::before .child",
+    ":hover::before > .icon",
+    ":before .child",
+    ":after > .icon",
+    ":first-line span",
+    ":first-letter > span",
+    ":hover:before .child",
+    ":hover:after > .icon",
+    '[data-state="open"]:first-line span',
+    ":hover .child:before .grandchild",
+  ])("rejects combinators after pseudo-elements: %s", (selector) => {
+    expect(validateSelector(selector)).toMatchObject({ success: false });
+  });
 
   test.each([
     ":hover",
@@ -449,5 +499,72 @@ describe("validateSelector", () => {
         expect(result.error).toBe("Invalid CSS selector syntax");
       }
     });
+
+    test.each([
+      ":placeholder",
+      ":backdrop",
+      ":selection",
+      ":part(button)",
+      ":slotted(span)",
+      ":before()",
+      ":after()",
+      ":first-line()",
+      ":first-letter()",
+      ":hover:placeholder",
+      '[data-state="open"]:backdrop',
+      ":hover:selection",
+      ":hover:part(button)",
+      '[data-state="closed"]:slotted(span)',
+      ":hover:before()",
+      " h2:placeholder",
+      " h2:before()",
+      ":hover .child:placeholder",
+      ":not(:placeholder)",
+      ":not(:before())",
+    ])(
+      "rejects non-legacy or functional single-colon pseudo-elements: %s",
+      (selector) => {
+        const result = validateSelector(selector);
+        expect(result).toEqual({
+          success: false,
+          error: "Invalid pseudo-class",
+        });
+      }
+    );
+  });
+});
+
+describe("isPseudoElement", () => {
+  test("recognizes double-colon pseudo-elements and the four legacy single-colon names", () => {
+    for (const state of [
+      "::before",
+      "::after",
+      "::first-line",
+      "::first-letter",
+      "::placeholder",
+      "::backdrop",
+      "::selection",
+      ":before",
+      ":after",
+      ":first-line",
+      ":first-letter",
+    ]) {
+      expect(isPseudoElement(state)).toBe(true);
+    }
+  });
+
+  test("rejects modern or functional single-colon pseudo-elements", () => {
+    for (const state of [
+      ":placeholder",
+      ":backdrop",
+      ":selection",
+      ":part(button)",
+      ":slotted(span)",
+      ":before()",
+      ":hover",
+      "",
+    ]) {
+      expect(isPseudoElement(state)).toBe(false);
+    }
   });
 });

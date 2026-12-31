@@ -1,13 +1,22 @@
-import { useState } from "react";
+import {
+  getShaderEffect,
+  parseShader,
+} from "@webstudio-is/sdk-components-react/shader-options";
+import { getObjectPropOwner } from "@webstudio-is/sdk/runtime";
+import { getShaderNumberProps } from "@webstudio-is/sdk-components-react/shader-preset-options";
+import { ObjectControl } from "./object-control";
+import { ParameterRows, initializeParameter } from "./parameter-rows";
+import { useMemo, useState } from "react";
 import { parseError } from "~/shared/error/error-parse";
-import { computed } from "nanostores";
+import { atom, computed } from "nanostores";
 import { useStore } from "@nanostores/react";
 import { matchSorter } from "match-sorter";
 import {
   createId,
+  getRootLocalStyleSourceIds,
+  type AnimationAction,
   type Instance,
   type Prop,
-  type Props,
   blockComponent,
   contentBlockSourceProp,
   toAssetReferenceRuntimeData,
@@ -34,14 +43,17 @@ import {
   $propsIndex,
   $isDesignMode,
   $isContentMode,
-  $memoryProps,
   $selectedBreakpoint,
 } from "~/shared/nano-states";
 import {
   $assetFolders,
   $assets,
+  $breakpoints,
   $instances,
   $props,
+  $styleSourceSelections,
+  $styleSources,
+  $styles,
 } from "~/shared/sync/data-stores";
 import { CollapsibleSectionWithAddButton } from "~/builder/shared/collapsible-section";
 import {
@@ -52,10 +64,16 @@ import {
 } from "~/shared/nano-states";
 import { renderControl } from "../controls/combined";
 import { FormActionControl } from "../controls/form-action";
-import { usePropsLogic, type PropAndMeta } from "./use-props-logic";
-import { AnimationSection } from "./animation/animation-section";
-import { $matchingBreakpoints } from "../../style-panel/shared/model";
-import { matchMediaBreakpoints } from "./match-media-breakpoints";
+import {
+  setPropPreview,
+  usePropsLogic,
+  type PropAndMeta,
+} from "./use-props-logic";
+import { isReducedMotionMediaCondition } from "@webstudio-is/css-engine";
+import {
+  AnimationSection,
+  createAnimationBreakpointState,
+} from "./animation/animation-section";
 import {
   $selectedInstanceInitialPropNames,
   $selectedInstancePropsMetas,
@@ -73,8 +91,11 @@ import {
   getFrontmatterWriteTarget,
 } from "~/shared/content-block-document";
 import {
+  type AnimationRename,
   createMdxAssetReferenceValues,
   findProp,
+  getApplicableBreakpointIds,
+  getRootKeyframeNames,
 } from "@webstudio-is/project-build/runtime";
 import { resolveAssetValueReferences } from "@webstudio-is/content-engine";
 import type { PropValue } from "../shared";
@@ -220,6 +241,17 @@ const renderProperty = (
           getInstanceKey(item.instanceSelector)
         ) ?? propValues);
 
+  const shader =
+    component === "Shader" ? targetPropValues.get("shader") : undefined;
+  const effect = getShaderEffect(shader);
+  if (
+    (component === "Shader" && propName === "src" && shader !== "File") ||
+    (propName === "code" && (effect || shader === "File")) ||
+    (component === "Shader" && propName === "parameters")
+  ) {
+    return;
+  }
+
   if (component === "ResourceForm" && meta.control === "form-action") {
     const redirect = logic.initialProps.find(
       (item) => item.propName === "successRedirect"
@@ -252,9 +284,113 @@ const renderProperty = (
     );
   }
 
+  if (meta.control === "object") {
+    const parameters =
+      component === "Shader" && propName === "parameterOverrides"
+        ? logic.initialProps.find((item) => item.propName === "parameters")
+        : undefined;
+    const sourceBinding =
+      !effect && !prop && parameters?.prop?.type === "expression"
+        ? parameters.prop
+        : undefined;
+    return (
+      <ObjectControl
+        key={propName}
+        resetProp={
+          !effect &&
+          parameters?.prop?.type === "string" &&
+          !parseShader({ parameters: parameters.prop.value })
+            ? parameters.prop.name
+            : undefined
+        }
+        getNumberProps={
+          propName === "parameterOverrides" &&
+          effect &&
+          typeof shader === "string"
+            ? (name) => getShaderNumberProps(shader, name)
+            : undefined
+        }
+        renderProperties={
+          parameters
+            ? (context, node, render) => (
+                <ParameterRows
+                  context={context}
+                  node={node}
+                  render={render}
+                  maxColors={effect?.maxColorCount}
+                />
+              )
+            : undefined
+        }
+        initialUpdates={
+          parameters && !effect
+            ? (context, name, meta, wasReflected) =>
+                initializeParameter(
+                  context,
+                  name,
+                  meta,
+                  parameters.prop,
+                  wasReflected
+                )
+            : undefined
+        }
+        resetBinding={
+          sourceBinding
+            ? (value) =>
+                logic.handleChangeByPropName("parameters", {
+                  type: "string",
+                  value:
+                    typeof value === "string"
+                      ? value
+                      : JSON.stringify(value ?? {}),
+                })
+            : undefined
+        }
+        missingMessage={
+          component === "Rive" || component === "Lottie"
+            ? () => "This property is not available in the selected file."
+            : undefined
+        }
+        instanceKey={selectedInstanceKey}
+        instanceId={targetInstanceId}
+        namespace={propName}
+        canEditRow={logic.canEditRow}
+        createRowPrefix={logic.createRowPrefix}
+        meta={meta}
+        values={targetPropValues}
+        fields={item.fields ?? []}
+        prop={prop ?? sourceBinding}
+        onChange={logic.handleChangeByPropName}
+      />
+    );
+  }
+
+  const shaderSelect = component === "Shader" && propName === "shader";
   const control = renderControl({
-    key: propName,
+    key: shaderSelect ? `${selectedInstanceKey}:${propName}` : propName,
+    separatorAfter: shaderSelect ? "File" : undefined,
     instanceId: targetInstanceId,
+    previewScope: selectedInstanceKey,
+    onNumberPreview: (value) => {
+      setPropPreview(
+        selectedInstanceKey,
+        propName,
+        value === undefined
+          ? undefined
+          : {
+              id: propName,
+              instanceId: targetInstanceId,
+              name: propName,
+              type: "number",
+              value,
+            }
+      );
+    },
+    numberProps:
+      propName === "progress" &&
+      (component === "Video" || component === "Lottie")
+        ? { min: 0, max: 1, step: "any", increment: 0.01 }
+        : undefined,
     meta,
     prop,
     computedProps: targetPropValues,
@@ -262,8 +398,25 @@ const renderProperty = (
       targetPropValues.get(propName) ??
       // support legacy html props with react names
       targetPropValues.get(standardAttributesToReactProps[propName]) ??
+      (propName === "speed" ? effect?.speed : undefined) ??
       meta.defaultValue,
     propName,
+    onPreview: shaderSelect
+      ? (value) =>
+          setPropPreview(
+            selectedInstanceKey,
+            propName,
+            value === undefined
+              ? undefined
+              : {
+                  id: propName,
+                  instanceId: targetInstanceId,
+                  name: propName,
+                  type: "string",
+                  value,
+                }
+          )
+      : undefined,
     onChange: (propValue) => {
       logic.handleChange({ prop, propName }, propValue);
     },
@@ -299,9 +452,18 @@ const $availableProps = computed(
     for (const name of initialPropNames) {
       availableProps.delete(name);
     }
+    const objects = [...propsMetas].filter(
+      ([, meta]) => meta.control === "object"
+    );
     // remove defined props
     for (const prop of props.values()) {
       if (prop.instanceId === instance.id) {
+        const owner = propsMetas.has(prop.name)
+          ? undefined
+          : getObjectPropOwner(prop.name, objects);
+        if (owner) {
+          availableProps.delete(owner);
+        }
         availableProps.delete(prop.name);
         availableProps.delete(reactPropsToStandardAttributes[prop.name]);
       }
@@ -367,16 +529,78 @@ type PropsSectionProps = {
   selectedInstanceKey: string;
 };
 
+type ConnectedAnimationSectionProps = {
+  animationAction: PropAndMeta;
+  selectedBreakpointId: string;
+  onChange: ((value: undefined, isEphemeral: true) => void) &
+    ((
+      value: AnimationAction,
+      isEphemeral: boolean,
+      rename?: AnimationRename
+    ) => void);
+};
+
+const $rootKeyframeStyleData = computed(
+  [$styles, $styleSources, $styleSourceSelections],
+  (styles, styleSources, styleSourceSelections) => ({
+    styles,
+    rootLocalStyleSourceIds: new Set(
+      getRootLocalStyleSourceIds({ styleSources, styleSourceSelections })
+    ),
+  })
+);
+const $emptyRootKeyframeStyleData = atom<
+  ReturnType<typeof $rootKeyframeStyleData.get> | undefined
+>(undefined);
+
+const ConnectedAnimationSection = (props: ConnectedAnimationSectionProps) => {
+  const breakpoints = useStore($breakpoints);
+  const isSelectedReducedMotion = isReducedMotionMediaCondition(
+    breakpoints.get(props.selectedBreakpointId)?.condition
+  );
+  const rootKeyframeStyleData = useStore(
+    isSelectedReducedMotion
+      ? $rootKeyframeStyleData
+      : $emptyRootKeyframeStyleData
+  );
+
+  const breakpointState = useMemo(() => {
+    const reducedMotionKeyframeNames =
+      rootKeyframeStyleData === undefined
+        ? undefined
+        : getRootKeyframeNames(
+            rootKeyframeStyleData.styles,
+            rootKeyframeStyleData.rootLocalStyleSourceIds,
+            new Set(
+              getApplicableBreakpointIds(
+                breakpoints,
+                props.selectedBreakpointId
+              ).filter((breakpointId) =>
+                isReducedMotionMediaCondition(
+                  breakpoints.get(breakpointId)?.condition
+                )
+              )
+            ),
+            { includeHidden: false }
+          );
+
+    return createAnimationBreakpointState({
+      breakpoints,
+      selectedBreakpointId: props.selectedBreakpointId,
+      reducedMotionKeyframeNames,
+    });
+  }, [breakpoints, props.selectedBreakpointId, rootKeyframeStyleData]);
+
+  return <AnimationSection {...props} {...breakpointState} />;
+};
+
 // A UI componet with minimum logic that can be demoed in Storybook etc.
 export const PropsSection = (props: PropsSectionProps) => {
   const { propsLogic: logic } = props;
   const [addingProp, setAddingProp] = useState(false);
   const isDesignMode = useStore($isDesignMode);
   const isContentMode = useStore($isContentMode);
-  const matchingBreakpoints = useStore($matchingBreakpoints);
   const selectedBreakpoint = useStore($selectedBreakpoint);
-
-  const matchMediaValue = matchMediaBreakpoints(matchingBreakpoints);
 
   const addedProps = logic.addedProps;
   const initialProps = logic.initialProps;
@@ -397,35 +621,24 @@ export const PropsSection = (props: PropsSectionProps) => {
 
   return hasAnimation && selectedBreakpoint?.id !== undefined ? (
     <>
-      <AnimationSection
+      <ConnectedAnimationSection
         animationAction={animationAction}
-        isAnimationEnabled={matchMediaValue}
-        selectedBreakpointId={selectedBreakpoint?.id}
-        onChange={(value, isEphemeral) => {
-          const memoryProps = new Map($memoryProps.get());
-          const memoryInstanceProp: Props = new Map(
-            memoryProps.get(props.selectedInstanceKey)
+        selectedBreakpointId={selectedBreakpoint.id}
+        onChange={(value, isEphemeral, rename?: AnimationRename) => {
+          const name = animationAction.propName;
+          setPropPreview(
+            props.selectedInstanceKey,
+            name,
+            isEphemeral && value !== undefined
+              ? {
+                  id: createId("nano"),
+                  instanceId: props.instanceId,
+                  name,
+                  type: "animationAction",
+                  value,
+                }
+              : undefined
           );
-
-          if (isEphemeral && value !== undefined) {
-            memoryInstanceProp.set(animationAction.propName, {
-              id: createId("nano"),
-              instanceId: props.instanceId,
-              type: "animationAction",
-              name: animationAction.propName,
-              value,
-            });
-            memoryProps.set(props.selectedInstanceKey, memoryInstanceProp);
-            $memoryProps.set(memoryProps);
-            return;
-          }
-
-          if (memoryInstanceProp.has(animationAction.propName)) {
-            memoryInstanceProp.delete(animationAction.propName);
-            memoryProps.set(props.selectedInstanceKey, memoryInstanceProp);
-
-            $memoryProps.set(memoryProps);
-          }
 
           if (isEphemeral || value === undefined) {
             return;
@@ -433,10 +646,15 @@ export const PropsSection = (props: PropsSectionProps) => {
 
           isEphemeral satisfies false;
 
-          logic.handleChangeByPropName(animationAction.propName, {
-            type: "animationAction",
-            value,
-          });
+          try {
+            logic.handleChangeByPropName(animationAction.propName, {
+              type: "animationAction",
+              value,
+              ...(rename && { rename }),
+            });
+          } catch (error) {
+            toast.error(parseError(error).message);
+          }
         }}
       />
     </>

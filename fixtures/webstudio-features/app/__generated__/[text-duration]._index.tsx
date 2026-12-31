@@ -21,6 +21,8 @@ import { Heading as Heading } from "@webstudio-is/sdk-components-react/component
 
       export const breakpoints = [{"id":"UoTkWyaFuTYJihS3MFYK5"},{"id":"ZMaWCtWpH-ao0e_kgIHqR","minWidth":372},{"id":"Z8WjyXWkCrr35PXgjHdpY","minWidth":472}];
 
+      export const keyframes = {};
+
       export const favIconAsset: string | undefined =
         "cat_silhouette_BDpTbUFSpVbfUWQZNxbBG.png";
 
@@ -37,6 +39,7 @@ import { Heading as Heading } from "@webstudio-is/sdk-components-react/component
 return <Body
 className={`w-body`}>
 <AnimateChildren
+data-ws-id={"Z4ogkQT54jFVlCIFkXKmb"}
 action={{"type":"view","animations":[{"name":"Parent","description":"Parallax the element as it scrolls into the view.","keyframes":[{"offset":0,"styles":{"translate":{"type":"tuple","value":[{"type":"unit","unit":"number","value":0},{"type":"unit","unit":"px","value":200}]}}}],"timing":{"easing":"linear","fill":"backwards","duration":{"type":"unit","value":600,"unit":"ms"},"rangeStart":["cover",{"type":"unit","value":0,"unit":"%"}],"rangeEnd":["cover",{"type":"unit","value":50,"unit":"%"}]}},{"name":"Parallax In","description":"Parallax the element as it scrolls into the view.","keyframes":[{"offset":0,"styles":{"opacity":{"type":"unit","unit":"%","value":0}}}],"timing":{"easing":"linear","fill":"backwards","duration":{"type":"unit","value":600,"unit":"ms"},"rangeStart":["cover",{"type":"unit","value":0,"unit":"%"}],"rangeEnd":["cover",{"type":"unit","value":50,"unit":"%"}]}}],"insetStart":{"type":"keyword","value":"auto"},"insetEnd":{"type":"keyword","value":"auto"},"isPinned":true,"debug":false}}>
 <AnimateText
 className={`w-text-animation`}>

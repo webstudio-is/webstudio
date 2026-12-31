@@ -558,6 +558,39 @@ test("transparent category should pass through phrasing category and forbid flow
   ).toBeFalsy();
 });
 
+test("autonomous custom elements inherit the surrounding content model", () => {
+  expect(
+    isTreeSatisfyingContentModel({
+      ...renderData(
+        <ws.element ws:tag="body" ws:id="bodyId">
+          <ws.element ws:tag="p">
+            <ws.element ws:tag="x-widget">
+              <ws.element ws:tag="span" />
+            </ws.element>
+          </ws.element>
+        </ws.element>
+      ),
+      metas: defaultMetas,
+      instanceSelector: ["bodyId"],
+    })
+  ).toBe(true);
+  expect(
+    isTreeSatisfyingContentModel({
+      ...renderData(
+        <ws.element ws:tag="body" ws:id="bodyId">
+          <ws.element ws:tag="p">
+            <ws.element ws:tag="x-widget">
+              <ws.element ws:tag="article" />
+            </ws.element>
+          </ws.element>
+        </ws.element>
+      ),
+      metas: defaultMetas,
+      instanceSelector: ["bodyId"],
+    })
+  ).toBe(false);
+});
+
 test("transparent category should not pass through invalid parent", () => {
   expect(
     isTreeSatisfyingContentModel({

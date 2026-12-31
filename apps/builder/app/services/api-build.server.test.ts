@@ -17,6 +17,7 @@ import * as projectBuild from "@webstudio-is/project-build/server";
 import type { z } from "zod";
 import {
   buildPatchInput,
+  hasNewDuplicateStyleSourceReferences,
   buildRestorePointInput,
   commitBuildPatch,
   commitBuildTransactions,
@@ -541,4 +542,45 @@ describe("api project serialization", () => {
       serializeProjectSummary(null as unknown as ProjectSummaryInput)
     ).toThrow("Project not found");
   });
+});
+
+test("raw patches reject newly repeated style source references and allow legacy data", () => {
+  const selection = (values: string[]) => [{ instanceId: "box", values }];
+  const transactions = (values: string[]) => [
+    {
+      id: "tx",
+      payload: [
+        {
+          namespace: "styleSourceSelections" as const,
+          patches: [
+            { op: "replace" as const, path: ["box", "values"], value: values },
+          ],
+        },
+      ],
+    },
+  ];
+  expect(
+    hasNewDuplicateStyleSourceReferences(
+      selection(["a", "b"]),
+      transactions(["a", "b", "a"])
+    )
+  ).toBe(true);
+  expect(
+    hasNewDuplicateStyleSourceReferences(
+      selection(["a", "b", "a"]),
+      transactions(["a", "a", "b"])
+    )
+  ).toBe(false);
+  expect(
+    hasNewDuplicateStyleSourceReferences(
+      selection(["a", "b", "a"]),
+      transactions(["a", "a", "a"])
+    )
+  ).toBe(true);
+  expect(
+    hasNewDuplicateStyleSourceReferences(
+      selection(["a", "b", "a"]),
+      transactions(["a", "b"])
+    )
+  ).toBe(false);
 });

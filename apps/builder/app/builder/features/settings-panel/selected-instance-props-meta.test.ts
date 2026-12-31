@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "vitest";
 import { coreMetas, type WsComponentMeta } from "@webstudio-is/sdk";
 import { Input as inputMeta } from "@webstudio-is/sdk-components-react/metas";
-import { attributesByTag } from "@webstudio-is/html-data";
+import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
+import { ariaAttributes, attributesByTag } from "@webstudio-is/html-data";
 import { showAttribute } from "@webstudio-is/react-sdk";
 import { $selectedInstancePropsMetas } from "./shared";
 import {
@@ -52,6 +53,7 @@ test("does not expose rendered form attributes for the managed Form", () => {
   expect(propsMetas.has("id")).toBe(false);
   expect(propsMetas.has("aria-label")).toBe(false);
   expect(propsMetas.has("action")).toBe(true);
+  expect(propsMetas.get("action")?.description).toBeUndefined();
   expect(propsMetas.has("successRedirect")).toBe(true);
   expect(propsMetas.has(showAttribute)).toBe(true);
 });
@@ -76,6 +78,19 @@ test("keeps rendered form attributes for components without the opt-out", () => 
           props: {
             custom: { type: "string", control: "text", required: false },
             className: { type: "string", control: "text", required: false },
+            action: { type: "string", control: "url", required: false },
+            "aria-hidden": {
+              type: "string",
+              control: "text",
+              required: false,
+              description: "",
+            },
+            title: {
+              type: "string",
+              control: "text",
+              required: false,
+              description: "Custom title",
+            },
           },
         } satisfies WsComponentMeta,
       ],
@@ -90,11 +105,60 @@ test("keeps rendered form attributes for components without the opt-out", () => 
   expect(propsMetas.has("id")).toBe(true);
   expect(propsMetas.has("aria-label")).toBe(true);
   expect(propsMetas.has("class")).toBe(false);
+  expect(propsMetas.get("className")?.description).toBe(
+    attributesByTag["*"]?.find(({ name }) => name === "class")?.description
+  );
+  expect(propsMetas.get("action")).toMatchObject({
+    control: "url",
+    required: false,
+    description: attributesByTag.form?.find(({ name }) => name === "action")
+      ?.description,
+  });
+  expect(propsMetas.get("aria-hidden")?.description).toBe(
+    ariaAttributes.find(({ name }) => name === "aria-hidden")?.description
+  );
+  expect(propsMetas.get("title")?.description).toBe("Custom title");
+  expect(propsMetas.get("custom")?.description).toBeUndefined();
   const propNames = [...propsMetas.keys()];
   expect(propNames[0]).toBe(showAttribute);
   expect(propNames.indexOf("custom")).toBeLessThan(propNames.indexOf("method"));
   expect(propNames.indexOf("method")).toBeLessThan(propNames.indexOf("id"));
   expect(propNames.indexOf("id")).toBeLessThan(propNames.indexOf("aria-label"));
+});
+
+test("provides descriptions for initial and optional component settings", () => {
+  const missing: string[] = [];
+  $registeredComponentMetas.set(componentMetas);
+  for (const component of componentMetas.keys()) {
+    const instance = {
+      type: "instance" as const,
+      id: component,
+      component,
+      children: [],
+    };
+    $instances.set(new Map([[instance.id, instance]]));
+    selectInstance([instance.id]);
+    for (const [name, prop] of $selectedInstancePropsMetas.get()) {
+      if (!prop.description?.trim()) {
+        missing.push(`${component}.${name}`);
+      }
+    }
+  }
+  expect(missing).toEqual([]);
+});
+
+test("describes every generated attribute and keeps SVG meanings separate", () => {
+  const missing = Object.entries(attributesByTag).flatMap(([tag, attributes]) =>
+    (attributes ?? [])
+      .filter(({ description }) => !description.trim())
+      .map(({ name }) => `${tag}.${name}`)
+  );
+  expect(missing.slice(0, 10)).toEqual([]);
+  const fill = (tag: string) =>
+    attributesByTag[tag]?.find(({ name }) => name === "fill")?.description;
+  expect(fill("animate")).toBe(fill("set"));
+  expect(fill("circle")).toBe(fill("path"));
+  expect(fill("animate")).not.toBe(fill("circle"));
 });
 
 test.each(["ws:element", "Input"])(

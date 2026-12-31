@@ -5,7 +5,7 @@ import { validatePrimitiveValue } from "@webstudio-is/project-build/runtime";
 import { useDraftValue } from "~/builder/shared/use-draft-value";
 import {
   type ControlProps,
-  VerticalLayout,
+  ResponsiveLayout,
   humanizeAttribute,
 } from "../shared";
 import { SelectAsset } from "./select-asset";
@@ -53,7 +53,9 @@ export const FileControl = ({
   const localStringValue = useDraftValue(
     // use undefined for asset type to not delete
     // when url is reset by asset selector
-    prop?.type === "string" || prop?.type === "expression"
+    prop?.type === "string" ||
+      prop?.type === "expression" ||
+      (!prop && typeof computedValue === "string")
       ? String(computedValue)
       : undefined,
     (value) => {
@@ -66,7 +68,7 @@ export const FileControl = ({
 
   const label = humanizeAttribute(meta.label || propName);
   return (
-    <VerticalLayout label={<PropertyLabel name={propName} />}>
+    <ResponsiveLayout align="start" label={<PropertyLabel name={propName} />}>
       <Flex css={{ gap: theme.spacing[3] }} direction="column" justify="center">
         <BindableExpressionControl
           {...binding}
@@ -95,6 +97,6 @@ export const FileControl = ({
           onChange={(assetId) => onChange({ type: "asset", value: assetId })}
         />
       </Flex>
-    </VerticalLayout>
+    </ResponsiveLayout>
   );
 };

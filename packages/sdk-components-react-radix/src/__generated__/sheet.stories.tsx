@@ -121,6 +121,38 @@ const Story = {
     box-sizing: border-box
   }
 }
+@keyframes fade-in {
+  0% {
+    opacity: 0
+  }
+  100% {
+    opacity: 1
+  }
+}
+@keyframes fade-out {
+  0% {
+    opacity: 1
+  }
+  100% {
+    opacity: 0
+  }
+}
+@keyframes slide-in-left {
+  0% {
+    transform: translateX(-100%)
+  }
+  100% {
+    transform: translateX(0)
+  }
+}
+@keyframes slide-out-left {
+  0% {
+    transform: translateX(0)
+  }
+  100% {
+    transform: translateX(-100%)
+  }
+}
 @media all {
   .w-button-1 {
     display: inline-flex;
@@ -168,13 +200,21 @@ const Story = {
     bottom: 0;
     left: 0;
     z-index: 50;
-    background-color: rgb(255 255 255 / 0.8);
+    background-color: rgb(0 0 0 / 0.15);
     -webkit-backdrop-filter: blur(0 1px 2px 0 rgb(0 0 0/0.05));
     backdrop-filter: blur(0 1px 2px 0 rgb(0 0 0/0.05));
     display: flex;
     flex-direction: column;
-    overflow-x: auto;
-    overflow-y: auto
+    overflow-x: hidden;
+    overflow-y: auto;
+    animation-duration: var(--radix-sheet-duration, 200ms)
+  }
+  .w-sheet-overlay[data-state="closed"] {
+    animation-name: fade-out;
+    animation-fill-mode: forwards
+  }
+  .w-sheet-overlay[data-state="open"] {
+    animation-name: fade-in
   }
   .w-sheet-content {
     width: 100%;
@@ -189,8 +229,16 @@ const Story = {
     margin-right: auto;
     max-width: 24rem;
     flex-grow: 1;
+    animation-duration: var(--radix-sheet-duration, 200ms);
     border: 1px solid rgb(226 232 240 / 1);
     padding: 1.5rem
+  }
+  .w-sheet-content[data-state="closed"] {
+    animation-name: fade-out,slide-out-left;
+    animation-fill-mode: forwards
+  }
+  .w-sheet-content[data-state="open"] {
+    animation-name: fade-in,slide-in-left
   }
   .w-sheet-header {
     display: flex;
@@ -239,6 +287,20 @@ const Story = {
     width: 100%;
     height: 100%;
     line-height: 0
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .w-sheet-overlay[data-state="closed"] {
+    animation-name: none
+  }
+  .w-sheet-overlay[data-state="open"] {
+    animation-name: none
+  }
+  .w-sheet-content[data-state="closed"] {
+    animation-name: none
+  }
+  .w-sheet-content[data-state="open"] {
+    animation-name: none
   }
 }
       `}

@@ -87,7 +87,7 @@
     "yarn": "This project is configured to use pnpm"
   },
   "nano-staged": {
-    "*.{ts,tsx,js,json,css,md}": "oxfmt"
+    "*.{ts,tsx,js,json,css,md}": "oxfmt --no-error-on-unmatched-pattern"
   },
   "pnpm": {
     "overrides": {
@@ -104,8 +104,9 @@
     },
     "patchedDependencies": {
       "@stitches/react@1.3.1-1": "patches/@stitches__react@1.3.1-1.patch",
-      "@radix-ui/react-scroll-area@1.0.5": "patches/@radix-ui__react-scroll-area@1.0.5.patch",
-      "@remix-run/dev": "patches/@remix-run__dev.patch"
+      "@remix-run/dev": "patches/@remix-run__dev.patch",
+      "@paper-design/shaders-react@0.0.84": "patches/@paper-design__shaders-react@0.0.84.patch",
+      "@paper-design/shaders@0.0.84": "patches/@paper-design__shaders@0.0.84.patch"
     }
   }
 }

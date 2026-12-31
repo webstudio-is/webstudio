@@ -58,6 +58,22 @@ const Story = {
     box-sizing: border-box
   }
 }
+@keyframes fade-in {
+  0% {
+    opacity: 0
+  }
+  100% {
+    opacity: 1
+  }
+}
+@keyframes fade-out {
+  0% {
+    opacity: 1
+  }
+  100% {
+    opacity: 0
+  }
+}
 @media all {
   .w-button-1 {
     display: inline-flex;
@@ -107,7 +123,29 @@ const Story = {
     font-size: 0.875rem;
     line-height: 1.25rem;
     color: rgb(2 8 23 / 1);
-    box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)
+    box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+    animation-duration: var(--radix-tooltip-duration, 200ms)
+  }
+  .w-tooltip-content-1[data-state="closed"] {
+    animation-name: fade-out;
+    animation-fill-mode: forwards
+  }
+  .w-tooltip-content-1[data-state="delayed-open"] {
+    animation-name: fade-in
+  }
+  .w-tooltip-content-1[data-state="instant-open"] {
+    animation-name: fade-in
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .w-tooltip-content-1[data-state="closed"] {
+    animation-name: none
+  }
+  .w-tooltip-content-1[data-state="delayed-open"] {
+    animation-name: none
+  }
+  .w-tooltip-content-1[data-state="instant-open"] {
+    animation-name: none
   }
 }
       `}

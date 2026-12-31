@@ -18,19 +18,16 @@ description: Learn how to use the Vimeo Component as a background video on your 
 
    <figure><picture><source srcset="../../.gitbook/assets/vimeo-bg-video-step-4-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/vimeo-bg-video-step-4-light.png" alt="Navigator showing Content with heading and paragraph beside Vimeo" width="240"></picture></figure>
 
-5. Make sure to enable the “Background Mode” property for the Vimeo instance to ensure that your video starts automatically and all the video player controls are disabled.
-
-   <figure><picture><source srcset="../../.gitbook/assets/vimeo-bg-video-step-5-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/vimeo-bg-video-step-5-light.png" alt="Vimeo Settings with Background Mode enabled" width="240"></picture></figure>
-
-And done! Now you have a background video on this section of your site.
+5. Select Vimeo and enter the video URL in **Settings**. Turn on **Auto Play**, **Muted** and **Loop**. Turn off **Show Controls** to hide Vimeo’s playback controls. **Background Mode** alone does not start the player.
+6. Test playback in Preview. Browsers can block autoplay even with sound off. The player covers the **Preview Image** as soon as it loads, even if playback never starts. Keep important content readable without the video.
 
 ## Here are some other changes you can make to optimize it further:
 
-1. Enable the “Muted” and “Loop” properties for your Vimeo instance to have the background video play in a loop without any sound.
+1. If the video stops at the end or starts with sound, check **Loop** and **Muted** on the Vimeo instance.
 
    <figure><picture><source srcset="../../.gitbook/assets/vimeo-bg-video-step-6-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/vimeo-bg-video-step-6-light.png" alt="Vimeo Settings with Loop and Muted enabled" width="240"></picture></figure>
 
-2. You can also hide or remove the Spinner on your output video for a more polished result. To hide it, select the Spinner instance from your Vimeo instance, head over to the Settings section and toggle off the “Show” option:
+2. To hide the loading indicator, select **Spinner** in the Navigator and turn off **Show** in Settings. The initial **Play Button** disappears when the player starts loading. Keep it visible if you turn off **Auto Play** so visitors can start the video.
 
    <figure><picture><source srcset="../../.gitbook/assets/vimeo-bg-video-step-7-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/vimeo-bg-video-step-7-light.png" alt="Spinner settings with the Show toggle ready to turn off" width="240"></picture></figure>
 

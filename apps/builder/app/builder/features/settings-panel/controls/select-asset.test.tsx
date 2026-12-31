@@ -109,3 +109,32 @@ test("chooses an image with a quick thumbnail click", async () => {
     .element(page.getByRole("dialog", { name: "Images" }))
     .not.toBeInTheDocument();
 });
+
+test("allows uploading both Lottie formats from the source picker", async () => {
+  renderer.render(
+    <TooltipProvider>
+      <div
+        data-floating-panel-container
+        style={{ position: "fixed", right: 0, width: 260, height: 600 }}
+      >
+        <SelectAsset accept=".json,.lottie" onChange={vi.fn()} />
+      </div>
+    </TooltipProvider>
+  );
+  await act(async () => {
+    await page.getByRole("button", { name: "Choose source" }).click();
+  });
+  const dialog = page.getByRole("dialog", { name: "Assets" });
+  await expect.element(dialog).toBeVisible();
+  const settings = document.querySelector("[data-floating-panel-container]")!;
+  const bounds = settings.getBoundingClientRect();
+  const picker = dialog.element().getBoundingClientRect();
+  expect(picker.left + picker.width / 2).toBeCloseTo(
+    bounds.left + bounds.width / 2,
+    0
+  );
+  expect(picker.bottom).toBeLessThanOrEqual(window.innerHeight);
+  expect(
+    dialog.element().querySelector('input[type="file"]')?.getAttribute("accept")
+  ).toBe(".json,.lottie");
+});

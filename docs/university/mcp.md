@@ -66,13 +66,13 @@ While the server is running, stdout is reserved for MCP JSON-RPC messages. Do no
 
 Use `copy-design-token` with `tokenId` to get a transfer payload. Pass that payload as `data` to `paste-design-token` in the target project. Set `instanceId` to attach the new token to an instance; without it, paste creates the token without attaching it. Each paste creates the next numbered copy. Image and font assets transfer when both projects use the same Webstudio origin.
 
-The same commands transfer all three style source types. Call `copy-design-token` with `styleSourceId` and `sourceType` set to `token`, `tag`, or `local`. The older `tokenId` input still copies a Token. Pass the returned `data` to `paste-design-token`; the payload identifies its source type. A Tag style merges into the matching global tag. A Local style merges into the Local source of the supplied `instanceId`, creating that source if needed. Pasted declarations replace matching properties, states, and breakpoints; other styles remain.
+The same commands transfer all three style source types. Call `copy-design-token` with `styleSourceId` and `sourceType` set to `token`, `tag`, or `local`. The older `tokenId` input still copies a Token. Pass the returned `data` to `paste-design-token`; the payload identifies its source type. A Tag style merges into the matching global tag. A Local style merges into the Local source of the supplied `instanceId`, creating that source if needed. Pasted declarations replace matching properties, states, and breakpoints; other styles remain. Referenced Global Root `@keyframes` are included automatically: identical definitions are reused, and differing definitions are renamed to avoid overwriting existing root keyframes.
 
 ### Copy a page between projects
 
 Link the source project in a separate directory using a share link with view,
 copy, and API access. Use `copy-page` from the destination project with build and API
-access. Pass the linked `sourceProjectId` and the `sourcePage` ID or path.
+access. Pass the linked `sourceProjectId` and the `sourcePage` ID or path. When Global Root styles or `@keyframes` conflict, pass `rootStyleConflictResolution` (`"ours"` to keep destination definitions or `"theirs"` to use incoming definitions).
 
 Use `dryRun:true` to check conflicts and compatibility before copying. The
 command reads source documents to discover dependencies. It writes no
@@ -216,7 +216,11 @@ Rules:
 - Inside the Webstudio monorepo, replace `webstudio` in the examples above with `node packages/cli/local.js`, for example `node packages/cli/local.js meta.index`.
 - For a simple authored/styled section, run `meta.index`, then `meta.get-more-tools '{"tools":["insert-fragment"]}'`, then `insert-fragment`. Do not grep source files, dump full MCP resources, or write parser scripts first.
 - In `insert-fragment` JSX, use ``ws:style={css`...`}`` for Webstudio-native CSS, or use React-style object syntax such as `style={{ padding: 24 }}` when that is simpler. Both forms create editable Webstudio style data.
-- `css` templates accept declarations and `@media` rules. Do not put selectors or unsupported at-rules such as `@keyframes` inside them. Use direct animation component identifiers such as `<AnimateChildren>`; `animation` is accepted only as legacy input and is not a callable CSS keyframes helper.
+- `css` templates accept declarations and `@media` rules. Do not put `@keyframes` rules, selectors, or unsupported at-rules such as `@import` or `@supports` inside them; inspect existing Global Root (`":root"`) `@keyframes` with `list-keyframes` (or `get-styles`), reuse a suitable existing definition where possible, author new global `@keyframes` only on Global Root (`":root"`) via `update-styles` (or import pasted HTML `<style>` blocks via `insert-html`), and reference them via `animation` / `animation-name`. For scroll/view-driven animations, use direct animation component identifiers such as `<AnimateChildren>`; `animation` is accepted only as legacy input and is not a callable CSS keyframes helper.
+- Use `animationGroupOuter.Fade.progress` in a read-only prop or text binding inside a group labeled Animation Group Outer with a named Fade animation. Each animated child has its own values. Slots reset the scope. Other fields are `currentIteration`, `overallProgress` and `playState`. Progress uses a default while browser timing is unavailable, including offscreen. With the default starting iteration, it is 0 for forward and 1 for reverse. For a fractional start with non-linear easing, it is 0 until browser timing is available. Current iteration and overall progress can be undefined; play state defaults to idle. Live easing can take progress outside 0–1.
+- Use `components.get` to find the property path and `inspect-instance` to check for an existing row. In one `update-props` batch, set `<prop>-<id>-path` to the path with type `"string[]"` and `<prop>-<id>-value` to a fixed value or a read expression. Reuse the row ID when editing. For example, set `parameterOverrides-a-path` to `["amount"]` and `parameterOverrides-a-value` to `animationGroupOuter.Fade.progress` with type `"expression"` and mode `"read"`. To remove the row, delete both props with `delete-props`.
+- To switch an Animation Group timeline, send `{"instanceId":"GROUP_ID","name":"action","type":"animationTimeline","value":"scroll"}` in `update-props` updates. Use `"view"` to switch back. Changing the timeline keeps animations and shared settings, and clears ranges and timeline-specific settings.
+- Reduced-motion animations: Animation Group entries are off by default under `prefers-reduced-motion: reduce` for duration, scroll, and view timelines (do not assume automatic fade or motion-property stripping). Check and reuse existing Global Root `@keyframes` with `list-keyframes` first. For a reusable alternative, define a `@keyframes` variant for the same name on a `prefers-reduced-motion:reduce` breakpoint using standard CSS in `update-styles`; it replaces that definition across all widths for both CSS and Animation Group. For a one-off Animation Group alternative, use structured JSON in `update-props` (`type: "animationAction"`) with `enabled` `false` at Base and `true` at the reduced-motion breakpoint; an explicit `false` at reduce always wins.
 - Do not access host globals or dynamic code APIs in JSX fragments, including `process`, `globalThis`, `eval`, `Function`, or `constructor`.
 - Use Webstudio prop names such as `class` and `for`; do not use React aliases `className` or `htmlFor`.
 - Use Webstudio actions for event/action props, for example `onClick={new ActionValue(["event"], expression\`console.log(event)\`)}`. Do not pass JavaScript functions such as `onClick={() => ...}`.
@@ -426,7 +430,8 @@ Use MCP itself after startup, or call the same tools with `webstudio mcp single-
 - `components.coverage-status`: page-specific covered/missing component report with `missingRoots` and `missingParts`
 - `components.search`: focused component/template search by id, namespace, label, category, or content model
 - `components.find`: compatibility alias for focused component search
-- `components.get`: full metadata for one component id
+- `components.get`: inspect one component.
+  - **Rive** — Call `components.get` with `source.assetId` or `source.url`. Include `source.artboard` and `source.stateMachine` to discover `modelProperties` and `stateMachineInputs`.
 - `templates.list`: compact metadata for template-backed insertions only
 - `templates.get`: full registry item and payload metadata for one template
 - `search-project`: find a known value or id with `webstudio search-project '{"query":"pricing"}'` or MCP `search-project {"query":"pricing"}`; use focused list/get tools when the target structure is unknown
@@ -463,22 +468,24 @@ terms, agents can:
 - Read and update project site settings.
 - Read and update marketplace product metadata.
 - List, create, update, delete, and replace redirects.
-- List, create, update, and delete responsive breakpoints.
+- List, create, update, and delete responsive and custom media-condition breakpoints (such as `prefers-reduced-motion:reduce`).
 - List and inspect instances on a page.
-- Insert registered components.
-- Insert styled JSX fragments.
+- Insert registered components (with explicit Global Root `@keyframes` conflict resolution when needed).
+- Insert styled JSX fragments and pasted HTML snippets (including `<style>` `@keyframes`).
 - Move, reparent, clone, duplicate, wrap, unwrap, convert, rename, retag, and delete instances.
 - Fill grid cells.
 - List and update text children.
 - Update plain text and expression text.
 - Update structured rich text.
-- Add, update, delete, and bind instance props.
+- Add, update, delete, and bind instance props (including Animation Group `animationAction` props). Animation Group timing supports direction, end delay, iteration start, composite and scroll smoothing. Each keyframe also can set composite and easing. The existing Global Root keyframe selector remains in the Keyframes row.
+- Use `insert-component` with `component: "Shader"` and set `shader` to a name from `props.shader.options`. Call `components.get` with `{"component":"Shader","source":{"shader":"Mesh Gradient"}}` to see that effect’s inputs. For `File`, set `src` to a `.frag` asset reference or URL. Keep inputs in `parameters`. Pass the same JSON string as `source.parameters` to `components.get` to discover controls without fetching the file. For `Inline`, set `code` and `parameters` as strings with `update-props`. Bind individual `parameterOverrides` values to expressions. To move through three seconds of shader time, set `speed` to `0` and bind `frame` to `animationGroupOuter.Fade.progress * 3000`. Frame uses milliseconds. Generate the GLSL and its parameters JSON together. To inspect a still frame, set speed to 0 and frame to the time in milliseconds. After visual verification is approved, call screenshot with the page path and waitForWebGL set to the Shader’s CSS selector, then inspect the PNG.
 - Bind props to expressions, resources, actions, and runtime system values.
-- Read, add, update, delete, and replace local styles.
+- Read, add, update, delete, and replace local styles (including `hidden` declarations and per-layer `hidden` flags on `animation*` longhands).
 - Update selected style-source styles.
 - List and edit global Tag styles.
 - List, create, update, attach, detach, extract, duplicate, rename, lock, unlock, reorder, clear, and delete design tokens and style sources.
 - List, define, rename, delete, and rewrite CSS variables.
+- List (with breakpoint cascade and project-wide usage), create, edit, hide/show, rename, and delete Global Root `@keyframes` (project-wide or per-breakpoint).
 - List, create, update, and delete static data variables.
 - Create string, number, boolean, and JSON variables. Arrays use JSON.
 - Delete unused data variables.
@@ -1144,6 +1151,24 @@ source of truth. For tools with no required arguments, pass `{}`.
 }
 ```
 
+```json
+{
+  "parentInstanceId": "parent-id",
+  "component": "@webstudio-is/sdk-components-react-radix:Dialog",
+  "rootStyleConflictResolution": "keepBoth"
+}
+```
+
+### insert-html
+
+```json
+{
+  "parentInstanceId": "parent-id",
+  "html": "<style>@keyframes card-pop { from { opacity: 0; } to { opacity: 1; } } .card { animation: card-pop 300ms ease-out; }</style><div class=\"card\">Hello</div>",
+  "rootStyleConflictResolution": "keepBoth"
+}
+```
+
 ### extract-slot
 
 ```json
@@ -1327,6 +1352,36 @@ source of truth. For tools with no required arguments, pass `{}`.
 }
 ```
 
+```json
+{
+  "updates": [
+    {
+      "instanceId": "form-id",
+      "name": "action",
+      "type": "json",
+      "value": [
+        {
+          "dataSourceId": "resource-data-source-id"
+        }
+      ]
+    }
+  ]
+}
+```
+
+```json
+{
+  "updates": [
+    {
+      "instanceId": "form-id",
+      "name": "action",
+      "type": "json",
+      "value": []
+    }
+  ]
+}
+```
+
 ### bind-props
 
 ```json
@@ -1373,6 +1428,53 @@ source of truth. For tools with no required arguments, pass `{}`.
     "--color-primary",
     "--color-accent",
     "--space-card"
+  ],
+  "force": true
+}
+```
+
+### list-keyframes
+
+```json
+{
+  "breakpoint": "base",
+  "withUsage": true,
+  "verbose": true
+}
+```
+
+### rename-keyframes
+
+```json
+{
+  "oldName": "fade-in",
+  "newName": "fade-up"
+}
+```
+
+### delete-keyframes
+
+```json
+{
+  "names": [
+    "fade-in"
+  ]
+}
+```
+
+```json
+{
+  "names": [
+    "fade-in"
+  ],
+  "breakpoint": "mobile"
+}
+```
+
+```json
+{
+  "names": [
+    "fade-in"
   ],
   "force": true
 }
@@ -1459,6 +1561,19 @@ source of truth. For tools with no required arguments, pass `{}`.
 ```
 
 ### create-resource
+
+```json
+{
+  "resource": {
+    "name": "Submit",
+    "method": "post",
+    "url": "https://api.example.com/submit",
+    "headers": []
+  },
+  "scopeInstanceId": "form-id",
+  "exposeAsDataSource": true
+}
+```
 
 ```json
 {
@@ -1951,6 +2066,37 @@ source of truth. For tools with no required arguments, pass `{}`.
 }
 ```
 
+### get-styles
+
+```json
+{
+  "instanceIds": [
+    "instance-id"
+  ],
+  "verbose": true
+}
+```
+
+```json
+{
+  "instanceIds": [
+    ":root"
+  ],
+  "propertyFilter": "@keyframes ",
+  "verbose": true
+}
+```
+
+```json
+{
+  "instanceIds": [
+    ":root"
+  ],
+  "property": "@keyframes bounce",
+  "verbose": true
+}
+```
+
 ### update-styles
 
 ```json
@@ -1958,11 +2104,22 @@ source of truth. For tools with no required arguments, pass `{}`.
   "updates": [
     {
       "instanceId": "instance-id",
-      "property": "color",
-      "value": {
-        "type": "keyword",
-        "value": "red"
-      }
+      "css": "color: red;"
+    }
+  ]
+}
+```
+
+```json
+{
+  "updates": [
+    {
+      "instanceId": ":root",
+      "css": "@keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-20px); } }"
+    },
+    {
+      "instanceId": "instance-id",
+      "css": "animation: bounce 1s ease-in-out infinite;"
     }
   ]
 }

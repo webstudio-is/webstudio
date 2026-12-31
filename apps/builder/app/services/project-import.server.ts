@@ -30,6 +30,7 @@ import {
   createProjectSettingsFromPages,
   removeLegacyProjectSettingsFromPages,
 } from "@webstudio-is/project-build";
+import { getFragmentKeyframesValidationIssues } from "@webstudio-is/project-build/runtime";
 import {
   isAssetFileName,
   MissingImportedAssetFilesError,
@@ -109,6 +110,17 @@ const createBuildImportUpdate = ({
   migrateResourceFormInstancesMutable(instances.values(), hasModernFormMarker);
   const projectSettings =
     data.build.projectSettings ?? createProjectSettingsFromPages(pages);
+  const stylesMap = writableStyles.parse(toMap(data.build.styles));
+  const styleSourcesMap = toMap(data.build.styleSources);
+  const styleSourceSelectionsMap = toMap(data.build.styleSourceSelections);
+  const [keyframesIssue] = getFragmentKeyframesValidationIssues({
+    styleSources: styleSourcesMap.values(),
+    styleSourceSelections: styleSourceSelectionsMap.values(),
+    styles: stylesMap.values(),
+  });
+  if (keyframesIssue !== undefined) {
+    throw new Error(keyframesIssue.message);
+  }
   return {
     version,
     lastTransactionId,
@@ -123,10 +135,10 @@ const createBuildImportUpdate = ({
           marketplaceProduct: serializeConfig(data.build.marketplaceProduct),
         }),
     breakpoints: serializeData<Breakpoint>(toMap(data.build.breakpoints)),
-    styles: serializeStyles(writableStyles.parse(toMap(data.build.styles))),
-    styleSources: serializeData<StyleSource>(toMap(data.build.styleSources)),
+    styles: serializeStyles(stylesMap),
+    styleSources: serializeData<StyleSource>(styleSourcesMap),
     styleSourceSelections: serializeStyleSourceSelections(
-      toMap(data.build.styleSourceSelections)
+      styleSourceSelectionsMap
     ),
     props: serializeData<Prop>(toMap(data.build.props)),
     dataSources: serializeData<DataSource>(toMap(data.build.dataSources)),

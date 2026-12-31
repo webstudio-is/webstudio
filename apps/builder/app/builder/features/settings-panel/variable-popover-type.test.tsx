@@ -207,6 +207,10 @@ test("editing a System Resource and changing its Type persists the selected cate
     return current!;
   });
 
+  const description = () =>
+    editor.querySelector<HTMLTextAreaElement>('textarea[name="description"]')!;
+  expect(description().placeholder).not.toBe("");
+  expect(description().scrollHeight).toBe(description().clientHeight);
   const typeSelect = Array.from(
     editor.querySelectorAll<HTMLButtonElement>('[role="combobox"]')
   ).find((element) => element.textContent?.includes("Sitemap resource"));
@@ -220,6 +224,7 @@ test("editing a System Resource and changing its Type persists the selected cate
     )
   );
 
+  expect(description().placeholder).toBe("");
   const form = editor.querySelector("form")!;
   const savedFormData = new FormData(form);
   expect(savedFormData.get("method")).toBe("post");

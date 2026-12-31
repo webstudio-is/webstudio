@@ -25,6 +25,7 @@ import {
 import {
   $propValuesByInstanceSelector,
   $variableValuesByInstanceSelector,
+  getAction,
   subscribeResourceRequestPlan,
 } from "./props";
 import { $dataSourceVariables } from "./variables";
@@ -393,6 +394,28 @@ test("preloads resources consumed by copied expressions", async () => {
       "Current date",
     ]);
   });
+});
+
+test("skip cyclic children and keep evaluating siblings before migration", async () => {
+  const { instances } = renderData(
+    <Body ws:id="body">
+      <Box ws:id="box" />
+      <Box ws:id="sibling" />
+    </Body>
+  );
+  instances.get("box")!.children.push({ type: "id", value: "body" });
+  $instances.set(instances);
+  selectPageRoot("body");
+  await waitForStores();
+
+  const paths = [["body"], ["box", "body"], ["sibling", "body"]];
+  expect([...$propValuesByInstanceSelector.get().keys()]).toEqual(
+    paths.map((path) => getInstanceKey(path))
+  );
+  expect([...$variableValuesByInstanceSelector.get().keys()]).toEqual([
+    getInstanceKey([ROOT_INSTANCE_ID]),
+    ...paths.map((path) => getInstanceKey([...path, ROOT_INSTANCE_ID])),
+  ]);
 });
 
 test("collect prop values", async () => {
@@ -1802,4 +1825,112 @@ test("inherit variables from global root inside slots", async () => {
       [boxVariableId, "box"],
     ])
   );
+});
+
+test("animation values are offered to descendants only and stop at Slots", async () => {
+  selectPageRoot("group");
+  const data = renderData(
+    <Box ws:id="group">
+      <Box ws:id="target">
+        <Slot ws:id="slot">
+          <Box ws:id="inside" />
+        </Slot>
+      </Box>
+    </Box>
+  );
+  data.instances.get("group")!.component =
+    "@webstudio-is/sdk-components-animation:AnimateChildren";
+  $instances.set(data.instances);
+  $props.set(
+    new Map([
+      [
+        "action",
+        {
+          type: "animationAction",
+          id: "action",
+          name: "action",
+          instanceId: "group",
+          value: {
+            type: "scroll",
+            animations: [
+              { name: "Fade", timing: {}, keyframes: [] },
+              {
+                name: "Reverse",
+                timing: { fill: "both", direction: "reverse" },
+                keyframes: [],
+              },
+              {
+                name: "Alternate",
+                timing: {
+                  fill: "backwards",
+                  direction: "alternate",
+                  iterationStart: 1.25,
+                },
+                keyframes: [],
+              },
+            ],
+          },
+        },
+      ],
+    ])
+  );
+  await waitForStores();
+  const values = (...ids: string[]) =>
+    $variableValuesByInstanceSelector
+      .get()
+      .get(getInstanceKey([...ids, "group", ROOT_INSTANCE_ID]))!;
+  expect(values().has("$animation$group")).toBe(false);
+  expect(values("target").get("$animation$group")).toStrictEqual({
+    Fade: {
+      progress: 0,
+      overallProgress: undefined,
+      currentIteration: undefined,
+      playState: "idle",
+    },
+    Reverse: {
+      progress: 1,
+      overallProgress: undefined,
+      currentIteration: 0,
+      playState: "idle",
+    },
+    Alternate: {
+      progress: 0.75,
+      overallProgress: undefined,
+      currentIteration: 1,
+      playState: "idle",
+    },
+  });
+  expect(values("inside", "slot", "target").has("$animation$group")).toBe(
+    false
+  );
+});
+
+test("preview actions ignore invalid animation writes and read missing samples as undefined", () => {
+  const group = encodeDataSourceVariable("$animation$group");
+  const action = (...codes: string[]) =>
+    getAction(
+      {
+        type: "action",
+        name: "onClick",
+        id: "click",
+        instanceId: "target",
+        value: codes.map((code) => ({
+          type: "execute",
+          args: ["event"],
+          code,
+        })),
+      },
+      new Map()
+    );
+  expect(action(group + " = 0")).toBeUndefined();
+  expect(action(group + ".Fade.progress = 0")).toBeUndefined();
+  const event = { value: 1 };
+  action(
+    "event.value = 42",
+    group + ".Fade.progress = 0",
+    "(event.value ? event : {}).done = true"
+  )(event);
+  expect(event).toEqual({ value: 42, done: true });
+  action("event.value = " + group + ".Fade.progress")(event);
+  expect(event.value).toBeUndefined();
 });

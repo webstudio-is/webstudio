@@ -24,7 +24,7 @@ import {
 import {
   useComputedStyleDecl,
   useComputedStyles,
-  useParentComputedStyleDecl,
+  useParentComputedValue,
 } from "../../shared/model";
 import {
   createBatchUpdate,
@@ -129,7 +129,7 @@ const GridChildGuides = () => {
   return null;
 };
 
-export const Section = () => {
+export const GridChildSection = () => {
   const [columnStart, columnEnd, rowStart, rowEnd] = useComputedStyles([
     "grid-column-start",
     "grid-column-end",
@@ -231,6 +231,7 @@ export const Section = () => {
         parentInstance && (
           <Tooltip content="Select grid container">
             <SectionTitleButton
+              aria-label="Select grid container"
               prefix={<ExternalLinkIcon />}
               onClick={() => selectInstance(parentInstance.instanceSelector)}
             />
@@ -257,6 +258,15 @@ export const Section = () => {
       </Flex>
     </StyleSection>
   );
+};
+
+export const Section = () => {
+  const parentDisplay = useParentComputedValue("display");
+  // show grid child UI only when parent is grid or inline-grid
+  if (parentDisplay.includes("grid") === false) {
+    return null;
+  }
+  return <GridChildSection />;
 };
 
 const GridChildPositionMode = ({
@@ -307,8 +317,12 @@ const GridChildPositionMode = ({
         type="single"
         value={value}
         onValueChange={(newValue) => {
-          if (newValue) {
-            onChange(newValue as PositionMode);
+          if (
+            newValue === "auto" ||
+            newValue === "area" ||
+            newValue === "manual"
+          ) {
+            onChange(newValue);
           }
         }}
       >
@@ -507,13 +521,10 @@ const SpanInput = ({
 
 const GridChildPositionArea = () => {
   const readonly = useReadonly();
-  const parentGridTemplateAreas = useParentComputedStyleDecl(
-    "grid-template-areas"
-  );
+  const areasValue = useParentComputedValue("grid-template-areas");
   const gridRowStart = useComputedStyleDecl("grid-row-start");
 
   // Parse area names from parent's grid-template-areas
-  const areasValue = toValue(parentGridTemplateAreas.computedValue);
   const areas = parseGridAreas(areasValue);
   const areaNames = areas.map((area) => area.name);
 
@@ -557,11 +568,10 @@ const GridChildPositionArea = () => {
 
 const GridChildPositionManual = () => {
   const readonly = useReadonly();
-  const parentGridTemplateColumns = useParentComputedStyleDecl(
+  const parentGridTemplateColumns = useParentComputedValue(
     "grid-template-columns"
   );
-  const parentGridTemplateRows =
-    useParentComputedStyleDecl("grid-template-rows");
+  const parentGridTemplateRows = useParentComputedValue("grid-template-rows");
   const [columnStart, columnEnd, rowStart, rowEnd] = useComputedStyles([
     "grid-column-start",
     "grid-column-end",
@@ -571,8 +581,8 @@ const GridChildPositionManual = () => {
 
   // Get grid dimensions from parent
   const { columns: gridColumns, rows: gridRows } = getGridDimensions(
-    toValue(parentGridTemplateColumns.computedValue),
-    toValue(parentGridTemplateRows.computedValue)
+    parentGridTemplateColumns,
+    parentGridTemplateRows
   );
 
   // Extract numeric values from CSS values

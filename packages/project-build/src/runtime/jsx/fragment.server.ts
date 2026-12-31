@@ -1,4 +1,5 @@
 import { createId, type WebstudioFragment } from "@webstudio-is/sdk";
+import { isKeyframesProperty } from "@webstudio-is/css-engine";
 import {
   renderTemplate,
   TemplateValidationError,
@@ -24,7 +25,7 @@ export const evaluateWebstudioJsxFragment = async (
 ): Promise<WebstudioFragment> => {
   inspectWebstudioJsxFragmentSyntax(source);
   const createId = createWebstudioJsxFragmentIdFactory();
-  return evaluateJsx<WebstudioFragment>({
+  const fragment = await evaluateJsx<WebstudioFragment>({
     source,
     createModule: (jsx) =>
       `exports.default = __renderTemplate(<>${jsx}</>, __createWebstudioJsxFragmentId, [], { allowManualIds: false, componentIds: __componentIds, componentMetas: __componentMetas });`,
@@ -48,4 +49,15 @@ export const evaluateWebstudioJsxFragment = async (
     },
     missingResultMessage: "JSX fragment did not produce Webstudio data.",
   });
+  if (
+    fragment.styles.some(
+      (style) =>
+        isKeyframesProperty(style.property) || style.value.type === "keyframes"
+    )
+  ) {
+    throw new TemplateValidationError(
+      "Global keyframes can only be defined on Global Root"
+    );
+  }
+  return fragment;
 };

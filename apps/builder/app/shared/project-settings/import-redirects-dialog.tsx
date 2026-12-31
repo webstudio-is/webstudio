@@ -14,7 +14,6 @@ import {
   Radio,
   RadioAndLabel,
   RadioGroup,
-  ScrollArea,
   Text,
   TextArea,
   theme,
@@ -250,7 +249,7 @@ export const ImportRedirectsDialog = ({
   return (
     <Dialog open={isOpen} onOpenChange={handleOpenChange}>
       <DialogContent css={{ width: 520, maxHeight: "80vh" }}>
-        <ScrollArea>
+        <Box css={{ overflow: "hidden auto" }}>
           <PanelContent as={Flex} direction="column" gap="3">
             {step === "input" && (
               <InputStep
@@ -280,7 +279,7 @@ export const ImportRedirectsDialog = ({
               />
             )}
           </PanelContent>
-        </ScrollArea>
+        </Box>
 
         <DialogActions>
           {step === "input" && (
@@ -443,7 +442,7 @@ const PreviewStep = ({
       <Grid gap="1">
         <Label>Preview ({parsedRedirects.length})</Label>
 
-        <ScrollArea
+        <Box
           css={{
             border: `1px solid ${cssVar("--border-default")}`,
             borderRadius: theme.borderRadius[4],
@@ -488,14 +487,14 @@ const PreviewStep = ({
               </Flex>
             ))}
           </Flex>
-        </ScrollArea>
+        </Box>
       </Grid>
 
       {/* Unsupported lines */}
       {skippedLines.length > 0 && (
         <Grid gap="1">
           <Label>Unsupported ({skippedLines.length})</Label>
-          <ScrollArea
+          <Box
             css={{
               border: `1px solid ${cssVar("--border-default")}`,
               borderRadius: theme.borderRadius[4],
@@ -517,7 +516,7 @@ const PreviewStep = ({
                 </Flex>
               ))}
             </Flex>
-          </ScrollArea>
+          </Box>
         </Grid>
       )}
 
@@ -525,7 +524,7 @@ const PreviewStep = ({
       {duplicateRedirects.length > 0 && (
         <Grid gap="1">
           <Label>Duplicates ({duplicateRedirects.length})</Label>
-          <ScrollArea
+          <Box
             css={{
               border: `1px solid ${cssVar("--border-default")}`,
               borderRadius: theme.borderRadius[4],
@@ -570,7 +569,7 @@ const PreviewStep = ({
                 </Flex>
               ))}
             </Flex>
-          </ScrollArea>
+          </Box>
         </Grid>
       )}
 

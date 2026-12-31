@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { assetQuery } from "@webstudio-is/content-engine";
 import { serializeJsonDeterministically } from "@webstudio-is/content-engine/compiler";
 import { mapQueryWhere } from "@webstudio-is/query-builder/runtime";
+import { boundedIdentifierPattern } from "../../src/type-utils";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && Array.isArray(value) === false;
@@ -14,6 +15,11 @@ const fingerprint = (domain: string, value: unknown) =>
     .update("\0")
     .update(serializeJsonDeterministically(value))
     .digest("hex");
+
+export const getInstanceFingerprint = (value: unknown) =>
+  typeof value === "string" && boundedIdentifierPattern.test(value)
+    ? fingerprint("instance", value)
+    : undefined;
 
 const getValueShape = (value: unknown) => {
   if (value === null) {
