@@ -16,7 +16,6 @@ import {
   List,
   ListItem,
   PanelTitle,
-  ScrollAreaNative,
   SearchField,
   Separator,
   Text,
@@ -851,7 +850,7 @@ export const StyleManagerPanel = ({
                   </Flex>
                 )}
 
-                <ScrollAreaNative css={{ flexGrow: 1, minHeight: 0 }}>
+                <Box css={{ overflow: "auto", flexGrow: 1, minHeight: 0 }}>
                   <Flex
                     direction="column"
                     gap="4"
@@ -1043,7 +1042,7 @@ export const StyleManagerPanel = ({
                       </>
                     )}
                   </Flex>
-                </ScrollAreaNative>
+                </Box>
               </>
             ) : (
               <>

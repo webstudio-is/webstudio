@@ -14,7 +14,6 @@ import {
   Label,
   List,
   ListItem,
-  ScrollAreaNative,
   SearchField,
   Select,
   Separator,
@@ -237,7 +236,7 @@ export const StyleManagerSidebar = ({
         </Box>
       </Flex>
 
-      <ScrollAreaNative css={{ flexGrow: 1, minHeight: 0 }}>
+      <Box css={{ overflow: "auto", flexGrow: 1, minHeight: 0 }}>
         <Flex
           direction="column"
           gap="2"
@@ -548,7 +547,7 @@ export const StyleManagerSidebar = ({
             )}
           </Flex>
         </Flex>
-      </ScrollAreaNative>
+      </Box>
 
       {/* Pinned runtime theme picker following current Builder selection */}
       <Separator />

@@ -19,7 +19,6 @@ import {
   InputField,
   Label,
   PanelContent,
-  ScrollAreaNative,
   Text,
   css,
   cssVar,
@@ -470,9 +469,9 @@ export const TokensContent = ({
       {embedded ? (
         listContent
       ) : (
-        <ScrollAreaNative css={{ flexGrow: 1, minHeight: 0 }}>
+        <Box css={{ overflow: "auto", flexGrow: 1, minHeight: 0 }}>
           {listContent}
-        </ScrollAreaNative>
+        </Box>
       )}
 
       {/* Create token dialog */}

@@ -2,7 +2,6 @@ import { camelCaseProperty } from "@webstudio-is/css-data";
 import {
   toValue,
   type CssProperty,
-  type CssStyleMap,
   type CustomProperty,
   type StyleValue,
 } from "@webstudio-is/css-engine";
@@ -112,7 +111,7 @@ const setTokenStyleDecl = ({
       designTokenId: tokenId,
       updates: [
         {
-          property: camelCaseProperty(property),
+          property: camelCaseProperty(property as CssProperty),
           value,
           ...(breakpointId !== undefined ? { breakpoint: breakpointId } : {}),
           ...(state !== undefined ? { state } : {}),
@@ -145,7 +144,7 @@ const deleteTokenStyleDecl = ({
       designTokenId: tokenId,
       deletions: [
         {
-          property: camelCaseProperty(property),
+          property: camelCaseProperty(property as CssProperty),
           ...(breakpointId !== undefined ? { breakpoint: breakpointId } : {}),
           ...(state !== undefined ? { state } : {}),
         },
@@ -180,7 +179,7 @@ export const previewStyleManagerDecl = ({
       styleSourceId,
       breakpointId,
       state,
-      property: camelCaseProperty(property),
+      property: camelCaseProperty(property as CssProperty),
       value,
     },
   ]);
@@ -205,8 +204,8 @@ export const applyTokenStyleBlockChanges = ({
   tokenId: StyleSource["id"];
   breakpointId: string;
   state?: StyleDecl["state"];
-  oldStyles: CssStyleMap;
-  newStyles: CssStyleMap;
+  oldStyles: Map<string, StyleValue>;
+  newStyles: Map<string, StyleValue>;
 }) => {
   const updates: Array<{
     property: string;
@@ -230,7 +229,7 @@ export const applyTokenStyleBlockChanges = ({
       toValue(previousValue) !== toValue(nextValue)
     ) {
       updates.push({
-        property: camelCaseProperty(property),
+        property: camelCaseProperty(property as CssProperty),
         value: nextValue,
         breakpoint: breakpointId,
         ...(state !== undefined ? { state } : {}),
@@ -241,7 +240,7 @@ export const applyTokenStyleBlockChanges = ({
   for (const [property] of oldStyles) {
     if (newStyles.has(property) === false) {
       deletions.push({
-        property: camelCaseProperty(property),
+        property: camelCaseProperty(property as CssProperty),
         breakpoint: breakpointId,
         ...(state !== undefined ? { state } : {}),
       });
@@ -286,7 +285,7 @@ export const previewStyleManagerStyleMap = ({
   styleSourceId: StyleSource["id"];
   breakpointId: string;
   state?: StyleDecl["state"];
-  styles: CssStyleMap | undefined;
+  styles: Map<string, StyleValue> | undefined;
 }) => {
   if (styles === undefined || styles.size === 0) {
     $ephemeralStyles.set([]);
@@ -301,7 +300,7 @@ export const previewStyleManagerStyleMap = ({
       styleSourceId,
       breakpointId,
       state,
-      property: camelCaseProperty(property),
+      property: camelCaseProperty(property as CssProperty),
       value,
     });
   }

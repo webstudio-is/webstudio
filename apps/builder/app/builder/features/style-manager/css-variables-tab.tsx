@@ -17,7 +17,6 @@ import {
   InputField,
   Label,
   PanelContent,
-  ScrollAreaNative,
   Select,
   Text,
   css,
@@ -383,9 +382,9 @@ export const CssVariablesContent = ({
       {embedded ? (
         listContent
       ) : (
-        <ScrollAreaNative css={{ flexGrow: 1, minHeight: 0 }}>
+        <Box css={{ overflow: "auto", flexGrow: 1, minHeight: 0 }}>
           {listContent}
-        </ScrollAreaNative>
+        </Box>
       )}
 
       {/* Create CSS variable dialog */}

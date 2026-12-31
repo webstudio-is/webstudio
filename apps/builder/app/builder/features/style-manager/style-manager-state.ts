@@ -1,9 +1,9 @@
 import { computed } from "nanostores";
 import {
   hyphenateProperty,
+  isKeyframesProperty,
   toValue,
   toVarFallback,
-  type CssStyleMap,
   type CustomProperty,
   type StyleValue,
   type VarValue,
@@ -280,7 +280,7 @@ export const filterStyleManagerTokens = (
       token.declarations.some(
         (declaration) =>
           declaration.property.toLowerCase().includes(normalized) ||
-          hyphenateProperty(declaration.property)
+          hyphenateProperty(declaration.property as string)
             .toLowerCase()
             .includes(normalized) ||
           toValue(declaration.value).toLowerCase().includes(normalized)
@@ -441,13 +441,17 @@ export const getTokenCssStyleMap = (
     breakpointId: StyleDecl["breakpointId"];
     state?: StyleDecl["state"];
   }
-): CssStyleMap => {
-  const map: CssStyleMap = new Map();
+): Map<string, StyleValue> => {
+  const map = new Map<string, StyleValue>();
   for (const declaration of getTokenDeclarations(styles, tokenId, {
     breakpointId,
     state,
   })) {
-    map.set(hyphenateProperty(declaration.property), declaration.value);
+    const property = declaration.property as string;
+    map.set(
+      isKeyframesProperty(property) ? property : hyphenateProperty(property),
+      declaration.value
+    );
   }
   return map;
 };

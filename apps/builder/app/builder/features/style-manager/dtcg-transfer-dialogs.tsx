@@ -18,7 +18,6 @@ import {
   Radio,
   RadioAndLabel,
   RadioGroup,
-  ScrollAreaNative,
   Select,
   Text,
   css,
@@ -283,7 +282,7 @@ export const DtcgImportDialog = ({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent width={460}>
         <DialogTitle>{STYLE_MANAGER_COPY.dtcg.importTitle}</DialogTitle>
-        <ScrollAreaNative css={{ maxHeight: "70vh" }}>
+        <Box css={{ overflow: "auto", maxHeight: "70vh" }}>
           <PanelContent as={Flex} direction="column" gap="3">
             <Flex align="center" gap="2">
               <input
@@ -557,7 +556,7 @@ export const DtcgImportDialog = ({
               </>
             )}
           </PanelContent>
-        </ScrollAreaNative>
+        </Box>
         <DialogActions>
           <Button
             color="primary"
@@ -660,7 +659,7 @@ const DtcgExportDialogContent = ({
   return (
     <DialogContent width={460}>
       <DialogTitle>{STYLE_MANAGER_COPY.dtcg.exportTitle}</DialogTitle>
-      <ScrollAreaNative css={{ maxHeight: "70vh" }}>
+      <Box css={{ overflow: "auto", maxHeight: "70vh" }}>
         <PanelContent as={Flex} direction="column" gap="3">
           <Flex direction="column" gap="2">
             <Label>{STYLE_MANAGER_COPY.dtcg.exportScopeLabel}</Label>
@@ -767,7 +766,7 @@ const DtcgExportDialogContent = ({
 
           <pre className={codePreviewStyle()}>{exportResult.json}</pre>
         </PanelContent>
-      </ScrollAreaNative>
+      </Box>
       <DialogActions>
         <Button color="primary" onClick={handleDownload}>
           {STYLE_MANAGER_COPY.actions.download}
