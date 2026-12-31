@@ -7,7 +7,7 @@ import {
 } from "@webstudio-is/css-engine";
 import { fontWeightNames } from "@webstudio-is/fonts";
 import {
-  cssVariableTypes,
+  cssVariableType,
   getStyleDeclKey,
   type CssVariableType,
 } from "@webstudio-is/sdk";
@@ -118,7 +118,7 @@ type NormalizedToken = {
 type CssDeclaration = {
   key?: string;
   property?: string;
-  type?: DtcgTokenType;
+  type?: CssVariableType;
   cssValue: string;
 };
 
@@ -145,24 +145,6 @@ type ImportState = Pick<
   BuilderState,
   "breakpoints" | "pages" | "styles" | "styleSources" | "styleSourceSelections"
 >;
-
-const dtcgTokenTypeInput = z.enum([
-  "color",
-  "dimension",
-  "fontFamily",
-  "fontWeight",
-  "duration",
-  "cubicBezier",
-  "number",
-  "strokeStyle",
-  "border",
-  "transition",
-  "shadow",
-  "gradient",
-  "typography",
-]);
-
-type DtcgTokenType = z.infer<typeof dtcgTokenTypeInput>;
 
 const numberWithUnitInput = z
   .object({
@@ -311,7 +293,7 @@ const dtcgValueInputs = {
       lineHeight: z.number(),
     })
     .strict(),
-} satisfies Partial<Record<DtcgTokenType, z.ZodType>>;
+} satisfies Partial<Record<CssVariableType, z.ZodType>>;
 
 type DtcgColor = Exclude<z.infer<(typeof dtcgValueInputs)["color"]>, string>;
 
@@ -352,7 +334,7 @@ const getFigmaDocumentData = (document: unknown) => {
 
 const hasDtcgToken = (
   value: unknown,
-  inheritedType?: DtcgTokenType,
+  inheritedType?: CssVariableType,
   allowUntyped = false
 ): boolean => {
   if (isRecord(value) === false) {
@@ -361,7 +343,7 @@ const hasDtcgToken = (
   const type =
     value.$type === undefined
       ? inheritedType
-      : dtcgTokenTypeInput.safeParse(value.$type).data;
+      : cssVariableType.safeParse(value.$type).data;
   if (
     (type !== undefined || allowUntyped) &&
     ("$value" in value || typeof value.$ref === "string")
@@ -775,7 +757,7 @@ const getDtcgTokens = ({
   contexts?: Record<string, string>;
   documents?: Record<string, unknown>;
   requireType?: boolean;
-}): NormalizedToken[] => {
+}) => {
   if (isRecord(inputDocument) === false) {
     return throwBuilderRuntimeError(
       "INVALID_INPUT",
@@ -787,7 +769,7 @@ const getDtcgTokens = ({
   );
   type RawToken = {
     path: string;
-    type?: DtcgTokenType;
+    type?: CssVariableType;
     hasUnsupportedType: boolean;
     value: unknown;
   };
@@ -842,7 +824,7 @@ const getDtcgTokens = ({
   const visit = (
     value: Record<string, unknown>,
     path: string[],
-    inheritedType: DtcgTokenType | undefined,
+    inheritedType: CssVariableType | undefined,
     inheritedUnsupportedType = false,
     pointerPath = path
   ) => {
@@ -855,7 +837,7 @@ const getDtcgTokens = ({
           `DTCG token or group ${path.join(".") || "<root>"} has invalid $type ${JSON.stringify(value.$type)}`
         );
       }
-      const parsedType = dtcgTokenTypeInput.safeParse(value.$type);
+      const parsedType = cssVariableType.safeParse(value.$type);
       if (parsedType.success) {
         type = parsedType.data;
         hasUnsupportedType = false;
@@ -986,16 +968,21 @@ const getDtcgTokens = ({
       return { key: value.$ref, pointer: true } as const;
     }
   };
+  const getTarget = (reference: ReturnType<typeof getReference>) =>
+    reference === undefined
+      ? undefined
+      : reference.pointer
+        ? rawTokensByJsonPointer.get(reference.key)
+        : rawTokensByAlias.get(reference.key);
+
   let resolveToken: (
     token: RawToken,
     stack: string[]
-  ) => { type: DtcgTokenType | undefined; value: unknown };
+  ) => { type: CssVariableType | undefined; value: unknown };
   const resolveValue = (value: unknown, stack: string[]): unknown => {
     const reference = getReference(value);
     if (reference !== undefined) {
-      const targetToken = reference.pointer
-        ? rawTokensByJsonPointer.get(reference.key)
-        : rawTokensByAlias.get(reference.key);
+      const targetToken = getTarget(reference);
       if (targetToken !== undefined) {
         if (stack.includes(targetToken.path)) {
           return throwBuilderRuntimeError(
@@ -1038,13 +1025,7 @@ const getDtcgTokens = ({
     return value;
   };
   resolveToken = (token, stack) => {
-    const reference = getReference(token.value);
-    const target =
-      reference === undefined
-        ? undefined
-        : reference.pointer
-          ? rawTokensByJsonPointer.get(reference.key)
-          : rawTokensByAlias.get(reference.key);
+    const target = getTarget(getReference(token.value));
     if (target === undefined) {
       const value = resolveValue(token.value, stack);
       if (token.type === undefined && requireType) {
@@ -1080,7 +1061,7 @@ const getDtcgTokens = ({
     };
   };
 
-  return Array.from(rawTokens.values(), (token) => {
+  const tokens: NormalizedToken[] = Array.from(rawTokens.values(), (token) => {
     const resolved = resolveToken(token, [token.path]);
     const valueInput =
       resolved.type === undefined
@@ -1101,102 +1082,11 @@ const getDtcgTokens = ({
       value: resolved.value,
     };
   });
-};
-
-/**
- * Extract direct whole-token DTCG aliases (`{group.token}` and `#/group/token`
- * / `#/group/token/$value`) from a DTCG Format or Resolver document after
- * Resolver composition and `$extends` expansion.
- *
- * Returns a map from token dot-path (e.g. `"color.action"`) to the directly
- * referenced target token dot-path (e.g. `"color.primary"`).
- */
-export const extractDtcgTokenAliases = ({
-  document: inputDocument,
-  contexts,
-  documents,
-}: {
-  document: unknown;
-  contexts?: Record<string, string>;
-  documents?: Record<string, unknown>;
-}): Map<string, string> => {
-  if (isRecord(inputDocument) === false) {
-    return new Map();
-  }
-  const document = resolveDtcgGroupExtensions(
-    resolveDtcgResolver({ document: inputDocument, contexts, documents })
-  );
-  const tokenPathByAlias = new Map<string, string>();
-  const tokenPathByJsonPointer = new Map<string, string>();
-  const rawTokenValueByPath = new Map<string, unknown>();
-  const escapeJsonPointerSegment = (value: string) =>
-    value.replaceAll("~", "~0").replaceAll("/", "~1");
-
-  const visit = (
-    value: Record<string, unknown>,
-    path: string[],
-    pointerPath = path
-  ) => {
-    const hasValue = "$value" in value;
-    const hasReference = "$ref" in value;
-    if (hasValue || hasReference) {
-      if (path.length === 0) {
-        return;
-      }
-      const tokenPath = path.join(".");
-      tokenPathByAlias.set(pointerPath.join("."), tokenPath);
-      const pointer = `#/${pointerPath.map(escapeJsonPointerSegment).join("/")}`;
-      tokenPathByJsonPointer.set(pointer, tokenPath);
-      if (hasValue) {
-        tokenPathByJsonPointer.set(`${pointer}/$value`, tokenPath);
-      }
-      rawTokenValueByPath.set(
-        tokenPath,
-        hasValue ? value.$value : { $ref: value.$ref }
-      );
-      return;
-    }
-    for (const [name, child] of Object.entries(value)) {
-      if (isRecord(child) === false) {
-        continue;
-      }
-      if (name === "$root") {
-        visit(child, path, [...pointerPath, name]);
-        continue;
-      }
-      if (name.startsWith("$")) {
-        continue;
-      }
-      visit(child, [...path, name], [...pointerPath, name]);
-    }
+  return {
+    tokens,
+    rawTokens,
+    getAliasPath: (value: unknown) => getTarget(getReference(value))?.path,
   };
-  visit(document, []);
-
-  const aliases = new Map<string, string>();
-  for (const [tokenPath, rawValue] of rawTokenValueByPath) {
-    if (
-      typeof rawValue === "string" &&
-      rawValue.startsWith("{") &&
-      rawValue.endsWith("}")
-    ) {
-      const targetPath = tokenPathByAlias.get(rawValue.slice(1, -1));
-      if (targetPath !== undefined) {
-        aliases.set(tokenPath, targetPath);
-      }
-      continue;
-    }
-    if (
-      isRecord(rawValue) &&
-      typeof rawValue.$ref === "string" &&
-      rawValue.$ref.startsWith("#/")
-    ) {
-      const targetPath = tokenPathByJsonPointer.get(rawValue.$ref);
-      if (targetPath !== undefined) {
-        aliases.set(tokenPath, targetPath);
-      }
-    }
-  }
-  return aliases;
 };
 
 /**
@@ -1524,17 +1414,35 @@ const toCssValue = (token: NormalizedToken) => {
   );
 };
 
-const toCssDeclarations = (token: NormalizedToken): CssDeclaration[] => {
+const toCssDeclarations = (
+  token: NormalizedToken,
+  alias?: (
+    type: CssVariableType,
+    field: string,
+    index?: number
+  ) => string | undefined
+): CssDeclaration[] => {
   const value = token.value;
-  const convert = (type: string, child: unknown) =>
-    toCssValue({ ...token, type, value: child });
+  const convert = (type: CssVariableType, field: string, index = 0) => {
+    const layer = Array.isArray(value) ? value[index] : value;
+    return (
+      alias?.(type, field, index) ??
+      toCssValue({
+        ...token,
+        type,
+        value: isRecord(layer) ? layer[field] : undefined,
+      })
+    );
+  };
   if (token.type === "strokeStyle" && isRecord(value)) {
     return [
       {
         key: "dash-array",
         property: "stroke-dasharray",
         cssValue: (value.dashArray as unknown[])
-          .map((item: unknown) => convert("dimension", item))
+          .map((item: unknown) =>
+            toCssValue({ ...token, type: "dimension", value: item })
+          )
           .join(" "),
       },
       {
@@ -1549,7 +1457,7 @@ const toCssDeclarations = (token: NormalizedToken): CssDeclaration[] => {
       return [
         {
           property: "border",
-          cssValue: `${convert("dimension", value.width)} ${convert("strokeStyle", value.style)} ${convert("color", value.color)}`,
+          cssValue: `${convert("dimension", "width")} ${convert("strokeStyle", "style")} ${convert("color", "color")}`,
         },
       ];
     }
@@ -1558,13 +1466,13 @@ const toCssDeclarations = (token: NormalizedToken): CssDeclaration[] => {
         key: "color",
         property: "border-color",
         type: "color",
-        cssValue: convert("color", value.color),
+        cssValue: convert("color", "color"),
       },
       {
         key: "width",
         property: "border-width",
         type: "dimension",
-        cssValue: convert("dimension", value.width),
+        cssValue: convert("dimension", "width"),
       },
       ...toCssDeclarations({
         ...token,
@@ -1577,7 +1485,7 @@ const toCssDeclarations = (token: NormalizedToken): CssDeclaration[] => {
     return [
       {
         property: "transition",
-        cssValue: `${convert("duration", value.duration)} ${convert("cubicBezier", value.timingFunction)} ${convert("duration", value.delay)}`,
+        cssValue: `${convert("duration", "duration")} ${convert("cubicBezier", "timingFunction")} ${convert("duration", "delay")}`,
       },
     ];
   }
@@ -1587,17 +1495,17 @@ const toCssDeclarations = (token: NormalizedToken): CssDeclaration[] => {
       {
         property: "box-shadow",
         cssValue: shadows
-          .map((shadow) => {
+          .map((shadow, index) => {
             if (isRecord(shadow) === false) {
               return "";
             }
             return [
               shadow.inset === true ? "inset" : undefined,
-              convert("dimension", shadow.offsetX),
-              convert("dimension", shadow.offsetY),
-              convert("dimension", shadow.blur),
-              convert("dimension", shadow.spread),
-              convert("color", shadow.color),
+              convert("dimension", "offsetX", index),
+              convert("dimension", "offsetY", index),
+              convert("dimension", "blur", index),
+              convert("dimension", "spread", index),
+              convert("color", "color", index),
             ]
               .filter((part) => part !== undefined)
               .join(" ");
@@ -1611,11 +1519,11 @@ const toCssDeclarations = (token: NormalizedToken): CssDeclaration[] => {
       {
         property: "background-image",
         cssValue: `linear-gradient(90deg, ${value
-          .map((stop) => {
+          .map((stop, index) => {
             if (isRecord(stop) === false) {
               return "";
             }
-            return `${convert("color", stop.color)} ${Number(stop.position) * 100}%`;
+            return `${convert("color", "color", index)} ${Number(stop.position) * 100}%`;
           })
           .join(", ")})`,
       },
@@ -1627,441 +1535,35 @@ const toCssDeclarations = (token: NormalizedToken): CssDeclaration[] => {
         key: "font-family",
         property: "font-family",
         type: "fontFamily",
-        cssValue: convert("fontFamily", value.fontFamily),
+        cssValue: convert("fontFamily", "fontFamily"),
       },
       {
         key: "font-size",
         property: "font-size",
         type: "dimension",
-        cssValue: convert("dimension", value.fontSize),
+        cssValue: convert("dimension", "fontSize"),
       },
       {
         key: "font-weight",
         property: "font-weight",
         type: "fontWeight",
-        cssValue: convert("fontWeight", value.fontWeight),
+        cssValue: convert("fontWeight", "fontWeight"),
       },
       {
         key: "letter-spacing",
         property: "letter-spacing",
         type: "dimension",
-        cssValue: convert("dimension", value.letterSpacing),
+        cssValue: convert("dimension", "letterSpacing"),
       },
       {
         key: "line-height",
         property: "line-height",
         type: "number",
-        cssValue: convert("number", value.lineHeight),
+        cssValue: convert("number", "lineHeight"),
       },
     ];
   }
   return [{ cssValue: toCssValue(token) }];
-};
-
-export type DtcgCompositeSubPropertyRef = {
-  targetPath: string;
-  expectedType: DtcgTokenType;
-};
-
-export type DtcgCompositePart = {
-  literal: string;
-  alias?: DtcgCompositeSubPropertyRef;
-};
-
-export type DtcgCompositeInlineAlias =
-  | {
-      kind: "border";
-      width: DtcgCompositePart;
-      style: DtcgCompositePart;
-      color: DtcgCompositePart;
-    }
-  | {
-      kind: "transition";
-      duration: DtcgCompositePart;
-      timingFunction: DtcgCompositePart;
-      delay: DtcgCompositePart;
-    }
-  | {
-      kind: "shadow";
-      layers: Array<{
-        inset: boolean;
-        offsetX: DtcgCompositePart;
-        offsetY: DtcgCompositePart;
-        blur: DtcgCompositePart;
-        spread: DtcgCompositePart;
-        color: DtcgCompositePart;
-      }>;
-    }
-  | {
-      kind: "gradient";
-      stops: Array<{
-        color: DtcgCompositePart;
-        positionPercent: number;
-      }>;
-    };
-
-/**
- * Extract sub-property aliases inside composite DTCG tokens (`typography`,
- * `border`, `transition`, `shadow`, `gradient`) alongside their resolved CSS
- * fallback literals so callers can substitute `var(--...)` when the referenced
- * token is imported with a matching primitive type.
- */
-export const extractDtcgCompositeAliases = ({
-  document: inputDocument,
-  contexts,
-  documents,
-}: {
-  document: unknown;
-  contexts?: Record<string, string>;
-  documents?: Record<string, unknown>;
-}): {
-  decomposed: Map<string, DtcgCompositeSubPropertyRef>;
-  inline: Map<string, DtcgCompositeInlineAlias>;
-} => {
-  const decomposed = new Map<string, DtcgCompositeSubPropertyRef>();
-  const inline = new Map<string, DtcgCompositeInlineAlias>();
-  if (isRecord(inputDocument) === false) {
-    return { decomposed, inline };
-  }
-  const document = resolveDtcgGroupExtensions(
-    resolveDtcgResolver({ document: inputDocument, contexts, documents })
-  );
-  const resolvedTokens = new Map(
-    getDtcgTokens({ document: inputDocument, contexts, documents }).map(
-      (token) => [token.path, token]
-    )
-  );
-  const tokenPathByAlias = new Map<string, string>();
-  const tokenPathByJsonPointer = new Map<string, string>();
-  const rawTokenByPath = new Map<
-    string,
-    { rawValue: unknown; type: DtcgTokenType | undefined }
-  >();
-  const escapeJsonPointerSegment = (value: string) =>
-    value.replaceAll("~", "~0").replaceAll("/", "~1");
-
-  const visit = (
-    value: Record<string, unknown>,
-    path: string[],
-    inheritedType: DtcgTokenType | undefined,
-    pointerPath = path
-  ) => {
-    const type =
-      value.$type === undefined
-        ? inheritedType
-        : dtcgTokenTypeInput.safeParse(value.$type).data;
-    const hasValue = "$value" in value;
-    const hasReference = "$ref" in value;
-    if (hasValue || hasReference) {
-      if (path.length === 0) {
-        return;
-      }
-      const tokenPath = path.join(".");
-      tokenPathByAlias.set(pointerPath.join("."), tokenPath);
-      const pointer = `#/${pointerPath.map(escapeJsonPointerSegment).join("/")}`;
-      tokenPathByJsonPointer.set(pointer, tokenPath);
-      if (hasValue) {
-        tokenPathByJsonPointer.set(`${pointer}/$value`, tokenPath);
-      }
-      rawTokenByPath.set(tokenPath, {
-        rawValue: hasValue ? value.$value : { $ref: value.$ref },
-        type,
-      });
-      return;
-    }
-    for (const [name, child] of Object.entries(value)) {
-      if (isRecord(child) === false) {
-        continue;
-      }
-      if (name === "$root") {
-        visit(child, path, type, [...pointerPath, name]);
-        continue;
-      }
-      if (name.startsWith("$")) {
-        continue;
-      }
-      visit(child, [...path, name], type, [...pointerPath, name]);
-    }
-  };
-  visit(document, [], undefined);
-
-  const getDirectAliasPath = (rawValue: unknown): string | undefined => {
-    if (
-      typeof rawValue === "string" &&
-      rawValue.startsWith("{") &&
-      rawValue.endsWith("}")
-    ) {
-      return tokenPathByAlias.get(rawValue.slice(1, -1));
-    }
-    if (
-      isRecord(rawValue) &&
-      typeof rawValue.$ref === "string" &&
-      rawValue.$ref.startsWith("#/")
-    ) {
-      return tokenPathByJsonPointer.get(rawValue.$ref);
-    }
-    return undefined;
-  };
-
-  const makePart = (
-    token: NormalizedToken,
-    rawSubValue: unknown,
-    resolvedSubValue: unknown,
-    expectedType: DtcgTokenType
-  ): DtcgCompositePart => {
-    const literal = toCssValue({
-      ...token,
-      type: expectedType,
-      value: resolvedSubValue,
-    });
-    const targetPath = getDirectAliasPath(rawSubValue);
-    return targetPath !== undefined
-      ? { literal, alias: { targetPath, expectedType } }
-      : { literal };
-  };
-
-  for (const [tokenPath, { rawValue }] of rawTokenByPath) {
-    // Whole-token aliases are already handled by extractDtcgTokenAliases.
-    if (getDirectAliasPath(rawValue) !== undefined) {
-      continue;
-    }
-    const resolvedToken = resolvedTokens.get(tokenPath);
-    if (resolvedToken === undefined) {
-      continue;
-    }
-    const resolvedVal = resolvedToken.value;
-
-    if (
-      resolvedToken.type === "typography" &&
-      isRecord(rawValue) &&
-      isRecord(resolvedVal)
-    ) {
-      const fields: ReadonlyArray<
-        [keyof typeof rawValue, string, DtcgTokenType]
-      > = [
-        ["fontFamily", "font-family", "fontFamily"],
-        ["fontSize", "font-size", "dimension"],
-        ["fontWeight", "font-weight", "fontWeight"],
-        ["letterSpacing", "letter-spacing", "dimension"],
-        ["lineHeight", "line-height", "number"],
-      ];
-      for (const [prop, declKey, expectedType] of fields) {
-        const targetPath = getDirectAliasPath(rawValue[prop]);
-        if (targetPath !== undefined) {
-          decomposed.set(`${tokenPath}:${declKey}`, {
-            targetPath,
-            expectedType,
-          });
-        }
-      }
-      continue;
-    }
-
-    if (
-      resolvedToken.type === "border" &&
-      isRecord(rawValue) &&
-      isRecord(resolvedVal)
-    ) {
-      if (typeof resolvedVal.style === "string") {
-        const width = makePart(
-          resolvedToken,
-          rawValue.width,
-          resolvedVal.width,
-          "dimension"
-        );
-        const style = makePart(
-          resolvedToken,
-          rawValue.style,
-          resolvedVal.style,
-          "strokeStyle"
-        );
-        const color = makePart(
-          resolvedToken,
-          rawValue.color,
-          resolvedVal.color,
-          "color"
-        );
-        if (
-          width.alias !== undefined ||
-          style.alias !== undefined ||
-          color.alias !== undefined
-        ) {
-          inline.set(tokenPath, { kind: "border", width, style, color });
-        }
-      } else {
-        const colorTarget = getDirectAliasPath(rawValue.color);
-        if (colorTarget !== undefined) {
-          decomposed.set(`${tokenPath}:color`, {
-            targetPath: colorTarget,
-            expectedType: "color",
-          });
-        }
-        const widthTarget = getDirectAliasPath(rawValue.width);
-        if (widthTarget !== undefined) {
-          decomposed.set(`${tokenPath}:width`, {
-            targetPath: widthTarget,
-            expectedType: "dimension",
-          });
-        }
-      }
-      continue;
-    }
-
-    if (
-      resolvedToken.type === "transition" &&
-      isRecord(rawValue) &&
-      isRecord(resolvedVal)
-    ) {
-      const duration = makePart(
-        resolvedToken,
-        rawValue.duration,
-        resolvedVal.duration,
-        "duration"
-      );
-      const timingFunction = makePart(
-        resolvedToken,
-        rawValue.timingFunction,
-        resolvedVal.timingFunction,
-        "cubicBezier"
-      );
-      const delay = makePart(
-        resolvedToken,
-        rawValue.delay,
-        resolvedVal.delay,
-        "duration"
-      );
-      if (
-        duration.alias !== undefined ||
-        timingFunction.alias !== undefined ||
-        delay.alias !== undefined
-      ) {
-        inline.set(tokenPath, {
-          kind: "transition",
-          duration,
-          timingFunction,
-          delay,
-        });
-      }
-      continue;
-    }
-
-    if (resolvedToken.type === "shadow") {
-      const rawLayers = Array.isArray(rawValue) ? rawValue : [rawValue];
-      const resolvedLayers = Array.isArray(resolvedVal)
-        ? resolvedVal
-        : [resolvedVal];
-      if (rawLayers.length === resolvedLayers.length) {
-        let hasAnyAlias = false;
-        const layers: Array<{
-          inset: boolean;
-          offsetX: DtcgCompositePart;
-          offsetY: DtcgCompositePart;
-          blur: DtcgCompositePart;
-          spread: DtcgCompositePart;
-          color: DtcgCompositePart;
-        }> = [];
-        for (let index = 0; index < rawLayers.length; index += 1) {
-          const rawLayer = rawLayers[index];
-          const resolvedLayer = resolvedLayers[index];
-          if (
-            isRecord(rawLayer) === false ||
-            isRecord(resolvedLayer) === false
-          ) {
-            continue;
-          }
-          const offsetX = makePart(
-            resolvedToken,
-            rawLayer.offsetX,
-            resolvedLayer.offsetX,
-            "dimension"
-          );
-          const offsetY = makePart(
-            resolvedToken,
-            rawLayer.offsetY,
-            resolvedLayer.offsetY,
-            "dimension"
-          );
-          const blur = makePart(
-            resolvedToken,
-            rawLayer.blur,
-            resolvedLayer.blur,
-            "dimension"
-          );
-          const spread = makePart(
-            resolvedToken,
-            rawLayer.spread,
-            resolvedLayer.spread,
-            "dimension"
-          );
-          const color = makePart(
-            resolvedToken,
-            rawLayer.color,
-            resolvedLayer.color,
-            "color"
-          );
-          if (
-            offsetX.alias !== undefined ||
-            offsetY.alias !== undefined ||
-            blur.alias !== undefined ||
-            spread.alias !== undefined ||
-            color.alias !== undefined
-          ) {
-            hasAnyAlias = true;
-          }
-          layers.push({
-            inset: resolvedLayer.inset === true,
-            offsetX,
-            offsetY,
-            blur,
-            spread,
-            color,
-          });
-        }
-        if (hasAnyAlias && layers.length === resolvedLayers.length) {
-          inline.set(tokenPath, { kind: "shadow", layers });
-        }
-      }
-      continue;
-    }
-
-    if (
-      resolvedToken.type === "gradient" &&
-      Array.isArray(rawValue) &&
-      Array.isArray(resolvedVal) &&
-      rawValue.length === resolvedVal.length
-    ) {
-      let hasAnyAlias = false;
-      const stops: Array<{
-        color: DtcgCompositePart;
-        positionPercent: number;
-      }> = [];
-      for (let index = 0; index < rawValue.length; index += 1) {
-        const rawStop = rawValue[index];
-        const resolvedStop = resolvedVal[index];
-        if (isRecord(rawStop) === false || isRecord(resolvedStop) === false) {
-          continue;
-        }
-        const color = makePart(
-          resolvedToken,
-          rawStop.color,
-          resolvedStop.color,
-          "color"
-        );
-        if (color.alias !== undefined) {
-          hasAnyAlias = true;
-        }
-        stops.push({
-          color,
-          positionPercent: Number(resolvedStop.position) * 100,
-        });
-      }
-      if (hasAnyAlias && stops.length === resolvedVal.length) {
-        inline.set(tokenPath, { kind: "gradient", stops });
-      }
-    }
-  }
-
-  return { decomposed, inline };
 };
 
 const toImportedTokenName = (name: string) => {
@@ -2098,23 +1600,80 @@ const assertUniqueNormalizedImportEntries = (
   }
 };
 
+// Alias references need the final variable names, including prefixes and
+// decomposed outputs. Keep the validated literal when the target is not a
+// compatible CSS variable. Other importers consume resolved literals.
+const preserveDtcgAliases = (
+  { tokens, rawTokens, getAliasPath }: ReturnType<typeof getDtcgTokens>,
+  entries: NormalizedImportEntry[]
+) => {
+  const variables = new Map<string, NormalizedImportEntry[]>();
+  for (const entry of entries) {
+    if (entry.target === "css-variable") {
+      const group = variables.get(entry.path) ?? [];
+      group.push(entry);
+      variables.set(entry.path, group);
+    }
+  }
+  const getTarget = (raw: unknown) => {
+    const path = getAliasPath(raw);
+    return path === undefined ? undefined : variables.get(path);
+  };
+  for (const token of tokens) {
+    const group = variables.get(token.path);
+    if (group === undefined) {
+      continue;
+    }
+    const raw = rawTokens.get(token.path)?.value;
+    const target = getTarget(raw);
+    if (target !== undefined && target.length !== group.length) {
+      continue;
+    }
+    const setValue = (entry: NormalizedImportEntry, cssValue: string) => {
+      entry.cssValue = cssValue;
+      entry.declarations[0].cssValue = cssValue;
+    };
+    if (target !== undefined) {
+      for (const [index, entry] of group.entries()) {
+        setValue(entry, `var(${target[index].outputName})`);
+      }
+      continue;
+    }
+    const layers: unknown[] = Array.isArray(raw) ? raw : [raw];
+    if (layers.every(isRecord) === false) {
+      continue;
+    }
+    const declarations = toCssDeclarations(token, (type, field, index = 0) => {
+      const ref = getTarget(layers[index]?.[field]);
+      if (ref?.length === 1 && ref[0].type === type) {
+        return `var(${ref[0].outputName})`;
+      }
+    });
+    for (const [index, entry] of group.entries()) {
+      setValue(entry, declarations[index].cssValue);
+    }
+  }
+};
+
 export const normalizeDesignTokenImport = (
   input: z.infer<typeof designTokenImportInput>,
-  options?: { requireDtcgType?: boolean }
+  options?: { requireDtcgType?: boolean; preserveDtcgAliases?: boolean }
 ): NormalizedImportEntry[] => {
-  const tokens =
+  const source =
     input.source.format === "dtcg"
       ? getDtcgTokens({
           ...input.source,
           requireType: options?.requireDtcgType,
         })
-      : getFigmaTokens(
-          input.source.document,
-          input.source.mode,
-          input.source.allModes
-        );
+      : {
+          tokens: getFigmaTokens(
+            input.source.document,
+            input.source.mode,
+            input.source.allModes
+          ),
+        };
   const prefix = input.prefix?.trim();
-  const normalized = tokens.flatMap<NormalizedImportEntry>((token) => {
+  const normalized = source.tokens.flatMap<NormalizedImportEntry>((token) => {
     const target =
       input.mapping?.[token.type] ??
       input.defaultTarget ??
@@ -2158,6 +1717,9 @@ export const normalizeDesignTokenImport = (
     ];
   });
   assertUniqueNormalizedImportEntries(normalized);
+  if (options?.preserveDtcgAliases && "rawTokens" in source) {
+    preserveDtcgAliases(source, normalized);
+  }
   return normalized;
 };
 
@@ -2228,9 +1790,8 @@ const isMatchingImportEntry = ({
     return false;
   }
   const effectiveCssVariableType =
-    entry.target === "css-variable" &&
-    (cssVariableTypes as readonly string[]).includes(entry.type)
-      ? (entry.type as CssVariableType)
+    entry.target === "css-variable"
+      ? cssVariableType.safeParse(entry.type).data
       : undefined;
   const declarationsMatch = entry.declarations.every((declaration) => {
     const style = state.styles?.get(
@@ -2364,8 +1925,9 @@ export const importDesignTokens = (
   );
   const cssVariableTypeMap: Record<string, CssVariableType | null> = {};
   for (const entry of cssVariableEntries) {
-    if ((cssVariableTypes as readonly string[]).includes(entry.type)) {
-      cssVariableTypeMap[entry.outputName] = entry.type as CssVariableType;
+    const type = cssVariableType.safeParse(entry.type);
+    if (type.success) {
+      cssVariableTypeMap[entry.outputName] = type.data;
     } else if (entry.action === "overwrite") {
       cssVariableTypeMap[entry.outputName] = null;
     }

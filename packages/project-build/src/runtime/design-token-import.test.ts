@@ -5,8 +5,6 @@ import { applyBuilderPatchTransactions } from "../state/patch";
 import {
   detectDesignTokenSource,
   designTokenImportInput,
-  extractDtcgCompositeAliases,
-  extractDtcgTokenAliases,
   extractDtcgTokenPaths,
   importDesignTokens,
   normalizeDesignTokenImport,
@@ -1903,7 +1901,7 @@ describe("design token import", () => {
     ]);
   });
 
-  test("assigns primitive DTCG types to decomposed typography CSS variables and extracts whole-token aliases", () => {
+  test("assigns primitive DTCG types to decomposed typography CSS variables and preserves whole-token aliases", () => {
     const doc = {
       color: {
         $type: "color",
@@ -1914,7 +1912,9 @@ describe("design token import", () => {
         $type: "dimension",
         $root: { $value: { value: 8, unit: "px" } },
         compact: { $value: "{spacing.$root}" },
+        roomy: { $ref: "#/spacing/$root/$value" },
       },
+      title: { $value: "{heading}" },
       heading: {
         $type: "typography",
         $value: {
@@ -1926,10 +1926,10 @@ describe("design token import", () => {
         },
       },
     };
-    const entries = normalizeDesignTokenImport({
-      source: { format: "dtcg", document: doc },
-      collision: "skip",
-    });
+    const entries = normalizeDesignTokenImport(
+      { source: { format: "dtcg", document: doc }, collision: "skip" },
+      { preserveDtcgAliases: true }
+    );
     const byOutput = new Map(entries.map((entry) => [entry.outputName, entry]));
     expect(byOutput.get("--heading-font-family")?.type).toBe("fontFamily");
     expect(byOutput.get("--heading-font-size")?.type).toBe("dimension");
@@ -1937,13 +1937,18 @@ describe("design token import", () => {
     expect(byOutput.get("--heading-letter-spacing")?.type).toBe("dimension");
     expect(byOutput.get("--heading-line-height")?.type).toBe("number");
 
-    const aliases = extractDtcgTokenAliases({ document: doc });
-    expect(aliases.get("color.action")).toBe("color.primary");
-    expect(aliases.get("spacing.compact")).toBe("spacing");
-    expect(aliases.has("color.primary")).toBe(false);
+    expect(byOutput.get("--color-action")?.cssValue).toBe(
+      "var(--color-primary)"
+    );
+    expect(byOutput.get("--color-primary")?.cssValue).toBe("#123456");
+    expect(byOutput.get("--spacing-compact")?.cssValue).toBe("var(--spacing)");
+    expect(byOutput.get("--spacing-roomy")?.cssValue).toBe("var(--spacing)");
+    expect(byOutput.get("--title-font-size")?.declarations).toEqual([
+      { property: "--title-font-size", cssValue: "var(--heading-font-size)" },
+    ]);
   });
 
-  test("applies $ref sibling overrides in resolutionOrder entries and extracts token paths + composite sub-property aliases", () => {
+  test("applies $ref sibling overrides in resolutionOrder entries and preserves composite sub-property aliases", () => {
     const resolverDoc = {
       version: "2025.10",
       sets: {
@@ -2089,26 +2094,55 @@ describe("design token import", () => {
     expect(semanticOnlyPaths.has("typography.body")).toBe(true);
     expect(semanticOnlyPaths.has("color.themeInk")).toBe(false);
 
-    // extractDtcgCompositeAliases captures decomposed and inline sub-property aliases
-    const compositeAliases = extractDtcgCompositeAliases({
-      document: resolverDoc,
-    });
+    const entries = normalizeDesignTokenImport(
+      { source: { format: "dtcg", document: resolverDoc }, collision: "skip" },
+      { preserveDtcgAliases: true }
+    );
+    const values = new Map(
+      entries.map(({ outputName, cssValue }) => [outputName, cssValue])
+    );
+    expect(values.get("--typography-body-font-size")).toBe("var(--space-md)");
+    expect(values.get("--border-card")).toBe(
+      "var(--space-px) solid var(--color-brand)"
+    );
+    expect(values.get("--motion-fast")).toBe("200ms var(--ease-standard) 0ms");
     expect(
-      compositeAliases.decomposed.get("typography.body:font-size")
-    ).toEqual({
-      targetPath: "space.md",
-      expectedType: "dimension",
-    });
-    expect(compositeAliases.inline.get("border.card")).toMatchObject({
-      kind: "border",
-      width: { alias: { targetPath: "space.px", expectedType: "dimension" } },
-      color: { alias: { targetPath: "color.brand", expectedType: "color" } },
-    });
-    expect(compositeAliases.inline.get("motion.fast")).toMatchObject({
-      kind: "transition",
-      timingFunction: {
-        alias: { targetPath: "ease.standard", expectedType: "cubicBezier" },
+      defaultResolved.find(
+        (entry) => entry.outputName === "--typography-body-font-size"
+      )?.cssValue
+    ).toBe("16px");
+  });
+
+  test("preserves only matching CSS variable aliases in composite fields", () => {
+    const entries = normalizeDesignTokenImport(
+      {
+        source: {
+          format: "dtcg",
+          document: {
+            size: { $type: "dimension", $value: { value: 8, unit: "px" } },
+            ink: { $type: "custom", $value: "#eee" },
+            card: {
+              $type: "border",
+              $value: {
+                width: { $ref: "#/size/$value" },
+                color: "{ink}",
+                style: {
+                  dashArray: [{ value: 1, unit: "px" }],
+                  lineCap: "square",
+                },
+              },
+            },
+          },
+        },
+        prefix: "app",
+        collision: "skip",
       },
-    });
+      { preserveDtcgAliases: true }
+    );
+    const values = new Map(
+      entries.map(({ outputName, cssValue }) => [outputName, cssValue])
+    );
+    expect(values.get("--app-card-width")).toBe("var(--app-size)");
+    expect(values.get("--app-card-color")).toBe("#eee");
   });
 });

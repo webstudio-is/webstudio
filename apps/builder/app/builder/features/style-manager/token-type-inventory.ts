@@ -13,13 +13,7 @@ import {
   type CssProperty,
   type StyleValue,
 } from "@webstudio-is/css-engine";
-import { cssVariableTypes, type CssVariableType } from "@webstudio-is/sdk";
-
-export const isStyleManagerTokenType = (
-  value: unknown
-): value is CssVariableType =>
-  typeof value === "string" &&
-  (cssVariableTypes as readonly string[]).includes(value);
+import type { CssVariableType } from "@webstudio-is/sdk";
 
 const dimensionUnitSet = new Set<string>([
   ...units.length,

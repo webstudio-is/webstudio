@@ -12,6 +12,7 @@ import {
 } from "@webstudio-is/css-engine";
 import {
   ROOT_INSTANCE_ID,
+  cssVariableType,
   type CssVariableType,
   type StyleDecl,
   type StyleManagerData,
@@ -22,16 +23,11 @@ import {
 } from "@webstudio-is/sdk";
 import {
   collectCssVariableReferences,
-  extractDtcgCompositeAliases,
-  extractDtcgTokenAliases,
   extractDtcgTokenPaths,
   getUniqueNameWithSuffix,
   isValidStyleManagerThemeName,
   normalizeDesignTokenImport,
   type ConflictResolution,
-  type DtcgCompositeInlineAlias,
-  type DtcgCompositePart,
-  type DtcgCompositeSubPropertyRef,
 } from "@webstudio-is/project-build/runtime";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import {
@@ -46,7 +42,6 @@ import {
   $styles,
 } from "~/shared/sync/data-stores";
 import { $styleManagerBaseBreakpointId } from "./style-manager-state";
-import { isStyleManagerTokenType } from "./token-type-inventory";
 
 const DTCG_FORMAT_SCHEMA_URL =
   "https://www.designtokens.org/schemas/2025.10/format.json";
@@ -546,197 +541,6 @@ const buildFilteredResolver = ({
   };
 };
 
-const TYPOGRAPHY_DECOMPOSED_KEYS = [
-  "font-family",
-  "font-size",
-  "font-weight",
-  "letter-spacing",
-  "line-height",
-] as const;
-
-const COMPLEX_BORDER_DECOMPOSED_KEYS = [
-  "color",
-  "width",
-  "dash-array",
-  "line-cap",
-] as const;
-
-const applyDtcgAliasesToNormalizedEntries = ({
-  normalized,
-  aliases,
-  compositeAliases,
-}: {
-  normalized: ReturnType<typeof normalizeDesignTokenImport>;
-  aliases: ReadonlyMap<string, string>;
-  compositeAliases?: {
-    decomposed: ReadonlyMap<string, DtcgCompositeSubPropertyRef>;
-    inline: ReadonlyMap<string, DtcgCompositeInlineAlias>;
-  };
-}): ReturnType<typeof normalizeDesignTokenImport> => {
-  if (
-    aliases.size === 0 &&
-    (compositeAliases === undefined ||
-      (compositeAliases.decomposed.size === 0 &&
-        compositeAliases.inline.size === 0))
-  ) {
-    return normalized;
-  }
-  // Map each DTCG token path to its CSS variable output name(s) in this import.
-  const entriesByPath = new Map<
-    string,
-    Array<ReturnType<typeof normalizeDesignTokenImport>[number]>
-  >();
-  for (const entry of normalized) {
-    if (entry.target !== "css-variable") {
-      continue;
-    }
-    const list = entriesByPath.get(entry.path) ?? [];
-    list.push(entry);
-    entriesByPath.set(entry.path, list);
-  }
-
-  const resolveTypedSubPart = (
-    part: DtcgCompositePart,
-    selfOutputName: string
-  ): string => {
-    if (part.alias === undefined) {
-      return part.literal;
-    }
-    const targetGroup = entriesByPath.get(part.alias.targetPath);
-    if (targetGroup === undefined || targetGroup.length !== 1) {
-      return part.literal;
-    }
-    const targetEntry = targetGroup[0]!;
-    if (
-      targetEntry.type !== part.alias.expectedType ||
-      targetEntry.outputName === selfOutputName
-    ) {
-      return part.literal;
-    }
-    return `var(${targetEntry.outputName})`;
-  };
-
-  return normalized.map((entry) => {
-    if (entry.target !== "css-variable") {
-      return entry;
-    }
-    const sourceGroup = entriesByPath.get(entry.path) ?? [];
-
-    // 1. Direct whole-token alias (`{group.token}` / `$ref`)
-    const targetPath = aliases.get(entry.path);
-    if (targetPath !== undefined) {
-      const targetGroup = entriesByPath.get(targetPath);
-      if (targetGroup !== undefined && targetGroup.length > 0) {
-        let targetVarName: string | undefined;
-        if (sourceGroup.length === 1 && targetGroup.length === 1) {
-          targetVarName = targetGroup[0]!.outputName;
-        } else if (sourceGroup.length === targetGroup.length) {
-          const index = sourceGroup.indexOf(entry);
-          if (index !== -1) {
-            targetVarName = targetGroup[index]?.outputName;
-          }
-        }
-        if (targetVarName !== undefined && targetVarName !== entry.outputName) {
-          const varRef = `var(${targetVarName})`;
-          return {
-            ...entry,
-            cssValue: varRef,
-            declarations: entry.declarations.map((declaration) => ({
-              ...declaration,
-              cssValue: varRef,
-            })),
-          };
-        }
-      }
-      return entry;
-    }
-
-    if (compositeAliases === undefined) {
-      return entry;
-    }
-
-    // 2. Decomposed composite sub-property alias (typography, complex border)
-    if (sourceGroup.length > 1 && compositeAliases.decomposed.size > 0) {
-      const index = sourceGroup.indexOf(entry);
-      const subKey =
-        sourceGroup.length === TYPOGRAPHY_DECOMPOSED_KEYS.length
-          ? TYPOGRAPHY_DECOMPOSED_KEYS[index]
-          : sourceGroup.length === COMPLEX_BORDER_DECOMPOSED_KEYS.length
-            ? COMPLEX_BORDER_DECOMPOSED_KEYS[index]
-            : undefined;
-      if (subKey !== undefined) {
-        const subRef = compositeAliases.decomposed.get(
-          `${entry.path}:${subKey}`
-        );
-        if (subRef !== undefined) {
-          const targetGroup = entriesByPath.get(subRef.targetPath);
-          const targetEntry =
-            targetGroup?.length === 1 ? targetGroup[0] : undefined;
-          if (
-            targetEntry !== undefined &&
-            targetEntry.type === subRef.expectedType &&
-            targetEntry.outputName !== entry.outputName
-          ) {
-            const varRef = `var(${targetEntry.outputName})`;
-            return {
-              ...entry,
-              cssValue: varRef,
-              declarations: entry.declarations.map((declaration) => ({
-                ...declaration,
-                cssValue: varRef,
-              })),
-            };
-          }
-        }
-      }
-      return entry;
-    }
-
-    // 3. Single-declaration composite sub-property aliases (border, transition, shadow, gradient)
-    const inlineSpec = compositeAliases.inline.get(entry.path);
-    if (inlineSpec !== undefined) {
-      let nextCssValue: string;
-      if (inlineSpec.kind === "border") {
-        nextCssValue = `${resolveTypedSubPart(inlineSpec.width, entry.outputName)} ${resolveTypedSubPart(inlineSpec.style, entry.outputName)} ${resolveTypedSubPart(inlineSpec.color, entry.outputName)}`;
-      } else if (inlineSpec.kind === "transition") {
-        nextCssValue = `${resolveTypedSubPart(inlineSpec.duration, entry.outputName)} ${resolveTypedSubPart(inlineSpec.timingFunction, entry.outputName)} ${resolveTypedSubPart(inlineSpec.delay, entry.outputName)}`;
-      } else if (inlineSpec.kind === "shadow") {
-        nextCssValue = inlineSpec.layers
-          .map((layer) =>
-            [
-              layer.inset ? "inset" : undefined,
-              resolveTypedSubPart(layer.offsetX, entry.outputName),
-              resolveTypedSubPart(layer.offsetY, entry.outputName),
-              resolveTypedSubPart(layer.blur, entry.outputName),
-              resolveTypedSubPart(layer.spread, entry.outputName),
-              resolveTypedSubPart(layer.color, entry.outputName),
-            ]
-              .filter((part) => part !== undefined)
-              .join(" ")
-          )
-          .join(", ");
-      } else {
-        nextCssValue = `linear-gradient(90deg, ${inlineSpec.stops
-          .map(
-            (stop) =>
-              `${resolveTypedSubPart(stop.color, entry.outputName)} ${stop.positionPercent}%`
-          )
-          .join(", ")})`;
-      }
-      return {
-        ...entry,
-        cssValue: nextCssValue,
-        declarations: entry.declarations.map((declaration) => ({
-          ...declaration,
-          cssValue: nextCssValue,
-        })),
-      };
-    }
-
-    return entry;
-  });
-};
-
 const rewriteVarReference = (
   cssValue: string,
   replacements: ReadonlyMap<string, string>
@@ -753,20 +557,14 @@ const rewriteVarReference = (
   );
 };
 
-const isThemeDeltaFromBase = (
-  entry: { outputName: string; rawCssValue: string; type?: CssVariableType },
-  baseNormalizedMap: ReadonlyMap<
-    string,
-    { cssValue: string; type?: CssVariableType }
-  >
-): boolean => {
-  const baseEntry = baseNormalizedMap.get(entry.outputName);
-  return (
-    baseEntry === undefined ||
-    baseEntry.cssValue !== entry.rawCssValue ||
-    baseEntry.type !== entry.type
-  );
+type ImportedVariable = {
+  path: string;
+  cssValue: string;
+  type?: CssVariableType;
 };
+
+const hasSameValue = (left: ImportedVariable, right?: ImportedVariable) =>
+  left.cssValue === right?.cssValue && left.type === right.type;
 
 const selectThemeContextVariables = ({
   resolved,
@@ -775,11 +573,8 @@ const selectThemeContextVariables = ({
   renamedBaseVars,
   retainedBaseVars,
 }: {
-  resolved: ReturnType<typeof normalizeDesignTokenImport>;
-  baseNormalizedMap: ReadonlyMap<
-    string,
-    { cssValue: string; type?: CssVariableType }
-  >;
+  resolved: ReadonlyMap<string, ImportedVariable>;
+  baseNormalizedMap: ReadonlyMap<string, ImportedVariable>;
   varyingThemeProperties: ReadonlySet<string>;
   renamedBaseVars: ReadonlyMap<string, string>;
   retainedBaseVars: ReadonlyMap<
@@ -795,34 +590,18 @@ const selectThemeContextVariables = ({
   const includedProperties = new Set<string>();
   const dependentsByProperty = new Map<string, Set<string>>();
 
-  for (const entry of resolved) {
-    if (entry.target !== "css-variable") {
-      continue;
-    }
-    const rawCssValue = entry.declarations[0]?.cssValue ?? entry.cssValue;
-    const type = isStyleManagerTokenType(entry.type) ? entry.type : undefined;
-    const isDelta = isThemeDeltaFromBase(
-      { outputName: entry.outputName, rawCssValue, type },
-      baseNormalizedMap
-    );
-    const retainedBase = isDelta
-      ? undefined
-      : retainedBaseVars.get(entry.outputName);
-    const effectiveCssValue = retainedBase?.cssValue ?? rawCssValue;
-    const effectiveType = retainedBase !== undefined ? retainedBase.type : type;
-    cssEntries.push({
-      outputName: entry.outputName,
-      rawCssValue: effectiveCssValue,
-      type: effectiveType,
-    });
+  for (const [outputName, entry] of resolved) {
+    const retainedBase = hasSameValue(entry, baseNormalizedMap.get(outputName))
+      ? retainedBaseVars.get(outputName)
+      : undefined;
+    const { cssValue, type } = retainedBase ?? entry;
+    cssEntries.push({ outputName, rawCssValue: cssValue, type });
 
-    if (varyingThemeProperties.has(entry.outputName)) {
-      includedProperties.add(entry.outputName);
-    } else if (effectiveCssValue.includes("var(")) {
-      for (const referencedProp of collectCssVariableReferences(
-        effectiveCssValue
-      )) {
-        if (referencedProp === entry.outputName) {
+    if (varyingThemeProperties.has(outputName)) {
+      includedProperties.add(outputName);
+    } else if (cssValue.includes("var(")) {
+      for (const referencedProp of collectCssVariableReferences(cssValue)) {
+        if (referencedProp === outputName) {
           continue;
         }
         let dependents = dependentsByProperty.get(referencedProp);
@@ -830,7 +609,7 @@ const selectThemeContextVariables = ({
           dependents = new Set<string>();
           dependentsByProperty.set(referencedProp, dependents);
         }
-        dependents.add(entry.outputName);
+        dependents.add(outputName);
       }
     }
   }
@@ -878,7 +657,7 @@ const planRootVariableEntries = ({
   existingRootVars,
   conflictResolution,
 }: {
-  normalized: ReturnType<typeof normalizeDesignTokenImport>;
+  normalized: ReadonlyMap<string, ImportedVariable>;
   existingRootVars: Map<CustomProperty, StyleDecl>;
   conflictResolution: ConflictResolution;
 }): {
@@ -890,12 +669,10 @@ const planRootVariableEntries = ({
   >;
 } => {
   const collision = designTokenCollisionByResolution[conflictResolution];
-  const occupied = new Set<string>(existingRootVars.keys());
-  for (const entry of normalized) {
-    if (entry.target === "css-variable") {
-      occupied.add(entry.outputName);
-    }
-  }
+  const occupied = new Set<string>([
+    ...existingRootVars.keys(),
+    ...normalized.keys(),
+  ]);
 
   const planned: DtcgPlannedCssVariable[] = [];
   const renamedBySourceProperty = new Map<string, string>();
@@ -903,13 +680,8 @@ const planRootVariableEntries = ({
     string,
     { cssValue: string; type?: CssVariableType }
   >();
-  for (const entry of normalized) {
-    if (entry.target !== "css-variable") {
-      continue;
-    }
-    const baseName = entry.outputName as CustomProperty;
-    const cssValue = entry.declarations[0]?.cssValue ?? entry.cssValue;
-    const type = isStyleManagerTokenType(entry.type) ? entry.type : undefined;
+  for (const [outputName, { cssValue, type }] of normalized) {
+    const baseName = outputName as CustomProperty;
     const existing = existingRootVars.get(baseName);
     if (existing === undefined) {
       planned.push({
@@ -1048,19 +820,34 @@ export const planDtcgStyleManagerImport = ({
     breakpointId,
   });
 
+  const normalizeVariables = (
+    source: unknown,
+    contexts?: Record<string, string>
+  ) => {
+    const entries = normalizeDesignTokenImport(
+      {
+        source: { format: "dtcg", document: source, contexts, documents },
+        collision,
+      },
+      { preserveDtcgAliases: true }
+    );
+    // Normalization guarantees unique output names and one declaration per variable.
+    const variables = new Map<string, ImportedVariable>();
+    for (const { target, path, outputName, cssValue, type } of entries) {
+      if (target === "css-variable") {
+        variables.set(outputName, {
+          path,
+          cssValue,
+          type: cssVariableType.safeParse(type).data,
+        });
+      }
+    }
+    return variables;
+  };
+
   if (isResolverDocument(document) === false) {
     try {
-      const rawNormalized = normalizeDesignTokenImport({
-        source: { format: "dtcg", document },
-        collision,
-      });
-      const aliases = extractDtcgTokenAliases({ document });
-      const compositeAliases = extractDtcgCompositeAliases({ document });
-      const normalized = applyDtcgAliasesToNormalizedEntries({
-        normalized: rawNormalized,
-        aliases,
-        compositeAliases,
-      });
+      const normalized = normalizeVariables(document);
       const { planned: baseVariables } = planRootVariableEntries({
         normalized,
         existingRootVars,
@@ -1156,19 +943,26 @@ export const planDtcgStyleManagerImport = ({
   }
 
   // 1. Resolve base `:root` CSS variables from selected sets + fixed modifiers.
-  const baseNormalizedMap = new Map<
-    string,
-    { cssValue: string; type?: CssVariableType }
-  >();
+  let baseNormalizedMap = new Map<string, ImportedVariable>();
   let baseVariables: DtcgPlannedCssVariable[] = [];
   let renamedBaseVars = new Map<string, string>();
   let retainedBaseVars = new Map<
     string,
     { cssValue: string; type?: CssVariableType }
   >();
-  let baseResolutionDeferredToContexts = false;
   let baseResolutionError: string | undefined;
   let deferredBaseResolver: Record<string, unknown> | undefined;
+
+  const planBase = () => {
+    const plan = planRootVariableEntries({
+      normalized: baseNormalizedMap,
+      existingRootVars,
+      conflictResolution,
+    });
+    baseVariables = plan.planned;
+    renamedBaseVars = plan.renamedBySourceProperty;
+    retainedBaseVars = plan.retainedBySourceProperty;
+  };
 
   if (
     errors.length === 0 &&
@@ -1184,48 +978,8 @@ export const planDtcgStyleManagerImport = ({
       baseResolver.resolutionOrder.length > 0
     ) {
       try {
-        const rawNormalized = normalizeDesignTokenImport({
-          source: {
-            format: "dtcg",
-            document: baseResolver,
-            contexts: fixedContextMap,
-            documents,
-          },
-          collision,
-        });
-        const baseAliases = extractDtcgTokenAliases({
-          document: baseResolver,
-          contexts: fixedContextMap,
-          documents,
-        });
-        const baseCompositeAliases = extractDtcgCompositeAliases({
-          document: baseResolver,
-          contexts: fixedContextMap,
-          documents,
-        });
-        const normalized = applyDtcgAliasesToNormalizedEntries({
-          normalized: rawNormalized,
-          aliases: baseAliases,
-          compositeAliases: baseCompositeAliases,
-        });
-        for (const entry of normalized) {
-          if (entry.target === "css-variable") {
-            baseNormalizedMap.set(entry.outputName, {
-              cssValue: entry.declarations[0]?.cssValue ?? entry.cssValue,
-              type: isStyleManagerTokenType(entry.type)
-                ? entry.type
-                : undefined,
-            });
-          }
-        }
-        const plannedBase = planRootVariableEntries({
-          normalized,
-          existingRootVars,
-          conflictResolution,
-        });
-        baseVariables = plannedBase.planned;
-        renamedBaseVars = plannedBase.renamedBySourceProperty;
-        retainedBaseVars = plannedBase.retainedBySourceProperty;
+        baseNormalizedMap = normalizeVariables(baseResolver, fixedContextMap);
+        planBase();
       } catch (error) {
         // Valid DTCG Resolvers may place a semantic set AFTER the theme modifier
         // in resolutionOrder (referencing tokens defined inside theme contexts).
@@ -1234,7 +988,6 @@ export const planDtcgStyleManagerImport = ({
           themeModifier !== undefined &&
           selection.selectedContexts.length > 0
         ) {
-          baseResolutionDeferredToContexts = true;
           deferredBaseResolver = baseResolver;
           baseResolutionError =
             error instanceof Error
@@ -1279,42 +1032,16 @@ export const planDtcgStyleManagerImport = ({
       (contextName) => themeModifier.contexts.includes(contextName)
     );
 
-    const resolvedByContext = new Map<
-      string,
-      ReturnType<typeof normalizeDesignTokenImport>
-    >();
+    const resolvedByContext = new Map<string, Map<string, ImportedVariable>>();
     for (const contextName of validSelectedContexts) {
       try {
         const contexts = {
           ...fixedContextMap,
           [themeModifier.name]: contextName,
         };
-        const rawResolved = normalizeDesignTokenImport({
-          source: {
-            format: "dtcg",
-            document: contextResolver,
-            contexts,
-            documents,
-          },
-          collision,
-        });
-        const contextAliases = extractDtcgTokenAliases({
-          document: contextResolver,
-          contexts,
-          documents,
-        });
-        const contextCompositeAliases = extractDtcgCompositeAliases({
-          document: contextResolver,
-          contexts,
-          documents,
-        });
         resolvedByContext.set(
           contextName,
-          applyDtcgAliasesToNormalizedEntries({
-            normalized: rawResolved,
-            aliases: contextAliases,
-            compositeAliases: contextCompositeAliases,
-          })
+          normalizeVariables(contextResolver, contexts)
         );
       } catch (error) {
         errors.push(
@@ -1329,25 +1056,17 @@ export const planDtcgStyleManagerImport = ({
     // preserve exact source origin: only tokens originating from selected non-theme
     // sets/fixed modifiers belong in `:root` base. Tokens defined exclusively inside
     // the theme modifier stay in theme bundles even when multiple contexts share values.
-    if (baseResolutionDeferredToContexts && errors.length === 0) {
+    if (deferredBaseResolver !== undefined && errors.length === 0) {
       if (resolvedByContext.size === 0) {
         if (baseResolutionError !== undefined) {
           errors.push(baseResolutionError);
         }
       } else {
-        const nonThemeTokenPaths =
-          deferredBaseResolver !== undefined
-            ? extractDtcgTokenPaths({
-                document: deferredBaseResolver,
-                contexts: fixedContextMap,
-                documents,
-              })
-            : new Set<string>();
-
-        const combinedBaseEntries: ReturnType<
-          typeof normalizeDesignTokenImport
-        > = [];
-        const baseOutputNames = new Set<string>();
+        const nonThemeTokenPaths = extractDtcgTokenPaths({
+          document: deferredBaseResolver,
+          contexts: fixedContextMap,
+          documents,
+        });
 
         // 2a. Resolve any pre-modifier sets/fixed modifiers standalone first so
         // pre-modifier base tokens retain their exact `:root` defaults even when
@@ -1376,43 +1095,10 @@ export const planDtcgStyleManagerImport = ({
                 preFixedContexts[modName] = fixedContextMap[modName]!;
               }
             }
-            const rawPre = normalizeDesignTokenImport({
-              source: {
-                format: "dtcg",
-                document: preModifierResolver,
-                contexts: preFixedContexts,
-                documents,
-              },
-              collision,
-            });
-            const preAliases = extractDtcgTokenAliases({
-              document: preModifierResolver,
-              contexts: preFixedContexts,
-              documents,
-            });
-            const preCompositeAliases = extractDtcgCompositeAliases({
-              document: preModifierResolver,
-              contexts: preFixedContexts,
-              documents,
-            });
-            const resolvedPre = applyDtcgAliasesToNormalizedEntries({
-              normalized: rawPre,
-              aliases: preAliases,
-              compositeAliases: preCompositeAliases,
-            });
-            for (const entry of resolvedPre) {
-              if (entry.target !== "css-variable") {
-                continue;
-              }
-              combinedBaseEntries.push(entry);
-              baseOutputNames.add(entry.outputName);
-              baseNormalizedMap.set(entry.outputName, {
-                cssValue: entry.declarations[0]?.cssValue ?? entry.cssValue,
-                type: isStyleManagerTokenType(entry.type)
-                  ? entry.type
-                  : undefined,
-              });
-            }
+            baseNormalizedMap = normalizeVariables(
+              preModifierResolver,
+              preFixedContexts
+            );
           } catch {
             // Fall through to post-modifier origin extraction below.
           }
@@ -1426,77 +1112,28 @@ export const planDtcgStyleManagerImport = ({
           resolvedByContext.has(themeModifier.defaultContext)
             ? themeModifier.defaultContext
             : validSelectedContexts[0]!;
-        const baselineEntries = resolvedByContext.get(baselineContext) ?? [];
-        for (const entry of baselineEntries) {
+        const baselineEntries = resolvedByContext.get(baselineContext);
+        const contextMaps = Array.from(resolvedByContext.values());
+        for (const [name, entry] of baselineEntries ?? []) {
           if (
-            entry.target !== "css-variable" ||
-            baseOutputNames.has(entry.outputName) ||
-            nonThemeTokenPaths.has(entry.path) === false
+            baseNormalizedMap.has(name) === false &&
+            nonThemeTokenPaths.has(entry.path) &&
+            contextMaps.every((entries) =>
+              hasSameValue(entry, entries.get(name))
+            )
           ) {
-            continue;
-          }
-          const baselineCssValue =
-            entry.declarations[0]?.cssValue ?? entry.cssValue;
-          const baselineType = isStyleManagerTokenType(entry.type)
-            ? entry.type
-            : undefined;
-          const invariantAcrossSelectedContexts =
-            resolvedByContext.size === 1 ||
-            Array.from(resolvedByContext.values()).every((contextEntries) => {
-              const match = contextEntries.find(
-                (candidate) =>
-                  candidate.target === "css-variable" &&
-                  candidate.outputName === entry.outputName
-              );
-              if (match === undefined) {
-                return false;
-              }
-              const matchCssValue =
-                match.declarations[0]?.cssValue ?? match.cssValue;
-              const matchType = isStyleManagerTokenType(match.type)
-                ? match.type
-                : undefined;
-              return (
-                matchCssValue === baselineCssValue && matchType === baselineType
-              );
-            });
-          if (invariantAcrossSelectedContexts) {
-            combinedBaseEntries.push(entry);
-            baseOutputNames.add(entry.outputName);
-            baseNormalizedMap.set(entry.outputName, {
-              cssValue: baselineCssValue,
-              type: baselineType,
-            });
+            baseNormalizedMap.set(name, entry);
           }
         }
-        const plannedBase = planRootVariableEntries({
-          normalized: combinedBaseEntries,
-          existingRootVars,
-          conflictResolution,
-        });
-        baseVariables = plannedBase.planned;
-        renamedBaseVars = plannedBase.renamedBySourceProperty;
-        retainedBaseVars = plannedBase.retainedBySourceProperty;
+        planBase();
       }
     }
 
     const varyingThemeProperties = new Set<string>();
-    for (const contextName of validSelectedContexts) {
-      for (const entry of resolvedByContext.get(contextName) ?? []) {
-        if (entry.target !== "css-variable") {
-          continue;
-        }
-        const rawCssValue = entry.declarations[0]?.cssValue ?? entry.cssValue;
-        const type = isStyleManagerTokenType(entry.type)
-          ? entry.type
-          : undefined;
-        if (
-          isThemeDeltaFromBase(
-            { outputName: entry.outputName, rawCssValue, type },
-            baseNormalizedMap
-          )
-        ) {
-          varyingThemeProperties.add(entry.outputName);
+    for (const entries of resolvedByContext.values()) {
+      for (const [name, entry] of entries) {
+        if (hasSameValue(entry, baseNormalizedMap.get(name)) === false) {
+          varyingThemeProperties.add(name);
         }
       }
     }
@@ -1511,7 +1148,9 @@ export const planDtcgStyleManagerImport = ({
       const effectiveName = rawName.length > 0 ? rawName : suggested;
       const invalidName = isValidStyleManagerThemeName(effectiveName) === false;
 
-      const resolved = resolvedByContext.get(contextName) ?? [];
+      const resolved =
+        resolvedByContext.get(contextName) ??
+        new Map<string, ImportedVariable>();
       const contextVariables = selectThemeContextVariables({
         resolved,
         baseNormalizedMap,
