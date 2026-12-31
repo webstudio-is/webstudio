@@ -13,14 +13,18 @@ test("custom Open Graph metadata replaces defaults without removing other custom
     <PageSettingsMeta
       url="https://example.com/article"
       siteName="Example"
-      imageLoader={({ src }) => src}
+      imageLoader={() => {
+        throw new Error("Overridden asset should not be loaded");
+      }}
       assetBaseUrl="/assets/"
       pageMeta={{
         title: "Page title",
         description: "Page description",
-        socialImageUrl: "https://example.com/default.png",
+        socialImageAssetName: "default.png",
+        socialImageUrl: "fallback.png",
         custom: [
           { property: "og:type", content: "article" },
+          { property: "twitter:card", content: "summary" },
           { property: "og:url", content: "https://canonical.example/article" },
           { property: "og:image", content: "https://example.com/first.png" },
           { property: "og:image", content: "https://example.com/second.png" },
@@ -37,7 +41,9 @@ test("custom Open Graph metadata replaces defaults without removing other custom
   expect(html).not.toContain(
     'property="og:url" content="https://example.com/article"'
   );
-  expect(html).not.toContain("default.png");
+  expect(html).not.toContain("fallback.png");
+  expect(html).toContain('property="twitter:card" content="summary"');
+  expect(html).not.toContain("summary_large_image");
   expect(html.match(/property="og:image"/g)).toHaveLength(2);
   expect(html).toContain('name="description" content="Page description"');
 });
@@ -55,5 +61,28 @@ test("server canonical overrides stay scoped to the page that rendered them", ()
   expect(render(page)).toBe("<title>Article</title>");
   expect(render({ ...defaultReactSdkContext })).toContain(
     'rel="canonical" href="/article"'
+  );
+});
+
+test("the social asset takes priority over a URL and sets the default Twitter card", () => {
+  const html = renderToStaticMarkup(
+    <PageSettingsMeta
+      host="example.com"
+      imageLoader={({ src }) => src}
+      assetBaseUrl="/assets/"
+      pageMeta={{
+        title: "Article",
+        socialImageAssetName: "image.png",
+        socialImageUrl: "fallback.png",
+        custom: [],
+      }}
+    />
+  );
+  expect(html).toContain(
+    'property="og:image" content="https://example.com/assets/image.png"'
+  );
+  expect(html).not.toContain("fallback.png");
+  expect(html).toContain(
+    'property="twitter:card" content="summary_large_image"'
   );
 });

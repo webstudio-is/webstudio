@@ -17,90 +17,46 @@ export const PageSettingsMeta = ({
   imageLoader: ImageLoader;
   assetBaseUrl: string;
 }) => {
+  const { title, description, socialImageAssetName, socialImageUrl, custom } =
+    pageMeta;
+  const customProperties = new Set(custom.map((meta) => meta.property));
   const metas: MetaTag[] = [];
+  const addDefault = (property: string, content: string | undefined) => {
+    if (content !== undefined && !customProperties.has(property)) {
+      metas.push({ property, content });
+    }
+  };
 
-  if (url !== undefined) {
-    metas.push({
-      property: "og:url",
-      content: url,
-    });
-  }
-
-  if (pageMeta.title) {
-    metas.push({
-      property: "og:title",
-      content: pageMeta.title,
-    });
-  }
-
-  metas.push({ property: "og:type", content: "website" });
-
-  if (siteName) {
-    metas.push({
-      property: "og:site_name",
-      content: siteName,
-    });
-  }
+  addDefault("og:url", url);
+  addDefault("og:title", title || undefined);
+  addDefault("og:type", "website");
+  addDefault("og:site_name", siteName || undefined);
 
   if (pageMeta.excludePageFromSearch) {
-    metas.push({
-      name: "robots",
-      content: "noindex, nofollow",
-    });
+    metas.push({ name: "robots", content: "noindex, nofollow" });
+  }
+  if (description) {
+    metas.push({ name: "description", content: description });
+    addDefault("og:description", description);
   }
 
-  if (pageMeta.description) {
-    metas.push({
-      name: "description",
-      content: pageMeta.description,
-    });
-    metas.push({
-      property: "og:description",
-      content: pageMeta.description,
-    });
-  }
-
-  if (pageMeta.socialImageAssetName) {
+  if (socialImageAssetName && !customProperties.has("og:image")) {
     const origin = host ? `https://${host}` : "";
-    metas.push({
-      property: "og:image",
-      content: `${origin}${imageLoader({
-        src: `${assetBaseUrl}${pageMeta.socialImageAssetName}`,
-        // Do not transform social image (not enough information do we need to do this)
-        format: "raw",
-      })}`,
+    const src = imageLoader({
+      src: `${assetBaseUrl}${socialImageAssetName}`,
+      format: "raw",
     });
-  } else if (pageMeta.socialImageUrl) {
-    metas.push({
-      property: "og:image",
-      content: pageMeta.socialImageUrl,
-    });
+    metas.push({ property: "og:image", content: origin + src });
+  } else {
+    addDefault("og:image", socialImageUrl || undefined);
   }
 
-  const customProperties = new Set(
-    pageMeta.custom.map((meta) => meta.property)
-  );
-  const pageMetas = metas.filter(
-    (meta) =>
-      meta.property === undefined || !customProperties.has(meta.property)
-  );
-  pageMetas.push(...pageMeta.custom);
-
-  const isTwitterCardSizeDefined = pageMeta.custom.some(
-    (meta) => meta.property === "twitter:card"
-  );
-  if (
-    (pageMeta.socialImageAssetName !== undefined ||
-      pageMeta.socialImageUrl !== undefined) &&
-    isTwitterCardSizeDefined === false
-  ) {
-    pageMetas.push({
-      property: "twitter:card",
-      content: "summary_large_image",
-    });
+  metas.push(...custom);
+  if (socialImageAssetName !== undefined || socialImageUrl !== undefined) {
+    addDefault("twitter:card", "summary_large_image");
   }
 
-  return pageMetas.map((meta, index) => (
+  return metas.map((meta, index) => (
     <PageSettingsHead
       key={`${meta.name ?? meta.property}:${index}`}
       tag="meta"
