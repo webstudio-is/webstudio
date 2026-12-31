@@ -1058,53 +1058,59 @@ test("waits for an active capture before stopping preview resources", async () =
   expect(stop).toHaveBeenCalledOnce();
 });
 
-test("recreates the capture session when the browser configuration changes", async () => {
-  const preview = {
-    status: vi.fn(() => ({
-      url: "http://127.0.0.1:3000/",
-      running: true,
-      mode: "iterative" as const,
-    })),
-    startAndWait: vi.fn(),
-    resolveUrl: vi.fn((path: string) => `http://127.0.0.1:3000${path}`),
-  };
-  const firstClose = vi.fn(async () => undefined);
-  const secondClose = vi.fn(async () => undefined);
-  const createCaptureSession = vi
-    .fn()
-    .mockReturnValueOnce({
-      capture: createCaptureScreenshotMock([]),
-      capturePage: vi.fn(async () => []),
-      close: firstClose,
-    })
-    .mockReturnValueOnce({
-      capture: createCaptureScreenshotMock([]),
-      capturePage: vi.fn(async () => []),
-      close: secondClose,
+test.each([
+  { browser: "chrome" as const },
+  { browser: "chromium" as const, waitForWebGL: "#hero" },
+])(
+  "recreates the capture session when the browser configuration changes to %o",
+  async (options) => {
+    const preview = {
+      status: vi.fn(() => ({
+        url: "http://127.0.0.1:3000/",
+        running: true,
+        mode: "iterative" as const,
+      })),
+      startAndWait: vi.fn(),
+      resolveUrl: vi.fn((path: string) => `http://127.0.0.1:3000${path}`),
+    };
+    const firstClose = vi.fn(async () => undefined);
+    const secondClose = vi.fn(async () => undefined);
+    const createCaptureSession = vi
+      .fn()
+      .mockReturnValueOnce({
+        capture: createCaptureScreenshotMock([]),
+        capturePage: vi.fn(async () => []),
+        close: firstClose,
+      })
+      .mockReturnValueOnce({
+        capture: createCaptureScreenshotMock([]),
+        capturePage: vi.fn(async () => []),
+        close: secondClose,
+      });
+    const handlers = createMcpPreviewHandlers({
+      preview,
+      isStale: () => false,
+      createCaptureSession,
     });
-  const handlers = createMcpPreviewHandlers({
-    preview,
-    isStale: () => false,
-    createCaptureSession,
-  });
 
-  await handlers.captureScreenshot({
-    path: "/one",
-    source: "session",
-    browser: "chromium",
-    viewport: { width: 1440, height: 900 },
-  });
-  await handlers.captureScreenshot({
-    path: "/two",
-    source: "session",
-    browser: "chrome",
-    viewport: { width: 1440, height: 900 },
-  });
+    await handlers.captureScreenshot({
+      path: "/one",
+      source: "session",
+      browser: "chromium",
+      viewport: { width: 1440, height: 900 },
+    });
+    await handlers.captureScreenshot({
+      path: "/two",
+      source: "session",
+      ...options,
+      viewport: { width: 1440, height: 900 },
+    });
 
-  expect(createCaptureSession).toHaveBeenCalledTimes(2);
-  expect(firstClose).toHaveBeenCalledOnce();
-  expect(secondClose).not.toHaveBeenCalled();
-});
+    expect(createCaptureSession).toHaveBeenCalledTimes(2);
+    expect(firstClose).toHaveBeenCalledOnce();
+    expect(secondClose).not.toHaveBeenCalled();
+  }
+);
 
 test("stops the owned preview when browser capture cleanup fails", async () => {
   const preview = {

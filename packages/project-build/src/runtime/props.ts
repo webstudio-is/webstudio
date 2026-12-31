@@ -1,4 +1,9 @@
 import { z } from "zod";
+import { ariaAttributes, attributesByTag } from "@webstudio-is/html-data";
+import {
+  reactPropsToStandardAttributes,
+  showAttribute,
+} from "@webstudio-is/react-sdk";
 import {
   isValidSingleEasingValue,
   parseCssValue,
@@ -23,6 +28,7 @@ import {
   type Instance,
   type Prop,
   type PropMeta,
+  type WsComponentMeta,
 } from "@webstudio-is/sdk";
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 import {
@@ -39,6 +45,7 @@ import {
   throwBuilderValidationError,
   type SemanticValidationIssue,
 } from "./errors";
+import { getElementContentModel } from "./content-model";
 import { replaceTextValue } from "./text-replacement";
 import {
   addExpressionValidationIssues,
@@ -61,6 +68,105 @@ export const showAttributeMeta: PropMeta = {
   defaultValue: true,
   description:
     "Removes the instance from the DOM. Breakpoints have no effect on this setting.",
+};
+
+type Attribute = (typeof ariaAttributes)[number] & { defaultValue?: string };
+
+const attributeToMeta = (attribute: Attribute): PropMeta => {
+  const required = attribute.required ?? false;
+  const description = attribute.description;
+  if (attribute.type === "select") {
+    const options = attribute.options ?? [];
+    return {
+      type: "string",
+      control: options.length > 3 ? "select" : "radio",
+      required,
+      options,
+      description,
+      defaultValue: attribute.defaultValue,
+    };
+  }
+  if (attribute.type === "url") {
+    return { type: "string", control: "url", required, description };
+  }
+  if (attribute.type === "string") {
+    return { type: "string", control: "text", required, description };
+  }
+  if (attribute.type === "number") {
+    return { type: "number", control: "number", required, description };
+  }
+  if (attribute.type === "boolean") {
+    return { type: "boolean", control: "boolean", required, description };
+  }
+  attribute.type satisfies never;
+  throw Error("impossible case");
+};
+
+export const getInitialPropNames = (
+  meta: WsComponentMeta | undefined,
+  instancePropsMetas: Map<string, PropMeta>
+) => {
+  const initialPropNames = new Set<string>();
+  for (const propName of meta?.initialProps ?? []) {
+    const htmlName = reactPropsToStandardAttributes[propName];
+    initialPropNames.add(
+      htmlName && instancePropsMetas.has(htmlName) ? htmlName : propName
+    );
+  }
+  for (const [propName, propMeta] of instancePropsMetas) {
+    if (propName !== showAttribute && propMeta.required) {
+      initialPropNames.add(propName);
+    }
+  }
+  return initialPropNames;
+};
+
+export const getInstancePropsMetas = (
+  meta: WsComponentMeta | undefined,
+  tag: string | undefined,
+  contentModePropNames: Set<string> | undefined
+): Map<string, PropMeta> => {
+  const propsMetas = new Map<Prop["name"], PropMeta>();
+  const addAttributes = (attributes: readonly Attribute[] | undefined) => {
+    if (attributes === undefined) {
+      return;
+    }
+    for (const attribute of [...attributes].reverse()) {
+      const propMeta = attributeToMeta(attribute);
+      propsMetas.set(
+        attribute.name,
+        contentModePropNames?.has(attribute.name)
+          ? { ...propMeta, contentMode: true }
+          : propMeta
+      );
+    }
+  };
+
+  // Build from lowest to highest precedence, then reverse for display order.
+  const element = getElementContentModel(tag);
+  if (tag && element && meta?.htmlAttributes !== "hide") {
+    if (element.categories.includes("html-element")) {
+      addAttributes(ariaAttributes);
+      addAttributes(attributesByTag["*"]);
+    }
+    addAttributes(attributesByTag[tag]);
+  }
+  for (const [name, propMeta] of Object.entries(meta?.props ?? {}).reverse()) {
+    // Component props take precedence over their equivalent HTML attributes.
+    const htmlName = reactPropsToStandardAttributes[name];
+    const description = propsMetas.get(htmlName ?? name)?.description;
+    if (htmlName) {
+      propsMetas.delete(htmlName);
+    }
+    propsMetas.set(
+      name,
+      description && !propMeta.description
+        ? { ...propMeta, description }
+        : propMeta
+    );
+  }
+  propsMetas.set(showAttribute, showAttributeMeta);
+  return new Map(Array.from(propsMetas.entries()).reverse());
 };
 
 export const createPropValue = ({
@@ -294,16 +400,37 @@ const propValueInputVariants = [
   }),
 ] as const;
 
-export const propValueInput = z
-  .discriminatedUnion("type", propValueInputVariants)
-  .describe(
-    'Direct prop value update. Match value to type: use type "string" for fixed text attributes such as placeholder, aria-label, alt, id, class, href, and title; use bind-props for dynamic expressions/resources/actions.'
-  )
-  .superRefine((value, context) => {
+const validatePropExpressions = (
+  value:
+    | Parameters<typeof getPropValueErrors>[0]
+    | { type: "animationTimeline" },
+  context: z.RefinementCtx
+) => {
+  if (value.type !== "animationTimeline") {
     addExpressionValidationIssues(context, getPropValueErrors(value), [
       "value",
     ]);
-  });
+  }
+};
+
+export const propValueInput = z
+  .discriminatedUnion("type", propValueInputVariants)
+  .superRefine(validatePropExpressions);
+
+const propUpdateInput = z
+  .discriminatedUnion("type", [
+    ...propValueInputVariants,
+    z.strictObject({
+      instanceId: propValueBaseInput.instanceId,
+      name: z.literal("action"),
+      type: z.literal("animationTimeline"),
+      value: z.enum(["view", "scroll"]),
+    }),
+  ])
+  .describe(
+    'Direct prop value update. Match value to type: use type "string" for fixed text attributes such as placeholder, aria-label, alt, id, class, href, and title; use bind-props for dynamic expressions/resources/actions.'
+  )
+  .superRefine(validatePropExpressions);
 
 export const dataPropBindingInput = z.discriminatedUnion("type", [
   z.object({
@@ -373,7 +500,7 @@ export const propBindingInput = z
 
 export const propUpdatesInput = z.object({
   updates: z
-    .array(propValueInput)
+    .array(propUpdateInput)
     .min(1)
     .describe(
       'Atomic batch of direct prop updates. Every item must be valid or the batch is rejected; split unrelated updates into smaller batches if you want easier recovery. For textarea placeholder use { "name": "placeholder", "type": "string", "value": "..." }.'
@@ -1239,6 +1366,24 @@ const getJsonLdCodeErrors = (instance: Instance, update: PropValueInput) => {
     .map(({ path, message }) => `JSON-LD ${path}: ${message}`);
 };
 
+export const changeAnimationType = <T extends AnimationAction["type"]>(
+  value: AnimationAction,
+  type: T
+) => {
+  const { axis, isPinned, debug } = value;
+  const animations = value.animations.map(({ timing, ...animation }) => {
+    const { rangeStart: _start, rangeEnd: _end, ...sharedTiming } = timing;
+    return { ...animation, timing: sharedTiming };
+  });
+  return {
+    type,
+    ...(axis === undefined ? {} : { axis }),
+    ...(isPinned === undefined ? {} : { isPinned }),
+    ...(debug === undefined ? {} : { debug }),
+    animations,
+  };
+};
+
 const getAnimationActionIssues = ({
   next,
   existing,
@@ -1413,6 +1558,34 @@ export const updateProps = (
     assertRuntimeInstance(instances, update.instanceId);
     const instance = instances.get(update.instanceId)!;
     assertGenericPropMutationAllowed(instance, update.name);
+    if (update.type === "animationTimeline") {
+      const existing = getPreviousProp(
+        props.values(),
+        update.instanceId,
+        update.name
+      );
+      if (
+        componentMetas.get(instance.component)?.props?.action?.control !==
+          "animationAction" ||
+        (existing && existing.type !== "animationAction")
+      ) {
+        return throwBuilderRuntimeError(
+          "INVALID_INPUT",
+          "Operation input is invalid."
+        );
+      }
+      const current = existing?.value ?? { type: "view", animations: [] };
+      return createPropValue({
+        ...update,
+        id: existing?.id ?? context.createId(),
+        required: existing?.required,
+        type: "animationAction",
+        value:
+          current.type === update.value
+            ? current
+            : changeAnimationType(current, update.value),
+      });
+    }
     const assetError = getPropAssetError({
       instance,
       prop: update,

@@ -364,6 +364,29 @@ describe("prop input creators", () => {
     ).not.toThrow();
   });
 
+  test("accepts timeline switches only as action updates, never as saved prop values", () => {
+    const update = {
+      instanceId: "group",
+      name: "action",
+      type: "animationTimeline",
+      value: "scroll",
+    };
+    expect(propUpdatesInput.parse({ updates: [update] }).updates).toEqual([
+      update,
+    ]);
+    expect(propValueInput.safeParse(update).success).toBe(false);
+    for (const change of [
+      { value: "duration" },
+      { name: "title" },
+      { rename: {} },
+    ]) {
+      expect(
+        propUpdatesInput.safeParse({ updates: [{ ...update, ...change }] })
+          .success
+      ).toBe(false);
+    }
+  });
+
   test("reports malformed prop update batch items by index", () => {
     const result = propUpdatesInput.safeParse({
       updates: [

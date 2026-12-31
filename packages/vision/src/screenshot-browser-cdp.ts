@@ -56,6 +56,7 @@ export type BrowserScreenshotOptions = {
   waitUntil: ScreenshotWaitUntil;
   prepareExpression?: string;
   waitForSelector?: string;
+  waitForWebGL?: string;
   failForSelector?: string;
   waitForFonts?: boolean;
   waitForTimeout: number;
@@ -642,34 +643,138 @@ const navigateAndWaitForLifecycle = async (
   }
 };
 
-const waitForSelector = async (
-  cdp: CdpSession,
-  selector: string,
-  timeout: number,
-  reportedTimeout = timeout
-) => {
-  const deadline = Date.now() + timeout;
+// Installed only on the capture target, before a paused canvas can draw its
+// only frame. Keep the observations off the DOM and scoped to the requested host.
+const observeWebGL = (selector: string) => {
+  const states = new WeakMap<
+    Element,
+    { canvas: HTMLCanvasElement; ready: () => boolean | string }
+  >();
+  const prototype = HTMLCanvasElement.prototype;
+  prototype.getContext = new Proxy(prototype.getContext, {
+    apply(getContext, canvas: HTMLCanvasElement, args) {
+      const context = Reflect.apply(getContext, canvas, args);
+      if (args[0] !== "webgl2") {
+        return context;
+      }
+      const host = canvas.closest(selector);
+      if (!host || states.get(host)?.canvas === canvas) {
+        return context;
+      }
+      const gl = context as WebGL2RenderingContext | null;
+      if (!gl) {
+        states.set(host, { canvas, ready: () => "WEBGL_UNAVAILABLE" });
+        return context;
+      }
+      let frame: boolean | string = false;
+      states.set(host, {
+        canvas,
+        ready() {
+          if (!host.contains(canvas) || gl.isContextLost()) {
+            return "WEBGL_RENDER_FAILED";
+          }
+          return canvas.clientWidth > 0 && canvas.clientHeight > 0 && frame;
+        },
+      });
+      // Check the draw itself. Programs can be unbound after drawing and
+      // intermediate passes may render only into an offscreen framebuffer.
+      const restore: (() => void)[] = [];
+      for (const name of ["drawArrays", "drawElements"] as const) {
+        const original = Object.getOwnPropertyDescriptor(gl, name);
+        const observer = new Proxy(gl[name], {
+          apply(method, receiver, values) {
+            const result = Reflect.apply(method, receiver, values);
+            const count = values[name === "drawArrays" ? 2 : 1];
+            if (
+              frame === false &&
+              count > 0 &&
+              gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING) === null
+            ) {
+              // getError() would consume errors belonging to the page.
+              const program = gl.getParameter(gl.CURRENT_PROGRAM);
+              frame =
+                (program && gl.getProgramParameter(program, gl.LINK_STATUS)) ||
+                "WEBGL_RENDER_FAILED";
+              for (const reset of restore) {
+                reset();
+              }
+            }
+            return result;
+          },
+        });
+        Reflect.set(gl, name, observer);
+        restore.push(() => {
+          if (gl[name] !== observer) {
+            return;
+          }
+          if (original) {
+            Reflect.defineProperty(gl, name, original);
+          } else {
+            Reflect.deleteProperty(gl, name);
+          }
+        });
+      }
+      return context;
+    },
+  });
+  Object.assign(window, {
+    __webstudioWebGLReady(host: Element | null) {
+      host?.scrollIntoView({ block: "center", behavior: "instant" });
+      return host ? (states.get(host)?.ready() ?? false) : false;
+    },
+  });
+};
+
+const waitForSelector = async ({
+  cdp,
+  selector,
+  deadline,
+  reportedTimeout,
+  webgl = false,
+}: {
+  cdp: CdpSession;
+  selector: string;
+  deadline: number;
+  reportedTimeout: number;
+  webgl?: boolean;
+}) => {
+  const element = `document.querySelector(${JSON.stringify(selector)})`;
+  const expression = webgl
+    ? `window.__webstudioWebGLReady(${element})`
+    : `${element} !== null`;
+  const message = webgl
+    ? "WEBGL_FRAME_TIMEOUT"
+    : `Selector ${selector} was not found`;
   while (Date.now() < deadline) {
-    const result = await withDeadline(
-      cdp.send<{ result?: { value?: boolean } }>("Runtime.evaluate", {
-        expression: `document.querySelector(${JSON.stringify(
-          selector
-        )}) !== null`,
+    const { result } = await withDeadline(
+      cdp.send<{ result?: { value?: unknown } }>("Runtime.evaluate", {
+        expression,
         returnByValue: true,
       }),
-      `Selector ${selector} was not found`,
+      message,
       Math.max(1, deadline - Date.now()),
       reportedTimeout
     );
-    if (result.result?.value === true) {
+    if (result?.value === true) {
       return;
+    }
+    if (webgl && result?.value !== false) {
+      const code =
+        result?.value === "WEBGL_UNAVAILABLE"
+          ? "WEBGL_UNAVAILABLE"
+          : "WEBGL_RENDER_FAILED";
+      const message =
+        code === "WEBGL_UNAVAILABLE"
+          ? "WebGL2 is unavailable. Try a Chrome or Chromium browser with hardware acceleration enabled."
+          : "The WebGL canvas failed to render. Check the shader code and inputs.";
+      throw Object.assign(new Error(message), {
+        code,
+        issues: [{ code, path: ["waitForWebGL"], message }],
+      });
     }
     await delay(Math.min(100, Math.max(0, deadline - Date.now())));
   }
-  throw createTimeoutError(
-    `Selector ${selector} was not found`,
-    reportedTimeout
-  );
+  throw createTimeoutError(message, reportedTimeout);
 };
 
 const scrollToUrlFragment = async (
@@ -909,6 +1014,7 @@ const createBrowserLaunchArgs = ({
   height,
   uid,
   disableSandbox,
+  webgl,
   disableDevShmUsage,
 }: {
   userDataDir: string;
@@ -917,9 +1023,10 @@ const createBrowserLaunchArgs = ({
   uid?: number;
   disableSandbox?: boolean;
   disableDevShmUsage?: boolean;
+  webgl: boolean;
 }) => [
   "--headless=new",
-  "--disable-gpu",
+  ...(webgl ? [] : ["--disable-gpu"]),
   "--disable-background-timer-throttling",
   "--disable-backgrounding-occluded-windows",
   "--disable-renderer-backgrounding",
@@ -1770,6 +1877,7 @@ const startBrowserRuntimeOnce = async (
         height: options.height,
         uid: options.uid,
         disableSandbox: options.disableSandbox,
+        webgl: options.waitForWebGL !== undefined,
         disableDevShmUsage,
       })
     );
@@ -2151,6 +2259,11 @@ const capturePageWithBrowserRuntime = async (
           send("Emulation.setFocusEmulationEnabled", { enabled: true }),
           send("Page.setLifecycleEventsEnabled", { enabled: true }),
         ]);
+        if (firstOptions.waitForWebGL !== undefined) {
+          await send("Page.addScriptToEvaluateOnNewDocument", {
+            source: `(${observeWebGL})(${JSON.stringify(firstOptions.waitForWebGL)})`,
+          });
+        }
         const targetSetupMs = Date.now() - setupStartedAt;
         let previousUrl: string | undefined;
         for (const [index, options] of optionsList.entries()) {
@@ -2250,16 +2363,23 @@ const capturePageWithBrowserRuntime = async (
             }
           }
           const readinessStartedAt = Date.now();
+          if (options.waitForWebGL !== undefined) {
+            await waitForSelector({
+              cdp,
+              selector: options.waitForWebGL,
+              deadline,
+              reportedTimeout,
+              webgl: true,
+            });
+          }
           if (options.waitForSelector !== undefined) {
             try {
-              await waitForSelector(
+              await waitForSelector({
                 cdp,
-                options.waitForSelector,
-                getRemainingTimeout(
-                  `Selector ${options.waitForSelector} was not found`
-                ),
-                reportedTimeout
-              );
+                selector: options.waitForSelector,
+                deadline,
+                reportedTimeout,
+              });
             } catch (cause) {
               throw new Error(
                 `Screenshot target did not become ready: ${options.url}\nOutput: ${options.output}`,
@@ -2313,7 +2433,7 @@ const capturePageWithBrowserRuntime = async (
               );
             }
           }
-          if (options.fullPage !== true) {
+          if (options.fullPage !== true && options.waitForWebGL === undefined) {
             await scrollToUrlFragment(
               cdp,
               options.url,
@@ -3394,6 +3514,18 @@ export const createBrowserScreenshotSession = async (
     }
     throw new Error("Browser screenshot retry was exhausted.");
   };
+  // GPU mode belongs to the browser process. A resized batch also shares
+  // one page and installs its observer before the first navigation.
+  const checkWebGL = (captures: readonly BrowserScreenshotOptions[]) => {
+    const selector = captures[0]?.waitForWebGL;
+    if (
+      (selector === undefined) !== (options.waitForWebGL === undefined) ||
+      captures.some((capture) => capture.waitForWebGL !== selector)
+    ) {
+      const code = "WEBGL_CAPTURE_CONFIG_MISMATCH";
+      throw Object.assign(new Error(code), { code });
+    }
+  };
   return {
     async submitForm(submitOptions) {
       if (closed) {
@@ -3409,6 +3541,7 @@ export const createBrowserScreenshotSession = async (
       );
     },
     async capture(captureOptions) {
+      checkWebGL([captureOptions]);
       return await captureWithRestart(
         async (activeRuntime, attemptOptions, deadline) =>
           await captureWithBrowserRuntime(
@@ -3437,6 +3570,7 @@ export const createBrowserScreenshotSession = async (
       if (captureOptions.length === 0) {
         return [];
       }
+      checkWebGL(captureOptions);
       const groups = Array.from(
         { length: Math.min(concurrency, captureOptions.length) },
         () => [] as Array<{ index: number; options: BrowserScreenshotOptions }>

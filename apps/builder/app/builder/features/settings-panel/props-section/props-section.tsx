@@ -3,7 +3,7 @@ import {
   parseShader,
 } from "@webstudio-is/sdk-components-react/shader-options";
 import { getObjectPropOwner } from "@webstudio-is/sdk/runtime";
-import { getShaderNumberProps } from "./shader-number-props";
+import { getShaderNumberProps } from "@webstudio-is/sdk-components-react/shader-preset-options";
 import { ObjectControl } from "./object-control";
 import { ParameterRows, initializeParameter } from "./parameter-rows";
 import { useMemo, useState } from "react";

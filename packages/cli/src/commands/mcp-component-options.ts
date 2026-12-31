@@ -1,3 +1,4 @@
+import { getShaderPresetOptions } from "@webstudio-is/sdk-components-react/shader-preset-options";
 import {
   getShaderEffect,
   parseShader,
@@ -66,7 +67,10 @@ export const createComponentOptionsResolver =
       if (!shader) {
         throw new CliError("COMPONENT_SOURCE_UNAVAILABLE", "");
       }
-      const options = getShaderOptions(shader);
+      const options =
+        "shader" in source
+          ? await getShaderPresetOptions(source.shader, shader)
+          : getShaderOptions(shader);
       if (shader.speed !== undefined) {
         options.speed = { options: [], value: String(shader.speed) };
       }

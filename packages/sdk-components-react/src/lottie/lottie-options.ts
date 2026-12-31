@@ -59,7 +59,7 @@ export const getLottieOptions = (
   player: DotLottie | LightweightPlayer,
   selection?: string
 ): PropOptions => {
-  const options: PropOptions = {};
+  const options: PropOptions = { inputs: { options: [], hidden: true } };
   const manifest = player.manifest;
   if (manifest && manifest.animations.length > 1) {
     options.animationId = {

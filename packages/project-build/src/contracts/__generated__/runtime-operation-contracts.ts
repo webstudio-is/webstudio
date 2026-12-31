@@ -72947,6 +72947,29 @@ export const runtimeOperationContractData = [
                 },
                 required: ["instanceId", "name", "type", "value"],
               },
+              {
+                type: "object",
+                properties: {
+                  instanceId: {
+                    type: "string",
+                    description: "Instance id that owns the prop.",
+                  },
+                  name: {
+                    type: "string",
+                    const: "action",
+                  },
+                  type: {
+                    type: "string",
+                    const: "animationTimeline",
+                  },
+                  value: {
+                    type: "string",
+                    enum: ["view", "scroll"],
+                  },
+                },
+                required: ["instanceId", "name", "type", "value"],
+                additionalProperties: false,
+              },
             ],
             description:
               'Direct prop value update. Match value to type: use type "string" for fixed text attributes such as placeholder, aria-label, alt, id, class, href, and title; use bind-props for dynamic expressions/resources/actions.',

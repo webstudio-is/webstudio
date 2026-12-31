@@ -87,6 +87,11 @@
       "webstudio": "./src/shader-options.ts",
       "types": "./lib/types/shader-options.d.ts",
       "import": "./lib/shader-options.js"
+    },
+    "./shader-preset-options": {
+      "webstudio": "./src/shader-preset-options.ts",
+      "types": "./lib/types/shader-preset-options.d.ts",
+      "import": "./lib/shader-preset-options.js"
     }
   },
   "scripts": {

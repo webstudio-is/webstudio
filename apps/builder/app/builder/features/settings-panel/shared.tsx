@@ -1,27 +1,19 @@
 import { computed } from "nanostores";
 import { type ReactNode, useRef, type ComponentProps } from "react";
-import {
-  ariaAttributes,
-  attributesByTag,
-  elementsByTag,
-} from "@webstudio-is/html-data";
-import {
-  reactPropsToStandardAttributes,
-  showAttribute,
-  standardAttributesToReactProps,
-} from "@webstudio-is/react-sdk";
+import { standardAttributesToReactProps } from "@webstudio-is/react-sdk";
 import {
   type AnimationRename,
   findAvailableVariables,
-  showAttributeMeta,
+  getContentModePropNamesByTag,
+  getInstancePropsMetas,
+  getInitialPropNames,
 } from "@webstudio-is/project-build/runtime";
 import {
   encodeDataSourceVariable,
   SYSTEM_VARIABLE_ID,
   systemParameter,
 } from "@webstudio-is/sdk";
-import { getContentModePropNamesByTag } from "@webstudio-is/project-build/runtime";
-import type { PropMeta, Prop, Asset, WsComponentMeta } from "@webstudio-is/sdk";
+import type { PropMeta, Prop, Asset } from "@webstudio-is/sdk";
 import {
   Label as BaseLabel,
   type NumberField,
@@ -313,113 +305,10 @@ export const humanizeAttribute = (string: string) => {
   );
 };
 
-type Attribute = (typeof ariaAttributes)[number] & { defaultValue?: string };
-
-const attributeToMeta = (attribute: Attribute): PropMeta => {
-  const required = attribute.required ?? false;
-  const description = attribute.description;
-  if (attribute.type === "select") {
-    const options = attribute.options ?? [];
-    return {
-      type: "string",
-      control: options.length > 3 ? "select" : "radio",
-      required,
-      options,
-      description,
-      defaultValue: attribute.defaultValue,
-    };
-  }
-  if (attribute.type === "url") {
-    return { type: "string", control: "url", required, description };
-  }
-  if (attribute.type === "string") {
-    return { type: "string", control: "text", required, description };
-  }
-  if (attribute.type === "number") {
-    return { type: "number", control: "number", required, description };
-  }
-  if (attribute.type === "boolean") {
-    return { type: "boolean", control: "boolean", required, description };
-  }
-  attribute.type satisfies never;
-  throw Error("impossible case");
-};
-
 const $contentModePropNamesByTag = computed(
   [$registeredComponentMetas],
   getContentModePropNamesByTag
 );
-
-const getInitialPropNames = (
-  selectedInstance: ReturnType<typeof $selectedInstance.get>,
-  metas: ReturnType<typeof $registeredComponentMetas.get>,
-  instancePropsMetas: Map<string, PropMeta>
-) => {
-  const initialPropNames = new Set<string>();
-  if (selectedInstance) {
-    const initialProps =
-      metas.get(selectedInstance.component)?.initialProps ?? [];
-    for (const propName of initialProps) {
-      const htmlName = reactPropsToStandardAttributes[propName];
-      initialPropNames.add(
-        htmlName && instancePropsMetas.has(htmlName) ? htmlName : propName
-      );
-    }
-  }
-  for (const [propName, propMeta] of instancePropsMetas) {
-    if (propName !== showAttribute && propMeta.required) {
-      initialPropNames.add(propName);
-    }
-  }
-  return initialPropNames;
-};
-
-const getInstancePropsMetas = (
-  meta: WsComponentMeta | undefined,
-  tag: string | undefined,
-  contentModePropNames: Set<string> | undefined
-): Map<string, PropMeta> => {
-  const propsMetas = new Map<Prop["name"], PropMeta>();
-  const addAttributes = (attributes: readonly Attribute[] | undefined) => {
-    if (attributes === undefined) {
-      return;
-    }
-    for (const attribute of [...attributes].reverse()) {
-      const propMeta = attributeToMeta(attribute);
-      propsMetas.set(
-        attribute.name,
-        contentModePropNames?.has(attribute.name)
-          ? { ...propMeta, contentMode: true }
-          : propMeta
-      );
-    }
-  };
-
-  // Build from lowest to highest precedence, then reverse for display order.
-  if (tag && meta?.htmlAttributes !== "hide") {
-    if (elementsByTag[tag].categories.includes("html-element")) {
-      addAttributes(ariaAttributes);
-      addAttributes(attributesByTag["*"]);
-    }
-    addAttributes(attributesByTag[tag]);
-  }
-  for (const [name, propMeta] of Object.entries(meta?.props ?? {}).reverse()) {
-    // Component props take precedence over their equivalent HTML attributes.
-    const htmlName = reactPropsToStandardAttributes[name];
-    const description = propsMetas.get(htmlName ?? name)?.description;
-    if (htmlName) {
-      propsMetas.delete(htmlName);
-    }
-    propsMetas.set(
-      name,
-      description && !propMeta.description
-        ? { ...propMeta, description }
-        : propMeta
-    );
-  }
-  propsMetas.set(showAttribute, showAttributeMeta);
-  return new Map(Array.from(propsMetas.entries()).reverse());
-};
 
 export const $selectedInstancePropsMetas = computed(
   [
@@ -443,5 +332,6 @@ export const $selectedInstancePropsMetas = computed(
 
 export const $selectedInstanceInitialPropNames = computed(
   [$selectedInstance, $registeredComponentMetas, $selectedInstancePropsMetas],
-  getInitialPropNames
+  (instance, metas, props) =>
+    getInitialPropNames(instance && metas.get(instance.component), props)
 );

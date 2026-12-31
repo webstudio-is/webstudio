@@ -62,15 +62,12 @@ const autonomousCustomElementContentModel: (typeof elementsByTag)[string] = {
   children: ["transparent"],
 };
 
-const getElementContentModel = (tag: undefined | string) => {
+export const getElementContentModel = (tag: undefined | string) => {
   if (tag === undefined) {
     return;
   }
-  const element = elementsByTag[tag] as
-    | (typeof elementsByTag)[string]
-    | undefined;
-  if (element !== undefined) {
-    return element;
+  if (Object.hasOwn(elementsByTag, tag)) {
+    return elementsByTag[tag];
   }
   if (
     reservedCustomElementNames.has(tag) === false &&

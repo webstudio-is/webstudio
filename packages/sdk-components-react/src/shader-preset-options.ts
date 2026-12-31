@@ -1,6 +1,12 @@
-import type { ControlProps } from "../shared";
+import { getShaderOptions, type parseShader } from "./shader-options";
 
-type NumberProps = NonNullable<ControlProps<"number">["numberProps"]>;
+type NumberProps = {
+  min?: number;
+  max?: number;
+  step?: number;
+  increment?: number;
+  percent?: boolean;
+};
 
 // Paper 0.0.84 documents the uniform ranges in shaders/dist/shaders/*.d.ts.
 // Recommendations affect sensitivity only. Do not quantize continuous inputs.
@@ -242,4 +248,21 @@ export const getShaderNumberProps = (shader: string, uniform: string) => {
   const key = uniform.slice(2);
   const props = presets[shader][key] ?? sizing[key];
   return props?.step === 1 ? props : { increment: 0.01, ...props };
+};
+
+export const getShaderPresetOptions = async (
+  name: string,
+  shader: NonNullable<ReturnType<typeof parseShader>>
+) => {
+  const { paperDescriptions } =
+    await import("./__generated__/paper-descriptions");
+  const options = getShaderOptions(shader, undefined, paperDescriptions[name]);
+  for (const [uniform, meta] of Object.entries(
+    options.parameterOverrides.properties ?? {}
+  )) {
+    if (meta.control === "number") {
+      Object.assign(meta, getShaderNumberProps(name, uniform));
+    }
+  }
+  return options;
 };

@@ -15,6 +15,7 @@ import {
   encodeDataVariableId,
   ROOT_INSTANCE_ID,
   rootComponent,
+  type Prop,
   type WsComponentMeta,
 } from "@webstudio-is/sdk";
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
@@ -7836,6 +7837,7 @@ describe("project session mcp adapter", () => {
         browser: "auto",
         waitUntil: "networkidle",
         waitForSelector: "#ready",
+        waitForWebGL: "#hero",
         waitForFonts: false,
         waitForTimeout: 500,
         timeout: 10_000,
@@ -7862,6 +7864,7 @@ describe("project session mcp adapter", () => {
         browserPath: undefined,
         waitUntil: "networkidle",
         waitForSelector: "#ready",
+        waitForWebGL: "#hero",
         waitForFonts: false,
         waitForTimeout: 500,
         timeout: 10_000,
@@ -12616,6 +12619,84 @@ test("reports unsupported source discovery on hosts without a component reader",
   ).rejects.toMatchObject({ code: "UNSUPPORTED_COMPONENT_SOURCE" });
 });
 
+test("MCP switches Animation Group timelines without replacing shared settings", async () => {
+  const mcp = createAnimationMcp();
+  const instanceId = "anim-group";
+  const update = (type: string, value: unknown, id = instanceId) =>
+    mcp.callTool({
+      name: "update-props",
+      input: { updates: [{ instanceId: id, name: "action", type, value }] },
+    });
+  const inspect = async () => {
+    const result = await mcp.callTool({
+      name: "inspect-instance",
+      input: { instanceId, include: ["props"] },
+    });
+    const { props } = result.structuredContent.data as { props: Prop[] };
+    expect(props).toMatchObject([{ name: "action", type: "animationAction" }]);
+    return props[0].value;
+  };
+  await update("animationTimeline", "view");
+  expect(await inspect()).toEqual({ type: "view", animations: [] });
+
+  const percent = { type: "unit", value: 10, unit: "%" };
+  const shared = { axis: "x", isPinned: true, debug: false };
+  const animation = {
+    name: "Fade",
+    keyframeName: "fade",
+    keyframes: [],
+    enabled: [["base", false]],
+    timing: { direction: "reverse", easing: "ease-in" },
+  };
+  for (const [type, next, settings, start, end] of [
+    [
+      "view",
+      "scroll",
+      { subject: "target", insetStart: percent },
+      "entry",
+      "exit",
+    ],
+    ["scroll", "view", { source: "root" }, "start", "end"],
+  ] as const) {
+    const value = {
+      ...shared,
+      type,
+      ...settings,
+      animations: [
+        {
+          ...animation,
+          timing: {
+            ...animation.timing,
+            rangeStart: [start, percent],
+            rangeEnd: [end, percent],
+          },
+        },
+      ],
+    };
+    await update("animationAction", value);
+    await update("animationTimeline", type);
+    expect(await inspect()).toEqual(value);
+    await update("animationTimeline", next);
+    expect(await inspect()).toEqual({
+      ...shared,
+      type: next,
+      animations: [animation],
+    });
+  }
+  const inserted = await mcp.callTool({
+    name: "insert-component",
+    input: { parentInstanceId: instanceId, component: "Video" },
+  });
+  const { rootInstanceIds } = inserted.structuredContent.data as {
+    rootInstanceIds: string[];
+  };
+  await expect(
+    update("animationTimeline", "view", rootInstanceIds[0])
+  ).rejects.toMatchObject({
+    code: "INVALID_INPUT",
+  });
+});
+
 test("MCP rejects duplicate animation names inside a Group without blocking unnamed entries", async () => {
   const adapter = createAnimationMcp();
   const update = (names: string[]) =>
@@ -12670,6 +12751,113 @@ test("keeps saved Video Animation wrappers available outside the picker", () => 
   ).toEqual([legacy, "Video"]);
 });
 
+test("components.get retains discovered uniforms outside the Shader code control", async () => {
+  const mcp = createProjectSessionMcpCore({
+    operations: [],
+    createProjectSession: createSessionFactory(),
+    executeOperation: createExecuteOperation(),
+    resolveComponentOptions: async () => ({
+      parameters: { options: ["u_scale"] },
+      parameterOverrides: {
+        options: [],
+        properties: {
+          u_scale: { type: "number", control: "number", required: false },
+        },
+      },
+      speed: { options: [], value: "0.5" },
+    }),
+  });
+  const result = await mcp.callTool({
+    name: "components.get",
+    input: {
+      component: "Shader",
+      source: { parameters: "{}", code: "uniform float u_scale;" },
+    },
+  });
+  const details = result.structuredContent.data;
+  expect(details).toMatchObject({
+    props: {
+      parameters: { control: "code" },
+      parameterOverrides: { properties: { u_scale: { type: "number" } } },
+      speed: { defaultValue: 0.5 },
+    },
+  });
+  expect(details).toHaveProperty("sourceOptions", {
+    parameters: { options: ["u_scale"] },
+  });
+});
+
+test("components.get keeps initial and declared settings compact and links to all attributes", async () => {
+  const mcp = createAnimationMcp();
+  const details = await mcp.callTool({
+    name: "components.get",
+    input: { component: "Image" },
+  });
+  const image = details.structuredContent.data;
+  expect(image).toMatchObject({
+    props: {
+      src: {
+        control: "file",
+        contentMode: true,
+        description: expect.any(String),
+      },
+      alt: { control: "text", description: expect.any(String) },
+      width: { control: "number", contentMode: false },
+      quality: { type: "number" },
+      "data-ws-show": { control: "boolean" },
+    },
+    moreAttributes: {
+      tool: "components.get",
+      mergeIntoInput: { includeAttributes: true },
+    },
+  });
+  expect(image).not.toHaveProperty("props.aria-label");
+  const full = await mcp.callTool({
+    name: "components.get",
+    input: { component: "Image", includeAttributes: true },
+  });
+  expect(full.structuredContent.data).toMatchObject({
+    props: {
+      src: { control: "file", contentMode: true },
+      "aria-label": { type: "string" },
+    },
+  });
+  expect(full.structuredContent.data).not.toHaveProperty("moreAttributes");
+});
+
+test("components.get resolves native HTML and SVG attributes by tag", async () => {
+  const mcp = createAnimationMcp();
+  const inspect = async (tag: string, includeAttributes = true) =>
+    (
+      await mcp.callTool({
+        name: "components.get",
+        input: { component: "ws:element", tag, includeAttributes },
+      })
+    ).structuredContent.data;
+  expect(await inspect("input")).toMatchObject({
+    props: { type: { control: "select", defaultValue: "text" } },
+  });
+  expect(await inspect("img")).toMatchObject({
+    props: { alt: { contentMode: true } },
+  });
+  const circle = await inspect("circle");
+  expect(circle).toMatchObject({
+    props: { r: { description: expect.any(String) } },
+  });
+  expect(circle).not.toHaveProperty("props.aria-label");
+  expect(await inspect("my-element", false)).toMatchObject({
+    initialProps: expect.arrayContaining(["id", "class"]),
+    props: { id: { type: "string" }, class: { type: "string" } },
+    moreAttributes: { mergeIntoInput: { includeAttributes: true } },
+  });
+  expect(await inspect("my-element")).toHaveProperty("props.aria-label");
+  for (const tag of ["constructor", "font-face"]) {
+    const unknown = await inspect(tag, false);
+    expect(unknown).not.toHaveProperty("props.aria-label");
+    expect(unknown).not.toHaveProperty("moreAttributes");
+  }
+});
+
 test("offers a standalone Video with native playback controls", async () => {
   const panel = flattenBuilderComponentPanelItems(
     listBuilderComponentPanelItems({
@@ -12687,6 +12875,14 @@ test("offers a standalone Video with native playback controls", async () => {
     found: true,
     standaloneInsertable: true,
     hasTemplate: true,
+    props: {
+      controls: { control: "boolean" },
+      loop: { control: "boolean" },
+      muted: { control: "boolean" },
+      autoplay: { control: "boolean" },
+      playsinline: { control: "boolean" },
+    },
+    initialProps: expect.arrayContaining(["autoplay", "playsinline"]),
   });
   expect(getComponentTemplates().get("Video")?.template.props).toEqual(
     expect.arrayContaining([

@@ -1578,14 +1578,17 @@ export const builderRuntimeOperations = [
     }),
     props.propUpdatesInput,
     ({ state, input, context }) => {
-      const warnings = input.updates.flatMap((update, index) =>
-        getScopedPropWarnings({
+      const warnings = input.updates.flatMap((update, index) => {
+        if (update.type !== "expression" && update.type !== "action") {
+          return [];
+        }
+        return getScopedPropWarnings({
           state,
           instanceId: update.instanceId,
           path: ["updates", String(index), "value"],
           prop: update,
-        })
-      );
+        });
+      });
       return withExpressionWarnings(
         props.updateProps(
           state,

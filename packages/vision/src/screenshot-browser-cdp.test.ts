@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import { Buffer } from "node:buffer";
 import { expect, test, vi } from "vitest";
 import {
@@ -46,6 +47,7 @@ class FakeBrowserProcess {
 
 class FakeWebSocket {
   readonly sentMethods: string[] = [];
+  webglStatus: boolean | string = true;
   readonly sentMessages: Array<{
     id: number;
     method: string;
@@ -264,6 +266,14 @@ class FakeWebSocket {
           }),
         0
       );
+      return;
+    }
+    if (
+      message.method === "Runtime.evaluate" &&
+      typeof message.params?.expression === "string" &&
+      message.params.expression.includes("__webstudioWebGLReady")
+    ) {
+      setTimeout(() => respond({ result: { value: this.webglStatus } }), 0);
       return;
     }
     if (
@@ -681,6 +691,7 @@ test("captures through DevTools with lifecycle and selector waits", async () => 
     "/usr/bin/chromium",
     expect.arrayContaining([
       "--headless=new",
+      "--disable-gpu",
       "--disable-background-timer-throttling",
       "--disable-backgrounding-occluded-windows",
       "--disable-renderer-backgrounding",
@@ -728,6 +739,205 @@ test("captures through DevTools with lifecycle and selector waits", async () => 
     recursive: true,
     force: true,
   });
+});
+
+test("observes WebGL before scripts run and only captures after the target draws", async () => {
+  const socket = new FakeWebSocket();
+  const dependencies = createDependencies({
+    browserProcess: new FakeBrowserProcess(),
+    socket,
+  });
+  await captureBrowserScreenshot(
+    {
+      url: "https://example.com/#other",
+      output: "/tmp/current.png",
+      width: 800,
+      height: 600,
+      browserPath: "/usr/bin/chromium",
+      waitUntil: "networkidle",
+      waitForWebGL: "#hero",
+      waitForTimeout: 0,
+      timeout: 1000,
+    },
+    dependencies
+  );
+  expect(vi.mocked(dependencies.spawnBrowser).mock.calls[0][1]).not.toContain(
+    "--disable-gpu"
+  );
+  const start = socket.sentMethods.indexOf(
+    "Page.addScriptToEvaluateOnNewDocument"
+  );
+  expect(start).toBeGreaterThan(-1);
+  expect(start).toBeLessThan(socket.sentMethods.indexOf("Page.navigate"));
+  const wait = socket.sentMessages.findIndex(
+    (message) =>
+      message.method === "Runtime.evaluate" &&
+      String(message.params?.expression).includes("#hero")
+  );
+  expect(wait).toBeGreaterThan(start);
+  expect(wait).toBeLessThan(
+    socket.sentMethods.indexOf("Page.captureScreenshot")
+  );
+
+  expect(
+    socket.sentMessages.some((message) =>
+      String(message.params?.expression).includes("location.hash.slice(1)")
+    )
+  ).toBe(false);
+
+  // Run the two scripts as sent to Chromium. A linked program alone must
+  // never qualify, and another getContext call must not lose a paused frame.
+  const target = { contains: () => true, scrollIntoView: vi.fn() };
+  let framebuffer: object | null = {};
+  let program: object | null = {};
+  const createContext = () => ({
+    drawArrays: vi.fn(),
+    drawElements: vi.fn(),
+    DRAW_FRAMEBUFFER_BINDING: 1,
+    CURRENT_PROGRAM: 2,
+    getParameter: (key: number) => (key === 1 ? framebuffer : program),
+    getProgramParameter: () => true,
+    getError: () => 0,
+    NO_ERROR: 0,
+    isContextLost: () => false,
+  });
+  const gl = createContext();
+  class Canvas {
+    clientWidth = 100;
+    clientHeight = 100;
+    context: typeof gl | null;
+    constructor(context: typeof gl | null) {
+      this.context = context;
+    }
+    closest(selector: string) {
+      return selector === "#hero" ? target : null;
+    }
+    getContext(_type: string) {
+      return this.context;
+    }
+  }
+  const page = {
+    window: {},
+    HTMLCanvasElement: Canvas,
+    document: { querySelector: () => target },
+  };
+  runInNewContext(String(socket.sentMessages[start].params?.source), page);
+  const ready = () =>
+    runInNewContext(String(socket.sentMessages[wait].params?.expression), page);
+  expect(ready()).toBe(false);
+  expect(target.scrollIntoView).toHaveBeenCalled();
+  new Canvas(null).getContext("webgl2");
+  expect(ready()).toBe("WEBGL_UNAVAILABLE");
+  const canvas = new Canvas(gl);
+  canvas.getContext("webgl2");
+  expect(ready()).toBe(false);
+  gl.drawArrays(4, 0, 0);
+  expect(ready()).toBe(false);
+  gl.drawArrays(4, 0, 6);
+  expect.soft(ready()).toBe(false);
+  framebuffer = null;
+  gl.drawArrays(4, 0, 6);
+  program = null;
+  canvas.getContext("webgl2");
+  expect.soft(ready()).toBe(true);
+  gl.isContextLost = () => true;
+  expect(ready()).toBe("WEBGL_RENDER_FAILED");
+  program = {};
+  const unlinked = createContext();
+  unlinked.getProgramParameter = () => false;
+  new Canvas(unlinked).getContext("webgl2");
+  unlinked.drawElements(4, 6, 0, 0);
+  expect(ready()).toBe("WEBGL_RENDER_FAILED");
+  const wrapped = createContext();
+  wrapped.getError = vi.fn().mockReturnValueOnce(1282).mockReturnValue(0);
+  const originalElements = wrapped.drawElements;
+  new Canvas(wrapped).getContext("webgl2");
+  const observed = wrapped.drawArrays;
+  const appDraw = vi.fn((...args: number[]) => observed(...args));
+  wrapped.drawArrays = appDraw;
+  wrapped.drawArrays(4, 0, 6);
+  expect.soft(wrapped.getError()).toBe(1282);
+  expect.soft(wrapped.drawArrays).toBe(appDraw);
+  expect.soft(wrapped.drawElements).toBe(originalElements);
+  program = null;
+  appDraw(4, 0, 6);
+  expect(ready()).toBe(true);
+});
+
+test.each([
+  [
+    "WEBGL_UNAVAILABLE",
+    "WebGL2 is unavailable. Try a Chrome or Chromium browser with hardware acceleration enabled.",
+  ],
+  [
+    "WEBGL_RENDER_FAILED",
+    "The WebGL canvas failed to render. Check the shader code and inputs.",
+  ],
+  [false, undefined],
+] as const)(
+  "does not save a blank screenshot on WebGL status %s",
+  async (status, message) => {
+    const socket = new FakeWebSocket();
+    socket.webglStatus = status;
+    const browserProcess = new FakeBrowserProcess();
+    const dependencies = createDependencies({ browserProcess, socket });
+    const promise = captureBrowserScreenshot(
+      {
+        url: "https://example.com",
+        output: "/tmp/current.png",
+        width: 800,
+        height: 600,
+        browserPath: "/usr/bin/chromium",
+        waitUntil: "networkidle",
+        waitForWebGL: "#hero",
+        waitForTimeout: 0,
+        timeout: 300,
+      },
+      dependencies
+    );
+    await expect(promise).rejects.toMatchObject(
+      status
+        ? {
+            code: status,
+            message,
+            issues: [{ code: status, path: ["waitForWebGL"], message }],
+          }
+        : { code: "SCREENSHOT_TIMEOUT" }
+    );
+    expect(dependencies.writeFile).not.toHaveBeenCalled();
+    expect(socket.close).toHaveBeenCalled();
+    expect(browserProcess.kill).toHaveBeenCalled();
+  }
+);
+
+test("rejects changes to the session GPU setting and mixed WebGL selectors in one batch", async () => {
+  const dependencies = createDependencies();
+  const options = {
+    url: "https://example.com",
+    output: "/tmp/current.png",
+    width: 800,
+    height: 600,
+    browserPath: "/usr/bin/chromium",
+    waitUntil: "networkidle" as const,
+    waitForWebGL: "#hero",
+    waitForTimeout: 0,
+    timeout: 1000,
+  };
+  const session = await createBrowserScreenshotSession(options, dependencies);
+  try {
+    const expected = { code: "WEBGL_CAPTURE_CONFIG_MISMATCH" };
+    await expect
+      .soft(session.capture({ ...options, waitForWebGL: undefined }))
+      .rejects.toMatchObject(expected);
+    await expect
+      .soft(
+        session.capturePage([options, { ...options, waitForWebGL: "#other" }])
+      )
+      .rejects.toMatchObject(expected);
+    expect(dependencies.writeFile).not.toHaveBeenCalled();
+  } finally {
+    await session.close();
+  }
 });
 
 test("reports capture timeout when startup consumes the direct capture budget", async () => {

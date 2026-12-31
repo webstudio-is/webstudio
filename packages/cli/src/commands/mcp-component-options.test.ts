@@ -52,10 +52,8 @@ const projectResponse = (projectId = "project") =>
       }),
     },
   });
-const inspect = (
-  source: unknown,
-  dependencies?: Parameters<typeof createComponentOptionsResolver>[1],
-  component = "Lottie"
+const createComponentMcp = (
+  dependencies?: Parameters<typeof createComponentOptionsResolver>[1]
 ) =>
   createProjectSessionMcpCore({
     operations: [],
@@ -69,7 +67,17 @@ const inspect = (
       connection,
       dependencies
     ),
-  }).callTool({ name: "components.get", input: { component, source } });
+  });
+
+const inspect = (
+  source: unknown,
+  dependencies?: Parameters<typeof createComponentOptionsResolver>[1],
+  component = "Lottie"
+) =>
+  createComponentMcp(dependencies).callTool({
+    name: "components.get",
+    input: { component, source },
+  });
 
 const choices = {
   props: {
@@ -390,6 +398,42 @@ test("cancels the player worker and leaves subsequent archive reads independent"
   ).resolves.toMatchObject({ animationId: { value: "second" } });
 });
 
+test("expanding attributes preserves source settings without echoing the source", async () => {
+  const mcp = createComponentMcp({
+    external: createProtectedResourceFetch({
+      deniedHostnames: [],
+      transport: async () => ({ response: new Response(archive) }),
+    }),
+  });
+  for (const input of [
+    {
+      component: "Lottie",
+      source: {
+        url: "https://public.example/file.lottie",
+        stateMachine: "None",
+      },
+    },
+    { component: "Shader", source: { shader: "Swirl" } },
+  ]) {
+    const result = await mcp.callTool({ name: "components.get", input });
+    const { props, moreAttributes } = result.structuredContent.data as {
+      props: Record<string, unknown>;
+      moreAttributes: { tool: string; mergeIntoInput: Record<string, unknown> };
+    };
+    expect(moreAttributes).toEqual({
+      tool: "components.get",
+      mergeIntoInput: { includeAttributes: true },
+    });
+    const full = await mcp.callTool({
+      name: moreAttributes.tool,
+      input: { ...input, ...moreAttributes.mergeIntoInput },
+    });
+    expect(full.structuredContent.data).toMatchObject({
+      props: { ...props, "aria-label": { type: "string" } },
+    });
+  }
+});
+
 test("discovers dotLottie state machines and typed inputs through MCP", async () => {
   const file = zipSync({
     "manifest.json": strToU8(
@@ -443,7 +487,7 @@ test("discovers dotLottie state machines and typed inputs through MCP", async ()
   expect(legacy.structuredContent.data).toMatchObject({
     props: {
       stateMachine: { defaultValue: "None" },
-      inputs: { properties: {} },
+      inputs: { hidden: true, properties: {} },
       player: {
         description: expect.stringContaining("Selected: Lightweight."),
       },
@@ -537,7 +581,11 @@ test("discovers the built-in shader's real inputs without a renderer", async () 
     props: {
       parameterOverrides: {
         properties: {
-          u_pxSize: { control: "number" },
+          u_pxSize: {
+            control: "number",
+            description: expect.any(String),
+            increment: 0.1,
+          },
           u_shape: {
             control: "select",
             options: expect.arrayContaining(["warp"]),
@@ -549,7 +597,15 @@ test("discovers the built-in shader's real inputs without a renderer", async () 
   });
   const swirl = await inspect({ shader: "Swirl" }, {}, "Shader");
   expect(swirl.structuredContent.data).toMatchObject({
-    props: { speed: { defaultValue: 0.32 } },
+    props: {
+      speed: { defaultValue: 0.32 },
+      parameterOverrides: {
+        properties: {
+          u_bandCount: { min: 0, step: 1 },
+          u_noise: { min: 0, max: 1, percent: true },
+        },
+      },
+    },
   });
   await expect(
     inspect({ shader: "unknown" }, {}, "Shader")

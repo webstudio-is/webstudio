@@ -720,6 +720,8 @@ For `File`, set `src` to a `.frag` asset reference or URL. Keep inputs in `param
 
 For `Inline`, set `code` to a complete GLSL ES 3.00 fragment shader with `#version 300 es`, precision, an `out vec4` and `main()`. Set `parameters` to a JSON string containing the shader inputs. Use `u_resolution` for pixel size and `u_time` for seconds. Bind individual `parameterOverrides` values to expressions. To move through three seconds of shader time, set `speed` to `0` and bind `frame` to `animationGroupOuter.Fade.progress * 3000`. Frame uses milliseconds.
 
+Generate the GLSL and its parameters JSON together. To inspect a still frame, set speed to 0 and frame to the time in milliseconds. After visual verification is approved, call screenshot with the page path and waitForWebGL set to the Shader’s CSS selector, then inspect the PNG.
+
 Commands:
 
 - MCP tool: components.get {"component":"Shader"}
@@ -728,6 +730,8 @@ Commands:
 - MCP tool: update-props {"updates":[{"instanceId":"<shaderInstanceId>","name":"code","type":"string","value":"#version 300 es\nprecision mediump float;\nuniform float amount;\nout vec4 color;\nvoid main() { color = vec4(amount, 0.0, 0.0, 1.0); }"},{"instanceId":"<shaderInstanceId>","name":"parameters","type":"string","value":"{\"amount\":0.5}"}]}
 
 ## Bind a property to a named animation
+
+Use `components.get` to find the property path and `inspect-instance` to check for an existing row. In one `update-props` batch, set `<prop>-<id>-path` to the path with type `"string[]"` and `<prop>-<id>-value` to a fixed value or a read expression. Reuse the row ID when editing. For example, set `parameterOverrides-a-path` to `["amount"]` and `parameterOverrides-a-value` to `animationGroupOuter.Fade.progress` with type `"expression"` and mode `"read"`. To remove the row, delete both props with `delete-props`.
 
 Use `animationGroupOuter.Fade.progress` in a read-only prop or text binding inside a group labeled Animation Group Outer with a named Fade animation. Each animated child has its own values. Slots reset the scope. Other fields are `currentIteration`, `overallProgress` and `playState`. Progress uses a default while browser timing is unavailable, including offscreen. With the default starting iteration, it is 0 for forward and 1 for reverse. For a fractional start with non-linear easing, it is 0 until browser timing is available. Current iteration and overall progress can be undefined; play state defaults to idle. Live easing can take progress outside 0–1.
 
@@ -758,6 +762,7 @@ Commands:
 
 Notes:
 
+- To switch an Animation Group timeline, send `{"instanceId":"GROUP_ID","name":"action","type":"animationTimeline","value":"scroll"}` in `update-props` updates. Use `"view"` to switch back. Changing the timeline keeps animations and shared settings, and clears ranges and timeline-specific settings.
 - Reduced motion: Animation Group entries are off by default under `prefers-reduced-motion: reduce` for duration, scroll, and view timelines. Do not assume automatic fade or motion-property stripping.
 - Check and reuse existing Global Root `@keyframes` with `list-keyframes` first.
 - For a reusable reduced-motion alternative, define a `@keyframes` variant for the existing animation name on a `prefers-reduced-motion:reduce` breakpoint with standard CSS in `update-styles`; it replaces that keyframe definition across all widths for both CSS and Animation Group.

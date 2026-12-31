@@ -5,7 +5,7 @@ import {
   getShaderOptions,
   parseShader,
 } from "@webstudio-is/sdk-components-react/shader-options";
-import { getShaderNumberProps } from "./shader-number-props";
+import { getShaderNumberProps } from "@webstudio-is/sdk-components-react/shader-preset-options";
 
 test("every Paper preset accepts its own numeric defaults", async () => {
   const selector = componentMetas.get("Shader")!.props!.shader;

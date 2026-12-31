@@ -217,9 +217,6 @@ const Player = ({
       return;
     }
     const options = player ? getLottieOptions(player, stateMachine) : {};
-    if (player && !options.inputs) {
-      options.inputs = { options: [], hidden: true };
-    }
     if (playerType === "Lightweight") {
       delete options.stateMachine;
     }

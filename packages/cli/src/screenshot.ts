@@ -645,6 +645,7 @@ type CaptureScreenshotOptions = {
   browserPath?: string;
   waitUntil?: ScreenshotWaitUntil;
   waitForSelector?: string;
+  waitForWebGL?: string;
   waitForFonts?: boolean;
   waitForTimeout?: number;
   timeout?: number;
@@ -699,6 +700,7 @@ const getBrowserScreenshotOptions = (
     uid: dependencies.getuid(),
     waitUntil: options.waitUntil ?? defaultScreenshotWaitUntil,
     waitForSelector: options.waitForSelector,
+    waitForWebGL: options.waitForWebGL,
     waitForFonts: options.waitForFonts,
     waitForTimeout: options.waitForTimeout ?? defaultScreenshotWaitForTimeout,
     timeout,
@@ -1142,6 +1144,7 @@ export const captureScreenshotWithBrowserInstall = async (
     browserPath?: string;
     waitUntil?: ScreenshotWaitUntil;
     waitForSelector?: string;
+    waitForWebGL?: string;
     waitForFonts?: boolean;
     waitForTimeout?: number;
     timeout?: number;
