@@ -1,6 +1,6 @@
 import type { ImageLoader } from "@webstudio-is/image";
 import type { PageMeta } from "@webstudio-is/sdk";
-import { markPageSetting, PageSettingsHead } from "./page-settings-head";
+import { type MetaTag, PageSettingsHead } from "./page-settings-head";
 
 export const PageSettingsMeta = ({
   url,
@@ -17,8 +17,7 @@ export const PageSettingsMeta = ({
   imageLoader: ImageLoader;
   assetBaseUrl: string;
 }) => {
-  const metas: // | { title: string }
-  { property?: string; name?: string; content: string }[] = [];
+  const metas: MetaTag[] = [];
 
   if (url !== undefined) {
     metas.push({
@@ -101,14 +100,11 @@ export const PageSettingsMeta = ({
     });
   }
 
-  return pageMetas.map((meta, index) => {
-    const selector = meta.name
-      ? `meta[name="${meta.name}"]`
-      : `meta[property="${meta.property}"]`;
-    return (
-      <PageSettingsHead key={`${selector}:${index}`} selector={selector}>
-        <meta ref={markPageSetting} {...meta} />
-      </PageSettingsHead>
-    );
-  });
+  return pageMetas.map((meta, index) => (
+    <PageSettingsHead
+      key={`${meta.name ?? meta.property}:${index}`}
+      tag="meta"
+      {...meta}
+    />
+  ));
 };

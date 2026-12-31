@@ -1,6 +1,6 @@
 import { useContext } from "react";
 import { defaultReactSdkContext, ReactSdkContext } from "./context";
-import { markPageSetting, PageSettingsHead } from "./page-settings-head";
+import { PageSettingsHead } from "./page-settings-head";
 
 const isServer = typeof window === "undefined";
 const serverCanonicalContexts = new WeakSet<object>();
@@ -16,9 +16,5 @@ export const PageSettingsCanonicalLink = ({ href }: { href: string }) => {
   if (isServer && serverCanonicalContexts.has(sdkContext)) {
     return null;
   }
-  return (
-    <PageSettingsHead selector='link[rel="canonical"]'>
-      <link ref={markPageSetting} rel="canonical" href={href} />
-    </PageSettingsHead>
-  );
+  return <PageSettingsHead tag="link" rel="canonical" href={href} />;
 };
