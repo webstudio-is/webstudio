@@ -33,15 +33,9 @@ export const getRivePropertyTypes = (options: PropOptions) => {
   return properties;
 };
 
-export const getModelProperties = (
-  options: PropOptions,
-  legacyNumber?: string
-) => {
+export const getModelProperties = (options: PropOptions) => {
   const properties: Record<string, PropMeta> = Object.create(null);
   for (const [path, type] of getRivePropertyTypes(options)) {
-    if (path === legacyNumber) {
-      continue;
-    }
     const keys = path.split("/");
     const name = keys.pop()!;
     let fields = properties;

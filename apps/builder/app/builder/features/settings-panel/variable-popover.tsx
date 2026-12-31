@@ -76,7 +76,7 @@ export const VariablePopoverTrigger = ({
           setOpen(false);
           onOpenChange?.(false);
         } else {
-          formRef.current?.checkValidity();
+          formRef.current?.reportValidity();
           // prevent closing when not all errors are shown to user
         }
       }}
@@ -95,7 +95,6 @@ export const VariablePopoverTrigger = ({
           <VariableEditorDialog
             formRef={formRef}
             variable={variable}
-            isOpen={isOpen}
             onSave={(saved) => {
               saveFailedRef.current = !saved;
             }}

@@ -3,8 +3,9 @@ import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
 import { props } from "./__generated__/rive.props";
 import {
+  animationPlayerProps,
+  stateMachineInputs,
   playerObject,
-  playerProps,
   playerSelect,
   playerSource,
 } from "../player-meta";
@@ -17,9 +18,6 @@ export const meta: WsComponentMeta = {
   contentModel: { category: "instance", children: [] },
   presetStyle: { div },
   initialProps: [
-    "group",
-    "animation",
-    "timeline",
     "src",
     "alt",
     "modelProperties",
@@ -30,40 +28,30 @@ export const meta: WsComponentMeta = {
     "controls",
     "fit",
     "alignment",
-    "number",
-    "value",
-    "startValue",
-    "endValue",
     "renderer",
   ],
   props: {
-    ...props,
-    ...playerProps,
-    modelProperties: playerObject("Model properties"),
-    stateMachineInputs: playerObject("State machine inputs"),
-    group: { ...playerProps.group, label: "Group" },
-    timeline: { ...props.timeline, label: "Timeline" },
-    src: playerSource(".riv"),
-    artboard: playerSelect("Artboard"),
-    stateMachine: playerSelect("State machine"),
-    number: playerSelect("Number"),
-    alt: {
-      ...props.alt,
-      label: "Alt",
-      description: undefined,
-      contentMode: true,
-    },
-    autoplay: { ...props.autoplay, label: "Autoplay", description: undefined },
+    ...animationPlayerProps(props),
+    modelProperties: playerObject(
+      "Model properties",
+      "Change values exposed by the Rive file’s data model."
+    ),
+    stateMachineInputs: stateMachineInputs("State machine inputs"),
+    src: playerSource(".riv", "Choose a .riv file or enter its URL."),
+    artboard: playerSelect(
+      "Artboard",
+      "Choose which artboard to display from the Rive file."
+    ),
     controls: {
       ...props.controls,
       label: "Show playback control",
-      description: undefined,
+      description: "Let visitors pause and resume the animation.",
     },
-    fit: { ...props.fit, label: "Fit" },
-    alignment: { ...props.alignment, label: "Alignment" },
-    value: { ...props.value, label: "Value", description: undefined },
-    startValue: { ...props.startValue, label: "Start value" },
-    endValue: { ...props.endValue, label: "End value" },
+    alignment: {
+      ...props.alignment,
+      label: "Alignment",
+      description: "Position the animation inside the available space.",
+    },
     renderer: {
       label: "Renderer",
       type: "string",

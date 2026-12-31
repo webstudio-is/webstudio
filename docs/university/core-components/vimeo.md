@@ -45,7 +45,7 @@ The Vimeo component contains three child instances visible in the Navigator:
 
 | Sub-component | Description |
 |---|---|
-| **Preview Image** | The thumbnail shown before playback. Replace it with your own image in Settings. |
+| **Preview Image** | The thumbnail shown until the player loads. Replace it with your own image in Settings. |
 | **Spinner** | The loading indicator shown while the video buffers. Hide it via the **Show** toggle in Settings. |
 | **Play Button** | Contains a Box and a Play Icon. Style the Box (background, border-radius, etc.), swap the icon SVG via the HTML Embed inside, or hide the entire button via the **Show** toggle for background video use. |
 ### Modifying the preview image
@@ -59,17 +59,12 @@ The Vimeo component contains three child instances visible in the Navigator:
 
 The Vimeo component comes with several properties that you can use to customize your video player. These properties appear in the Settings panel to the right of the canvas when your Vimeo component is selected.
 
-Here’s how you can use the following properties:&#x20;
-
-<figure><picture><source srcset="../../.gitbook/assets/vimeo-instance-properties-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/vimeo-instance-properties-light.png" alt="Vimeo settings with Background Mode, Loop, and Muted enabled" width="240"></picture></figure>
-
-
 - **Show Preview**\
   Toggle this property on to render the preview image from Vimeo rather than the static image in Webstudio. This property is turned off by default because rendering the Vimeo preview requires making an API call which can slow down the speed of your page.
-- **AutoPlay**\
-  If you enable the “AutoPlay” property, your video will start playing automatically when the player loads.
-- **Background Mode**\
-  When enabled, the “Background Mode” property will hide the Vimeo Player’s controls, loop the embedded video and play it automatically.
+- **Auto Play**\
+  Load the player without waiting for a click. Turn on **Muted** to help browsers allow autoplay. Test in Preview because the design canvas only shows the preview elements.
+- **Show Controls**\
+  Turn this off to hide Vimeo’s playback controls after the player loads. For a background video, also turn on **Auto Play**, **Muted** and **Loop**. **Background Mode** alone does not start the player.
 - **Loop**\
   When enabled, the video will automatically restart when it reaches the end.
 - **Muted**\
@@ -80,8 +75,8 @@ Here’s how you can use the following properties:&#x20;
   If you enable the "Do Not Track" property, the Vimeo Player will not be able to track session data, such as cookies. It is important to note that video statistics, such as the number of views, would also no longer be recorded.
 - **Controls Color**\
   With the "Controls Color" property, you can customize the colors of the Vimeo Player's controls on your site to match your brand identity. This affects the pause button, progress bar, and other player controls.
-- **Lazy Load**\
-  When enabled, the video player loads only when it enters the viewport. This improves initial page load performance, especially on pages with multiple videos or when the video is below the fold.
+- **Loading**\
+  Choose `lazy` to let the browser defer loading the player until it approaches the viewport, or `eager` to load it as soon as Webstudio creates it.
 - **Other Properties**\
   You can customize your Vimeo component further by adding [other properties](https://developer.vimeo.com/player/sdk/embed) that are not listed in the "Properties" section by default.
 
@@ -96,7 +91,7 @@ The Vimeo component includes customizable child instances:
    - Replace the Play Icon's SVG code in the HTML Embed
    - Set icon width/height to 100% for flexible sizing
    - Change the Play Icon's color via typography color on its parent
-   - Hide the Play Button using the "Show" toggle for background video use
+   - Hide the Play Button only after you enable **Auto Play** for a background video
 
 ## Hiding player elements
 
@@ -106,10 +101,10 @@ For background videos or custom player designs, you may want to hide default ele
 2. In Settings, toggle **Show** to off
 3. Repeat for the **Play Button** if desired
 
-This creates a clean video background without visible controls.
+The **Play Button** starts loading the player. Keep it visible when **Auto Play** is off. Hiding this button or the spinner has no effect on Vimeo’s own controls. Use **Show Controls** to change those.
 
 ## Related
 
 - [Vimeo Background Video](vimeo-background-video.md) – Full background video setup
 - [YouTube](youtube.md) – YouTube video embeds
-- [Video Animation](video-animation.md) – Scroll-controlled video
+- [Video](video.md#control-playback-on-scroll) – Control a video file on scroll

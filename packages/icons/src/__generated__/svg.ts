@@ -354,7 +354,7 @@ export const ResetIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1
 
 export const ResourceIcon = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 16 16" width="100%" height="100%" style="display: block;"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" d="M4.667 5.333h4M4.667 8H10M14 8.75V3.5A1.5 1.5 0 0 0 12.5 2h-9A1.5 1.5 0 0 0 2 3.5v9.252c0 .69.56 1.25 1.25 1.25v0H6"/><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" d="M10.45 14.5h-.7a1.75 1.75 0 1 1 0-3.5h.7M12.55 11h.7a1.75 1.75 0 1 1 0 3.5h-.7M10.1 12.75h2.8"/></svg>`;
 
-export const RiveIcon = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 53 56" width="100%" height="100%" style="display: block;"><path fill="currentColor" fill-rule="evenodd" d="M0 3.442c0 1.9 1.558 3.441 3.479 3.441H32.31c3.286 0 5.992 1.004 8.118 3.012 2.126 2.008 3.189 4.589 3.189 7.744 0 2.916-1.063 5.306-3.19 7.17-2.125 1.817-4.831 2.725-8.117 2.725H19.78c-1.922 0-3.48 1.54-3.48 3.442 0 1.9 1.558 3.441 3.48 3.441h13.836l12.466 19.79c.773 1.196 1.86 1.793 3.261 1.793 1.547 0 2.634-.597 3.262-1.793.628-1.242.507-2.557-.362-3.943l-11.09-17.64c2.996-1.338 5.364-3.298 7.103-5.879 1.74-2.629 2.61-5.664 2.61-9.106 0-3.49-.798-6.549-2.392-9.178-1.546-2.63-3.72-4.685-6.523-6.167C39.148.764 35.935 0 32.31 0H3.48C1.558 0 0 1.54 0 3.442z" clip-rule="evenodd"/></svg>`;
+export const RiveIcon = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="-7 -7 67 70" width="100%" height="100%" style="display: block;"><path fill="currentColor" fill-rule="evenodd" d="M0 3.442c0 1.9 1.558 3.441 3.479 3.441H32.31c3.286 0 5.992 1.004 8.118 3.012 2.126 2.008 3.189 4.589 3.189 7.744 0 2.916-1.063 5.306-3.19 7.17-2.125 1.817-4.831 2.725-8.117 2.725H19.78c-1.922 0-3.48 1.54-3.48 3.442 0 1.9 1.558 3.441 3.48 3.441h13.836l12.466 19.79c.773 1.196 1.86 1.793 3.261 1.793 1.547 0 2.634-.597 3.262-1.793.628-1.242.507-2.557-.362-3.943l-11.09-17.64c2.996-1.338 5.364-3.298 7.103-5.879 1.74-2.629 2.61-5.664 2.61-9.106 0-3.49-.798-6.549-2.392-9.178-1.546-2.63-3.72-4.685-6.523-6.167C39.148.764 35.935 0 32.31 0H3.48C1.558 0 0 1.54 0 3.442z" clip-rule="evenodd"/></svg>`;
 
 export const SearchIcon = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 16 16" width="100%" height="100%" style="display: block;"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" d="M7.333 12.667A5.333 5.333 0 1 0 7.333 2a5.333 5.333 0 0 0 0 10.667ZM14 14l-2.867-2.867"/></svg>`;
 
@@ -363,6 +363,21 @@ export const SectionLinkIcon = `<svg xmlns="http://www.w3.org/2000/svg" fill="no
 export const SelectIcon = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 16 16" width="100%" height="100%" style="display: block;"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" d="M13.184 10.33h.149c.736 0 1.332-.597 1.332-1.332V6.332c0-.735-.596-1.332-1.332-1.332H2.667c-.735 0-1.332.597-1.332 1.332v2.666c0 .735.597 1.332 1.333 1.332h10.516Z"/><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" d="m10.078 7.165 1 1 1-1"/></svg>`;
 
 export const SettingsIcon = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 16 16" width="100%" height="100%" style="display: block;"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" d="M9.32 6H1.932M14 10.5H6.5"/><rect width="4" height="4" x="1.932" y="8.534" stroke="currentColor" rx="2"/><rect width="4" height="4" x="10.068" y="4" stroke="currentColor" rx="2"/></svg>`;
+
+/*! icons/shader.svg is adapted from Material Icon Theme.
+
+The MIT License (MIT)
+Copyright (c) 2025 Material Extensions
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+const renderShaderIcon = (id: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" width="100%" height="100%" style="display: block;"><defs><linearGradient id="${id}__c5e6fddc5__shader-mist-base" x1="0" x2="1" y1="0" y2="1"><stop stop-color="currentColor" stop-opacity=".55"/><stop offset="1" stop-color="currentColor" stop-opacity=".23"/></linearGradient><clipPath id="${id}__c5e6fddc5__shader-mist-clip"><use href="#${id}__c5e6fddc5__shader-mist-shape"/></clipPath><filter id="${id}__c5e6fddc5__shader-mist-smoke" width="140%" height="140%" x="-20%" y="-20%"><feTurbulence baseFrequency=".18 .12" numOctaves="2" result="noise" seed="6" type="fractalNoise"/><feDisplacementMap in="SourceGraphic" in2="noise" scale="3.2"/><feGaussianBlur stdDeviation=".6"/></filter><path id="${id}__c5e6fddc5__shader-mist-shape" d="M10.469 17.102a4.083 4.083 0 1 1-8.166 0 4.083 4.083 0 0 1 8.166 0m5.069-9.666a4.083 4.083 0 1 0-5.446 3.296c3.13 1.231 3.867 2.474 3.475 5.828a4.083 4.083 0 1 0 5.446-3.295c-3.13-1.232-3.869-2.475-3.475-5.829"/></defs><use fill="url(#${id}__c5e6fddc5__shader-mist-base)" href="#${id}__c5e6fddc5__shader-mist-shape"/><g stroke="currentColor" stroke-linecap="round" clip-path="url(#${id}__c5e6fddc5__shader-mist-clip)" filter="url(#${id}__c5e6fddc5__shader-mist-smoke)"><path stroke-width="5" d="M4 0c0 5 3 7 8 8s4 2 3 5 1 4 7 6" opacity=".43"/><path stroke-width="2" d="M12 1c-3 3-2 6 2 7s2 3 1 5 2 3 7 3" opacity=".75"/><path stroke-width="3.5" d="M1 12c4 0 4 3 5 5s2 3 4 4" opacity=".5"/></g></svg>`;
+export const ShaderIcon: string = /* @__PURE__ */ renderShaderIcon("icon");
 
 export const ShadowInsetIcon = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 16 16" width="100%" height="100%" style="display: block;"><rect width="13" height="13" x="1.5" y="1.5" stroke="currentColor" rx="6.5"/><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" d="M3.804 7.833a4.196 4.196 0 1 1 8.392 0"/></svg>`;
 
@@ -473,3 +488,10 @@ export const YoutubeIcon = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" 
 export const ZAxisRotateIcon = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 16 17" width="100%" height="100%" style="display: block;"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" d="M14 9.28a5.993 5.993 0 0 1-2.007 3.736 6.04 6.04 0 0 1-7.962-.024 5.98 5.98 0 0 1-.988-7.867A6.025 6.025 0 0 1 6.526 2.69a6.049 6.049 0 0 1 4.23.462 6.01 6.01 0 0 1 2.868 3.129M14 2.53v3.75h-3.766"/></svg>`;
 
 export const ZAxisIcon = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 16 16" width="100%" height="100%" style="display: block;"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" d="M5.636 2.09v8.274h8.275M2.09 13.91l3.546-3.546m-3.547 3.547h3.547m-3.547 0v-3.744"/></svg>`;
+
+export const getIconMarkup = (icon: string, id: string): string => {
+  if (icon === ShaderIcon) {
+    return renderShaderIcon(id.replace(/[^a-zA-Z0-9_-]/g, ""));
+  }
+  return icon;
+};

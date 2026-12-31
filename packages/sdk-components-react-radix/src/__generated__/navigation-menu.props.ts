@@ -1,7 +1,12 @@
 import type { PropMeta } from "@webstudio-is/sdk";
 
 export const propsNavigationMenu: Record<string, PropMeta> = {
-  defaultValue: { required: false, control: "text", type: "string" },
+  defaultValue: {
+    required: false,
+    control: "text",
+    type: "string",
+    description: "Set the value of the menu item to open initially.",
+  },
   delayDuration: {
     description:
       "The duration from when the pointer enters the trigger until the tooltip gets opened.\n@defaultValue 200",
@@ -42,6 +47,11 @@ export const propsNavigationMenuItem: Record<string, PropMeta> = {
   },
 };
 export const propsNavigationMenuLink: Record<string, PropMeta> = {
-  active: { required: false, control: "boolean", type: "boolean" },
+  active: {
+    required: false,
+    control: "boolean",
+    type: "boolean",
+    description: "Mark this link as the current page.",
+  },
 };
 export const propsNavigationMenuTrigger: Record<string, PropMeta> = {};

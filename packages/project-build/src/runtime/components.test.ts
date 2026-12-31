@@ -29,7 +29,6 @@ import {
   insertFragmentInput,
   insertHtml,
 } from "./components";
-import { updateProps } from "./props";
 import { getZodValidationIssues } from "./errors";
 import { getComponentTemplates } from "./component-templates";
 import { createEmptyWebstudioFragment } from "./component-template";
@@ -5080,140 +5079,90 @@ test("generated ID conflicts preserve preflight deep-equal rejection, ROOT_INSTA
   ]);
 });
 
-test("fragment insertion allows a player in the target Group and rejects links across Slots", async () => {
+test("binds player expressions to the target Animation Group on insertion", async () => {
   const parent = {
     ...createParent(),
     component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+    label: "Hero",
   };
-  const state = createState(parent);
-  const insert = async (jsx: string) =>
-    insertFragment(
-      state,
-      {
-        parentInstanceId: parent.id,
-        fragment: await parseWebstudioJsxFragment(jsx),
-      },
-      { createId: createIdFactory() }
-    );
-  const valid = await insert('<div><Lottie group="parent" /></div>');
-  expect(getAddedValues<Prop>(valid, "props")).toContainEqual(
-    expect.objectContaining({ name: "group", value: parent.id })
+  const mutation = insertFragment(
+    createState(parent),
+    {
+      parentInstanceId: parent.id,
+      fragment: await parseWebstudioJsxFragment(
+        "<div><Lottie progress={expression`hero.Intro.progress`} isPaused={expression`hero.Outro.progress >= 1`}/></div>"
+      ),
+    },
+    { createId: createIdFactory() }
   );
-  await expect(
-    insert('<Slot><Lottie group="parent" /></Slot>')
-  ).rejects.toThrow(
-    "Choose an Animation Group above the player without crossing a Slot."
+  const group = encodeDataVariableId("$animation$" + parent.id);
+  expect(getAddedValues<Prop>(mutation, "props")).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: "expression",
+        name: "progress",
+        value: group + ".Intro.progress",
+      }),
+      expect.objectContaining({
+        type: "expression",
+        name: "isPaused",
+        value: group + ".Outro.progress >= 1",
+      }),
+    ])
   );
 });
 
-test.each([
-  ["parent", "Intro"],
-  ["nearest", ""],
-])(
-  "fragment players keep their default selection after reordering %s",
-  async (group, first) => {
-    const parent = {
-      ...createParent(),
-      component: "@webstudio-is/sdk-components-animation:AnimateChildren",
-    };
-    const state = createState(parent);
-    const action = (names: string[]) => ({
-      type: "view" as const,
-      animations: names.map((name) => ({ name, timing: {}, keyframes: [] })),
-    });
-    state.props.set("action", {
-      type: "animationAction",
-      name: "action",
-      id: "action",
-      instanceId: parent.id,
-      value: action([first, "Outro"]),
-    });
-    const createId = createIdFactory();
-    const inserted = insertFragment(
-      state,
-      {
-        parentInstanceId: parent.id,
-        fragment: await parseWebstudioJsxFragment(
-          `<div><Lottie group="${group}" /><Video group="${group}" animation="Outro" /></div>`
-        ),
-      },
-      { createId }
-    );
-    const next = applyBuilderPatchTransactions(state, [
-      { id: "insert", payload: inserted.payload },
-    ]).state;
-    const selected = first || "1";
-    expect(next.props?.get("action")?.value).toEqual(
-      action([selected, "Outro"])
-    );
-    expect(state.props.get("action")?.value).toEqual(action([first, "Outro"]));
-    const reorder = updateProps(
-      next,
-      {
-        updates: [
-          {
-            type: "animationAction",
-            name: "action",
-            instanceId: parent.id,
-            value: action(["Outro", selected]),
-          },
-        ],
-      },
-      { createId }
-    );
-    const final = applyBuilderPatchTransactions(next, [
-      { id: "reorder", payload: reorder.payload },
-    ]).state;
-    expect(
-      [...final.props!.values()]
-        .filter((prop) => prop.name === "animation")
-        .map((prop) => [
-          final.instances!.get(prop.instanceId)?.component,
-          prop.value,
-        ])
-        .sort()
-    ).toEqual([
-      ["Lottie", selected],
-      ["Video", "Outro"],
-    ]);
-  }
-);
-
-test("names the selected entry when its Group and players arrive in the same fragment", async () => {
+test("remaps a Video progress binding when its group is copied with it", async () => {
   const parent = createParent();
-  const state = createState(parent);
-  const fragment =
-    await parseWebstudioJsxFragment(`<AnimateChildren action={{type:"view",animations:[{timing:{},keyframes:[]},{name:"Outro",timing:{},keyframes:[]}]}}>
- <div><Lottie group="nearest"/><Video group="nearest" animation="Outro"/></div>
- </AnimateChildren>`);
-  const inserted = insertFragment(
-    state,
+  const fragment = await parseWebstudioJsxFragment(
+    "<AnimateChildren><div><Video progress={expression`hero.Intro.progress`}/></div></AnimateChildren>"
+  );
+  const original = fragment.instances[0];
+  const progress = fragment.props.find((prop) => prop.name === "progress")!;
+  progress.value =
+    encodeDataVariableId("$animation$" + original.id) + ".Intro.progress";
+  const mutation = insertFragment(
+    createState(parent),
     { parentInstanceId: parent.id, fragment },
     { createId: createIdFactory() }
   );
-  const next = applyBuilderPatchTransactions(state, [
-    { id: "insert", payload: inserted.payload },
-  ]).state;
-  const props = [...next.props!.values()];
-  const action = props.find((prop) => prop.type === "animationAction");
-  expect(
-    action?.type === "animationAction" &&
-      action.value.animations.map((entry) => entry.name)
-  ).toEqual(["1", "Outro"]);
-  expect(
-    props
-      .filter((prop) => prop.name === "animation")
-      .map((prop) => [
-        next.instances!.get(prop.instanceId)?.component,
-        prop.value,
-      ])
-      .sort()
-  ).toEqual([
-    ["Lottie", "1"],
-    ["Video", "Outro"],
-  ]);
-  const source = fragment.props.find((prop) => prop.type === "animationAction");
-  expect(
-    source?.type === "animationAction" && source.value.animations[0].name
-  ).toBeUndefined();
+  const group = getAddedValues<Instance>(mutation, "instances").find(
+    (instance) => instance.component === original.component
+  )!;
+  expect(group.id).not.toBe(original.id);
+  expect(getAddedValues<Prop>(mutation, "props")).toContainEqual(
+    expect.objectContaining({
+      type: "expression",
+      name: "progress",
+      value: encodeDataVariableId("$animation$" + group.id) + ".Intro.progress",
+    })
+  );
+});
+
+test("keeps the Video Animation wrapper and timeline setting in existing fragments", async () => {
+  const parent = createParent();
+  const fragment = await parseWebstudioJsxFragment(
+    "<AnimateChildren><VideoAnimation timeline={true}><Video /></VideoAnimation></AnimateChildren>"
+  );
+  const mutation = insertFragment(
+    createState(parent),
+    { parentInstanceId: parent.id, fragment },
+    { createId: createIdFactory() }
+  );
+  const instances = getAddedValues<Instance>(mutation, "instances");
+  const wrapper = instances.find(
+    (instance) =>
+      instance.component ===
+      "@webstudio-is/sdk-components-animation:VideoAnimation"
+  )!;
+  const video = instances.find((instance) => instance.component === "Video")!;
+  expect(wrapper.children).toEqual([{ type: "id", value: video.id }]);
+  expect(getAddedValues<Prop>(mutation, "props")).toContainEqual(
+    expect.objectContaining({
+      instanceId: wrapper.id,
+      name: "timeline",
+      type: "boolean",
+      value: true,
+    })
+  );
 });

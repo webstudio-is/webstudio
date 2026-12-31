@@ -270,7 +270,7 @@ export const Section = () => {
         </SectionTitle>
       }
     >
-      {activePanels.length > 0 && (
+      {!unavailable && activePanels.length > 0 && (
         <InteractiveListArrowFocus>
           <Flex direction="column">
             {activePanels.map((panel, index) => (

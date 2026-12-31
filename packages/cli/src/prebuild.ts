@@ -19,6 +19,7 @@ import { log, spinner } from "@clack/prompts";
 import merge from "deepmerge";
 import deepEqual from "fast-deep-equal";
 import {
+  createAnimationBindingPolicy,
   generateManagedFormComponent,
   type PublishedContentBlock,
   type Params,
@@ -1856,6 +1857,7 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
       "useResource",
       "useVariableState",
       "formatManagedFormErrors",
+      "AnimationBindings",
       "Page",
       "_props",
     ]);
@@ -1997,9 +1999,10 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
       })
     );
     const usedRuntimeHelpers = new Set<
-      "renderText" | "formatManagedFormErrors"
+      "renderText" | "formatManagedFormErrors" | "AnimationBindings"
     >();
     const pageComponent = generateManagedFormComponent({
+      policy: createAnimationBindingPolicy({ instances, props, scope }),
       usedRuntimeHelpers,
       scope,
       name: "Page",
@@ -2029,6 +2032,11 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
       tagsOverrides: framework.tags,
       publishedContentBlocks: pageData.publishedContentBlocks,
     });
+
+    if (usedRuntimeHelpers.has("AnimationBindings")) {
+      importsString +=
+        'import { AnimationBindings } from "@webstudio-is/sdk-components-react/player-progress";\n';
+    }
 
     const projectMeta = siteData.build.projectSettings?.meta ?? pages.meta;
     // The generated contactEmail export serves only saved Webhook Forms.

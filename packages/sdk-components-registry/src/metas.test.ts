@@ -1,65 +1,37 @@
 import { expect, test } from "vitest";
-import { componentMetas, getAncestorReferenceMeta } from "./metas";
+import { componentMetas } from "./metas";
+import { animationComponentNamespace } from "./shared";
 
-test("resolves animation references only for declared object rows", () => {
-  for (const [component, namespace] of [
-    ["Lottie", "slots"],
-    ["Lottie", "inputs"],
-    ["Rive", "modelProperties"],
-    ["Rive", "stateMachineInputs"],
-  ]) {
-    const prefix = namespace + "-a-b_C3-";
-    expect(
-      getAncestorReferenceMeta(component, prefix + "group")?.selectionProp
-    ).toBe(prefix + "animation");
-    expect(
-      getAncestorReferenceMeta(component, prefix + "group", "nearest")
-    ).toBeUndefined();
-    expect(getAncestorReferenceMeta(component, "data-x-group")).toBeUndefined();
-  }
-  expect(getAncestorReferenceMeta("Video", "group")?.selectionProp).toBe(
-    "animation"
-  );
-  expect(getAncestorReferenceMeta("Video", "slots-a-group")).toBeUndefined();
-  expect(getAncestorReferenceMeta("Rive", "rive-a-group")).toBeUndefined();
-});
-
-test("uses the most specific object declaring both row fields and respects direct props", () => {
-  const video = componentMetas.get("Video")!;
-  const object = {
-    type: "object",
-    control: "object",
-    required: false,
-    properties: {},
-  } as const;
-  componentMetas.set("Example", {
-    ...video,
-    props: {
-      group: video.props!.group,
-      settings: { ...object, rowFields: ["group", "animation"] },
-      "settings-other": { ...object, rowFields: ["group"] },
-      "settings-a-group": { type: "string", control: "text", required: false },
-      "settings-c-animation": {
-        type: "string",
-        control: "text",
-        required: false,
-      },
-    },
+test("registers playback controls on each player and keeps Timeline on Video Animation", () => {
+  expect(componentMetas.get("Video")?.props).toMatchObject({
+    progress: { type: "number" },
+    paused: { type: "boolean" },
   });
-  try {
-    expect(
-      getAncestorReferenceMeta("Example", "settings-b-group")?.selectionProp
-    ).toBe("settings-b-animation");
-    expect(
-      getAncestorReferenceMeta("Example", "settings-other-b-group")
-    ).toBeUndefined();
-    expect(
-      getAncestorReferenceMeta("Example", "settings-a-group")
-    ).toBeUndefined();
-    expect(
-      getAncestorReferenceMeta("Example", "settings-c-group")
-    ).toBeUndefined();
-  } finally {
-    componentMetas.delete("Example");
+  expect(componentMetas.get("Lottie")?.props).toMatchObject({
+    progress: { type: "number" },
+    isPaused: { type: "boolean" },
+    animationId: { control: "select" },
+    inputs: { control: "object" },
+    slots: { control: "object" },
+  });
+  expect(componentMetas.get("Rive")?.props).toMatchObject({
+    modelProperties: { control: "object" },
+    stateMachineInputs: { control: "object" },
+  });
+  expect(componentMetas.get("Shader")?.props).toMatchObject({
+    frame: { type: "number" },
+    parameterOverrides: { control: "object" },
+  });
+  for (const name of ["Video", "Lottie", "Rive", "Shader"]) {
+    const props = componentMetas.get(name)!.props!;
+    for (const field of ["group", "animation", "timeline"]) {
+      expect(props).not.toHaveProperty(field);
+    }
   }
+  expect(
+    componentMetas.get(`${animationComponentNamespace}:VideoAnimation`)
+  ).toMatchObject({
+    deprecated: true,
+    props: { timeline: { type: "boolean" } },
+  });
 });

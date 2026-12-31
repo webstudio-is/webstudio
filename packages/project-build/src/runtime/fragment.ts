@@ -1,4 +1,3 @@
-import { getAncestorReference } from "./ancestor-reference";
 // Fragment utilities own extracting, copying, and conflict-checking portable
 // Webstudio fragments. Put serialization-style instance subtree cloning and
 // fragment asset/style/data remapping here, not live tree placement decisions.
@@ -24,7 +23,10 @@ import {
 } from "@webstudio-is/css-engine";
 import { produce } from "immer";
 import {
+  SYSTEM_VARIABLE_ID,
   addStyleSourceId,
+  getAnimationParameter,
+  animationVariableId,
   collectKeyframeNamesInAnimationAction,
   createId,
   renameKeyframeNamesInAnimationAction,
@@ -56,13 +58,18 @@ import {
 } from "@webstudio-is/sdk";
 
 import {
+  findAvailableVariables,
   mapResourceExpressionsMutable,
   replaceDataSourcesInExpression,
   restoreExpressionVariables,
   unsetExpressionVariables,
 } from "./data";
 import { cloneInstanceWithNewIds } from "./instances";
-import { clonePropForInstance, listPropExpressions } from "./props";
+import {
+  clonePropForInstance,
+  isReadOnlyBindingVariable,
+  listPropExpressions,
+} from "./props";
 import {
   addExpressionValidationIssues,
   getExpressionErrorMessages,
@@ -370,6 +377,7 @@ export const webstudioFragmentMutationInput = webstudioFragment.superRefine(
       const errors = getExpressionErrorMessages({
         expression: entry.expression,
         allowAssignment: entry.allowAssignment,
+        isReadOnly: isReadOnlyBindingVariable,
         availableVariables: new Set(entry.variables),
       });
       addExpressionValidationIssues(context, errors, entry.path);
@@ -543,6 +551,7 @@ export const extractWebstudioFragment = (
   const fragmentDataSources: DataSources = new Map();
   const fragmentResourceIds = new Set<Resource["id"]>();
   const unsetNameById = new Map<DataSource["id"], DataSource["name"]>();
+  const externalDataSources: DataSources = new Map();
   const unsetVariables = options.unsetVariables ?? new Set();
   for (const dataSource of dataSources.values()) {
     if (
@@ -559,7 +568,24 @@ export const extractWebstudioFragment = (
         }
       }
     } else {
+      externalDataSources.set(dataSource.id, dataSource);
       unsetNameById.set(dataSource.id, dataSource.name);
+    }
+  }
+
+  for (const parameter of findAvailableVariables({
+    instances,
+    // Resolve external names at the insertion boundary. Variables in the
+    // copied subtree travel by ID and must not change these aliases.
+    dataSources: externalDataSources,
+    startingInstanceId: rootInstanceId,
+  })) {
+    if (
+      parameter.type === "parameter" &&
+      !dataSources.has(parameter.id) &&
+      parameter.id !== SYSTEM_VARIABLE_ID
+    ) {
+      unsetNameById.set(parameter.id, parameter.name);
     }
   }
 
@@ -1053,6 +1079,13 @@ export const insertWebstudioFragmentCopy = ({
     newInstanceIds.set(ROOT_INSTANCE_ID, ROOT_INSTANCE_ID);
   }
 
+  for (const instance of fragment.instances) {
+    const parameter = getAnimationParameter(instance);
+    const newId = newInstanceIds.get(instance.id);
+    if (parameter && newId) {
+      newDataSourceIds.set(parameter.id, animationVariableId(newId));
+    }
+  }
   const maskedIdByName = new Map<DataSource["name"], DataSource["id"]>();
   for (const dataSource of availableVariables) {
     maskedIdByName.set(dataSource.name, dataSource.id);
@@ -1112,7 +1145,6 @@ export const insertWebstudioFragmentCopy = ({
     ) {
       continue;
     }
-    const remapAncestor = getAncestorReference(prop, fragmentInstances);
     const isResourceFormAction =
       prop.name === "action" &&
       fragmentInstances.get(prop.instanceId)?.component === "ResourceForm";
@@ -1121,9 +1153,6 @@ export const insertWebstudioFragmentCopy = ({
       propId: createId(),
       instanceId: newInstanceIds.get(prop.instanceId) ?? prop.instanceId,
     });
-    if (remapAncestor && prop.type === "string") {
-      prop.value = newInstanceIds.get(prop.value) ?? prop.value;
-    }
     if (prop.type === "expression") {
       prop.value = restoreExpressionVariables({
         expression: prop.value,

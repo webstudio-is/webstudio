@@ -6,6 +6,7 @@ const INITIAL_DATE_STRING = "dateTime attribute is not set";
 const INVALID_DATE_STRING = "";
 
 type XmlTimeProps = {
+  /** Choose the date alone or the full date and time in UTC. */
   dateStyle?: "long" | "short";
   datetime: string;
 };

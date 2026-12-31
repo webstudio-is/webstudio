@@ -2,7 +2,7 @@ import type { ReactNode, RefObject } from "react";
 import {
   DialogTitle,
   Flex,
-  ScrollArea,
+  Box,
   SplitView,
   theme,
 } from "@webstudio-is/design-system";
@@ -12,6 +12,7 @@ export const VariableEditorLayout = ({
   onSubmit,
   disabled,
   commonFields,
+  trailingFields,
   fields,
   preview,
   title,
@@ -21,6 +22,7 @@ export const VariableEditorLayout = ({
   onSubmit: (formData: FormData) => void;
   disabled: boolean;
   commonFields: ReactNode;
+  trailingFields?: ReactNode;
   fields: ReactNode;
   preview: ReactNode;
   title: string;
@@ -33,7 +35,7 @@ export const VariableEditorLayout = ({
       minimumEndSize={240}
       separatorLabel="Resize variable configuration"
       start={
-        <ScrollArea css={{ display: "flex", flexDirection: "column" }}>
+        <Box css={{ overflow: "hidden auto", minHeight: 0 }}>
           <form
             ref={formRef}
             noValidate={true}
@@ -56,10 +58,11 @@ export const VariableEditorLayout = ({
               >
                 {commonFields}
                 {fields}
+                {trailingFields}
               </Flex>
             </fieldset>
           </form>
-        </ScrollArea>
+        </Box>
       }
       end={preview}
     />

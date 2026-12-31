@@ -55,7 +55,7 @@ jobs:
           )
         )
       )
-    timeout-minutes: 15
+    timeout-minutes: 35
     runs-on: ubuntu-24.04
     environment:
       name: development
@@ -106,6 +106,9 @@ jobs:
 
       - name: Compare portable stories
         env:
+          # Diff workers already run Tesseract in parallel for both images.
+          OMP_THREAD_LIMIT: "1"
+          NODE_OPTIONS: --max-old-space-size=6144
           BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main' }}
           APPROVE_VISUAL_CHANGES: ${{ github.event_name == 'push' || (github.event.action == 'labeled' && github.event.label.name == 'visual-change-approved') }}
         run: |

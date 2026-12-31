@@ -18,7 +18,7 @@ import {
   PanelTabsContent,
   PanelTabsList,
   PanelTabsTrigger,
-  ScrollAreaNative,
+  Box,
   SectionTitle,
   Separator,
   Text,
@@ -108,7 +108,7 @@ const FindingList = ({
   issuesOmitted?: number;
   publishBuildIds: string[];
 }) => (
-  <ScrollAreaNative css={{ height: "100%" }}>
+  <Box css={{ overflow: "auto", height: "100%" }}>
     <PanelContent as={Flex} direction="column" gap={3}>
       {findings.map((finding, index) => (
         <Fragment key={`${finding.severity}-${index}`}>
@@ -180,7 +180,7 @@ const FindingList = ({
         <Text color="subtle">{issuesOmitted} more issues not shown.</Text>
       )}
     </PanelContent>
-  </ScrollAreaNative>
+  </Box>
 );
 
 const SessionPublishEntry = ({
@@ -307,7 +307,7 @@ const SessionPublishList = ({
     }
   }, [canViewPublishLogs, items, onLoadLog]);
   return (
-    <ScrollAreaNative css={{ height: "100%" }}>
+    <Box css={{ overflow: "auto", height: "100%" }}>
       <PanelContent as={Flex} direction="column" gap={3}>
         {!canViewPublishLogs && (
           <PanelBanner variant="info" role="note">
@@ -326,7 +326,7 @@ const SessionPublishList = ({
           />
         ))}
       </PanelContent>
-    </ScrollAreaNative>
+    </Box>
   );
 };
 

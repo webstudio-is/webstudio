@@ -442,6 +442,7 @@ const instanceInspectInput = z.object({
         "props",
         "styles",
         "bindings",
+        "variables",
         "children",
         "sources",
         "ancestors",
@@ -1236,6 +1237,9 @@ export const builderRuntimeOperations = [
     "instances.inspect",
     api("inspect-instance", "inspectInstance"),
     readContract([
+      "pages",
+      "dataSources",
+      "resources",
       "instances",
       "props",
       "styles",
@@ -1395,7 +1399,7 @@ export const builderRuntimeOperations = [
     "slots.extract",
     api("extract-slot", "extractSharedSlot"),
     mutationContract({
-      readNamespaces: ["instances", "props"],
+      readNamespaces: ["instances", "props", "dataSources"],
       writeNamespaces: ["instances", "props"],
     }),
     slot.extractSharedSlotInput,
@@ -1570,18 +1574,21 @@ export const builderRuntimeOperations = [
     api("update-props", "updateProps", "edit"),
     mutationContract({
       readNamespaces: ["instances", "props", "dataSources", "assets"],
-      writeNamespaces: ["props"],
+      writeNamespaces: ["props", "instances"],
     }),
     props.propUpdatesInput,
     ({ state, input, context }) => {
-      const warnings = input.updates.flatMap((update, index) =>
-        getScopedPropWarnings({
+      const warnings = input.updates.flatMap((update, index) => {
+        if (update.type !== "expression" && update.type !== "action") {
+          return [];
+        }
+        return getScopedPropWarnings({
           state,
           instanceId: update.instanceId,
           path: ["updates", String(index), "value"],
           prop: update,
-        })
-      );
+        });
+      });
       return withExpressionWarnings(
         props.updateProps(
           state,
@@ -1614,7 +1621,7 @@ export const builderRuntimeOperations = [
       retryOnConflict: true,
     }),
     props.replacePropTextInput,
-    ({ state, input, context }) => props.replacePropText(state, input, context)
+    ({ state, input }) => props.replacePropText(state, input)
   ),
   runtimeOperation(
     "instances.deleteProps",

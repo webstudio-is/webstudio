@@ -1,5 +1,5 @@
-import { useId, useState } from "react";
-import { InputField, Tooltip } from "@webstudio-is/design-system";
+import { useEffect, useId, useRef, useState } from "react";
+import { NumberField, Tooltip } from "@webstudio-is/design-system";
 import { useDraftValue } from "~/builder/shared/use-draft-value";
 import { BindableExpressionControl } from "~/builder/shared/bindable-expression";
 import {
@@ -10,17 +10,26 @@ import {
 import { PropertyLabel } from "../property-label";
 import { useBindableControl } from "./use-bindable-control";
 
+// Shift the shortest decimal representation so 0.29 displays as 29, not 28.999999999999996.
+const shiftDecimal = (value: number, places: number) => {
+  const [digits, exponent] = value.toExponential().split("e");
+  return Number(`${digits}e${Number(exponent) + places}`);
+};
+
 export const NumberControl = ({
+  instanceId,
   meta,
   prop,
   propName,
   computedValue,
   onChange,
-  renderInput,
-}: ControlProps<"number"> & {
-  renderInput?: (id: string, readOnly: boolean) => React.ReactElement;
-}) => {
+  onNumberPreview,
+  previewScope,
+  numberProps,
+}: ControlProps<"number">) => {
   const id = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const activePreview = useRef<typeof onNumberPreview>();
 
   const [isInvalid, setIsInvalid] = useState(false);
   const number = Number(computedValue);
@@ -28,8 +37,21 @@ export const NumberControl = ({
     boundExpression: prop?.type === "expression" ? prop : undefined,
     fallbackExpression: JSON.stringify(computedValue),
   });
-  const localValue = useDraftValue(
-    Number.isNaN(number) ? "" : number,
+  useEffect(
+    () => () => {
+      activePreview.current?.(undefined);
+      activePreview.current = undefined;
+    },
+    [
+      instanceId,
+      propName,
+      previewScope,
+      number,
+      binding.bindingState.overwritable,
+    ]
+  );
+  const localValue = useDraftValue<number | "">(
+    Number.isFinite(number) ? number : "",
     (value) => {
       if (binding.bindingState.overwritable === false) {
         return;
@@ -44,6 +66,12 @@ export const NumberControl = ({
   );
 
   const label = humanizeAttribute(meta.label || propName);
+  const { percent, min, max, increment, step } = numberProps ?? {};
+  const display = (value?: number) =>
+    percent && value !== undefined ? shiftDecimal(value, 2) : value;
+  const stored = (value: number | "") =>
+    percent && value !== "" ? shiftDecimal(value, -2) : value;
+  const shown = localValue.value === "" ? "" : display(localValue.value)!;
   return (
     <ResponsiveLayout
       label={
@@ -74,43 +102,61 @@ export const NumberControl = ({
             value: Number.isNaN(number) ? 0 : number,
           });
         }}
-        renderControl={({ readOnly }) =>
-          renderInput ? (
-            renderInput(id, Boolean(readOnly))
-          ) : (
-            <Tooltip
-              content={binding.fieldError ?? ""}
-              open={binding.fieldError === undefined ? false : undefined}
-            >
-              <InputField
-                id={id}
-                disabled={readOnly}
-                type="number"
-                value={localValue.value}
-                color={
-                  isInvalid || binding.fieldError !== undefined
-                    ? "error"
-                    : undefined
-                }
-                aria-invalid={
-                  isInvalid || binding.fieldError !== undefined || undefined
-                }
-                onChange={({ target: { valueAsNumber, value } }) => {
-                  localValue.set(
-                    Number.isNaN(valueAsNumber) ? value : valueAsNumber
+        renderControl={({ readOnly }) => (
+          <Tooltip
+            content={binding.fieldError ?? ""}
+            open={binding.fieldError === undefined ? false : undefined}
+          >
+            <NumberField
+              key={`${previewScope ?? instanceId}:${propName}`}
+              id={id}
+              disabled={readOnly}
+              inputRef={inputRef}
+              min={display(min)}
+              max={display(max)}
+              step={step === "any" ? step : display(step)}
+              increment={display(increment)}
+              scrubStep={numberProps ? undefined : 0.05}
+              value={shown}
+              suffix={percent ? "%" : undefined}
+              color={
+                isInvalid || binding.fieldError !== undefined
+                  ? "error"
+                  : undefined
+              }
+              aria-invalid={
+                isInvalid || binding.fieldError !== undefined || undefined
+              }
+              onValueChange={(value, source) => {
+                if (source === "scrub" && typeof value === "number") {
+                  activePreview.current ??= onNumberPreview;
+                  activePreview.current?.(
+                    percent ? shiftDecimal(value, -2) : value
                   );
-                  setIsInvalid(false);
-                }}
-                onBlur={localValue.save}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    localValue.save();
+                }
+                // A typed value may still be outside its bounds until Enter or blur.
+                if (
+                  source !== "scrub" &&
+                  (source !== "input" || inputRef.current?.validity.valid)
+                ) {
+                  localValue.set(stored(value));
+                }
+                setIsInvalid(false);
+              }}
+              onChangeComplete={(value) => {
+                try {
+                  if (value !== shown) {
+                    localValue.set(stored(value));
                   }
-                }}
-              />
-            </Tooltip>
-          )
-        }
+                  localValue.flush();
+                } finally {
+                  activePreview.current?.(undefined);
+                  activePreview.current = undefined;
+                }
+              }}
+            />
+          </Tooltip>
+        )}
       />
     </ResponsiveLayout>
   );

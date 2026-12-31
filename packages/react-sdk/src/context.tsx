@@ -19,6 +19,7 @@ export type PropOptions = Record<
     options: string[];
     value?: string;
     description?: string;
+    hidden?: boolean;
     properties?: Record<string, PropMeta>;
   }
 >;

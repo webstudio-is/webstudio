@@ -156,8 +156,8 @@ const Container = forwardRef(
     } & Omit<ComponentProps<"div">, "prefix">,
     ref: Ref<HTMLDivElement>
   ) => {
-    // no reason to use ArrowFocus if there's no prefix or suffix
-    if (!prefix && !suffix) {
+    // Text units have no focus target. Keep the input mounted when they change.
+    if (!prefix && (!suffix || typeof suffix === "string")) {
       return (
         <div
           className={containerStyle({ className, css, variant, size })}
@@ -165,6 +165,15 @@ const Container = forwardRef(
           ref={ref}
         >
           {children}
+          {suffix && (
+            <div
+              className={suffixSlotStyle({
+                css: { pointerEvents: "none", ...textVariants.regular },
+              })}
+            >
+              {suffix}
+            </div>
+          )}
         </div>
       );
     }

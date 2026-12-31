@@ -2,7 +2,6 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import rive from "@rive-app/canvas";
 import { expect, test } from "vitest";
-import { takePlayerProperties } from "../player-progress";
 import {
   getHostedAssetUrl,
   getRiveOptions,
@@ -93,24 +92,6 @@ test("allows only Rive's asset endpoints", () => {
   expect(
     getHostedAssetUrl("https://public.rive.app/other", "asset")
   ).toBeUndefined();
-});
-
-test("claims only supported fields in the Rive namespace", () => {
-  const props = {
-    "modelProperties-a-b-group": "nearest",
-    "modelProperties-a-b-value": false,
-    "modelProperties-a-other": "unknown",
-    "rive-a-b-group": "legacy",
-    "other-a-group": "unrelated",
-  };
-  expect(
-    takePlayerProperties(props, "modelProperties", { includeValue: true })
-  ).toEqual([{ group: "nearest", value: false }]);
-  expect(props).toEqual({
-    "modelProperties-a-other": "unknown",
-    "rive-a-b-group": "legacy",
-    "other-a-group": "unrelated",
-  });
 });
 
 test("discovers legacy inputs on the selected state machine without changing model options", async () => {

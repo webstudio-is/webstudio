@@ -37,7 +37,12 @@ test("reports an unavailable WebGL2 renderer in the Builder", async () => {
         />
       </ReactSdkContext.Provider>
     );
-    await view.findByText("Could not load this Rive animation.");
+    // The WebGL2 renderer loads its WASM before reporting the missing context.
+    await view.findByText(
+      "Could not load this Rive animation.",
+      {},
+      { timeout: 5000 }
+    );
     view.unmount();
   } finally {
     spy.mockRestore();

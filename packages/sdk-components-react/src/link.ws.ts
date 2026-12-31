@@ -20,6 +20,23 @@ export const meta: WsComponentMeta = {
   initialProps: ["id", "class", "href", "target", "prefetch", "download"],
   props: {
     ...props,
+    prefetch: {
+      ...props.prefetch,
+      description:
+        "Choose when to load the destination’s data before visitors follow the link.",
+    },
+    preventScrollReset: {
+      ...props.preventScrollReset,
+      description: "Keep the current scroll position when following the link.",
+    },
+    reloadDocument: {
+      ...props.reloadDocument,
+      description: "Load the destination as a new document.",
+    },
+    replace: {
+      ...props.replace,
+      description: "Replace the current entry in the browser’s history.",
+    },
     href: {
       type: "string",
       control: "url",
@@ -28,6 +45,8 @@ export const meta: WsComponentMeta = {
     },
     target: {
       ...props.target!,
+      description:
+        "Choose where the link opens, such as the current tab or a new tab.",
       contentMode: true,
     },
     download: {

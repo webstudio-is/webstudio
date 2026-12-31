@@ -203,6 +203,7 @@ const cssVariable = looseObject({
   usageCount: z.number().int().optional(),
 });
 const variable = looseObject({
+  description: z.string().optional(),
   id,
   name: z.string(),
   scopeInstanceId: id.optional(),
@@ -210,6 +211,7 @@ const variable = looseObject({
   value: dataSourceVariableValue.optional(),
 });
 const resource = looseObject({
+  dataSourceDescription: z.string().optional(),
   id,
   name: z.string(),
   method: z.enum(["get", "post", "put", "delete"]),
@@ -230,6 +232,7 @@ const assetResourceConfiguration = looseObject({
   content: assetResourceContentOptions,
 });
 const assetResource = looseObject({
+  dataSourceDescription: z.string().optional(),
   resourceId: id,
   name: z.string(),
   scopeInstanceId: id.optional(),
@@ -528,6 +531,17 @@ export const runtimeOutputSchemas = {
     presetStyles: z.array(presetStyleDecl).optional(),
     children: z.array(instanceSummary).optional(),
     bindings: z.array(prop).optional(),
+    variables: z
+      .array(
+        looseObject({
+          id,
+          name: z.string(),
+          type: z.enum(["variable", "resource", "parameter"]),
+          scopeInstanceId: id.optional(),
+          description: z.string().optional(),
+        })
+      )
+      .optional(),
     sources: stringArray.optional(),
   }),
   "project.search": looseObject({

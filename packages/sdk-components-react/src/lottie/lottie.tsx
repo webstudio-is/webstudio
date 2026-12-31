@@ -3,6 +3,7 @@ import {
   forwardRef,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -17,7 +18,6 @@ import {
   inspectLottieData,
   LottieArchiveInspectionError,
   lottieAutoDescriptions,
-  lottiePropertyNamespaces,
   loadLottieData,
   readLottieAnimation,
   resolveLottieMachine,
@@ -26,21 +26,9 @@ import type { FullPlayer } from "./lottie-player";
 import type { LightweightPlayer } from "./lottie-light-player";
 import type { LottieAnimation } from "./lottie-player-types";
 
-import {
-  type PlayerSettings,
-  type PlayerProperty,
-  takePlayerProperties,
-  type PlayerProgressProps,
-  AnimationGroupContext,
-  resolveGroup,
-  subscribeToPlayback,
-  subscribeToTimeline,
-} from "../player-progress";
-
-type Playback = PlayerSettings & {
+type Playback = {
   player: "Auto" | "Lightweight" | "Full";
   src: string;
-  autoplay: boolean;
   loop: boolean;
   speed: number;
   direction: "forward" | "reverse";
@@ -51,11 +39,13 @@ type Playback = PlayerSettings & {
   slots?: Record<string, unknown>;
   startFrame?: number;
   endFrame?: number;
+  progress?: number;
+  isPaused?: boolean;
 };
 
 type Props = Omit<ComponentProps<"div">, "children"> &
-  Partial<Playback> &
-  PlayerProgressProps & {
+  Partial<Playback> & {
+    autoplay?: boolean;
     alt?: string;
     [selectorIdAttribute]?: string;
     $webstudio$canvasOnly$assetId?: string;
@@ -64,7 +54,7 @@ type Props = Omit<ComponentProps<"div">, "children"> &
 const Player = ({
   player: playerType,
   src,
-  autoplay,
+  playback,
   loop,
   speed,
   direction,
@@ -74,20 +64,16 @@ const Player = ({
   inputs,
   slots,
   setClickPlayer,
-  properties,
   startFrame,
   endFrame,
-  group,
-  animation,
-  timeline,
+  progress,
+  isPaused,
   selector,
 }: Playback & {
   selector?: string;
+  playback: "progress" | "isPaused" | "autoplay" | "paused";
   setClickPlayer: (player?: DotLottie) => void;
-  properties: { namespace: "inputs" | "slots"; rows: PlayerProperty[] }[];
 }) => {
-  const ancestor = useContext(AnimationGroupContext);
-  const controller = resolveGroup(ancestor, group);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [player, setPlayer] = useState<
     FullPlayer | LightweightPlayer | "error"
@@ -254,14 +240,13 @@ const Player = ({
   ]);
 
   // A selected machine owns playback only outside design mode and when
-  // no Animation Group or explicit frame range controls the player.
+  // no explicit progress or frame range controls the player.
   const machine =
     player &&
     player !== "error" &&
     stateMachine &&
     renderer !== "canvas" &&
-    !controller &&
-    autoplay &&
+    (playback === "autoplay" || playback === "isPaused") &&
     startFrame === undefined &&
     endFrame === undefined &&
     direction === "forward"
@@ -283,6 +268,21 @@ const Player = ({
     }
   }, [player, loop, speed, fit, machine]);
 
+  const segment = useMemo(() => {
+    const last =
+      player && player !== "error" ? Math.max(player.totalFrames - 1, 0) : 0;
+    const start = Math.min(Math.max(startFrame ?? 0, 0), last);
+    const end = Math.min(Math.max(endFrame ?? last, start), last);
+    return {
+      start,
+      end,
+      first: direction === "reverse" ? end : start,
+      final: direction === "reverse" ? start : end,
+      direction,
+      reset: startFrame === undefined && endFrame === undefined,
+    };
+  }, [player, startFrame, endFrame, direction]);
+
   useEffect(() => {
     if (!player || player === "error") {
       return;
@@ -296,98 +296,62 @@ const Player = ({
         player.stateMachineStop();
       };
     }
-    const last = Math.max(player.totalFrames - 1, 0);
-    const start = Math.min(Math.max(startFrame ?? 0, 0), last);
-    const end = Math.min(Math.max(endFrame ?? last, start), last);
+    const { first, final, start, end } = segment;
     player.pause();
-    player.setMode(direction);
-    if (startFrame === undefined && endFrame === undefined) {
+    player.setMode(segment.direction);
+    if (segment.reset) {
       player.resetSegment();
     } else {
       player.setSegment(start, end);
     }
-    const first = direction === "reverse" ? end : start;
-    const final = direction === "reverse" ? start : end;
     player.setFrame(first);
-    const element = canvasRef.current?.parentElement;
-    const source = element && controller?.connect(element, animation);
-    if (source && timeline) {
-      return subscribeToTimeline({
-        $progress: source.$progress,
-        start: first,
-        end: final,
-        update: (value) => player.setFrame(value),
-      });
-    }
-    if (start === end) {
-      return;
-    }
-    if (source) {
-      return subscribeToPlayback({
-        ...source,
-        play: () => player.play(),
-        pause: () => player.pause(),
-        reset: () => {
-          if (!player.loop) {
-            player.setFrame(first);
-          }
-        },
-      });
-    }
-    if (autoplay) {
+    if (playback === "autoplay" && first !== final) {
       player.play();
     }
-  }, [
-    player,
-    machine,
-    setClickPlayer,
-    direction,
-    startFrame,
-    endFrame,
-    autoplay,
-    controller,
-    animation,
-    timeline,
-  ]);
+  }, [player, machine, setClickPlayer, segment, playback]);
 
   useEffect(() => {
-    const element = canvasRef.current?.parentElement;
     if (
-      !element ||
       !player ||
       player === "error" ||
-      !("updateInputs" in player)
+      playback !== "progress" ||
+      typeof progress !== "number" ||
+      !Number.isFinite(progress)
     ) {
       return;
     }
-    const animated = { inputs: new Set<string>(), slots: new Set<string>() };
-    const disconnect: Array<() => void> = [];
-    for (const { namespace, rows } of properties) {
-      for (const row of rows) {
-        const selected = resolveGroup(ancestor, row.group);
-        if (!selected) {
-          continue;
-        }
-        const update = player.propertyRange(namespace, row);
-        if (update && row.name) {
-          animated[namespace].add(row.name);
-          const source = selected.connect(element, row.animation);
-          disconnect.push(
-            source.$progress.subscribe((progress) => {
-              if (progress !== undefined && Number.isFinite(progress)) {
-                update(Math.min(1, Math.max(0, progress)));
-              }
-            })
-          );
-        }
-      }
+    const { first, final } = segment;
+    player.setFrame(
+      first + (final - first) * Math.min(1, Math.max(0, progress))
+    );
+  }, [player, playback, progress, segment]);
+
+  useEffect(() => {
+    if (!player || player === "error" || playback !== "isPaused") {
+      return;
     }
-    // A group can suspend sampling offscreen. Keep its last value until
-    // the range is disconnected or incomplete, even across rerenders.
-    player.updateInputs(inputs ?? {}, animated.inputs);
-    player.updateSlots(slots ?? {}, animated.slots);
-    return () => disconnect.forEach((unsubscribe) => unsubscribe());
-  }, [player, inputs, slots, properties, ancestor, machine]);
+    if (machine && "stateMachineStart" in player) {
+      if (isPaused === false) {
+        player.stateMachineStart();
+      } else {
+        player.stateMachineStop();
+      }
+      return;
+    }
+    if (isPaused === false) {
+      player.play();
+    } else {
+      player.pause();
+    }
+  }, [player, playback, isPaused, machine, segment]);
+
+  useEffect(() => {
+    if (!player || player === "error" || !("updateInputs" in player)) {
+      return;
+    }
+    player.updateInputs(inputs ?? {});
+    player.updateSlots(slots ?? {});
+  }, [player, inputs, slots, machine, isPaused]);
 
   if (player === "error") {
     return renderer === "canvas"
@@ -421,22 +385,21 @@ export const Lottie = forwardRef<HTMLDivElement, Props>(
       startFrame,
       endFrame,
       $webstudio$canvasOnly$assetId: _,
-      $progress: _progress,
-      $visible: _visible,
-      $timeline: _timeline,
-      group,
-      animation,
-      timeline,
-      ...props
+      ...remainingProps
     },
     ref
   ) => {
+    const { progress, isPaused, ...props } = remainingProps;
+    // A binding still owns playback while its value is undefined.
+    const playback = Object.hasOwn(remainingProps, "progress")
+      ? "progress"
+      : Object.hasOwn(remainingProps, "isPaused")
+        ? "isPaused"
+        : autoplay
+          ? "autoplay"
+          : "paused";
     const { renderer } = useContext(ReactSdkContext);
     const [clickPlayer, setClickPlayer] = useState<DotLottie>();
-    const properties = lottiePropertyNamespaces.map((namespace) => ({
-      namespace,
-      rows: takePlayerProperties(props, namespace),
-    }));
     return (
       <div
         role={clickPlayer ? "button" : alt ? "img" : undefined}
@@ -484,7 +447,7 @@ export const Lottie = forwardRef<HTMLDivElement, Props>(
             ])}
             src={src}
             player={player}
-            autoplay={autoplay}
+            playback={playback}
             loop={loop}
             speed={speed}
             direction={direction}
@@ -494,12 +457,10 @@ export const Lottie = forwardRef<HTMLDivElement, Props>(
             inputs={inputs}
             slots={slots}
             setClickPlayer={setClickPlayer}
-            properties={properties}
             startFrame={startFrame}
             endFrame={endFrame}
-            group={group}
-            animation={animation}
-            timeline={timeline}
+            progress={progress}
+            isPaused={isPaused}
             selector={props[selectorIdAttribute]}
           />
         ) : (

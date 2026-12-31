@@ -10,7 +10,12 @@ import {
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 import { z } from "zod";
 import type { BuilderState } from "../state/builder-state";
-import { findAvailableVariables, produceWebstudioDataMutation } from "./data";
+import {
+  createFindAvailableVariables,
+  findAvailableVariables,
+  produceWebstudioDataMutation,
+  rebindTreeVariablesMutable,
+} from "./data";
 import { isTreeSatisfyingContentModel } from "./content-model";
 import type { BuilderRuntimeContext } from "./context";
 import { throwBuilderRuntimeError } from "./errors";
@@ -24,7 +29,6 @@ import type {
   InstancePathItem,
   InstanceSelector,
 } from "./instance-path";
-import { clearLostAncestorReferences } from "./props";
 import { createRuntimeMutation } from "./mutation";
 
 export type { InstancePath, InstancePathItem } from "./instance-path";
@@ -293,7 +297,7 @@ export const attachSharedSlot = (
 };
 
 export const extractSharedSlot = (
-  state: Pick<BuilderState, "instances" | "props">,
+  state: Pick<BuilderState, "instances" | "props" | "dataSources">,
   input: z.infer<typeof extractSharedSlotInput>,
   context: BuilderRuntimeContext
 ) => {
@@ -339,7 +343,19 @@ export const extractSharedSlot = (
     draft.instances.set(fragment.id, fragment);
     draft.instances.set(slot.id, slot);
     parent.children[childIndex] = { type: "id", value: slot.id };
-    clearLostAncestorReferences(draft, selected.id);
+    const dataSources = state.dataSources ?? new Map();
+    rebindTreeVariablesMutable({
+      ...draft,
+      startingInstanceId: selected.id,
+      previousVariables: createFindAvailableVariables({
+        instances: before.instances,
+        dataSources,
+      }),
+      preserveOrdinaryBindings: true,
+      dataSources,
+      resources: new Map(),
+      pages: undefined,
+    });
     assertValidSlotPlacement({
       instances: draft.instances,
       props: draft.props,

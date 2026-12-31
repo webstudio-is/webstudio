@@ -10,6 +10,7 @@ const variable: DataSource = {
   id: "source",
   type: "resource",
   name: "Request",
+  description: "Order status",
   scopeInstanceId: "old",
   resourceId: "request",
 };
@@ -45,6 +46,7 @@ test("resource clipboard regenerates ids and remaps dependency and self referenc
   );
   expect(pasted.variable.id).not.toBe(variable.id);
   expect(pasted.variable.name).toBe("Request");
+  expect(pasted.variable.description).toBe(variable.description);
   expect(pasted.variable.scopeInstanceId).toBe("new");
   expect(pasted.resource?.id).not.toBe(resource.id);
   expect(pasted.resource?.url).toBe(

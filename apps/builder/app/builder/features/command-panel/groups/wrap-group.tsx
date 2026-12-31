@@ -7,7 +7,6 @@ import {
   CommandBackButton,
   CommandFooter,
   Flex,
-  ScrollArea,
   Text,
 } from "@webstudio-is/design-system";
 import { matchSorter } from "match-sorter";
@@ -187,45 +186,41 @@ const WrapComponentsList = () => {
         prefix={<CommandBackButton onClick={goBack} />}
         onBack={goBack}
       />
-      <Flex direction="column" css={{ maxHeight: 300 }}>
-        <ScrollArea>
-          <CommandList>
-            {matches.length === 0 ? (
-              <Flex justify="center" align="center" css={{ minHeight: 100 }}>
-                <Text color="subtle" align="center">
-                  No components found that are allowed to wrap this instance
-                </Text>
-              </Flex>
-            ) : (
-              <CommandGroup
-                name="wrap-components"
-                actions={[{ name: "wrap", label: "Wrap" }]}
-              >
-                {matches.map(({ component, tag, label }) => {
-                  const key = tag ? `${component}:${tag}` : component;
-                  return (
-                    <CommandItem
-                      key={key}
-                      value={key}
-                      onSelect={() => {
-                        wrapInstance(component, tag);
-                        closeCommandPanel();
-                      }}
-                    >
-                      <Flex gap={2}>
-                        <CommandIcon>
-                          <InstanceIcon instance={{ component, tag }} />
-                        </CommandIcon>
-                        <Text>{label}</Text>
-                      </Flex>
-                    </CommandItem>
-                  );
-                })}
-              </CommandGroup>
-            )}
-          </CommandList>
-        </ScrollArea>
-      </Flex>
+      <CommandList>
+        {matches.length === 0 ? (
+          <Flex justify="center" align="center" css={{ minHeight: 100 }}>
+            <Text color="subtle" align="center">
+              No components found that are allowed to wrap this instance
+            </Text>
+          </Flex>
+        ) : (
+          <CommandGroup
+            name="wrap-components"
+            actions={[{ name: "wrap", label: "Wrap" }]}
+          >
+            {matches.map(({ component, tag, label }) => {
+              const key = tag ? `${component}:${tag}` : component;
+              return (
+                <CommandItem
+                  key={key}
+                  value={key}
+                  onSelect={() => {
+                    wrapInstance(component, tag);
+                    closeCommandPanel();
+                  }}
+                >
+                  <Flex gap={2}>
+                    <CommandIcon>
+                      <InstanceIcon instance={{ component, tag }} />
+                    </CommandIcon>
+                    <Text>{label}</Text>
+                  </Flex>
+                </CommandItem>
+              );
+            })}
+          </CommandGroup>
+        )}
+      </CommandList>
       <CommandFooter />
     </>
   );

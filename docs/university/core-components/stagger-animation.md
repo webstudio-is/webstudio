@@ -1,47 +1,38 @@
 ---
-description: Creates a cascading effect by animating child elements sequentially.
+description: Animate a sequence of cards, images or other elements.
 ---
 
 # 👨‍👨‍👦‍👦 Stagger Animation
 
-Stagger Animation applies the parent animation to one child at a time, producing a smooth, sequential animation flow.
+Use **Stagger Animation** to apply the same effect to several elements in sequence.
 
-{% hint style="info" %}
-Stagger Animation is one component of the animation engine. See [Animations](../foundations/animations.md) for an overview.
-{% endhint %}
+## Reveal a row of cards
 
-{% hint style="info" %}
-Just remember that you'll need to wrap the Stagger Animation component in an [Animation Group](animation-group.md) to define and control the actual animation behavior. The Animation Group must be the **direct** **parent** of the Stagger Animation.
-{% endhint %}
+1. Add an [Animation Group](animation-group.md) and place **Stagger Animation** directly inside it.
+2. Place each card directly inside Stagger Animation. If you put all the cards inside one Box, they animate together as a single item.
+3. Select the group. Under **Animations**, click **+** and choose **Fly in**.
+4. Preview the page and scroll through the cards. Select Stagger Animation and change **Sliding Window** to `2` to overlap the movement of neighboring cards.
 
-## Sliding Window
+## Sliding window
 
-Controls how many child elements animate concurrently during the stagger effect.
-
-- **Default**: `1`
-- **`0`**: Disables the transition animation for each element. Elements **appear instantly** one after the other in sequence.
-- **`1`**: Classic stagger effect. Only **one** element animates (with its transition, e.g., fade-in) at any given time.
-- **`> 1`**: Overlapping stagger effect. **Multiple** elements animate concurrently. The number specifies the maximum elements animating simultaneously (e.g., `3` means up to three animate at once), creating a smoother, wave-like reveal.
+- `0` switches each item instantly when its turn arrives.
+- `1` animates one item at a time. This is the default.
+- Larger values overlap items. With `3`, up to three cards move at once.
 
 ## Easing
 
-Controls the easing within the sliding window. The default is `linear`. Supported values are `linear`, `easeIn`, `easeInCubic`, `easeInQuart`, `easeOut`, `easeOutCubic`, `easeOutQuart`, `ease`, `easeInOutCubic`, and `easeInOutQuart`.
-
-Easing follows each item from hidden to visible. If the parent animation runs backward, the timing runs backward too.
+**Easing** controls the pace of each item. Leave it at `linear` for an even pace or try `easeOut` to slow each card near the end. Scrolling backward reverses the timing.
 
 ## Structure
 
-The Stagger Animation component must be the direct child of Animation Group. Put the repeated cards, list items, or rows directly inside Stagger Animation. Start with the default `slidingWindow` and `easing`; add overrides only when you intentionally want a different rhythm.
+In the Navigator, check for **Animation Group** → **Stagger Animation** → one instance per item. Each item can contain its own images, text and buttons.
 
 ## Usage notes
 
-- Stagger Animation applies the parent Animation Group progress to its **direct** children.
-- Put the repeated elements, such as cards, list items, images, or text rows, directly inside Stagger Animation.
-- Define the animated CSS properties on the parent Animation Group, such as opacity, translate, scale, or rotate.
-- Use the regular Style Panel to define the final state of each child. Use Animation Group keyframes to define the starting state for "in" animations or the ending state for "out" animations.
+Use the Style Panel to set each card’s final appearance. Edit the keyframes on the parent Animation Group to change the effect for every card.
 
 ## Related
 
-- [Animation Group](animation-group.md) – Parent container for animations
-- [Text Animation](text-animation.md) – Animate text by character/word
-- [Collection](collection.md) – Dynamic lists to animate
+- [Animation Group](animation-group.md)
+- [Text Animation](text-animation.md)
+- [Collection](collection.md)

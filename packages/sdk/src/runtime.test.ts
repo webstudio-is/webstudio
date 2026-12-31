@@ -2,12 +2,39 @@ import { describe, expect, test } from "vitest";
 import type { IsEqual } from "type-fest";
 import {
   createAnimationBreakpointMatcher,
+  getInitialAnimationValues,
   getTagFromProps,
   getPropRowField,
   projectObjectProps,
   matchMediaBreakpoints,
   tagProperty,
 } from "./runtime";
+
+test("provides initial progress without inventing an active iteration", () => {
+  const values = getInitialAnimationValues({
+    type: "scroll",
+    animations: [
+      { name: "Normal", timing: {}, keyframes: [] },
+      { name: "Reverse", timing: { direction: "reverse" }, keyframes: [] },
+      {
+        name: "Fractional",
+        timing: { direction: "alternate", iterationStart: 1.25 },
+        keyframes: [],
+      },
+      {
+        name: "Eased",
+        timing: { iterationStart: 0.25, easing: "ease-in" },
+        keyframes: [],
+      },
+    ],
+  });
+  expect(values.Normal.progress).toBe(0);
+  expect(values.Reverse.progress).toBe(1);
+  expect(values.Fractional.progress).toBe(0.75);
+  expect(values.Eased.progress).toBe(0);
+  expect(values.Normal.currentIteration).toBeUndefined();
+  expect(values.Reverse.currentIteration).toBeUndefined();
+});
 
 test("ignores empty tag overrides", () => {
   expect(getTagFromProps({ [tagProperty]: "" })).toBeUndefined();
@@ -188,15 +215,16 @@ describe("createAnimationBreakpointMatcher", () => {
 });
 
 test("identifies a repeated prop without splitting hyphenated row IDs", () => {
-  expect(getPropRowField("item-list-a-b_C3-title", "item-list")).toEqual({
+  expect(getPropRowField("item-list-a-b_C3-value", "item-list")).toEqual({
     namespace: "item-list",
     prefix: "item-list-a-b_C3-",
-    field: "title",
+    field: "value",
   });
   for (const name of [
-    "item-title",
-    "item--title",
-    "item-a!b-title",
+    "item-a-title",
+    "item-value",
+    "item--value",
+    "item-a!b-value",
     "item-a-",
     "item-a-field/other",
   ]) {

@@ -29,7 +29,10 @@ import {
 } from "~/builder/shared/collapsible-section";
 import { useComputedStyleDecl } from "../../../shared/model";
 import { createBatchUpdate } from "../../../shared/use-style-data";
-import { GridPositionInputs } from "./grid-position-inputs";
+import {
+  GridPositionInputs,
+  validateGridPosition,
+} from "./grid-position-inputs";
 import { GridAreaPicker } from "./grid-area-picker";
 import { $gridEditingArea } from "~/builder/shared/nano-states";
 import { useReadonly } from "../../../shared/readonly";
@@ -188,14 +191,9 @@ const isAreaWithinBounds = (
   gridColumns: number,
   gridRows: number
 ): boolean => {
-  return (
-    area.columnStart >= 1 &&
-    area.columnStart < area.columnEnd &&
-    area.columnEnd <= gridColumns + 1 &&
-    area.rowStart >= 1 &&
-    area.rowStart < area.rowEnd &&
-    area.rowEnd <= gridRows + 1
-  );
+  return Object.values(
+    validateGridPosition(area, gridColumns, gridRows, { checkBounds: true })
+  ).every(Boolean);
 };
 
 /**
@@ -210,17 +208,6 @@ const filterAreasWithinBounds = (
   return areas.filter((area) =>
     isAreaWithinBounds(area, gridColumns, gridRows)
   );
-};
-
-// Export for testing only
-export const __testing__ = {
-  generateGridTemplate,
-  checkOverlap,
-  generateUniqueAreaName,
-  findNonOverlappingPosition,
-  isAreaWithinBounds,
-  filterAreasWithinBounds,
-  toAreaName,
 };
 
 type AreaEditorProps = {
@@ -433,6 +420,18 @@ const AreaEditor = ({
       )}
     </PanelContent>
   );
+};
+
+// Export for testing only
+export const __testing__ = {
+  AreaEditor,
+  generateGridTemplate,
+  checkOverlap,
+  generateUniqueAreaName,
+  findNonOverlappingPosition,
+  isAreaWithinBounds,
+  filterAreasWithinBounds,
+  toAreaName,
 };
 
 export const GridAreas = () => {

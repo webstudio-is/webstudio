@@ -1,3 +1,4 @@
+import { showAttribute } from "@webstudio-is/react-sdk";
 import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 import {
   builderNamespaces,
@@ -7,6 +8,7 @@ import {
 } from "./contracts/namespaces";
 import {
   elementComponent,
+  getHtmlTagFromInstance,
   getInputJsonSchemaMetadata,
   getInputJsonSchemaProperties,
   getFileExtension,
@@ -16,6 +18,8 @@ import {
   ROOT_INSTANCE_ID,
   toInputJsonSchemaObject,
   type WsComponentMeta,
+  type PropMeta,
+  type WebstudioFragment,
   type ContentBlockDiagnostic,
   type InputJsonSchema,
   type InputJsonSchemaValue,
@@ -80,6 +84,8 @@ import {
   ReadResourceRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
+import { getInstancePropsMetas, getInitialPropNames } from "./runtime/props";
+import { getContentModePropNamesByTag } from "./runtime/content-mode-capabilities";
 import { readProjectBuildDoc } from "./docs";
 import type { ComponentTemplateRegistry } from "./runtime/component-template";
 import {
@@ -645,6 +651,14 @@ const sourceSelection = {
   artboard: z.string().optional(),
 };
 const componentSource = z.union([
+  z.strictObject({
+    shader: z.string(),
+    parameterOverrides: z.record(z.string(), z.unknown()).optional(),
+  }),
+  z.strictObject({
+    parameters: z.string(),
+    code: z.string().optional(),
+  }),
   z.strictObject({ assetId: z.string().min(1), ...sourceSelection }),
   z.strictObject({ url: z.url(), ...sourceSelection }),
 ]);
@@ -657,6 +671,8 @@ export class UnsupportedComponentSourceError extends Error {
 const componentInputSchema = {
   ...emptyInputSchema,
   properties: {
+    tag: { type: "string", minLength: 1 },
+    includeAttributes: { type: "boolean" },
     source: getInputSchemaMetadata(componentSource).inputJsonSchema,
     component: {
       type: "string",
@@ -1880,6 +1896,12 @@ const screenshotInputSchema = {
       description:
         "Page readiness event to wait for before capture: commit, domcontentloaded, load, or networkidle.",
     },
+    waitForWebGL: {
+      type: "string",
+      minLength: 1,
+      description:
+        "CSS selector for the element that contains the WebGL2 canvas. Scroll it into view and wait for a linked program before capture.",
+    },
     waitForSelector: {
       type: "string",
       description: "CSS selector that must exist before capture.",
@@ -1961,6 +1983,7 @@ const responsiveScreenshotInputSchema = {
     browser: screenshotInputSchema.properties.browser,
     waitUntil: screenshotInputSchema.properties.waitUntil,
     waitForSelector: screenshotInputSchema.properties.waitForSelector,
+    waitForWebGL: screenshotInputSchema.properties.waitForWebGL,
     waitForFonts: screenshotInputSchema.properties.waitForFonts,
     waitForTimeout: screenshotInputSchema.properties.waitForTimeout,
     timeout: screenshotInputSchema.properties.timeout,
@@ -4948,8 +4971,25 @@ const getToolNamesInput = (input: unknown) => {
   });
 };
 
-const getComponentInput = (input: unknown) =>
-  getRequiredStringInput(input, "component", "components.get");
+const getComponentInput = (input: unknown) => {
+  const component = getRequiredStringInput(
+    input,
+    "component",
+    "components.get"
+  );
+  const tag =
+    component === elementComponent &&
+    getOptionalStringInput(input, "tag", "components.get");
+  return {
+    component,
+    ...(tag && { tag }),
+    includeAttributes: getOptionalBooleanInput(
+      input,
+      "includeAttributes",
+      "components.get"
+    ),
+  };
+};
 
 const registryListSources = ["all", "component", "template"] as const;
 type RegistryListSource = (typeof registryListSources)[number];
@@ -5796,7 +5836,10 @@ const getComponentStateUsage = (
 };
 
 const playerGuidance =
-  "Set group on Video or Lottie to none, nearest, or an ancestor Animation Group instance ID. Set animation to the name of an animation in that group. Turn Timeline on to follow its progress, or off to play and pause.";
+  'Use bind-props with mode "read" to bind a setting to a named animation in an ancestor Animation Group. For a group labeled Animation Group Outer and an animation named Fade, use animationGroupOuter.Fade.progress. A Slot starts a separate scope. Progress uses a default while browser timing is unavailable, including offscreen. With the default starting iteration, it is 0 for forward and 1 for reverse. For a fractional start with non-linear easing, it is 0 until browser timing is available. Current iteration and overall progress can be undefined; play state defaults to idle. Live easing can take progress outside 0–1.';
+
+const nestedPropertyGuidance =
+  'Use components.get to find the property path and inspect-instance to check for an existing row. In one update-props batch, set <prop>-<id>-path to the path with type "string[]" and <prop>-<id>-value to a fixed value or a read expression. Reuse the row ID when editing. For example, set parameterOverrides-a-path to ["amount"] and parameterOverrides-a-value to animationGroupOuter.Fade.progress with type "expression" and mode "read". To remove the row, delete both props with delete-props.';
 
 const missingPropertyGuidance =
   "If the Builder shows “This property is not available in the selected file.”, inspect the current source with components.get and compare the saved property path with the returned properties before changing the row.";
@@ -5804,19 +5847,28 @@ const missingPropertyGuidance =
 const animationComponentGuidanceByComponent = new Map<string, string>([
   [
     "Rive",
-    `Inspect a .riv file with components.get using source.assetId or source.url. Include source.artboard and source.stateMachine to discover modelProperties and stateMachineInputs. Use update-props or bind-props to set property rows; each row can select its own group and animation. Number and color ranges use start and end. Set group and animation on Rive to play and pause it with an Animation Group. The older Timeline and Number controls remain available for saved settings. Leave controls enabled to let visitors pause playback. ${missingPropertyGuidance}`,
+    `${playerGuidance} ${nestedPropertyGuidance} Call components.get with source.assetId or source.url. Include source.artboard and source.stateMachine to discover modelProperties and stateMachineInputs. Set each property with update-props or bind its value with bind-props. For a number from 0 to 100, use animationGroupOuter.Fade.progress * 100. Leave controls enabled so visitors can pause playback. ${missingPropertyGuidance}`,
   ],
-  ["Video", playerGuidance],
+  [
+    "Video",
+    `${playerGuidance} Bind progress to seek from 0 to 1. For normal playback, leave progress unset and bind paused to a boolean. True pauses, false plays. Omit both to use autoPlay.`,
+  ],
+  [
+    "Shader",
+    `${playerGuidance} ${nestedPropertyGuidance} Generate the GLSL and its parameters JSON together. To inspect a still frame, set speed to 0 and frame to the time in milliseconds. After visual verification is approved, call screenshot with the page path and waitForWebGL set to the Shader’s CSS selector, then inspect the PNG. Choose a shader from props.shader.options. For a built-in effect, call components.get with source.shader set to its name to discover parameterOverrides. For File, set src to a .frag asset reference or URL. Keep inputs in parameters. Pass the same JSON string as source.parameters to components.get to discover controls without fetching the file. For Inline, set code to a complete GLSL ES 3.00 fragment shader with #version 300 es, float precision, an out vec4 and main(). Use gl_FragCoord.xy / u_resolution, u_time in seconds and u_pixelRatio. Set parameters to a JSON string mapping names to floats, booleans, vectors, matrices or image URLs. Bind individual parameterOverrides values to expressions. To move through three seconds of shader time, set speed to 0 and bind frame to animationGroupOuter.Fade.progress * 3000. Frame uses milliseconds.`,
+  ],
   [
     "Lottie",
-    `${playerGuidance} To check which player Auto will use for a Lottie file, call components.get with the file as source. For a .lottie file with multiple animations, include animationId in source to check a specific animation. The Player description reports the selection and, when available, the compatibility reason. Include source.stateMachine to inspect inputs. Check inputs and slots separately. ${missingPropertyGuidance}`,
+    `${playerGuidance} ${nestedPropertyGuidance} To check which player Auto will use for a Lottie file, call components.get with the file as source. For a .lottie file with multiple animations, include animationId in source to check a specific animation. The Player description reports the selection and, when available, the compatibility reason. Include source.stateMachine to inspect inputs. Bind progress to seek through the selected frame range, or leave progress unset and bind isPaused to a boolean. True pauses, false plays. Use animationId to choose a clip. Bind inputs and slots independently. ${missingPropertyGuidance}`,
   ],
   [
     "@webstudio-is/sdk-components-animation:AnimateChildren",
     [
       "Animation Group is the root animation controller. Put the instances to animate directly inside it, or put Text Animation, Stagger Animation, or Video Animation directly inside it.",
       playerGuidance,
+      "Use `animationGroupOuter.Fade.progress` in a read-only prop or text binding inside a group labeled Animation Group Outer with a named Fade animation. Each animated child has its own values. Slots reset the scope. Other fields are `currentIteration`, `overallProgress` and `playState`.",
       'Set the action prop to an animationAction. Use type:"view" for visibility-driven entry/exit animations and type:"scroll" for scroll-progress animations.',
+      'To switch an Animation Group timeline, send {"instanceId":"GROUP_ID","name":"action","type":"animationTimeline","value":"scroll"} in update-props updates. Use "view" to switch back. Changing the timeline keeps animations and shared settings, and clears ranges and timeline-specific settings.',
       "For view actions, common settings are axis, subject, insetStart, insetEnd, isPinned, debug, and animations. Use subject only when another element should drive progress.",
       "For scroll actions, common settings are axis, source (nearest, root, or closest), isPinned, debug, and animations.",
       'Each animation can either reference a Global Root @keyframes definition by setting keyframeName (resolved across matching breakpoints at runtime, matching CSS cascade) or provide inline keyframes; timing is optional and defaults to {} (in both update-props and insert-fragment JSX). In keyframes[].styles, use CSS property names with raw CSS strings such as transform:"translateX(-75%)"; they are parsed into Webstudio style data. Individual stops before the final stop may also set a valid single CSS easing in keyframes[].easing (such as "ease-out", "cubic-bezier(0.2, 0.8, 0.2, 1)", "steps(4, end)", or "var(--ease)"); final-stop easing is stripped automatically. Timing can use rangeStart/rangeEnd, fill, easing, duration, delay, iterations and smoothing. For scroll or view tracking, set timing.smoothing to a nonnegative time such as {"type":"unit","value":300,"unit":"ms"} or a time variable such as {"type":"var","value":"lag"}. Omit it or use zero for direct tracking. Fixed duration and reduced motion bypass smoothing. Duration makes Range End unnecessary because duration defines when the animation ends.',
@@ -5850,9 +5902,7 @@ const animationComponentGuidanceByComponent = new Map<string, string>([
   [
     "@webstudio-is/sdk-components-animation:VideoAnimation",
     [
-      "Video Animation must be a direct child of Animation Group. Prefer insert-component for Video Animation so Webstudio inserts the required Video child template.",
-      "Put a Video component inside Video Animation and configure its video asset/source on that child.",
-      "Settings: timeline boolean. When enabled, the child Video receives timeline/progress data from the Animation Group; when disabled, visibility/progress still comes from the group.",
+      "For new videos, bind progress or paused directly on Video. Existing Video Animation wrappers still support timeline. Keep Video directly inside the wrapper and the wrapper directly inside Animation Group.",
       "Use an Animation Group view action such as rangeStart cover 0% and rangeEnd cover 100% for scroll-linked video progress examples.",
       "Use short, seek-friendly videos for smooth scroll-linked playback.",
     ].join(" "),
@@ -6924,7 +6974,63 @@ const findComponents = async (
   };
 };
 
-const getComponentDetails = (component: string, choices?: PropOptions) => {
+const getComponentProps = (
+  query: ReturnType<typeof getComponentInput>,
+  template: WebstudioFragment | undefined,
+  component = query.component
+) => {
+  const instance = template?.instances.find(
+    (item) => item.component === component
+  );
+  const tag =
+    query.tag ??
+    getHtmlTagFromInstance({
+      instance: instance ?? {
+        type: "instance",
+        id: "",
+        component,
+        children: [],
+      },
+      metas: componentMetas,
+      props: new Map(template?.props.map((prop) => [prop.id, prop])),
+    });
+  const meta = componentMetas.get(component);
+  const metas = getInstancePropsMetas(
+    meta,
+    tag,
+    tag === undefined
+      ? undefined
+      : getContentModePropNamesByTag(componentMetas).get(tag)
+  );
+  const initialProps = getInitialPropNames(meta, metas);
+  const props: Record<string, PropMeta & { hidden?: boolean }> = {};
+  for (const [name, prop] of metas) {
+    if (
+      query.includeAttributes ||
+      name === showAttribute ||
+      initialProps.has(name) ||
+      Object.hasOwn(meta?.props ?? {}, name)
+    ) {
+      props[name] = prop;
+    }
+  }
+  return {
+    initialProps: [...initialProps],
+    props,
+    ...(Object.keys(props).length < metas.size && {
+      moreAttributes: {
+        tool: "components.get",
+        mergeIntoInput: { includeAttributes: true },
+      },
+    }),
+  };
+};
+
+const getComponentDetails = (
+  query: ReturnType<typeof getComponentInput>,
+  choices?: PropOptions
+) => {
+  const { component } = query;
   const templates = getComponentTemplates();
   const entry = getComponentSummaryEntry({
     component,
@@ -6962,7 +7068,11 @@ const getComponentDetails = (component: string, choices?: PropOptions) => {
         found: true,
         component: rootComponent ?? templateItem.meta.component,
         ...templateItem,
-        props: rootMeta?.props ?? {},
+        ...getComponentProps(
+          query,
+          template,
+          rootComponent ?? templateItem.meta.component
+        ),
         states: rootMeta?.states ?? [],
         template,
         usage: `Use insert-component with component "${templateItem.meta.component}" to insert this template.`,
@@ -6975,9 +7085,15 @@ const getComponentDetails = (component: string, choices?: PropOptions) => {
         'Component id was not found in the known registry. Do not insert a guessed component id; use components.search, components.list, or templates.list to discover the exact id. For a native HTML element, use component "ws:element" with its "tag" property instead of inventing an id such as "ws:div".',
     };
   }
-  const props = { ...meta.props };
+  const settings = getComponentProps(query, templates.get(component)?.template);
+  const { props } = settings;
+  const additionalOptions: PropOptions = {};
   for (const [name, choice] of Object.entries(choices ?? {})) {
     let prop = props[name];
+    if (prop && choice.hidden) {
+      prop = { ...prop, hidden: true };
+      props[name] = prop;
+    }
     if (prop && choice.description) {
       prop = {
         ...prop,
@@ -6986,6 +7102,13 @@ const getComponentDetails = (component: string, choices?: PropOptions) => {
           .join(" "),
       };
       props[name] = prop;
+    }
+    if (
+      prop?.control === "number" &&
+      choice.value !== undefined &&
+      Number.isFinite(Number(choice.value))
+    ) {
+      props[name] = { ...prop, defaultValue: Number(choice.value) };
     }
     if (prop?.control === "object" && choice.properties) {
       props[name] = { ...prop, properties: choice.properties };
@@ -6996,19 +7119,22 @@ const getComponentDetails = (component: string, choices?: PropOptions) => {
         options: choice.options,
         defaultValue: choice.value,
       };
+    } else if (choice.options.length > 0) {
+      additionalOptions[name] = { options: choice.options };
     }
   }
+  // Sources with their own fields (e.g. Rive) expose the full discovery map.
+  const sourceOptions =
+    choices && Object.keys(choices).some((name) => !Object.hasOwn(props, name))
+      ? choices
+      : additionalOptions;
   return {
     found: true,
     ...entry,
     description: meta.description,
     contentModel: meta.contentModel,
-    initialProps: meta.initialProps ?? [],
-    ...(choices &&
-      Object.keys(choices).some((name) => !props[name]) && {
-        sourceOptions: choices,
-      }),
-    props,
+    ...settings,
+    ...(Object.keys(sourceOptions).length > 0 && { sourceOptions }),
     states: meta.states ?? [],
     stateUsage,
     animationUsage,
@@ -8831,6 +8957,12 @@ const getScreenshotInput = (input: unknown): ProjectSessionScreenshotInput => {
   ) {
     throw new Error("screenshot timeout must be a positive integer.");
   }
+  const waitForWebGL = z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .parse(input.waitForWebGL);
   const waitForSelector = input.waitForSelector;
   if (waitForSelector !== undefined) {
     if (typeof waitForSelector !== "string" || waitForSelector.length === 0) {
@@ -8899,6 +9031,7 @@ const getScreenshotInput = (input: unknown): ProjectSessionScreenshotInput => {
       typeof input.browserPath === "string" ? input.browserPath : undefined,
     waitUntil,
     waitForSelector,
+    waitForWebGL,
     waitForFonts: input.waitForFonts,
     waitForTimeout,
     timeout,
@@ -9677,19 +9810,19 @@ export const createProjectSessionMcpCore = <Command extends string = string>({
         return toMetaResult(await findComponents(input, "components.search"));
       }
       if (name === "components.get") {
-        const component = getComponentInput(input);
+        const query = getComponentInput(input);
         if (!isRecord(input) || input.source === undefined) {
-          return toMetaResult(getComponentDetails(component));
+          return toMetaResult(getComponentDetails(query));
         }
         if (!resolveComponentOptions) {
           throw new UnsupportedComponentSourceError();
         }
         const choices = await resolveComponentOptions(
-          component,
+          query.component,
           componentSource.parse(input.source),
           signal
         );
-        return toMetaResult(getComponentDetails(component, choices));
+        return toMetaResult(getComponentDetails(query, choices));
       }
       if (name === "templates.list") {
         return toMetaResult(

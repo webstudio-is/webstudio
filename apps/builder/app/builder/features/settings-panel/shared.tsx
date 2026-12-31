@@ -1,40 +1,27 @@
 import { computed } from "nanostores";
-import {
-  type ComponentPropsWithoutRef,
-  type ReactNode,
-  useRef,
-  useState,
-  type ComponentProps,
-} from "react";
-import {
-  ariaAttributes,
-  attributesByTag,
-  elementsByTag,
-} from "@webstudio-is/html-data";
-import {
-  reactPropsToStandardAttributes,
-  showAttribute,
-  standardAttributesToReactProps,
-} from "@webstudio-is/react-sdk";
+import { type ReactNode, useRef, type ComponentProps } from "react";
+import { standardAttributesToReactProps } from "@webstudio-is/react-sdk";
 import {
   type AnimationRename,
-  showAttributeMeta,
+  findAvailableVariables,
+  getContentModePropNamesByTag,
+  getInstancePropsMetas,
+  getInitialPropNames,
 } from "@webstudio-is/project-build/runtime";
 import {
   encodeDataSourceVariable,
   SYSTEM_VARIABLE_ID,
   systemParameter,
 } from "@webstudio-is/sdk";
-import { getContentModePropNamesByTag } from "@webstudio-is/project-build/runtime";
-import type { PropMeta, Prop, Asset, WsComponentMeta } from "@webstudio-is/sdk";
+import type { PropMeta, Prop, Asset } from "@webstudio-is/sdk";
 import {
   Label as BaseLabel,
+  type NumberField,
   useIsTruncated,
   Tooltip,
   Box,
   Flex,
   Grid,
-  InfoTooltip,
   Text,
   theme,
 } from "@webstudio-is/design-system";
@@ -42,7 +29,7 @@ import {
   $registeredComponentMetas,
   $variableValuesByInstanceSelector,
 } from "~/shared/nano-states";
-import { $dataSources } from "~/shared/sync/data-stores";
+import { $dataSources, $instances } from "~/shared/sync/data-stores";
 import { humanizeString } from "~/shared/string-utils";
 import {
   $selectedInstance,
@@ -80,79 +67,38 @@ export type ControlProps<Control> = {
   propName: string;
   computedValue: unknown;
   computedProps?: ReadonlyMap<string, unknown>;
+  onPreview?: (value: string | undefined) => void;
+  onNumberPreview?: (value: number | undefined) => void;
+  previewScope?: string;
+  separatorAfter?: string;
+  numberProps?: Pick<
+    ComponentProps<typeof NumberField>,
+    "min" | "max" | "step" | "increment"
+  > & { percent?: boolean };
   onChange: (value: PropValue) => void;
 };
 
-const SimpleLabel = ({
+export const Label = ({
   children,
-  ...rest
-}: ComponentPropsWithoutRef<typeof BaseLabel> & { children: string }) => {
+  htmlFor,
+}: {
+  children: string;
+  htmlFor: string;
+}) => {
   const ref = useRef<HTMLLabelElement>(null);
   const truncated = useIsTruncated(ref, children);
 
   const label = (
-    <BaseLabel truncate {...rest} ref={ref}>
+    <BaseLabel truncate htmlFor={htmlFor} ref={ref}>
       {children}
     </BaseLabel>
   );
 
-  return truncated ? <Tooltip content={children}>{label}</Tooltip> : label;
-};
-
-type LabelProps = ComponentPropsWithoutRef<typeof BaseLabel> & {
-  htmlFor?: string;
-  children: string;
-  description?: string;
-  openOnClick?: boolean;
-  readOnly?: boolean;
-};
-
-export const Label = ({
-  htmlFor,
-  children,
-  description,
-  openOnClick = false,
-  readOnly,
-  ...rest
-}: LabelProps) => {
-  const [isOpen, setIsOpen] = useState(false);
-
-  let label: ReactNode;
-
-  if (description == null) {
-    label = <SimpleLabel htmlFor={htmlFor}>{children}</SimpleLabel>;
-  } else {
-    label = (
-      <Tooltip
-        open={isOpen}
-        onOpenChange={setIsOpen}
-        content={
-          <Flex
-            direction="column"
-            gap="2"
-            css={{ maxWidth: theme.spacing[28] }}
-          >
-            <Text variant="titles">{children}</Text>
-            <Text>{description}</Text>
-          </Flex>
-        }
-      >
-        <BaseLabel truncate htmlFor={htmlFor} {...rest}>
-          {children}
-        </BaseLabel>
-      </Tooltip>
-    );
-  }
-
   return (
-    <Flex align="center" css={{ gap: theme.spacing[3], width: "100%" }}>
-      <Box>{label}</Box>
-      {readOnly && (
-        <InfoTooltip
-          label="About expression controlled value"
-          content="The value is controlled by an expression and cannot be changed."
-        />
-      )}
+    <Flex align="center" css={{ width: "100%" }}>
+      <Box>
+        {truncated ? <Tooltip content={children}>{label}</Tooltip> : label}
+      </Box>
     </Flex>
   );
 };
@@ -206,10 +152,11 @@ export const ResponsiveLayout = ({
 }) => {
   const labelWidth = theme.spacing[20];
   const gap = theme.spacing[5];
+  const canWrap = growWithContent !== undefined || align === "start";
   return (
     <Flex
       align={align}
-      wrap="wrap"
+      wrap={canWrap ? "wrap" : "noWrap"}
       css={{
         columnGap: gap,
         rowGap: theme.spacing[3],
@@ -218,8 +165,9 @@ export const ResponsiveLayout = ({
     >
       <Box
         css={{
-          flexBasis: "max-content",
-          minWidth: fitContent ? 0 : `min(100%, ${labelWidth})`,
+          flexBasis: fitContent ? 0 : canWrap ? "max-content" : labelWidth,
+          flexGrow: fitContent ? 1 : 0,
+          minWidth: canWrap ? `min(100%, ${labelWidth})` : 0,
           maxWidth: "100%",
         }}
       >
@@ -227,7 +175,6 @@ export const ResponsiveLayout = ({
       </Box>
       <Box
         css={{
-          // Wrap for long labels or narrow panels, independently of the value.
           flexBasis:
             fitContent || growWithContent !== undefined
               ? "max-content"
@@ -236,7 +183,7 @@ export const ResponsiveLayout = ({
             growWithContent !== undefined
               ? `min(100%, ${theme.spacing[22]})`
               : undefined,
-          flexGrow: 1,
+          flexGrow: fitContent ? 0 : 1,
           maxWidth: "100%",
         }}
       >
@@ -306,19 +253,28 @@ export const $selectedInstanceScope = computed(
     $selectedInstanceKeyWithRoot,
     $variableValuesByInstanceSelector,
     $dataSources,
+    $instances,
   ],
-  (instanceKey, variableValuesByInstanceSelector, dataSources) => {
+  (instanceKey, variableValuesByInstanceSelector, dataSources, instances) => {
     const scope: Record<string, unknown> = {};
     const aliases = new Map<string, string>();
     if (instanceKey === undefined) {
       return { scope, aliases };
     }
     const values = variableValuesByInstanceSelector.get(instanceKey);
+    let parameters: ReturnType<typeof findAvailableVariables> | undefined;
     if (values) {
       for (const [dataSourceId, value] of values) {
         let dataSource = dataSources.get(dataSourceId);
         if (dataSourceId === SYSTEM_VARIABLE_ID) {
           dataSource = systemParameter;
+        } else if (!dataSource) {
+          parameters ??= findAvailableVariables({
+            startingInstanceId: JSON.parse(instanceKey)[0],
+            instances,
+            dataSources,
+          });
+          dataSource = parameters.find(({ id }) => id === dataSourceId);
         }
         if (dataSource === undefined) {
           continue;
@@ -342,110 +298,17 @@ export const humanizeAttribute = (string: string) => {
   if (string === "for" || string === "htmlFor") {
     return "For";
   }
-  return humanizeString(standardAttributesToReactProps[string] ?? string);
-};
-
-type Attribute = (typeof ariaAttributes)[number] & { defaultValue?: string };
-
-const attributeToMeta = (attribute: Attribute): PropMeta => {
-  const required = attribute.required ?? false;
-  const description = attribute.description;
-  if (attribute.type === "select") {
-    const options = attribute.options ?? [];
-    return {
-      type: "string",
-      control: options.length > 3 ? "select" : "radio",
-      required,
-      options,
-      description,
-      defaultValue: attribute.defaultValue,
-    };
-  }
-  if (attribute.type === "url") {
-    return { type: "string", control: "url", required, description };
-  }
-  if (attribute.type === "string") {
-    return { type: "string", control: "text", required, description };
-  }
-  if (attribute.type === "number") {
-    return { type: "number", control: "number", required, description };
-  }
-  if (attribute.type === "boolean") {
-    return { type: "boolean", control: "boolean", required, description };
-  }
-  attribute.type satisfies never;
-  throw Error("impossible case");
+  return humanizeString(
+    Object.hasOwn(standardAttributesToReactProps, string)
+      ? standardAttributesToReactProps[string]
+      : string
+  );
 };
 
 const $contentModePropNamesByTag = computed(
   [$registeredComponentMetas],
   getContentModePropNamesByTag
 );
-
-const getInitialPropNames = (
-  selectedInstance: ReturnType<typeof $selectedInstance.get>,
-  metas: ReturnType<typeof $registeredComponentMetas.get>,
-  instancePropsMetas: Map<string, PropMeta>
-) => {
-  const initialPropNames = new Set<string>();
-  if (selectedInstance) {
-    const initialProps =
-      metas.get(selectedInstance.component)?.initialProps ?? [];
-    for (const propName of initialProps) {
-      const htmlName = reactPropsToStandardAttributes[propName];
-      initialPropNames.add(
-        htmlName && instancePropsMetas.has(htmlName) ? htmlName : propName
-      );
-    }
-  }
-  for (const [propName, propMeta] of instancePropsMetas) {
-    if (propName !== showAttribute && propMeta.required) {
-      initialPropNames.add(propName);
-    }
-  }
-  return initialPropNames;
-};
-
-const getInstancePropsMetas = (
-  meta: WsComponentMeta | undefined,
-  tag: string | undefined,
-  contentModePropNames: Set<string> | undefined
-): Map<string, PropMeta> => {
-  const propsMetas = new Map<Prop["name"], PropMeta>();
-  const addAttributes = (attributes: readonly Attribute[] | undefined) => {
-    if (attributes === undefined) {
-      return;
-    }
-    for (const attribute of [...attributes].reverse()) {
-      const propMeta = attributeToMeta(attribute);
-      propsMetas.set(
-        attribute.name,
-        contentModePropNames?.has(attribute.name)
-          ? { ...propMeta, contentMode: true }
-          : propMeta
-      );
-    }
-  };
-
-  // Build from lowest to highest precedence, then reverse for display order.
-  if (tag && meta?.htmlAttributes !== "hide") {
-    if (elementsByTag[tag].categories.includes("html-element")) {
-      addAttributes(ariaAttributes);
-      addAttributes(attributesByTag["*"]);
-    }
-    addAttributes(attributesByTag[tag]);
-  }
-  for (const [name, propMeta] of Object.entries(meta?.props ?? {}).reverse()) {
-    // Component props take precedence over their equivalent HTML attributes.
-    const htmlName = reactPropsToStandardAttributes[name];
-    if (htmlName) {
-      propsMetas.delete(htmlName);
-    }
-    propsMetas.set(name, propMeta);
-  }
-  propsMetas.set(showAttribute, showAttributeMeta);
-  return new Map(Array.from(propsMetas.entries()).reverse());
-};
 
 export const $selectedInstancePropsMetas = computed(
   [
@@ -469,5 +332,6 @@ export const $selectedInstancePropsMetas = computed(
 
 export const $selectedInstanceInitialPropNames = computed(
   [$selectedInstance, $registeredComponentMetas, $selectedInstancePropsMetas],
-  getInitialPropNames
+  (instance, metas, props) =>
+    getInitialPropNames(instance && metas.get(instance.component), props)
 );

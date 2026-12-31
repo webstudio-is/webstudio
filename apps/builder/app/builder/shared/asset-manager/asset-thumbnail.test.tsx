@@ -42,9 +42,7 @@ import {
 const { initBridge, clearBridge } = bridgeTesting;
 
 const folder = createAssetFolderFixture({ id: "folder", name: "Documents" });
-const uploadedAssetContainer: ComponentProps<
-  typeof AssetThumbnail
->["assetContainer"] = {
+const uploadedAssetContainer = {
   status: "uploaded",
   asset: {
     id: "asset",
@@ -56,7 +54,7 @@ const uploadedAssetContainer: ComponentProps<
     meta: {},
     createdAt: "2026-01-01T00:00:00.000Z",
   },
-};
+} satisfies ComponentProps<typeof AssetThumbnail>["assetContainer"];
 
 const createInteractions = (
   onSelectionChange = vi.fn()
@@ -310,6 +308,24 @@ afterEach(() => {
 });
 
 describe("AssetThumbnail", () => {
+  test("shows the Shader icon on fragment files", () => {
+    const container = renderer.render(
+      <TooltipProvider>
+        {createUploadedAssetThumbnail({
+          assetContainer: {
+            status: "uploaded",
+            asset: {
+              ...uploadedAssetContainer.asset,
+              name: "water.frag",
+              format: "frag",
+            },
+          },
+        })}
+      </TooltipProvider>
+    );
+    expect(container.querySelector("svg filter")).not.toBeNull();
+  });
+
   test("restores the Assets folder on reopen and persists returning to root", () => {
     const panel = (
       <TooltipProvider>

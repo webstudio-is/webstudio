@@ -8,6 +8,8 @@ import {
 import { useStore } from "@nanostores/react";
 import {
   Button,
+  cssVar,
+  declareCssVar,
   Link,
   Popover,
   PopoverContent,
@@ -34,6 +36,7 @@ import {
 } from "~/shared/nano-states";
 import { $publishDialog } from "~/builder/shared/nano-states";
 import { $project } from "~/shared/sync/data-stores";
+import { DraftPersistenceError } from "~/shared/sync/draft-persistence";
 import { $currentSystem } from "~/shared/system";
 import { nativeClient } from "~/shared/trpc/trpc-client";
 import {
@@ -62,6 +65,10 @@ import {
 import { runPublishAfterBestEffortChecks } from "./publish-preflight";
 import { getPublishStatusDisplay } from "./publish-status";
 import { Content, ExportContent } from "./publish-ui";
+
+const availableHeight = declareCssVar(
+  "--radix-popover-content-available-height"
+);
 
 type PublishProps = {
   projectId: Project["id"];
@@ -437,7 +444,11 @@ export const PublishButton = ({ projectId }: PublishProps) => {
           console.error(error);
         }
         const message =
-          error instanceof Error ? error.message : "Unknown error";
+          error instanceof DraftPersistenceError
+            ? "Changes could not be saved. Please try again."
+            : error instanceof Error
+              ? error.message
+              : "Unknown error";
         if (isCurrentProject()) {
           onError?.(message);
           if (target === "site") {
@@ -968,6 +979,7 @@ export const PublishButton = ({ projectId }: PublishProps) => {
       async () => {
         const previousBuildId = $project.get()?.latestBuildVirtual?.buildId;
         const publishResult = await runPublishAfterBestEffortChecks({
+          projectId,
           checks: async () => {
             const checks = await runPublishDiagnostics(projectId, domains);
             diagnostics.setFindings(checks.findings);
@@ -1075,6 +1087,7 @@ export const PublishButton = ({ projectId }: PublishProps) => {
     start(
       async () => {
         const publishResult = await runPublishAfterBestEffortChecks({
+          projectId,
           checks: async () => {
             const checks = await runPublishDiagnostics(projectId);
             diagnostics.setFindings(checks.findings);
@@ -1224,6 +1237,8 @@ export const PublishButton = ({ projectId }: PublishProps) => {
           css={{
             width: theme.spacing[33],
             maxWidth: theme.spacing[33],
+            maxHeight:
+              publishDialog === "publish" ? cssVar(availableHeight) : undefined,
             marginRight: theme.spacing[3],
           }}
         >

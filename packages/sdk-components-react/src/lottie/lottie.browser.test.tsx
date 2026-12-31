@@ -1,5 +1,4 @@
 import { cleanup, render, waitFor } from "@testing-library/react";
-import { atom } from "nanostores";
 import { strToU8, zipSync } from "fflate";
 import { afterEach, expect, test, vi } from "vitest";
 import { selectorIdAttribute } from "@webstudio-is/react-sdk";
@@ -15,8 +14,6 @@ import circle from "../fixtures/lottie/precomp-circle.json?raw";
 import star from "../fixtures/lottie/precomp-star-comp.json?raw";
 import outline from "../fixtures/lottie/star.json?raw";
 import { Lottie } from "./lottie";
-import { Video } from "../video";
-import { AnimationGroupContext } from "../player-progress";
 
 const solid = (color: string, start: number, end: number) => ({
   ty: 1,
@@ -103,13 +100,14 @@ test("reports the Auto player choice for the selected animation and clears it wh
   const { rerender } = render(renderPlayer(compatible, "Auto"));
   await waitFor(() =>
     expect(setPropOptions).toHaveBeenLastCalledWith("item", {
+      inputs: { options: [], hidden: true },
       player: { options: [], description: "Selected: Lightweight." },
     })
   );
   rerender(renderPlayer(incompatible, "Auto"));
   await waitFor(() =>
     expect(setPropOptions).toHaveBeenLastCalledWith("item", {
-      inputs: { options: [], properties: {} },
+      inputs: { options: [], hidden: true },
       slots: { options: [], properties: {} },
       player: {
         options: [],
@@ -121,7 +119,7 @@ test("reports the Auto player choice for the selected animation and clears it wh
   rerender(renderPlayer(incompatible, "Full"));
   await waitFor(() =>
     expect(setPropOptions).toHaveBeenLastCalledWith("item", {
-      inputs: { options: [], properties: {} },
+      inputs: { options: [], hidden: true },
       slots: { options: [], properties: {} },
     })
   );
@@ -139,6 +137,7 @@ test("keeps animation choices alongside the Auto player hint", async () => {
   );
   await waitFor(() =>
     expect(setPropOptions).toHaveBeenLastCalledWith("item", {
+      inputs: { options: [], hidden: true },
       animationId: { options: ["one", "two"], value: "one" },
       player: { options: [], description: "Selected: Lightweight." },
     })
@@ -185,7 +184,7 @@ test("shows the Auto explanation after returning from preview", async () => {
   rerender(renderPlayer("canvas"));
   await waitFor(() =>
     expect(setPropOptions).toHaveBeenLastCalledWith("item", {
-      inputs: { options: [], properties: {} },
+      inputs: { options: [], hidden: true },
       slots: { options: [], properties: {} },
       player: {
         options: [],
@@ -209,6 +208,81 @@ test("uses the latest frame range while loading and previews reverse playback fr
   rerender(<Lottie src={src} autoplay={false} direction="reverse" />);
   await waitFor(() => expect(pixel()).toEqual(blue));
 });
+
+test.each(["Full", "Lightweight"] as const)(
+  "%s renders a bound progress value and updates without reloading",
+  async (player) => {
+    const src = source(json);
+    const fetchSpy = vi.spyOn(window, "fetch");
+    const { rerender } = render(
+      <Lottie player={player} src={src} progress={0} autoplay={false} />
+    );
+    await waitFor(() => expect(pixel()).toEqual(red));
+    rerender(
+      <Lottie player={player} src={src} progress={1} autoplay={false} />
+    );
+    await waitFor(() => expect(pixel()).toEqual(blue));
+    rerender(<Lottie player={player} src={src} progress={1} autoplay />);
+    expect(pixel()).toEqual(blue);
+    rerender(
+      <Lottie
+        player={player}
+        src={src}
+        progress={undefined}
+        isPaused={false}
+        autoplay
+      />
+    );
+    expect(pixel()).toEqual(blue);
+    expect(fetchSpy.mock.calls.filter(([input]) => input === src)).toHaveLength(
+      1
+    );
+  }
+);
+
+test.each(["Full", "Lightweight"] as const)(
+  "%s plays and pauses when isPaused changes",
+  async (player) => {
+    const src = source(json);
+    const { rerender } = render(
+      <Lottie player={player} src={src} isPaused autoplay />
+    );
+    await waitFor(() => expect(pixel()).toEqual(red));
+    rerender(
+      <Lottie
+        player={player}
+        src={src}
+        isPaused={false}
+        autoplay={false}
+        speed={2}
+      />
+    );
+    await waitFor(() => expect(pixel()).toEqual(blue));
+    rerender(<Lottie player={player} src={src} isPaused autoplay speed={2} />);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(pixel()).toEqual(blue);
+    rerender(<Lottie player={player} src={src} autoplay speed={2} />);
+    await waitFor(() => expect(pixel()).toEqual(red));
+    await waitFor(() => expect(pixel()).toEqual(blue));
+  }
+);
+
+test.each(["Full", "Lightweight"] as const)(
+  "%s keeps playing when direction changes with isPaused off",
+  async (player) => {
+    const props = {
+      player,
+      src: source(json),
+      isPaused: false,
+      loop: false,
+      speed: 2,
+    } as const;
+    const { rerender } = render(<Lottie {...props} />);
+    await waitFor(() => expect(pixel()).toEqual(blue));
+    rerender(<Lottie {...props} direction="reverse" />);
+    await waitFor(() => expect(pixel()).toEqual(red));
+  }
+);
 
 test("plays by default and lets a faster looping player pass a stopped one", async () => {
   const src = source(json);
@@ -339,28 +413,28 @@ test("the lightweight player seeks, changes fit, and switches archive animations
   await waitFor(() => expect(pixel()).toEqual(red));
 });
 
-test("the lightweight player follows Animation Group progress and releases its subscription", async () => {
-  const progress = atom<number | undefined>(0.1);
+test("the lightweight player follows bound progress", async () => {
   const src = source(json);
-  const { unmount } = render(
-    <AnimationGroupContext.Provider
-      value={{ connect: () => ({ $progress: progress, $visible: atom(true) }) }}
-    >
-      <Lottie
-        player="Lightweight"
-        src={src}
-        group="nearest"
-        timeline
-        startFrame={12}
-        endFrame={20}
-      />
-    </AnimationGroupContext.Provider>
+  const { rerender } = render(
+    <Lottie
+      player="Lightweight"
+      src={src}
+      progress={0.1}
+      startFrame={12}
+      endFrame={20}
+    />
   );
   await waitFor(() => expect(pixel()).toEqual(red));
-  progress.set(1);
+  rerender(
+    <Lottie
+      player="Lightweight"
+      src={src}
+      progress={1}
+      startFrame={12}
+      endFrame={20}
+    />
+  );
   await waitFor(() => expect(pixel()).toEqual(blue));
-  unmount();
-  expect(progress.lc).toBe(0);
 });
 
 test.each([
@@ -730,27 +804,21 @@ test("Auto inspects the active archive entry, keeps timeline control and honors 
     })
   );
   const requests = vi.spyOn(window, "fetch");
-  const progress = atom<number | undefined>(0.5);
-  const group = {
-    connect: () => ({ $progress: progress, $visible: atom(true) }),
-  };
   const view = (
     player?: "Auto" | "Full" | "Lightweight",
     animationId?: string,
-    url = src
+    url = src,
+    progress = 0.5
   ) => (
-    <AnimationGroupContext.Provider value={group}>
-      <Lottie
-        player={player}
-        src={url}
-        animationId={animationId}
-        group="nearest"
-        timeline
-        endFrame={20}
-        fit="none"
-        style={{ width: 96, height: 96 }}
-      />
-    </AnimationGroupContext.Provider>
+    <Lottie
+      player={player}
+      src={url}
+      animationId={animationId}
+      progress={progress}
+      endFrame={20}
+      fit="none"
+      style={{ width: 96, height: 96 }}
+    />
   );
   const { rerender, unmount } = render(view("Auto", "basic"));
   await waitFor(() => expect(pixel()).toEqual(red));
@@ -760,17 +828,16 @@ test("Auto inspects the active archive entry, keeps timeline control and honors 
   rerender(view("Auto", "missing"));
   await waitFor(() => expect(pixel()[3]).toBe(85));
   expect(requests.mock.calls.filter(([url]) => url === src)).toHaveLength(2);
-  progress.set(1);
+  rerender(view("Auto", "missing", src, 1));
   await waitFor(() => expect(pixel()[3]).toBe(170));
   rerender(view("Auto", undefined, source(JSON.stringify(data))));
   await waitFor(() => expect(document.querySelector("canvas")?.width).toBe(32));
   await waitFor(() => expect(pixel()).toEqual(red));
   rerender(view("Lightweight"));
   await waitFor(() => expect(pixel()).toEqual(red));
-  rerender(view());
+  rerender(view(undefined, undefined, src, 1));
   await waitFor(() => expect(pixel()[3]).toBe(170));
   unmount();
-  expect(progress.lc).toBe(0);
 });
 
 test("the lightweight player does not execute embedded expressions", async () => {
@@ -938,29 +1005,20 @@ test.each(["Full", "Lightweight"] as const)(
       </ReactSdkContext.Provider>
     );
     const { rerender, unmount } = render(view(src));
+    const options = {
+      inputs: { options: [], hidden: true },
+      ...(player === "Full" ? { slots: { options: [], properties: {} } } : {}),
+    };
     await waitFor(() =>
       expect(setPropOptions).toHaveBeenCalledWith("item,parent", {
+        ...options,
         animationId: { options: ["one", "two"], value: "two" },
-        ...(player === "Full"
-          ? {
-              inputs: { options: [], properties: {} },
-              slots: { options: [], properties: {} },
-            }
-          : {}),
       })
     );
     rerender(view(source(json)));
     await waitFor(() => expect(pixel()).toEqual(red));
     await waitFor(() =>
-      expect(setPropOptions).toHaveBeenLastCalledWith(
-        "item,parent",
-        player === "Full"
-          ? {
-              inputs: { options: [], properties: {} },
-              slots: { options: [], properties: {} },
-            }
-          : undefined
-      )
+      expect(setPropOptions).toHaveBeenLastCalledWith("item,parent", options)
     );
     rerender(view(src));
     await waitFor(() => expect(pixel()).toEqual(blue));
@@ -982,104 +1040,20 @@ test("labels meaningful animations and hides decorative playback from assistive 
   );
 });
 
-test("catches up after loading, scrubs the selected range and releases the old player", async () => {
-  const $progress = atom<number | undefined>(0.5);
-  const control = { group: "nearest", timeline: true };
-  const group = { connect: () => ({ $progress, $visible: atom(true) }) };
+test("catches up after loading and scrubs the selected range", async () => {
   const src = source(json);
-  const { rerender, unmount } = render(
-    <Lottie {...control} src={src} startFrame={12} endFrame={20} />,
-    {
-      wrapper: ({ children }) => (
-        <AnimationGroupContext.Provider value={group}>
-          {children}
-        </AnimationGroupContext.Provider>
-      ),
-    }
+  const { rerender } = render(
+    <Lottie progress={0.5} src={src} startFrame={12} endFrame={20} />
   );
   await waitFor(() => expect(pixel()).toEqual(blue));
-  $progress.set(0.1);
+  rerender(<Lottie progress={0.1} src={src} startFrame={12} endFrame={20} />);
   await waitFor(() => expect(pixel()).toEqual(red));
-  rerender(<Lottie {...control} src={src} direction="reverse" />);
+  rerender(<Lottie progress={0.1} src={src} direction="reverse" />);
   await waitFor(() => expect(pixel()).toEqual(blue));
-  rerender(<Lottie {...control} src={source(archive())} animationId="two" />);
+  rerender(<Lottie progress={0.1} src={source(archive())} animationId="two" />);
   await waitFor(() => expect(pixel()).toEqual(blue));
-  $progress.set(1);
+  rerender(<Lottie progress={1} src={source(archive())} animationId="two" />);
   await waitFor(() => expect(pixel()).toEqual(red));
-  expect($progress.lc).toBe(1);
-  unmount();
-  expect($progress.lc).toBe(0);
-});
-
-test("one Group scrubs Video while Lottie plays normally during its active range with autoplay off", async () => {
-  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
-  vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(1);
-  vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(10);
-  const $progress = atom<number | undefined>(undefined);
-  const $visible = atom(true);
-  const { container, unmount } = render(
-    <>
-      <Video group="nearest" timeline />
-      <Lottie
-        src={source(json)}
-        group="nearest"
-        autoplay={false}
-        loop={false}
-      />
-    </>,
-    {
-      wrapper: ({ children }) => (
-        <AnimationGroupContext.Provider
-          value={{ connect: () => ({ $progress, $visible }) }}
-        >
-          {children}
-        </AnimationGroupContext.Provider>
-      ),
-    }
-  );
-  await waitFor(() => expect(pixel()).toEqual(red));
-  const video = container.querySelector("video")!;
-  $progress.set(0.2);
-  await waitFor(() => expect(pixel()).toEqual(blue));
-  expect(video.currentTime).toBe(2);
-  $progress.set(0.8);
-  expect(video.currentTime).toBe(8);
-  $progress.set(undefined);
-  $visible.set(false);
-  await waitFor(() => expect(pixel()).toEqual(red));
-  expect(video.currentTime).toBe(0);
-  unmount();
-  expect($progress.lc).toBe(0);
-});
-
-test("an empty Group leaves Lottie autonomous and resumes control when an entry returns", async () => {
-  const src = source(json);
-  const $progress = atom<number | undefined>(0.95);
-  const view = (empty: boolean) => (
-    <AnimationGroupContext.Provider
-      value={{
-        instanceId: "outer",
-        empty,
-        connect: () => ({ $progress, $visible: atom(true) }),
-      }}
-    >
-      <Lottie
-        group="outer"
-        animation="removed"
-        src={src}
-        timeline
-        autoplay={false}
-      />
-    </AnimationGroupContext.Provider>
-  );
-  const { rerender } = render(view(false));
-  await waitFor(() => expect(pixel()).toEqual(blue));
-  rerender(view(true));
-  await waitFor(() => expect(pixel()).toEqual(red));
-  expect($progress.lc).toBe(0);
-  rerender(view(false));
-  await waitFor(() => expect(pixel()).toEqual(blue));
-  expect($progress.lc).toBe(1);
 });
 
 test("Auto lets Full read an archive whose entry has no usable name", async () => {
@@ -1199,22 +1173,17 @@ test.each(["Auto", "Full"] as const)(
   }
 );
 
-test("keeps a selected machine inactive on the design canvas and yields to an Animation Group", async () => {
+test("keeps a selected machine inactive on the design canvas and yields to bound progress", async () => {
   const src = interactiveArchive();
-  const $progress = atom<number | undefined>(1);
-  const group = { connect: () => ({ $progress, $visible: atom(true) }) };
-  const view = (renderer: "canvas" | "preview", connected = false) => (
+  const view = (renderer: "canvas" | "preview", progress?: number) => (
     <ReactSdkContext.Provider value={{ ...defaultReactSdkContext, renderer }}>
-      <AnimationGroupContext.Provider value={group}>
-        <Lottie
-          src={src}
-          player="Auto"
-          stateMachine="switch"
-          alt="Switch"
-          group={connected ? "nearest" : "none"}
-          timeline
-        />
-      </AnimationGroupContext.Provider>
+      <Lottie
+        src={src}
+        player="Auto"
+        stateMachine="switch"
+        alt="Switch"
+        {...(progress === undefined ? {} : { progress })}
+      />
     </ReactSdkContext.Provider>
   );
   const { getByRole, rerender, findByRole } = render(view("canvas"));
@@ -1222,28 +1191,32 @@ test("keeps a selected machine inactive on the design canvas and yields to an An
   getByRole("img");
   rerender(view("preview"));
   await findByRole("button");
-  rerender(view("preview", true));
+  rerender(view("preview", 1));
   getByRole("img");
   await waitFor(() => expect(pixel()).toEqual(blue));
-  $progress.set(0);
+  rerender(view("preview", 0));
   await waitFor(() => expect(pixel()).toEqual(red));
   rerender(view("preview"));
   await findByRole("button");
-  expect($progress.lc).toBe(0);
 });
 
 test("discovers machine choices and applies a bound event only on its rising edge", async () => {
   const src = interactiveArchive();
   const setPropOptions = vi.fn();
-  const view = (toggle: boolean, renderer: "canvas" | "preview") => (
+  const view = (
+    toggle: boolean,
+    renderer: "canvas" | "preview",
+    stateMachine = "Auto",
+    player: "Auto" | "Full" = "Auto"
+  ) => (
     <ReactSdkContext.Provider
       value={{ ...defaultReactSdkContext, renderer, setPropOptions }}
     >
       <Lottie
         data-ws-selector="item"
         src={src}
-        player="Auto"
-        stateMachine="Auto"
+        player={player}
+        stateMachine={stateMachine}
         inputs={{ toggle }}
         alt="Switch"
       />
@@ -1264,6 +1237,22 @@ test("discovers machine choices and applies a bound event only on its rising edg
       })
     )
   );
+  rerender(view(false, "canvas", "None", "Full"));
+  await waitFor(() => {
+    const options = setPropOptions.mock.lastCall?.[1];
+    expect(options?.stateMachine?.value).toBe("None");
+    expect(options?.inputs?.hidden).toBe(true);
+  });
+  rerender(view(false, "canvas"));
+  await waitFor(() =>
+    expect(
+      setPropOptions.mock.lastCall?.[1]?.inputs?.properties?.toggle
+    ).toEqual({
+      type: "boolean",
+      control: "boolean",
+      required: false,
+    })
+  );
   rerender(view(false, "preview"));
   await findByRole("button");
   await waitFor(() => expect(pixel()).toEqual(red));
@@ -1273,6 +1262,27 @@ test("discovers machine choices and applies a bound event only on its rising edg
   rerender(view(false, "preview"));
   rerender(view(true, "preview"));
   await waitFor(() => expect(pixel()).toEqual(red));
+});
+
+test("stops and starts the selected state machine with current inputs", async () => {
+  const src = interactiveArchive();
+  const view = (isPaused: boolean, toggle: boolean) => (
+    <Lottie
+      player="Full"
+      src={src}
+      stateMachine="switch"
+      autoplay={false}
+      isPaused={isPaused}
+      inputs={{ toggle }}
+    />
+  );
+  const { rerender } = render(view(true, false));
+  await waitFor(() => expect(pixel()).toEqual(red));
+  rerender(view(true, true));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(pixel()).toEqual(red);
+  rerender(view(false, true));
+  await waitFor(() => expect(pixel()).toEqual(blue));
 });
 
 const slotArchive = () => {
@@ -1378,41 +1388,17 @@ test("applies and clears bound scalar and color slots on a paused animation", as
   await waitFor(() => expect(pixel()).toEqual(red));
 });
 
-test("animates Lottie slots from independent groups and restores bound values on disconnect", async () => {
+test("updates bound Lottie slots independently", async () => {
   const src = slotArchive();
-  const paint = atom<number | undefined>(0.5);
-  const amount = atom<number | undefined>(0.25);
-  const parent = {
-    instanceId: "outer",
-    connect: () => ({ $progress: paint, $visible: atom(true) }),
-  };
-  const group = {
-    parent,
-    connect: (_element: Element, entry?: string) => ({
-      $progress: entry === "fade" ? amount : atom(0),
-      $visible: atom(true),
-    }),
-  };
-  const view = (connected: boolean) => (
-    <AnimationGroupContext.Provider value={group}>
-      <Lottie
-        player="Auto"
-        autoplay={false}
-        src={src}
-        slots={{ paint: "#00ff00", amount: 100 }}
-        slots-a-path={["paint"]}
-        slots-a-group={connected ? "outer" : "none"}
-        slots-a-start="#ff0000"
-        slots-a-end="#0000ff"
-        slots-b-path={["amount"]}
-        slots-b-group={connected ? "nearest" : "none"}
-        slots-b-animation="fade"
-        slots-b-start={0}
-        slots-b-end={100}
-      />
-    </AnimationGroupContext.Provider>
+  const view = (paint: string, amount: number) => (
+    <Lottie
+      player="Auto"
+      autoplay={false}
+      src={src}
+      slots={{ paint, amount }}
+    />
   );
-  const { rerender, container } = render(view(true));
+  const { rerender } = render(view("#800080", 25));
   await waitFor(() =>
     expect(pixel()).toEqual([
       expect.closeTo(128, -1),
@@ -1421,59 +1407,34 @@ test("animates Lottie slots from independent groups and restores bound values on
       expect.closeTo(64, -1),
     ])
   );
-  expect(container.firstElementChild?.hasAttribute("slots-a-group")).toBe(
-    false
-  );
-  paint.set(undefined);
-  amount.set(undefined);
-  rerender(view(true));
-  expect(pixel()).toEqual([
-    expect.closeTo(128, -1),
-    0,
-    expect.closeTo(128, -1),
-    expect.closeTo(64, -1),
-  ]);
-  amount.set(1);
-  paint.set(1.2);
+  rerender(view("#0000ff", 100));
   await waitFor(() => expect(pixel()).toEqual(blue));
-  paint.set(0);
+  rerender(view("#ff0000", 100));
   await waitFor(() => expect(pixel()).toEqual(red));
-  rerender(view(false));
+  rerender(view("#00ff00", 100));
   await waitFor(() => expect(pixel()).toEqual([0, 255, 0, 255]));
-  expect([paint.lc, amount.lc]).toEqual([0, 0]);
 });
 
 test("updates a numeric machine input independently and restores its authored value", async () => {
   const { FullPlayer } = await import("./lottie-player");
   const started = vi.spyOn(FullPlayer.prototype, "startMachine");
   const src = interactiveArchive(true);
-  const progress = atom<number | undefined>(0.25);
-  const group = {
-    connect: () => ({ $progress: progress, $visible: atom(true) }),
-  };
-  const view = (end?: number) => (
-    <AnimationGroupContext.Provider value={group}>
-      <Lottie
-        player="Auto"
-        stateMachine="switch"
-        src={src}
-        inputs-n-path={["amount"]}
-        inputs-n-group="nearest"
-        inputs-n-start={80}
-        inputs-n-end={end}
-      />
-    </AnimationGroupContext.Provider>
+  const view = (amount?: number) => (
+    <Lottie
+      player="Auto"
+      stateMachine="switch"
+      src={src}
+      inputs={amount === undefined ? {} : { amount }}
+    />
   );
-  const { rerender, findByRole } = render(view(20));
+  const { rerender, findByRole } = render(view(65));
   await findByRole("button");
   const runtime = started.mock.contexts[0] as InstanceType<typeof FullPlayer>;
   expect(runtime.stateMachineGetNumericInput("amount")).toBe(65);
-  progress.set(undefined);
-  rerender(view(20));
+  rerender(view(65));
   expect(runtime.stateMachineGetNumericInput("amount")).toBe(65);
-  progress.set(1);
+  rerender(view(20));
   expect(runtime.stateMachineGetNumericInput("amount")).toBe(20);
   rerender(view());
   expect(runtime.stateMachineGetNumericInput("amount")).toBe(17);
-  expect(progress.lc).toBe(0);
 });

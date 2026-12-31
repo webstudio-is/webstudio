@@ -1,3 +1,4 @@
+import { useId } from "react";
 import type { HtmlTags } from "@webstudio-is/html-data";
 import { useStore } from "@nanostores/react";
 import {
@@ -9,6 +10,7 @@ import {
   ButtonElementIcon,
   CalendarIcon,
   FormIcon,
+  getIconMarkup,
   FormTextAreaIcon,
   FormTextFieldIcon,
   HeadingIcon,
@@ -86,6 +88,7 @@ type Props = {
 };
 
 export const InstanceIcon = ({ size = 16, instance, icon }: Props) => {
+  const id = useId();
   const metas = useStore($registeredComponentMetas);
   const meta = metas.get(instance.component);
   // element component should be treated as div when no tag specified
@@ -97,7 +100,7 @@ export const InstanceIcon = ({ size = 16, instance, icon }: Props) => {
   return (
     <div
       style={{ width: size, height: size }}
-      dangerouslySetInnerHTML={{ __html: computedIcon }}
+      dangerouslySetInnerHTML={{ __html: getIconMarkup(computedIcon, id) }}
     />
   );
 };

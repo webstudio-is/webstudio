@@ -1,6 +1,7 @@
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, test } from "vitest";
+import { userEvent } from "@vitest/browser/context";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import "@webstudio-is/design-system/global.css";
 import { renderData, ws } from "@webstudio-is/template";
@@ -13,7 +14,10 @@ import {
   type StyleDecl,
 } from "@webstudio-is/sdk";
 import * as defaultMetas from "@webstudio-is/sdk-components-react/metas";
-import { CollapsibleProvider } from "~/builder/shared/collapsible-section";
+import {
+  CollapsibleProvider,
+  CollapsibleSectionRoot,
+} from "~/builder/shared/collapsible-section";
 import { $settings } from "~/builder/shared/client-settings";
 import { $isStylePanelGridVisible } from "~/builder/shared/nano-states";
 import { clientSettingsStorageKey } from "~/shared/color-scheme";
@@ -21,6 +25,7 @@ import {
   $registeredComponentMetas,
   $selectedBreakpointId,
   $selectedInstanceRenderState,
+  $selectedInstanceSelector,
   $selectedPageId,
   $selectedStyleSources,
   $selectedStyleState,
@@ -38,6 +43,7 @@ import {
 import { registerContainers } from "~/shared/sync/sync-stores";
 import { $keyframesFocusRequest, useParentComputedValue } from "./shared/model";
 import { ReadonlyProvider } from "./shared/readonly";
+import { Section as AdvancedSection } from "./sections/advanced/advanced";
 import { Section as FlexChildSection } from "./sections/flex-child/flex-child";
 import { Section as GridChildSection } from "./sections/grid-child/grid-child";
 import { Section as KeyframesSection } from "./sections/keyframes/keyframes";
@@ -237,6 +243,107 @@ const getRenderedSectionLabels = (container: HTMLElement): string[] => {
 };
 
 describe("StylePanel section visibility", () => {
+  test.each([
+    ["Advanced", AdvancedSection, "plainDivId", "blockParentId"],
+    ["Select flex container", FlexChildSection, "flexChildId", "flexParentId"],
+    ["Select grid container", GridChildSection, "gridChildId", "gridParentId"],
+  ] as const)(
+    "Tab reaches the %s action without a section toggle",
+    async (name, Section, child, parent) => {
+      setupProject();
+      selectInstance([child, parent, "bodyId"]);
+      const container = renderNode(
+        <ReadonlyProvider value={false}>
+          <CollapsibleProvider collapsible={false}>
+            <Section />
+          </CollapsibleProvider>
+        </ReadonlyProvider>
+      );
+      await act(async () => userEvent.tab());
+      const header = container.querySelector(
+        "[data-focus-scope-start] + [data-state]"
+      )!;
+      expect(header.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).toHaveAccessibleName(name);
+      await act(async () => userEvent.keyboard("{Enter}"));
+      if (Section === AdvancedSection) {
+        expect(document.querySelector('[role="menu"]')).not.toBeNull();
+      } else {
+        expect($selectedInstanceSelector.get()).toEqual([parent, "bodyId"]);
+      }
+    }
+  );
+
+  test("keeps Default sections open and lets Focus sections collapse", () => {
+    setupProject();
+    selectInstance(["plainDivId", "blockParentId", "bodyId"]);
+    const container = renderNode(<StylePanel />);
+    const header = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>(
+          "[data-focus-scope-start] + [data-state]"
+        )
+      ).find((element) => element.textContent?.trim() === "Layout")!;
+
+    expect(header().dataset.state).toBe("open");
+    expect(header().querySelector("button[aria-expanded]")).toBeNull();
+    act(() => header().click());
+    expect(header().dataset.state).toBe("open");
+
+    act(() => $settings.set({ ...$settings.get(), stylePanelMode: "focus" }));
+    const trigger = header().querySelector<HTMLButtonElement>(
+      "button[aria-expanded]"
+    );
+    expect(trigger).not.toBeNull();
+    expect(header().dataset.state).toBe("open");
+    act(() => trigger!.click());
+    expect(header().dataset.state).toBe("closed");
+
+    act(() => $settings.set({ ...$settings.get(), stylePanelMode: "default" }));
+    expect(header().dataset.state).toBe("open");
+    expect(header().querySelector("button[aria-expanded]")).toBeNull();
+  });
+
+  test("keeps nested sections collapsible when top-level sections are not", () => {
+    const container = renderNode(
+      <CollapsibleProvider collapsible={false}>
+        <CollapsibleSectionRoot label="Outer">
+          <CollapsibleSectionRoot label="Inner">
+            <span>Nested content</span>
+          </CollapsibleSectionRoot>
+        </CollapsibleSectionRoot>
+      </CollapsibleProvider>
+    );
+    const headers = Array.from(
+      container.querySelectorAll<HTMLElement>(
+        "[data-focus-scope-start] + [data-state]"
+      )
+    );
+    const outer = headers.find((element) => element.textContent === "Outer")!;
+    const inner = headers.find((element) => element.textContent === "Inner")!;
+    expect(outer.querySelector("button[aria-expanded]")).toBeNull();
+    const trigger = inner.querySelector<HTMLButtonElement>(
+      "button[aria-expanded]"
+    );
+    expect(trigger).not.toBeNull();
+    act(() => trigger!.click());
+    expect(inner.dataset.state).toBe("closed");
+  });
+
+  test("a section can explicitly disable collapsing", () => {
+    const container = renderNode(
+      <CollapsibleSectionRoot
+        label="Always open"
+        collapsible={false}
+        isOpen={false}
+      >
+        <span>Content</span>
+      </CollapsibleSectionRoot>
+    );
+    expect(container.querySelector("button[aria-expanded]")).toBeNull();
+    expect(container.textContent).toContain("Content");
+  });
+
   test("shows expected sections for selected instance, parent display, and HTML tag", () => {
     setupProject();
     selectInstance([ROOT_INSTANCE_ID]);

@@ -1,5 +1,4 @@
-import { colorRange, numberRange } from "../player-range";
-import type { PlayerProperty } from "../player-progress";
+import { parsePlayerColor } from "../player-range";
 import { getLottieInputs } from "./lottie-options";
 import { DotLottie } from "@lottiefiles/dotlottie-web";
 import { extend } from "colord";
@@ -55,13 +54,13 @@ export class FullPlayer extends DotLottie {
     return true;
   }
 
-  updateInputs(inputs: Record<string, unknown>, animated: Set<string>) {
+  updateInputs(inputs: Record<string, unknown>) {
     if (!this.isStateMachineRunning) {
       return;
     }
     for (const [name, type] of this.inputTypes) {
       const value = Object.hasOwn(inputs, name) ? inputs[name] : undefined;
-      if (animated.has(name) || !changed(this.previousInputs, name, value)) {
+      if (!changed(this.previousInputs, name, value)) {
         continue;
       }
       if (type === "Event") {
@@ -84,13 +83,13 @@ export class FullPlayer extends DotLottie {
     }
   }
 
-  updateSlots(slots: Record<string, unknown>, animated: Set<string>) {
+  updateSlots(slots: Record<string, unknown>) {
     for (const name of new Set([
       ...this.previousSlots.keys(),
       ...Object.keys(slots),
     ])) {
       const value = Object.hasOwn(slots, name) ? slots[name] : undefined;
-      if (animated.has(name) || !changed(this.previousSlots, name, value)) {
+      if (!changed(this.previousSlots, name, value)) {
         continue;
       }
       const type = this.getSlotType(name);
@@ -103,9 +102,14 @@ export class FullPlayer extends DotLottie {
         continue;
       }
       if (type === "color") {
-        const update = this.colorSlotRange(name, value, value);
-        if (update) {
-          update(0);
+        const color = parsePlayerColor(value);
+        if (color) {
+          this.setColorSlot(name, [
+            color.r / 255,
+            color.g / 255,
+            color.b / 255,
+            color.a,
+          ]);
           continue;
         }
       }
@@ -114,46 +118,6 @@ export class FullPlayer extends DotLottie {
         continue;
       }
       this.resetSlot(name);
-    }
-  }
-
-  private colorSlotRange(name: string, start: unknown, end: unknown) {
-    return colorRange(start, end, (r, g, b, a) => {
-      this.setColorSlot(name, [r / 255, g / 255, b / 255, a]);
-      this.previousSlots.set(name, start === end ? start : [r, g, b, a]);
-    });
-  }
-
-  propertyRange(
-    namespace: "inputs" | "slots",
-    { name, start, end }: PlayerProperty
-  ) {
-    if (!name) {
-      return;
-    }
-    if (namespace === "inputs") {
-      if (
-        this.isStateMachineRunning &&
-        this.inputTypes.get(name) === "Numeric"
-      ) {
-        return numberRange(start, end, (value) => {
-          if (changed(this.previousInputs, name, value)) {
-            this.stateMachineSetNumericInput(name, value);
-          }
-        });
-      }
-      return;
-    }
-    const type = this.getSlotType(name);
-    if (type === "color") {
-      return this.colorSlotRange(name, start, end);
-    }
-    if (type === "scalar") {
-      return numberRange(start, end, (value) => {
-        if (changed(this.previousSlots, name, value)) {
-          this.setScalarSlot(name, value);
-        }
-      });
     }
   }
 }

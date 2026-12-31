@@ -1,10 +1,11 @@
-import { idAttribute, instanceLabelAttribute } from "@webstudio-is/react-sdk";
-import { AnimationGroupContext } from "@webstudio-is/sdk-components-react/player-progress";
+import { shallowEqual } from "shallow-equal";
+import { idAttribute } from "@webstudio-is/react-sdk";
 import {
-  getAnimationProgress,
-  observeProgress,
-} from "./shared/animation-progress";
-import { observe } from "./shared/observe";
+  AnimationGroupContext,
+  type AnimationValues,
+  type AnimationStoreFactory,
+} from "@webstudio-is/sdk-components-react/player-progress";
+import { observeProgress } from "./shared/animation-progress";
 import { camelCase } from "change-case";
 import {
   Children,
@@ -38,6 +39,8 @@ import {
   animationCanPlayOnCanvasProperty,
   createAnimationBreakpointMatcher,
   getAnimationEntryIndex,
+  getInitialAnimationProgress,
+  getInitialAnimationValues,
   resolveAnimationIterations,
   type RuntimeBreakpoint,
 } from "@webstudio-is/sdk/runtime";
@@ -53,7 +56,6 @@ import {
 import {
   findKeyframeStylesAtOffset,
   findKeyframeStylesWithZeroOffset,
-  getInitialAnimationProgress,
 } from "./shared/keyframes";
 import {
   getSelfOrStickyAncestorParent,
@@ -79,7 +81,10 @@ import { useMemo } from "react";
 import { extractCssProperties } from "./shared/extract-css-properties";
 import { StyleUpdateFix } from "./shared/style-update-fix";
 import { createMemoizedTimeline } from "./shared/memoized-timeline";
-import { markAnimationAsDurationEvent } from "./shared/is-duration-fix";
+import {
+  isDurationEventAnimation,
+  markAnimationAsDurationEvent,
+} from "./shared/is-duration-fix";
 import { smoothScrollAnimation } from "./shared/smooth-scroll-animation";
 
 const componentAttributeId = `data-ws-animate-id`;
@@ -506,6 +511,11 @@ const resolveEasing = (
   }
 };
 
+type AnimationTarget = {
+  $values?: ReturnType<AnimationStoreFactory>;
+  sample?: () => void;
+};
+
 type AnimationProps = {
   id: string;
   action: AnimationAction;
@@ -520,9 +530,11 @@ const Animate = ({
   globalKeyframes,
   isCanvas,
   onError,
-  samples,
+  getTarget,
+  initialValues,
 }: AnimationProps & {
-  samples: WeakMap<Element, (force?: boolean) => void>;
+  initialValues: AnimationValues;
+  getTarget: (target: Element) => AnimationTarget;
   isCanvas: boolean;
   onError: (err: unknown) => void;
 }) => {
@@ -577,8 +589,7 @@ const Animate = ({
       resolveKeyframes(animation, globalKeyframes)
     );
     const proxySubjects = new Map<string, HTMLElement>();
-    const eventTargets = new Map<Element, Animation[]>();
-    const groupElement = document.querySelector(createSelector(id));
+    const animationTargets = new Map<Element, Animation[]>();
 
     for (const element of elements) {
       if (!(element instanceof HTMLElement)) {
@@ -603,7 +614,7 @@ const Animate = ({
       const subject = proxySample ? undefined : proxySubjects.get(element.id);
       const target = subject ?? element;
       if (!proxySample) {
-        eventTargets.set(target, animations);
+        animationTargets.set(target, animations);
       }
       const proxyProgress = subject !== undefined;
       // Preserve styled sample order. With no styles, a progress-only wrapper
@@ -1046,75 +1057,64 @@ const Animate = ({
       }
     }
 
-    if (groupElement) {
-      for (const [target, animations] of eventTargets) {
-        const previous: Array<number | undefined | null> = [];
-        let lastFrame: number | null = null;
-        const emit = (entryIndex: number, progress: number | undefined) => {
-          target.dispatchEvent(
-            new CustomEvent("ws:animation", {
-              bubbles: true,
-              detail: {
-                group:
-                  groupElement.getAttribute(instanceLabelAttribute) ??
-                  undefined,
-                groupElement,
-                animation: action.animations[entryIndex]?.name,
-                index: entryIndex,
-                progress,
-                active: progress !== undefined && progress > 0 && progress < 1,
-              },
-            })
-          );
-        };
-        const sample = (force = false) => {
-          const frame = document.timeline?.currentTime;
-          if (!force && typeof frame === "number" && frame === lastFrame) {
-            return;
-          }
-          lastFrame = typeof frame === "number" ? frame : null;
-          for (const [entryIndex] of action.animations.entries()) {
-            const progress = getAnimationProgress(animations[entryIndex]);
-            if (!force && previous[entryIndex] === progress) {
-              continue;
-            }
-            previous[entryIndex] = progress;
-            emit(entryIndex, progress);
-          }
-        };
-        // The first sample must include unavailable progress too.
-        previous.length = action.animations.length;
-        previous.fill(null);
-        samples.set(target, sample);
-        disposables.push(() => samples.delete(target));
-        if (animations.length === 0) {
-          sample();
-        } else {
-          // HTML Embed and animation wrappers may have no box of their own.
-          let visibleTarget = target;
-          while (
-            getComputedStyle(visibleTarget).display === "contents" &&
-            visibleTarget.parentElement
-          ) {
-            visibleTarget = visibleTarget.parentElement;
-          }
-          disposables.push(observeProgress(visibleTarget, sample));
+    const names = action.animations.map(({ name }, index) =>
+      name && getAnimationEntryIndex(action.animations, name) === index
+        ? name.trim()
+        : undefined
+    );
+    for (const [target, animations] of animationTargets) {
+      const state = getTarget(target);
+      let lastFrame: number | null = null;
+      state.sample = () => {
+        const { $values } = state;
+        if (!$values?.lc) {
+          return;
         }
-        disposables.push(() => {
-          for (const [entryIndex] of action.animations.entries()) {
-            emit(entryIndex, undefined);
+        const frame = document.timeline?.currentTime;
+        if (typeof frame === "number" && frame === lastFrame) {
+          return;
+        }
+        lastFrame = typeof frame === "number" ? frame : null;
+        const previous = $values.value;
+        let next: AnimationValues | undefined;
+        for (const [index, name] of names.entries()) {
+          if (!name) {
+            continue;
           }
-        });
-      }
-      const requestState = () => {
-        for (const target of eventTargets.keys()) {
-          samples.get(target)?.(true);
+          const animation = animations[index] as
+            | (Animation & { overallProgress?: number | null })
+            | undefined;
+          // A zero-length trigger holds the authored starting phase until
+          // the duration effect replaces it.
+          const waiting = animation && isDurationEventAnimation(animation);
+          const timing = waiting
+            ? undefined
+            : animation?.effect?.getComputedTiming();
+          const value = waiting
+            ? initialValues[name]
+            : {
+                progress: timing?.progress ?? initialValues[name].progress,
+                currentIteration: timing?.currentIteration ?? undefined,
+                overallProgress: animation?.overallProgress ?? undefined,
+                playState: animation?.playState,
+              };
+          if (!shallowEqual(previous?.[name], value)) {
+            // Copy at most once per sample. Names may include "__proto__".
+            next ??= Object.assign(
+              Object.create(null) as AnimationValues,
+              previous
+            );
+            next[name] = value;
+          }
+        }
+        if (next) {
+          $values.set(next);
         }
       };
-      document.addEventListener("ws:animation:request", requestState);
-      disposables.push(() =>
-        document.removeEventListener("ws:animation:request", requestState)
-      );
+      disposables.push(() => {
+        state.sample = undefined;
+        state.$values?.set(undefined);
+      });
     }
 
     return () => {
@@ -1127,7 +1127,8 @@ const Animate = ({
     isCanvas,
     onError,
     resolveKeyframes,
-    samples,
+    getTarget,
+    initialValues,
     prefersReducedMotion,
   ]);
 
@@ -1800,99 +1801,90 @@ export const AnimateChildren = forwardRef<
     const nakedId = useId();
     const id = escapeCssSpecifier(nakedId);
     const parent = useContext(AnimationGroupContext);
-    const [samples] = useState(
-      () => new WeakMap<Element, (force?: boolean) => void>()
-    );
-    const group = useMemo(
-      () => ({
-        parent,
-        instanceId,
-        empty: !action?.animations.length,
-        connect(element: Element, entryName?: string) {
-          const entryIndex = getAnimationEntryIndex(
-            action?.animations ?? [],
-            entryName
-          );
-          // A nested player follows the existing animation on its containing child.
-          const target = element.closest(createChildrenSelector(id));
-          return {
-            $progress: {
-              subscribe(listener: (progress: number | undefined) => void) {
-                let previous: number | undefined;
-                let nearViewport = false;
-                const groupElement = document.querySelector(createSelector(id));
-                const requestState = (force = false) => {
-                  if (target) {
-                    samples.get(target)?.(force);
-                  }
-                };
-                const onAnimation = (event: Event) => {
-                  if (!(event instanceof CustomEvent)) {
-                    return;
-                  }
-                  const detail: unknown = event.detail;
-                  if (
-                    !detail ||
-                    typeof detail !== "object" ||
-                    !("groupElement" in detail) ||
-                    !("index" in detail) ||
-                    !("progress" in detail) ||
-                    (detail.progress !== undefined &&
-                      typeof detail.progress !== "number")
-                  ) {
-                    return;
-                  }
-                  if (
-                    event.target !== target ||
-                    detail.groupElement !== groupElement ||
-                    detail.index !== entryIndex ||
-                    !nearViewport ||
-                    detail.progress === previous
-                  ) {
-                    return;
-                  }
-                  previous = detail.progress;
-                  listener(detail.progress);
-                };
-                target?.addEventListener("ws:animation", onAnimation);
-                listener(undefined);
-                const unobserve = observeProgress(
-                  element,
-                  () => requestState(),
-                  (visible) => {
-                    nearViewport = visible;
-                    if (visible) {
-                      requestState(true);
-                    } else if (previous !== undefined) {
-                      previous = undefined;
-                      listener(undefined);
-                    }
-                  }
-                );
-                return () => {
-                  unobserve();
-                  target?.removeEventListener("ws:animation", onAnimation);
-                };
-              },
-            },
-            $visible: {
-              subscribe: (listener: (visible: boolean) => void) =>
-                observe(listener, element, "0px"),
-            },
-          };
-        },
-      }),
-      [id, parent, samples, instanceId, action]
-    );
-    const [updateKey, setUpdateKey] = useState(0);
-    const [hardResetKey, setHardResetKey] = useState(0);
-    const previousPinnedRef = useRef(action?.isPinned);
+    const [getTarget] = useState(() => {
+      const targets = new WeakMap<Element, AnimationTarget>();
+      return (element: Element) => {
+        let target = targets.get(element);
+        if (!target) {
+          target = {};
+          targets.set(element, target);
+        }
+        return target;
+      };
+    });
     const {
       renderer,
       breakpoints,
       keyframes: globalKeyframes,
       onError,
     } = useContext(ReactSdkContext);
+    const isCanvas = renderer === "canvas";
+    const canAnimate = isCanvas
+      ? (action?.isPinned ?? false) || (canPlayOnCanvas ?? false)
+      : true;
+
+    const initialValues = useMemo(
+      () => getInitialAnimationValues(action),
+      [action]
+    );
+    const group = useMemo<
+      React.ContextType<typeof AnimationGroupContext>
+    >(() => {
+      if (!canAnimate || !action?.animations.length) {
+        return { parent, instanceId, initialValues };
+      }
+      return {
+        parent,
+        instanceId,
+        // Offscreen players have a starting phase but no active iteration.
+        initialValues: Object.fromEntries(
+          Object.entries(initialValues).map(([name, value]) => [
+            name,
+            { ...value, currentIteration: undefined },
+          ])
+        ),
+        subscribeValues(element, listener, createStore) {
+          const target = element.closest(createChildrenSelector(id));
+          if (!target) {
+            listener(undefined);
+            return () => {};
+          }
+          const state = getTarget(target);
+          const $values = (state.$values ??= createStore());
+          // A fixed player can remain visible outside its animated container.
+          // Observe each consumer, but share the timing read across the target.
+          let visibleTarget = element;
+          while (
+            visibleTarget.parentElement &&
+            getComputedStyle(visibleTarget).display === "contents"
+          ) {
+            visibleTarget = visibleTarget.parentElement;
+          }
+          let unsubscribe: (() => void) | undefined;
+          const unobserve = observeProgress(
+            visibleTarget,
+            () => state.sample?.(),
+            (visible) => {
+              unsubscribe?.();
+              if (visible) {
+                unsubscribe = $values.subscribe(listener);
+                state.sample?.();
+              } else {
+                unsubscribe = undefined;
+                listener(undefined);
+              }
+            }
+          );
+          return () => {
+            unsubscribe?.();
+            unobserve();
+          };
+        },
+      };
+    }, [id, parent, getTarget, instanceId, action, initialValues, canAnimate]);
+    const [updateKey, setUpdateKey] = useState(0);
+    const [hardResetKey, setHardResetKey] = useState(0);
+    const previousPinnedRef = useRef(action?.isPinned);
     const breakpointsRef = useRef(breakpoints);
 
     useEffect(() => {
@@ -2071,11 +2063,6 @@ export const AnimateChildren = forwardRef<
       };
     }, [id, hardResetKey, renderer]);
 
-    const isCanvas = renderer === "canvas";
-    const canAnimate = isCanvas
-      ? (action?.isPinned ?? false) || (canPlayOnCanvas ?? false)
-      : true;
-
     const canDebug = renderer === undefined ? false : (action?.debug ?? false);
 
     const isBannerVisible =
@@ -2112,7 +2099,8 @@ export const AnimateChildren = forwardRef<
               <Animate
                 key={`${updateKey}`}
                 {...animation}
-                samples={samples}
+                getTarget={getTarget}
+                initialValues={initialValues}
                 isCanvas={isCanvas}
                 onError={onError}
               />

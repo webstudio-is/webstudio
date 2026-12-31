@@ -9,7 +9,6 @@ import {
   CommandList,
   CommandBackButton,
   Flex,
-  ScrollArea,
   Text,
   useSelectedAction,
   useCommandState,
@@ -149,43 +148,39 @@ export const InstanceList = ({
         prefix={<CommandBackButton onClick={goBack} />}
         onBack={goBack}
       />
-      <Flex direction="column" css={{ maxHeight: 300 }}>
-        <ScrollArea>
-          <CommandList ref={listRef}>
-            <CommandGroup
-              name="instance"
-              actions={[
-                { name: "select", label: "Select" },
-                { name: "settings", label: "Settings" },
-              ]}
-            >
-              {matches.length === 0 ? (
-                <Flex justify="center" align="center" css={{ minHeight: 100 }}>
-                  <Text color="subtle">No instances found</Text>
-                </Flex>
-              ) : (
-                matches.map(({ id, label, pageName }) => (
-                  <CommandItem
-                    key={id}
-                    value={id}
-                    onSelect={() => {
-                      if (action?.name === "select" || !action) {
-                        onSelect(id);
-                      }
-                      if (action?.name === "settings") {
-                        showInstance(id, "settings");
-                      }
-                    }}
-                  >
-                    <Text>{label}</Text>
-                    <Text color="moreSubtle">{pageName}</Text>
-                  </CommandItem>
-                ))
-              )}
-            </CommandGroup>
-          </CommandList>
-        </ScrollArea>
-      </Flex>
+      <CommandList ref={listRef}>
+        <CommandGroup
+          name="instance"
+          actions={[
+            { name: "select", label: "Select" },
+            { name: "settings", label: "Settings" },
+          ]}
+        >
+          {matches.length === 0 ? (
+            <Flex justify="center" align="center" css={{ minHeight: 100 }}>
+              <Text color="subtle">No instances found</Text>
+            </Flex>
+          ) : (
+            matches.map(({ id, label, pageName }) => (
+              <CommandItem
+                key={id}
+                value={id}
+                onSelect={() => {
+                  if (action?.name === "select" || !action) {
+                    onSelect(id);
+                  }
+                  if (action?.name === "settings") {
+                    showInstance(id, "settings");
+                  }
+                }}
+              >
+                <Text>{label}</Text>
+                <Text color="moreSubtle">{pageName}</Text>
+              </CommandItem>
+            ))
+          )}
+        </CommandGroup>
+      </CommandList>
       <CommandFooter>
         {selectedInstance && (
           <InstancePathFooter instanceId={selectedInstance.id} />

@@ -14,7 +14,6 @@ import {
   Box,
   Grid,
   Text,
-  ScrollAreaNative,
   Link,
   PanelBanner,
   TitleSuffixSpacer,
@@ -167,7 +166,7 @@ export const FormFields = ({
 
   return (
     <Grid css={{ height: "100%" }}>
-      <ScrollAreaNative>
+      <Box css={{ overflow: "auto" }}>
         {matchingRedirect && (
           <PanelBanner variant="warning">
             <Text>
@@ -291,7 +290,7 @@ export const FormFields = ({
           )}
 
         <Box css={{ height: theme.spacing[10] }} />
-      </ScrollAreaNative>
+      </Box>
     </Grid>
   );
 };

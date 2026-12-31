@@ -16,32 +16,19 @@ import type {
 } from "@rive-app/canvas";
 import { selectorIdAttribute } from "@webstudio-is/react-sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
-import {
-  AnimationGroupContext,
-  resolveGroup,
-  type PlayerProgressProps,
-  type PlayerSettings,
-  type PlayerProperty,
-  takePlayerProperties,
-} from "../player-progress";
-import {
-  connectRivePlayback,
-  applyRiveProperty,
-  type PropertyState,
-} from "./rive-progress";
+import { applyRiveProperty, type PropertyState } from "./rive-progress";
 import {
   riveInputTypes,
   getRiveOptions,
-  getModelProperties,
   getRivePropertyTypes,
 } from "./rive-options";
 import type { loadRiveFile } from "./rive-player";
 
 const loadErrorMessage = "Could not load this Rive animation.";
 const selectionErrorMessage =
-  "The selected artboard, state machine, or number is unavailable in this file.";
+  "The selected artboard or state machine is unavailable in this file.";
 
-type Playback = PlayerSettings & {
+type Playback = {
   renderer?: "Canvas" | "WebGL2";
   artboard?: string;
   stateMachine?: string;
@@ -67,17 +54,9 @@ type Playback = PlayerSettings & {
   controls?: boolean;
   modelProperties?: Record<string, unknown>;
   stateMachineInputs?: Record<string, unknown>;
-  number?: string;
-  value?: number;
-  startValue?: number;
-  endValue?: number;
-};
-type ConfiguredPlayback = Playback & {
-  riveProperties: PlayerProperty[];
-  inputProperties: PlayerProperty[];
 };
 type Source = Awaited<ReturnType<typeof loadRiveFile>>;
-type PlayerProps = ConfiguredPlayback & { loaded: Source; selector?: string };
+type PlayerProps = Playback & { loaded: Source; selector?: string };
 
 const Player = ({
   loaded,
@@ -88,25 +67,13 @@ const Player = ({
   alignment = "center",
   autoplay = true,
   controls = true,
-  number,
-  value,
-  startValue,
-  endValue,
-  riveProperties,
   modelProperties,
   stateMachineInputs,
-  inputProperties,
-  group,
-  animation,
-  timeline,
   selector,
 }: PlayerProps) => {
   const { renderer, setPropOptions } = useContext(ReactSdkContext);
-  const ancestor = useContext(AnimationGroupContext);
-  const controller = resolveGroup(ancestor, group);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [player, setPlayer] = useState<RuntimePlayer>();
-  const originals = useRef(new Map<string, number>());
   const [failed, setFailed] = useState(false);
   const [manualPlay, setManualPlay] = useState<boolean>();
   const [playing, setPlaying] = useState(false);
@@ -125,22 +92,13 @@ const Player = ({
     (artboard && !options.artboard.options.includes(artboard)) ||
     (stateMachine && !options.stateMachine.options.includes(stateMachine))
   );
-  const invalidNumber = Boolean(
-    number && !options.number.options.includes(number)
-  );
 
   useEffect(() => {
     if (selector && setPropOptions) {
-      setPropOptions(selector, {
-        ...options,
-        number: { ...options.number, value: number },
-        modelProperties: number
-          ? { options: [], properties: getModelProperties(options, number) }
-          : options.modelProperties,
-      });
+      setPropOptions(selector, options);
       return () => setPropOptions(selector, undefined);
     }
-  }, [selector, setPropOptions, options, number]);
+  }, [selector, setPropOptions, options]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -173,7 +131,6 @@ const Player = ({
               instance.bindViewModelInstance(fallback);
             }
           }
-          originals.current.clear();
           setPlayer(instance);
         }
       },
@@ -231,32 +188,14 @@ const Player = ({
     return () => observer.disconnect();
   }, [loaded, player, fit, alignment]);
 
-  const target = useMemo(
-    () =>
-      number && !invalidNumber
-        ? player?.viewModelInstance?.number(number)
-        : undefined,
-    [player, number, invalidNumber]
-  );
-
   const previous = useRef(new Map<string, PropertyState>());
   const propertyTypes = useMemo(() => getRivePropertyTypes(options), [options]);
   useEffect(() => {
-    const root = canvasRef.current?.parentElement;
-    if (!player || !root) {
+    if (!player) {
       return;
     }
-    if (number && target && !originals.current.has(number)) {
-      originals.current.set(number, target.value);
-    }
     const next = new Map<string, PropertyState>();
-    const timelines = [];
-    const configured = new Map<string, PlayerProperty>();
-    for (const property of riveProperties) {
-      if (property.name && !configured.has(property.name)) {
-        configured.set(property.name, property);
-      }
-    }
+    const configured = new Map<string, unknown>();
     if (modelProperties) {
       for (const name of propertyTypes.keys()) {
         let value: unknown = modelProperties;
@@ -272,59 +211,43 @@ const Player = ({
           value = Reflect.get(value, key);
         }
         if (value !== undefined) {
-          configured.set(name, { ...configured.get(name), name, value });
+          configured.set(name, value);
         }
       }
     }
-    const entries: { property: PlayerProperty; input?: StateMachineInput }[] = [
-      ...configured.values(),
-    ].map((property) => ({ property }));
-    const inputs = new Map(
-      inputProperties.map((property) => [property.name, property])
-    );
-    for (const [name, value] of Object.entries(stateMachineInputs ?? {})) {
-      inputs.set(name, { ...inputs.get(name), name, value });
-    }
+    const entries: {
+      name: string;
+      value: unknown;
+      input?: StateMachineInput;
+    }[] = [...configured].map(([name, value]) => ({ name, value }));
+    const inputs = stateMachineInputs ?? {};
     const activeInputs =
-      inputs.size && selectedMachine
+      Object.keys(inputs).length && selectedMachine
         ? player.stateMachineInputs(selectedMachine)
         : [];
     for (const input of activeInputs ?? []) {
-      const property = inputs.get(input.name);
-      if (property) {
-        entries.push({ property, input });
+      if (Object.hasOwn(inputs, input.name)) {
+        entries.push({ name: input.name, value: inputs[input.name], input });
       }
     }
-    for (const { property, input } of entries) {
-      const { name, group, animation } = property;
-      if (!name || (!input && name === number)) {
-        continue;
-      }
+    for (const { name, value, input } of entries) {
       const type = input
         ? riveInputTypes.get(input.type)
         : propertyTypes.get(name);
       if (!type) {
         continue;
       }
-      const selected = resolveGroup(ancestor, group);
       const key = JSON.stringify([Boolean(input), name]);
       const state = previous.current.get(key) ?? {};
-      const update = applyRiveProperty({
+      applyRiveProperty({
         player,
         input,
         name,
         type,
-        property,
+        value,
         state,
-        animated: Boolean(selected),
       });
       next.set(key, state);
-      if (selected && update) {
-        timelines.push({
-          progress: selected.connect(root, animation).$progress,
-          update,
-        });
-      }
     }
     for (const [path, state] of previous.current) {
       if (!next.has(path)) {
@@ -332,49 +255,26 @@ const Player = ({
       }
     }
     previous.current = next;
-    return connectRivePlayback({
-      timelines,
-      player,
-      source: controller?.connect(root, animation),
-      timeline,
-      autoplay,
-      manualPlay: controls ? manualPlay : undefined,
-      number: target,
-      original: number ? originals.current.get(number) : undefined,
-      start: startValue,
-      end: endValue,
-    });
   }, [
     player,
-    ancestor,
-    riveProperties,
     modelProperties,
     stateMachineInputs,
-    inputProperties,
     selectedMachine,
     propertyTypes,
-    number,
-    controller,
-    animation,
-    timeline,
-    autoplay,
-    target,
-    startValue,
-    endValue,
-    controls,
-    manualPlay,
   ]);
 
   useEffect(() => {
-    if (
-      target &&
-      !(timeline && controller) &&
-      typeof value === "number" &&
-      Number.isFinite(value)
-    ) {
-      target.value = value;
+    if (!player) {
+      return;
     }
-  }, [target, timeline, controller, value]);
+    if ((controls ? manualPlay : undefined) ?? autoplay) {
+      if (!player.isPlaying) {
+        player.play();
+      }
+    } else if (player.isPlaying) {
+      player.pause();
+    }
+  }, [player, controls, manualPlay, autoplay]);
 
   if (failed || invalidSelection) {
     return renderer === "canvas"
@@ -393,14 +293,11 @@ const Player = ({
         ref={canvasRef}
         style={{ display: "block", width: "100%", height: "100%" }}
       />
-      {renderer === "canvas" && invalidNumber && selectionErrorMessage}
-      {controls &&
-        canPlay &&
-        (!controller || playing || manualPlay === false) && (
-          <button type="button" onClick={() => setManualPlay(!playing)}>
-            {playing ? "Pause" : "Play"}
-          </button>
-        )}
+      {controls && canPlay && (
+        <button type="button" onClick={() => setManualPlay(!playing)}>
+          {playing ? "Pause" : "Play"}
+        </button>
+      )}
     </>
   );
 };
@@ -409,7 +306,7 @@ const SourcePlayer = ({
   src,
   renderer: riveRenderer = "Canvas",
   ...props
-}: ConfiguredPlayback & { src: string; selector?: string }) => {
+}: Playback & { src: string; selector?: string }) => {
   const { renderer } = useContext(ReactSdkContext);
   const [loaded, setLoaded] = useState<Source | "error">();
   useEffect(() => {
@@ -467,8 +364,7 @@ const SourcePlayer = ({
 export const Rive = forwardRef<
   HTMLDivElement,
   Omit<ComponentProps<"div">, "children"> &
-    Playback &
-    PlayerProgressProps & {
+    Playback & {
       src?: string;
       alt?: string;
       [selectorIdAttribute]?: string;
@@ -488,30 +384,12 @@ export const Rive = forwardRef<
       controls,
       modelProperties,
       stateMachineInputs,
-      number,
-      value,
-      startValue,
-      endValue,
-      group,
-      animation,
-      timeline,
-      $progress: _progress,
-      $visible: _visible,
-      $timeline: _timeline,
       $webstudio$canvasOnly$assetId: _,
       ...props
     },
     ref
   ) => {
     const { renderer } = useContext(ReactSdkContext);
-    const rows = takePlayerProperties(props, "modelProperties", {
-      includeValue: true,
-      nameFromPath: (path) =>
-        path.some((key) => key.includes("/")) ? undefined : path.join("/"),
-    });
-    const inputs = takePlayerProperties(props, "stateMachineInputs", {
-      includeValue: true,
-    });
     return (
       <div
         {...props}
@@ -530,17 +408,8 @@ export const Rive = forwardRef<
             alignment={alignment}
             autoplay={autoplay}
             controls={controls}
-            number={number}
-            value={value}
-            startValue={startValue}
-            endValue={endValue}
             modelProperties={modelProperties}
             stateMachineInputs={stateMachineInputs}
-            inputProperties={inputs}
-            riveProperties={rows}
-            group={group}
-            animation={animation}
-            timeline={timeline}
             selector={props[selectorIdAttribute]}
           />
         ) : (

@@ -11,7 +11,7 @@ import {
   InfoTooltip,
   Label,
   DialogTitleActions,
-  ScrollArea,
+  Box,
   TitleSuffixSpacer,
   Tooltip,
   theme,
@@ -80,7 +80,7 @@ const FormFields = ({
 
   return (
     <Grid css={{ height: "100%" }}>
-      <ScrollArea>
+      <Box css={{ overflow: "hidden auto" }}>
         <PanelContent as={Grid} gap={3}>
           <Grid gap={1}>
             <Label htmlFor={fieldIds.name}>Folder name</Label>
@@ -129,7 +129,7 @@ const FormFields = ({
             </InputErrorsTooltip>
           </Grid>
         </PanelContent>
-      </ScrollArea>
+      </Box>
     </Grid>
   );
 };

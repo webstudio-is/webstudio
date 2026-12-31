@@ -15,7 +15,6 @@ import {
   Popover,
   PopoverTrigger,
   PopoverContent,
-  ScrollAreaNative,
   toast,
 } from "@webstudio-is/design-system";
 import { PlusIcon, TrashIcon } from "@webstudio-is/icons";
@@ -28,10 +27,69 @@ import {
   isBaseWidthBreakpoint,
 } from "@webstudio-is/project-build/runtime";
 import { ConditionInput } from "./condition-input";
-import { CssValueInput } from "~/builder/features/style-panel/shared/css-value-input";
+import {
+  CssValueInput,
+  type CssValueInputValue,
+} from "~/builder/features/style-panel/shared/css-value-input/css-value-input";
 import { useDraftValue } from "~/builder/shared/use-draft-value";
 import { buildBreakpointFromEditorState } from "./breakpoint-editor-utils";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
+
+const BreakpointWidthInput = ({
+  width,
+  disabled,
+  invalid,
+  onSave,
+}: {
+  width: number;
+  disabled: boolean;
+  invalid: boolean;
+  onSave: (width: number) => void;
+}) => {
+  const [draft, setDraft] = useState<{
+    width: number;
+    value: CssValueInputValue;
+  }>();
+  if (draft && (disabled || draft.width !== width)) {
+    setDraft(undefined);
+  }
+
+  const save = (value: number) => {
+    setDraft(undefined);
+    onSave(Math.max(0, value));
+  };
+
+  return (
+    <CssValueInput
+      aria-label="Breakpoint width"
+      styleSource="local"
+      property="width"
+      value={
+        invalid
+          ? { type: "invalid", value: String(width) }
+          : { type: "unit", value: width, unit: "px" }
+      }
+      disabled={disabled}
+      intermediateValue={draft?.value}
+      onChange={(value) => {
+        if (value?.type === "invalid" && Number(value.value) < 0) {
+          save(0);
+          return;
+        }
+        setDraft(value && { width, value });
+      }}
+      onChangeComplete={({ value }) => {
+        if (value.type === "unit") {
+          save(value.value);
+        }
+      }}
+      validateValue={(value) => value.type === "unit"}
+      onHighlight={() => {}}
+      onAbort={() => setDraft(undefined)}
+      onReset={() => save(0)}
+    />
+  );
+};
 
 type BreakpointEditorItemProps = {
   breakpoint: Breakpoint;
@@ -149,60 +207,12 @@ const BreakpointEditorItem = ({
                 }
               />
               <Box css={{ flexShrink: 1 }}>
-                <CssValueInput
-                  aria-label="Breakpoint width"
-                  styleSource="local"
-                  property="width"
-                  value={{
-                    type: "unit",
-                    value: width,
-                    unit: "px",
-                  }}
-                  intermediateValue={
-                    !hasCondition && invalid
-                      ? { type: "invalid", value: String(width) }
-                      : {
-                          type: "unit",
-                          value: width,
-                          unit: "px",
-                        }
-                  }
+                <BreakpointWidthInput
+                  width={width}
                   disabled={hasCondition}
-                  getOptions={() => []}
-                  onChange={(value) => {
-                    if (value?.type === "unit") {
-                      localValue.set({
-                        ...localValue.value,
-                        [field]: Math.max(0, value.value),
-                      });
-                    } else if (value?.type === "intermediate") {
-                      const parsed = parseFloat(value.value);
-                      if (!isNaN(parsed)) {
-                        localValue.set({
-                          ...localValue.value,
-                          [field]: Math.max(0, parsed),
-                        });
-                      }
-                    }
-                  }}
-                  onChangeComplete={(event) => {
-                    if (event.value.type === "unit") {
-                      localValue.set({
-                        ...localValue.value,
-                        [field]: Math.max(0, event.value.value),
-                      });
-                      localValue.save();
-                    }
-                  }}
-                  onHighlight={() => {}}
-                  onAbort={() => {
-                    localValue.set({
-                      ...localValue.value,
-                      [field]: initialValue[field],
-                    });
-                  }}
-                  onReset={() => {
-                    localValue.set({ ...localValue.value, [field]: 0 });
+                  invalid={!hasCondition && invalid}
+                  onSave={(value) => {
+                    localValue.set({ ...localValue.value, [field]: value });
                     localValue.save();
                   }}
                 />
@@ -331,7 +341,7 @@ const EditorContent = ({
         {"Breakpoints"}
       </PanelTitle>
       <Separator />
-      <ScrollAreaNative css={{ maxHeight: "80vh" }}>
+      <Box css={{ overflow: "auto", maxHeight: "80vh" }}>
         <Fragment>
           {allBreakpoints.map(({ key, breakpoint }, index, all) => {
             return (
@@ -352,7 +362,7 @@ const EditorContent = ({
         {allBreakpoints.length === 0 && (
           <Text css={{ margin: theme.spacing[10] }}>No breakpoints found</Text>
         )}
-      </ScrollAreaNative>
+      </Box>
     </Flex>
   );
 };

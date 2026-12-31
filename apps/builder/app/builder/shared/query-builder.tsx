@@ -1,8 +1,9 @@
 import { isLiteralExpression } from "@webstudio-is/expression";
-import { Grid, InputField } from "@webstudio-is/design-system";
+import { Grid, NumberField } from "@webstudio-is/design-system";
 import { createPortal } from "react-dom";
 import {
   StructuredQueryBuilder,
+  getQueryNumberProps,
   type QueryValueEditorProps,
 } from "@webstudio-is/query-builder-react";
 import type { QueryDefinition } from "@webstudio-is/query-builder";
@@ -18,11 +19,7 @@ const BoundExpression = ({
   aliases,
   onChange,
   input,
-  min,
-  max,
-  exclusiveMin,
-  exclusiveMax,
-  integer,
+  ...constraints
 }: QueryValueEditorProps & {
   scope: Record<string, unknown>;
   aliases: Map<string, string>;
@@ -35,6 +32,7 @@ const BoundExpression = ({
   );
 
   if (input === "number") {
+    const { min, max, exclusiveMin, exclusiveMax, integer } = constraints;
     const number = Number(evaluatedValue);
     const displayedValue = Number.isNaN(number) ? "" : String(number);
     return (
@@ -71,15 +69,12 @@ const BoundExpression = ({
         onChangeExpression={onChange}
         onRemove={(value) => onChange(String(Number(value) || 0))}
         renderControl={({ value, readOnly, onChangeValue }) => (
-          <InputField
+          <NumberField
             aria-label={label}
-            type="number"
-            min={min}
-            max={max}
-            step={integer === true ? 1 : "any"}
+            {...getQueryNumberProps(constraints)}
             disabled={readOnly}
-            value={value}
-            onChange={(event) => onChangeValue(event.target.value)}
+            value={value === "" ? "" : Number(value)}
+            onValueChange={(value) => onChangeValue(String(value))}
           />
         )}
       />

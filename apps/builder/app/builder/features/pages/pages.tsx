@@ -13,7 +13,7 @@ import {
   TreeSortableItem,
   type TreeDropTarget,
   toast,
-  ScrollAreaNative,
+  Box,
   FloatingPanel,
   rawTheme,
   DropdownMenu,
@@ -373,13 +373,7 @@ const PagesTree = ({
   }
 
   return (
-    <ScrollAreaNative
-      css={{
-        width: "100%",
-        flexBasis: 0,
-        flexGrow: 1,
-      }}
-    >
+    <Box css={{ overflow: "auto", width: "100%", flexBasis: 0, flexGrow: 1 }}>
       <TreeRoot>
         {flatPagesTree.map((item, index) => {
           const handleExpand = (isExpanded: boolean, all: boolean) => {
@@ -527,7 +521,7 @@ const PagesTree = ({
           );
         })}
       </TreeRoot>
-    </ScrollAreaNative>
+    </Box>
   );
 };
 
@@ -1220,8 +1214,9 @@ export const PagesPanel = ({ onClose }: { onClose: () => void }) => {
                 $templateIdToDelete.set(templateId)
               }
             >
-              <ScrollAreaNative
+              <Box
                 css={{
+                  overflow: "auto",
                   width: "100%",
                   flexBasis: 0,
                   flexGrow: 1,
@@ -1250,11 +1245,12 @@ export const PagesPanel = ({ onClose }: { onClose: () => void }) => {
                   canSelectTemplate={true}
                   canCreatePageFromTemplate={canEditPageContent}
                 />
-              </ScrollAreaNative>
+              </Box>
             </TemplateContextMenu>
           ) : (
-            <ScrollAreaNative
+            <Box
               css={{
+                overflow: "auto",
                 width: "100%",
                 flexBasis: 0,
                 flexGrow: 1,
@@ -1273,7 +1269,7 @@ export const PagesPanel = ({ onClose }: { onClose: () => void }) => {
                 canSelectTemplate={false}
                 canCreatePageFromTemplate={canEditPageContent}
               />
-            </ScrollAreaNative>
+            </Box>
           )}
         </>
       )}

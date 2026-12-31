@@ -19,9 +19,15 @@ const { BreakpointEditorItem } = __testing__;
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-test.each(["enter", "tab", "click"])(
-  "keeps the breakpoint draft until %s commits it",
-  async (commit) => {
+test.each([
+  ["enter", "899", 899],
+  ["tab", "899px", 899],
+  ["click", "899", 899],
+  ["enter", "", 0],
+  ["tab", "-1", 0],
+] as const)(
+  "keeps the breakpoint draft until %s commits %s",
+  async (commit, text, expected) => {
     const onChangeComplete = vi.fn();
     const container = document.createElement("div");
     document.body.appendChild(container);
@@ -50,7 +56,7 @@ test.each(["enter", "tab", "click"])(
       expect(onChangeComplete).not.toHaveBeenCalled();
       expect(document.activeElement).toBe(input);
       await act(async () => {
-        await userEvent.fill(input, "899");
+        await userEvent.fill(input, text);
       });
       await act(async () => {
         if (commit === "click") {
@@ -66,7 +72,7 @@ test.each(["enter", "tab", "click"])(
       expect(onChangeComplete).toHaveBeenLastCalledWith({
         id: "tablet",
         label: "Tablet",
-        maxWidth: 899,
+        maxWidth: expected,
       });
     } finally {
       act(() => root.unmount());
@@ -74,6 +80,53 @@ test.each(["enter", "tab", "click"])(
     }
   }
 );
+
+test("cancels a width draft on Escape, external updates and custom conditions", async () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const onChangeComplete = vi.fn();
+  const render = (values: { maxWidth: number } | { condition: string }) =>
+    act(() =>
+      root.render(
+        <TooltipProvider>
+          <BreakpointEditorItem
+            breakpoint={{ id: "tablet", label: "Tablet", ...values }}
+            onChangeComplete={onChangeComplete}
+            onDelete={() => {}}
+          />
+        </TooltipProvider>
+      )
+    );
+  try {
+    render({ maxWidth: 991 });
+    const input = container.querySelector<HTMLInputElement>(
+      '[aria-label="Breakpoint width"]'
+    )!;
+    const edit = () =>
+      act(async () => {
+        await userEvent.fill(input, "800");
+      });
+    await edit();
+    await act(async () => {
+      await userEvent.keyboard("{Escape}");
+    });
+    expect.soft(input.value).toBe("991");
+    await edit();
+    render({ maxWidth: 0 });
+    expect.soft(input.value).toBe("0");
+    await edit();
+    render({ condition: "orientation:portrait" });
+    expect(input.disabled).toBe(true);
+    expect.soft(input.value).toBe("0");
+    render({ maxWidth: 0 });
+    expect(input.value).toBe("0");
+    expect(onChangeComplete).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});
 
 test.each([
   ["Max width", { minWidth: 768 }, { maxWidth: 768 }],
@@ -308,6 +361,22 @@ test("keeps both imported bounds on rename and edits each independently", async 
       '[aria-label="Breakpoint width"]'
     );
     expect(widths).toHaveLength(2);
+    const units = Array.from(
+      container.querySelectorAll<HTMLElement>('button[role="combobox"]')
+    ).filter((element) => element.textContent === "px");
+    expect(units).toHaveLength(2);
+    await act(async () => {
+      await userEvent.click(units[1]);
+    });
+    expect(
+      Array.from(
+        document.querySelectorAll('[role="option"]'),
+        (option) => option.textContent
+      )
+    ).toContain("rem");
+    await act(async () => {
+      await userEvent.keyboard("{Escape}");
+    });
     onChangeComplete.mockClear();
     await act(async () => {
       await userEvent.fill(widths[1], "768");

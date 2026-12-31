@@ -94,6 +94,9 @@ export type {
 
 export {
   animationAction,
+  getAnimationParameter,
+  animationVariableId,
+  isAnimationVariableId,
   animationDirection,
   compositeOperation,
   keyframeCompositeOperation,

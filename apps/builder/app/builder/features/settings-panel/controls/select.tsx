@@ -6,6 +6,7 @@ import {
 import { useId } from "react";
 import { Select } from "@webstudio-is/design-system";
 import { BindableExpressionControl } from "~/builder/shared/bindable-expression";
+import { useUnmount } from "~/shared/hook-utils/use-mount";
 import { type ControlProps, ResponsiveLayout } from "../shared";
 import { PropertyLabel } from "../property-label";
 import { useStringOptions } from "./use-string-options";
@@ -41,8 +42,11 @@ const OptionsSelect = ({
   propName,
   computedValue,
   onChange,
+  onPreview,
+  separatorAfter,
 }: ControlProps<"select">) => {
   const id = useId();
+  useUnmount(() => onPreview?.(undefined));
 
   const { options, overwritable, binding } = useStringOptions({
     meta,
@@ -56,19 +60,33 @@ const OptionsSelect = ({
   return (
     <ResponsiveLayout
       label={
-        <PropertyLabel name={propName} readOnly={overwritable === false} />
+        <PropertyLabel
+          id={id}
+          name={propName}
+          readOnly={overwritable === false}
+        />
       }
     >
       <BindableExpressionControl
         {...binding}
         renderControl={({ value, readOnly, onChangeValue }) => (
           <Select
-            id={id}
+            aria-labelledby={id}
             fullWidth
             disabled={readOnly}
             value={value}
             options={options}
-            onChange={onChangeValue}
+            separatorAfter={separatorAfter}
+            onItemHighlight={onPreview}
+            onOpenChange={(open) => {
+              if (!open) {
+                onPreview?.(undefined);
+              }
+            }}
+            onChange={(option) => {
+              onPreview?.(undefined);
+              onChangeValue(option);
+            }}
           />
         )}
       />

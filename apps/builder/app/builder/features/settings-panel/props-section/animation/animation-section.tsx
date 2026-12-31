@@ -49,6 +49,7 @@ import {
 } from "@webstudio-is/css-engine";
 import {
   type AnimationRename,
+  changeAnimationType,
   getApplicableBreakpointIds,
   isBaseWidthBreakpoint,
 } from "@webstudio-is/project-build/runtime";
@@ -227,24 +228,6 @@ const InsetValueInput = ({
 const animationSources = Object.keys(
   animationSourceDescriptions
 ) as NonNullable<AnimationActionScroll["source"]>[];
-
-const changeAnimationType = <T extends AnimationAction["type"]>(
-  value: AnimationAction,
-  type: T
-) => {
-  const { axis, isPinned, debug } = value;
-  const animations = value.animations.map(({ timing, ...animation }) => {
-    const { rangeStart: _start, rangeEnd: _end, ...sharedTiming } = timing;
-    return { ...animation, timing: sharedTiming };
-  });
-  return {
-    type,
-    ...(axis === undefined ? {} : { axis }),
-    ...(isPinned === undefined ? {} : { isPinned }),
-    ...(debug === undefined ? {} : { debug }),
-    animations,
-  };
-};
 
 const AnimationConfig = ({
   value,

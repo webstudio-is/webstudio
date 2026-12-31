@@ -25,5 +25,5 @@ While YouTube offers embed codes, the YouTube component enables a much better ex
 ## Related
 
 - [Vimeo](vimeo.md) – Vimeo video embeds
-- [Video Animation](video-animation.md) – Scroll-controlled video
+- [Video](video.md#control-playback-on-scroll) – Control a video file on scroll
 - [Image](image.md) – Custom preview images

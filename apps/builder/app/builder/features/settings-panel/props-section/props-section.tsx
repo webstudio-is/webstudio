@@ -1,9 +1,11 @@
+import {
+  getShaderEffect,
+  parseShader,
+} from "@webstudio-is/sdk-components-react/shader-options";
 import { getObjectPropOwner } from "@webstudio-is/sdk/runtime";
-import { renderPlayerProperty } from "./player-property";
-import { renderRiveProperty } from "./rive-properties";
+import { getShaderNumberProps } from "@webstudio-is/sdk-components-react/shader-preset-options";
 import { ObjectControl } from "./object-control";
-import { getAncestorReferenceMeta } from "@webstudio-is/sdk-components-registry/metas";
-import { PlayerControl } from "./animation/player-control";
+import { ParameterRows, initializeParameter } from "./parameter-rows";
 import { useMemo, useState } from "react";
 import { parseError } from "~/shared/error/error-parse";
 import { atom, computed } from "nanostores";
@@ -203,14 +205,6 @@ const getStandaloneInitialProps = ({
     [...addedProps, ...initialProps].some(
       (item) => item.meta.control === "form-action"
     );
-  if (component === "Rive") {
-    const legacy = ["timeline", "number", "value", "startValue", "endValue"];
-    if (
-      !initialProps.some((item) => legacy.includes(item.propName) && item.prop)
-    ) {
-      return initialProps.filter((item) => !legacy.includes(item.propName));
-    }
-  }
   return initialProps.filter(
     (item) =>
       item.propName !== "successRedirect" || !hasVisibleFormActionControl
@@ -247,6 +241,17 @@ const renderProperty = (
           getInstanceKey(item.instanceSelector)
         ) ?? propValues);
 
+  const shader =
+    component === "Shader" ? targetPropValues.get("shader") : undefined;
+  const effect = getShaderEffect(shader);
+  if (
+    (component === "Shader" && propName === "src" && shader !== "File") ||
+    (propName === "code" && (effect || shader === "File")) ||
+    (component === "Shader" && propName === "parameters")
+  ) {
+    return;
+  }
+
   if (component === "ResourceForm" && meta.control === "form-action") {
     const redirect = logic.initialProps.find(
       (item) => item.propName === "successRedirect"
@@ -280,34 +285,71 @@ const renderProperty = (
   }
 
   if (meta.control === "object") {
+    const parameters =
+      component === "Shader" && propName === "parameterOverrides"
+        ? logic.initialProps.find((item) => item.propName === "parameters")
+        : undefined;
+    const sourceBinding =
+      !effect && !prop && parameters?.prop?.type === "expression"
+        ? parameters.prop
+        : undefined;
     return (
       <ObjectControl
         key={propName}
-        missingMessage={
-          (component === "Rive" || component === "Lottie") && meta.rowFields
-            ? (path, options) => {
-                const legacyNumber = targetPropValues.get("number");
-                const name = path.join("/");
-                if (
-                  component === "Rive" &&
-                  propName === "modelProperties" &&
-                  typeof legacyNumber === "string" &&
-                  options.number?.options.includes(legacyNumber) &&
-                  (legacyNumber === name || legacyNumber.startsWith(name + "/"))
-                ) {
-                  return;
-                }
-                return "This property is not available in the selected file.";
-              }
+        resetProp={
+          !effect &&
+          parameters?.prop?.type === "string" &&
+          !parseShader({ parameters: parameters.prop.value })
+            ? parameters.prop.name
             : undefined
         }
-        renderLeaf={
-          component === "Rive" &&
-          ["modelProperties", "stateMachineInputs"].includes(propName)
-            ? renderRiveProperty
-            : component === "Lottie" && meta.rowFields
-              ? (leaf) => renderPlayerProperty(component, leaf)
-              : undefined
+        getNumberProps={
+          propName === "parameterOverrides" &&
+          effect &&
+          typeof shader === "string"
+            ? (name) => getShaderNumberProps(shader, name)
+            : undefined
+        }
+        renderProperties={
+          parameters
+            ? (context, node, render) => (
+                <ParameterRows
+                  context={context}
+                  node={node}
+                  render={render}
+                  maxColors={effect?.maxColorCount}
+                />
+              )
+            : undefined
+        }
+        initialUpdates={
+          parameters && !effect
+            ? (context, name, meta, wasReflected) =>
+                initializeParameter(
+                  context,
+                  name,
+                  meta,
+                  parameters.prop,
+                  wasReflected
+                )
+            : undefined
+        }
+        resetBinding={
+          sourceBinding
+            ? (value) =>
+                logic.handleChangeByPropName("parameters", {
+                  type: "string",
+                  value:
+                    typeof value === "string"
+                      ? value
+                      : JSON.stringify(value ?? {}),
+                })
+            : undefined
+        }
+        missingMessage={
+          component === "Rive" || component === "Lottie"
+            ? () => "This property is not available in the selected file."
+            : undefined
         }
         instanceKey={selectedInstanceKey}
         instanceId={targetInstanceId}
@@ -317,15 +359,38 @@ const renderProperty = (
         meta={meta}
         values={targetPropValues}
         fields={item.fields ?? []}
-        prop={prop}
+        prop={prop ?? sourceBinding}
         onChange={logic.handleChangeByPropName}
       />
     );
   }
 
+  const shaderSelect = component === "Shader" && propName === "shader";
   const control = renderControl({
-    key: propName,
+    key: shaderSelect ? `${selectedInstanceKey}:${propName}` : propName,
+    separatorAfter: shaderSelect ? "File" : undefined,
     instanceId: targetInstanceId,
+    previewScope: selectedInstanceKey,
+    onNumberPreview: (value) => {
+      setPropPreview(
+        selectedInstanceKey,
+        propName,
+        value === undefined
+          ? undefined
+          : {
+              id: propName,
+              instanceId: targetInstanceId,
+              name: propName,
+              type: "number",
+              value,
+            }
+      );
+    },
+    numberProps:
+      propName === "progress" &&
+      (component === "Video" || component === "Lottie")
+        ? { min: 0, max: 1, step: "any", increment: 0.01 }
+        : undefined,
     meta,
     prop,
     computedProps: targetPropValues,
@@ -333,29 +398,29 @@ const renderProperty = (
       targetPropValues.get(propName) ??
       // support legacy html props with react names
       targetPropValues.get(standardAttributesToReactProps[propName]) ??
+      (propName === "speed" ? effect?.speed : undefined) ??
       meta.defaultValue,
     propName,
+    onPreview: shaderSelect
+      ? (value) =>
+          setPropPreview(
+            selectedInstanceKey,
+            propName,
+            value === undefined
+              ? undefined
+              : {
+                  id: propName,
+                  instanceId: targetInstanceId,
+                  name: propName,
+                  type: "string",
+                  value,
+                }
+          )
+      : undefined,
     onChange: (propValue) => {
       logic.handleChange({ prop, propName }, propValue);
     },
   });
-  if (
-    ["group", "animation", "timeline"].includes(propName) &&
-    getAncestorReferenceMeta(component, "group")?.selectionProp === "animation"
-  ) {
-    return (
-      <Box key={propName} css={{ paddingInline: theme.panel.paddingInline }}>
-        <PlayerControl
-          component={component}
-          name={propName}
-          instanceId={targetInstanceId}
-          values={targetPropValues}
-        >
-          {control}
-        </PlayerControl>
-      </Box>
-    );
-  }
   return control === undefined ? undefined : (
     <Box key={propName} css={{ paddingInline: theme.panel.paddingInline }}>
       {control}

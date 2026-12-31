@@ -11,7 +11,7 @@ import {
   InteractiveListItem,
   Label,
   ResettableLabel,
-  ScrollAreaNative,
+  Box,
   SectionTitle,
   SectionTitleButton,
   SectionTitleLabel,
@@ -277,7 +277,7 @@ const GlobalKeyframeItem = ({
         }
       }}
       content={
-        <ScrollAreaNative css={{ minHeight: 0 }}>
+        <Box css={{ overflow: "auto", minHeight: 0 }}>
           <Grid gap={2} css={{ paddingBlock: theme.panel.paddingBlock }}>
             <KeyframeNameInput
               name={name}
@@ -307,7 +307,7 @@ const GlobalKeyframeItem = ({
               }}
             />
           </Grid>
-        </ScrollAreaNative>
+        </Box>
       }
     >
       <InteractiveListItem

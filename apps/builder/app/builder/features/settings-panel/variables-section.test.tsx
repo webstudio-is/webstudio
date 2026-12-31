@@ -268,6 +268,31 @@ test("keeps a variable highlighted while its edit dialog is open", async () => {
   await expect.poll(() => row.getAttribute("data-state")).toBe("open");
 });
 
+test("system opens with a readable description of its properties", async () => {
+  const { container } = setup();
+  $pages.set(createDefaultPages({ rootInstanceId: "parent" }));
+  $selectedPageId.set("home");
+  selectInstance(["child", "parent"]);
+  await act(async () =>
+    root?.render(
+      <TooltipProvider>
+        <VariablesSection />
+      </TooltipProvider>
+    )
+  );
+  await act(async () =>
+    userEvent.click(container.querySelector('[aria-label="Variable system"]')!)
+  );
+  await vi.waitFor(() => {
+    const field = document.querySelector<HTMLTextAreaElement>(
+      'textarea[name="description"]'
+    )!;
+    expect(field?.readOnly).toBe(true);
+    expect(field.value.trim()).not.toBe("");
+    expect(field.scrollHeight).toBe(field.clientHeight);
+  });
+});
+
 test("a variable without an instance scope is labeled as coming from Global root", async () => {
   const { container, local } = setup();
   const globalVariable = {
@@ -410,6 +435,19 @@ test.each([
     );
     expect(tooltipContent).not.toBeNull();
     expect(getComputedStyle(tooltipContent!).maxWidth).toBe("224px");
+    if (variable.type === "parameter") {
+      const row = container.querySelector<HTMLButtonElement>(
+        `[aria-label="Variable ${name}"]`
+      )!;
+      await act(async () => userEvent.click(row));
+      await vi.waitFor(() => {
+        const field = document.querySelector<HTMLTextAreaElement>(
+          'textarea[name="description"]'
+        );
+        expect(field?.matches(":disabled")).toBe(true);
+        expect(field?.value).toBe(description);
+      });
+    }
   }
 );
 

@@ -1,50 +1,38 @@
 ---
-description: >-
-  The Video Animation component renders a video and starts it based on Animation
-  Group settings.
+description: Maintain an existing Video Animation wrapper or switch to Video.
 ---
 
-# 🎥 Video Animation
+# 🎥 Video Animation (deprecated)
 
-To play a video when it enters the scroll port, you can insert an Animation Group and then insert Video Animation inside it. Upload a short video directly to Webstudio and select it in the Video instance inside Video Animation. The video will start playing according to the Animation Group settings once the video reaches a certain position in the scroll port.
-
-{% hint style="info" %}
-Video Animation is one component of the animation engine. See [Animations](../foundations/animations.md) for an overview.
-{% endhint %}
-
-{% hint style="info" %}
-Just remember that you'll need to wrap the Video Animation component in an Animation Group to define and control the actual animation behavior. The Animation Group must be the **direct** **parent** of the Video Animation.
-{% endhint %}
+Use [Video](video.md#control-playback-on-scroll) for new scroll animations. Existing Video Animation wrappers still work.
 
 ## Structure
 
-Video Animation expects a Video component inside it. When you insert the Video Animation template, Webstudio creates this structure for you:
-
-```html
-<AnimationGroup>
-  <VideoAnimation>
-    <Video />
-  </VideoAnimation>
-</AnimationGroup>
-```
-
-Configure the video source on the Video child.
+In the Navigator, look for **Animation Group** → **Video Animation** → **Video**. Keep each one directly inside the previous one.
 
 ## Settings
 
+- Select **Animation Group** to adjust the timing and range.
+- Select **Video** to change the source or playback settings. Leave **Progress** and **Paused** unset on Video so the wrapper controls playback.
+
 ### Timeline
 
-When Timeline is enabled, the Video child receives timeline progress from the parent Animation Group. Use this when you want video playback to follow scroll/view progress. When Timeline is disabled, the Video child still receives visibility/progress state from the group.
+The wrapper follows the first animation the group sends it. Select **Video Animation** to turn **Timeline** on for frame-by-frame control or off for regular playback triggered by the group.
 
 ## Usage notes
 
-- Use short videos for scroll-linked playback.
-- Videos with frequent keyframes seek more smoothly when playback follows scroll progress.
-- A common setup is a view-based Animation Group with a `cover 0%` to `cover 100%` range so the video responds while the element covers the scrollport.
-- Keep the Video Animation component as the direct child of Animation Group; put the actual Video component inside Video Animation.
+For playback across the whole visible range, use a view animation with **Range start** at `cover 0%` and **Range end** at `cover 100%`. Short videos with frequent video keyframes seek more smoothly.
+
+## Switch to Video
+
+1. Note the wrapper’s **Timeline** setting and the animation you want to use.
+2. Move Video out of the wrapper and into the same Animation Group.
+3. When replacing the wrapper, bind **Progress** if **Timeline** was on, or **Paused** if it was off.
+4. Preview the video as you scroll into and out of the range. The wrapper can start playing on its first update; the [**Paused** example](video.md#control-playback-on-scroll) waits until progress is between 0 and 1.
+5. Remove the empty wrapper after checking the layout and playback.
 
 ## Related
 
-- [Animation Group](animation-group.md) – Required parent for video animation
-- [Vimeo](vimeo.md) – Embed Vimeo videos
-- [YouTube](youtube.md) – Embed YouTube videos
+- [Video](video.md)
+- [Animation Group](animation-group.md)
+- [Animations](../foundations/animations.md)

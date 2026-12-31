@@ -1,8 +1,12 @@
 import { getModelProperties } from "@webstudio-is/sdk-components-react/rive-options";
-import { createPropValue } from "@webstudio-is/project-build/runtime";
 import { useLayoutEffect } from "react";
 import { Box, theme } from "@webstudio-is/design-system";
-import type { Instance, Prop } from "@webstudio-is/sdk";
+import {
+  animationVariableId,
+  encodeDataVariableId,
+  type Instance,
+  type Prop,
+} from "@webstudio-is/sdk";
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 import {
   $allSelectedInstanceSelectors,
@@ -54,41 +58,33 @@ export const MultipleProperties = () => {
     const permit = $authPermit.get();
     const selected = $allSelectedInstanceSelectors.get();
     const settings = new Map<string, Prop>([[action.id, action]]);
-    for (const [name, value] of Object.entries({
-      "modelProperties-a-path": ["apple", "stockChange"],
-      "modelProperties-a-group": "stocks",
-      "modelProperties-a-animation": "Price",
-      "modelProperties-a-start": -25,
-      "modelProperties-a-end": 100,
-      "modelProperties-b-path": ["rootColor"],
-      "modelProperties-b-group": "stocks",
-      "modelProperties-b-animation": "Background",
-      "modelProperties-b-start": "#233559",
-      "modelProperties-b-end": "#6c87cb",
-      "modelProperties-c-path": ["details"],
-      "modelProperties-c-group": "stocks",
-      "modelProperties-c-animation": "Details",
-      "modelProperties-c-start": 0.5,
-      "modelProperties-c-value": true,
-    })) {
-      const type = Array.isArray(value) ? "string[]" : typeof value;
-      if (
-        type === "number" ||
-        type === "string" ||
-        type === "boolean" ||
-        type === "string[]"
-      ) {
-        settings.set(
-          name,
-          createPropValue({
-            id: name,
-            instanceId: player.id,
-            name,
-            type,
-            value,
-          })
-        );
-      }
+    const stocks = encodeDataVariableId(animationVariableId(group.id));
+    for (const [id, path, value] of [
+      ["a", ["apple", "stockChange"], stocks + ".Price.progress * 125 - 25"],
+      [
+        "b",
+        ["rootColor"],
+        stocks + '.Background.progress >= 0.5 ? "#6c87cb" : "#233559"',
+      ],
+      ["c", ["details"], stocks + ".Details.progress >= 0.5"],
+    ] satisfies [string, string[], string][]) {
+      const prefix = "modelProperties-" + id;
+      const pathName = prefix + "-path";
+      const valueName = prefix + "-value";
+      settings.set(pathName, {
+        id: pathName,
+        instanceId: player.id,
+        name: pathName,
+        type: "string[]",
+        value: path,
+      });
+      settings.set(valueName, {
+        id: valueName,
+        instanceId: player.id,
+        name: valueName,
+        type: "expression",
+        value,
+      });
     }
     $authPermit.set("build");
     $registeredComponentMetas.set(componentMetas);

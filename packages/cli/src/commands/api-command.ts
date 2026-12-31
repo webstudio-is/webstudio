@@ -1015,6 +1015,7 @@ export const createVariableCommandOptions = (yargs: CommonYargsArgv) =>
       describe: "Required variable name used in expressions",
       demandOption: true,
     })
+    .option("description", { type: "string" })
     .option("value-type", {
       choices: ["string", "number", "boolean", "json"] as const,
       describe: "Required variable value type",
@@ -1041,6 +1042,7 @@ export const updateVariableCommandOptions = (yargs: CommonYargsArgv) =>
       type: "string",
       describe: "Update variable name used in expressions",
     })
+    .option("description", { type: "string" })
     .option("value-type", {
       choices: ["string", "number", "boolean", "json"] as const,
       describe: "Variable value type when updating --value",
@@ -1086,6 +1088,7 @@ export const createResourceCommandOptions = (yargs: CommonYargsArgv) =>
       describe:
         "Expose the resource as a data variable scoped to this instance",
     })
+    .option("data-source-description", { type: "string" })
     .option("data-source-name", {
       type: "string",
       describe:
@@ -1124,6 +1127,7 @@ export const updateResourceCommandOptions = (yargs: CommonYargsArgv) =>
       type: "string",
       describe: "Move the exposed resource data variable to this instance id",
     })
+    .option("data-source-description", { type: "string" })
     .option("data-source-name", {
       type: "string",
       describe: "Update the exposed resource data variable name",
@@ -1420,6 +1424,7 @@ export type ApiCommandOptions = {
   to?: string;
   designToken?: string;
   dataSourceName?: string;
+  dataSourceDescription?: string;
   slug?: string;
   title?: string;
   expressions?: boolean;
@@ -3120,6 +3125,7 @@ const apiCommandHandlers: Partial<Record<ApiCommandName, ApiCommandHandler>> = {
     const input = {
       scopeInstanceId: requireOption(options.scopeInstance, "--scope-instance"),
       name: requireOption(options.name, "--name"),
+      description: options.description,
       value: parseVariableValue(options.valueType, options.value),
     };
     return runProjectSessionCommand(
@@ -3135,6 +3141,7 @@ const apiCommandHandlers: Partial<Record<ApiCommandName, ApiCommandHandler>> = {
       values: {
         scopeInstanceId: options.scopeInstance,
         name: options.name,
+        description: options.description,
         value: parseOptionalVariableValue(options),
       },
     };
@@ -3207,6 +3214,7 @@ const apiCommandHandlers: Partial<Record<ApiCommandName, ApiCommandHandler>> = {
       )) as ResourceFieldsInput,
       scopeInstanceId: options.scopeInstance,
       dataSourceName: options.dataSourceName,
+      dataSourceDescription: options.dataSourceDescription,
     };
     return runProjectSessionCommand(
       "create-resource",
@@ -3224,6 +3232,7 @@ const apiCommandHandlers: Partial<Record<ApiCommandName, ApiCommandHandler>> = {
         false
       )) as Partial<ResourceFieldsInput>,
       dataSourceName: options.dataSourceName,
+      dataSourceDescription: options.dataSourceDescription,
       scopeInstanceId: options.scopeInstance,
     };
     return runProjectSessionCommand(

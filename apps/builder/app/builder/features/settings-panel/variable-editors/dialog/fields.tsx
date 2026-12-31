@@ -22,6 +22,7 @@ import {
 import { type DataSource } from "@webstudio-is/sdk";
 import {
   findAvailableVariables,
+  systemResourceDescriptions,
   findUnsetVariableNames,
 } from "@webstudio-is/project-build/runtime";
 import { validateDataVariableName } from "~/builder/shared/data-variable-utils";
@@ -33,6 +34,50 @@ import {
   $resources,
 } from "~/shared/sync/data-stores";
 import type { VariableType } from "../shared/variable-types";
+
+export const VariableShadowWarning = ({
+  scopeInstanceId,
+  name,
+  editing,
+}: {
+  scopeInstanceId?: string;
+  name: string;
+  editing?: boolean;
+}) => {
+  const instances = useStore($instances);
+  const dataSources = useStore($dataSources);
+  if (!scopeInstanceId) {
+    return null;
+  }
+  const shadowed = findAvailableVariables({
+    startingInstanceId: scopeInstanceId,
+    instances,
+    dataSources: new Map(
+      [...dataSources].filter(
+        ([, source]) => source.scopeInstanceId !== scopeInstanceId
+      )
+    ),
+  }).find(
+    (source) =>
+      source.scopeInstanceId !== scopeInstanceId && source.name === name
+  );
+  if (!shadowed) {
+    return null;
+  }
+  const instance = instances.get(shadowed.scopeInstanceId ?? "");
+  const ancestor = instance?.label ?? instance?.component ?? "an ancestor";
+  return (
+    <Tooltip
+      content={
+        editing
+          ? `This name shadows a variable from ${ancestor}. Both variables are allowed.`
+          : `This variable shadows ${name} from ${ancestor}. Delete the local variable to reveal it.`
+      }
+    >
+      <AlertIcon color={cssVar("--foreground-warning")} />
+    </Tooltip>
+  );
+};
 
 export const NameField = ({
   variable,
@@ -63,28 +108,12 @@ export const NameField = ({
   );
   const [localValue, setLocalValue] = useState(defaultValue);
   const value = controlledValue ?? localValue;
-  const setValue = (newValue: string) => {
+  const setValue = (newValue = "") => {
+    ref.current?.setCustomValidity(validateName(newValue));
     setLocalValue(newValue);
     onControlledChange?.(newValue);
+    setError("");
   };
-  const instances = useStore($instances);
-  const dataSources = useStore($dataSources);
-  const shadowed = scopeInstanceId
-    ? [
-        ...findAvailableVariables({
-          startingInstanceId: scopeInstanceId,
-          instances,
-          dataSources: new Map(
-            [...dataSources].filter(
-              ([, source]) => source.scopeInstanceId !== scopeInstanceId
-            )
-          ),
-        }).values(),
-      ].find(
-        (source) =>
-          source.scopeInstanceId !== scopeInstanceId && source.name === value
-      )
-    : undefined;
   useEffect(() => {
     ref.current?.setCustomValidity(validateName(value));
   }, [value, validateName]);
@@ -92,17 +121,11 @@ export const NameField = ({
     <Grid gap={1}>
       <Flex gap="1" align="center">
         <Label htmlFor={nameId}>Name</Label>
-        {shadowed && (
-          <Tooltip
-            content={`This name shadows a variable from ${
-              instances.get(shadowed.scopeInstanceId ?? "")?.label ??
-              instances.get(shadowed.scopeInstanceId ?? "")?.component ??
-              "an ancestor"
-            }. Both variables are allowed.`}
-          >
-            <AlertIcon color={cssVar("--foreground-warning")} />
-          </Tooltip>
-        )}
+        <VariableShadowWarning
+          scopeInstanceId={scopeInstanceId}
+          name={value}
+          editing
+        />
       </Flex>
       <InputErrorsTooltip errors={error ? [error] : undefined}>
         <Combobox<string>
@@ -137,16 +160,8 @@ export const NameField = ({
             });
           }}
           value={value}
-          onItemSelect={(newValue) => {
-            ref.current?.setCustomValidity(validateName(newValue));
-            setValue(newValue);
-            setError("");
-          }}
-          onChange={(newValue = "") => {
-            ref.current?.setCustomValidity(validateName(newValue));
-            setValue(newValue);
-            setError("");
-          }}
+          onItemSelect={setValue}
+          onChange={setValue}
           onBlur={() => ref.current?.checkValidity()}
           onInvalid={(event) => setError(event.currentTarget.validationMessage)}
         />
@@ -158,8 +173,10 @@ export const NameField = ({
 export const TypeField = ({
   value,
   onChange,
+  disabled,
 }: {
   value: VariableType;
+  disabled?: boolean;
   onChange: (value: VariableType) => void;
 }) => {
   const { allowDynamicData } = useStore($permissions);
@@ -171,7 +188,6 @@ export const TypeField = ({
   );
   const optionsList: Array<{
     value: VariableType;
-    disabled?: boolean;
     label: ReactNode;
     description: string;
   }> = [
@@ -210,8 +226,7 @@ export const TypeField = ({
     {
       value: "assets-resource",
       label: getResourceTypeLabel("Assets resource"),
-      description:
-        "Loads all project assets by default, with optional filters, sorting, pagination, and file content.",
+      description: systemResourceDescriptions["assets-resource"],
     },
     {
       value: "email-resource",
@@ -222,13 +237,12 @@ export const TypeField = ({
     {
       value: "sitemap-resource",
       label: getResourceTypeLabel("Sitemap resource"),
-      description: "Resource that loads the sitemap data of the current site.",
+      description: systemResourceDescriptions["sitemap-resource"],
     },
     {
       value: "current-date-resource",
       label: getResourceTypeLabel("Current date resource"),
-      description:
-        "Provides current date information (year, month, day) normalized to midnight UTC. Time components are set to 00:00:00 to prevent React hydration errors.",
+      description: systemResourceDescriptions["current-date-resource"],
     },
   ];
   const options = new Map(optionsList.map((option) => [option.value, option]));
@@ -239,12 +253,10 @@ export const TypeField = ({
       <Select
         options={Array.from(options.keys())}
         getLabel={(option: VariableType) => options.get(option)?.label}
-        getItemProps={(option) => ({
-          disabled: options.get(option)?.disabled,
-        })}
         getDescription={(option) => options.get(option)?.description}
         value={value}
         name="type"
+        disabled={disabled}
         onChange={onChange}
       />
     </Grid>

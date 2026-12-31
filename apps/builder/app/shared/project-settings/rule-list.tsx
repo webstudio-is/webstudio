@@ -17,7 +17,7 @@ import {
   List,
   ListItem,
   PanelContent,
-  ScrollArea,
+  Box,
   SmallIconButton,
   Text,
   theme,
@@ -230,7 +230,7 @@ export const ProjectSettingsRuleList = ({
         </Button>
       </Flex>
       {rules.length > 0 && (
-        <ScrollArea>
+        <Box css={{ overflow: "hidden auto" }}>
           <Grid role="table" aria-label={label}>
             <Grid role="rowgroup">
               <Grid
@@ -285,7 +285,7 @@ export const ProjectSettingsRuleList = ({
               </InsetList>
             </List>
           </Grid>
-        </ScrollArea>
+        </Box>
       )}
     </>
   );

@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { userEvent } from "@vitest/browser/context";
 import {
   createStructuredQuery,
   type QueryDefinition,
 } from "@webstudio-is/query-builder";
-import { StructuredQueryBuilder } from "./index";
+import { StructuredQueryBuilder, getQueryNumberProps } from "./index";
 import { genericQueryCapabilities, type GenericQuery } from "./test-fixtures";
 
 const selectionCapabilities = {
@@ -516,4 +516,81 @@ describe("structured query builder", () => {
       menu.getBoundingClientRect().bottom
     );
   });
+});
+
+test("number queries keep arrows and scrubbing inside exclusive fractional bounds", () => {
+  const capabilities = {
+    ...genericQueryCapabilities,
+    source: {
+      ...genericQueryCapabilities.source,
+      controls: genericQueryCapabilities.source.controls.map((control) =>
+        control.key === "limit"
+          ? {
+              ...control,
+              min: 0.5,
+              max: 1.5,
+              exclusiveMin: true,
+              exclusiveMax: true,
+              defaultValue: "1",
+            }
+          : control
+      ),
+    },
+  };
+  const Example = () => {
+    const [query, setQuery] = useState(createStructuredQuery(capabilities));
+    return (
+      <StructuredQueryBuilder
+        capabilities={capabilities}
+        value={query}
+        onChange={setQuery}
+      />
+    );
+  };
+  render(<Example />);
+  const field = screen.getByRole<HTMLInputElement>("spinbutton", {
+    name: "Limit",
+  });
+  fireEvent.keyDown(field, { key: "ArrowUp" });
+  expect(field.valueAsNumber).toBe(1.4999999999999998);
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  expect(field.valueAsNumber).toBe(0.5000000000000001);
+  const capture = vi
+    .spyOn(field.parentElement!, "setPointerCapture")
+    .mockImplementation(() => {});
+  try {
+    fireEvent.pointerDown(field, { pressure: 0.5, button: 0 });
+    fireEvent.pointerMove(field, { movementX: 3 });
+    fireEvent.pointerMove(field, { movementX: 10 });
+    fireEvent.pointerUp(field);
+    expect(field.valueAsNumber).toBe(1.4999999999999998);
+  } finally {
+    capture.mockRestore();
+  }
+  fireEvent.change(field, { target: { value: "0.5" } });
+  fireEvent.blur(field);
+  expect(field.value).toBe("0.5");
+});
+
+test("open query bounds handle negative numbers, zero and integer steps", () => {
+  const bounds = { min: -1.5, max: -0, exclusiveMin: true, exclusiveMax: true };
+  expect(getQueryNumberProps({ ...bounds, min: Number.MAX_VALUE }).min).toBe(
+    Infinity
+  );
+  expect(getQueryNumberProps({ ...bounds, max: -Number.MAX_VALUE }).max).toBe(
+    -Infinity
+  );
+  expect(getQueryNumberProps(bounds)).toMatchObject({
+    min: -1.4999999999999998,
+    max: -Number.MIN_VALUE,
+    step: "any",
+  });
+  expect(getQueryNumberProps({ ...bounds, integer: true })).toMatchObject({
+    min: -1,
+    max: -1,
+    step: 1,
+  });
+  expect(
+    getQueryNumberProps({ ...bounds, min: -0, max: 1.5, integer: true })
+  ).toMatchObject({ min: 1, max: 1, step: 1 });
 });

@@ -368,6 +368,7 @@ export const EmailResourceForm = forwardRef<
           dataSourceId: variable?.id,
           scopeInstanceId,
           dataSourceName: resourceFields.name,
+          dataSourceDescription: formData.get("description")?.toString(),
         },
       })?.result;
     },

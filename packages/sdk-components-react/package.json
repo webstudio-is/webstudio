@@ -82,6 +82,16 @@
       "webstudio": "./src/player-progress.ts",
       "types": "./lib/types/player-progress.d.ts",
       "import": "./lib/player-progress.js"
+    },
+    "./shader-options": {
+      "webstudio": "./src/shader-options.ts",
+      "types": "./lib/types/shader-options.d.ts",
+      "import": "./lib/shader-options.js"
+    },
+    "./shader-preset-options": {
+      "webstudio": "./src/shader-preset-options.ts",
+      "types": "./lib/types/shader-preset-options.d.ts",
+      "import": "./lib/shader-preset-options.js"
     }
   },
   "scripts": {
@@ -91,7 +101,8 @@
     "build:stories": "tsx --conditions=webstudio src/generate-stories.ts && oxfmt --config ../../.oxfmt-generated.mjs \"src/__generated__/*.stories.tsx\"",
     "dts": "tsc --project tsconfig.dts.json",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "generate:shader": "node scripts/generate-shader.mjs"
   },
   "peerDependencies": {
     "react": "18.3.0-canary-14898b6a9-20240318",
@@ -129,7 +140,9 @@
     "shiki": "4.4.1"
   },
   "devDependencies": {
+    "@babel/parser": "7.29.7",
     "@lottie-animation-community/lottie-specs": "0.3.2",
+    "@paper-design/shaders-react": "0.0.84",
     "@testing-library/dom": "^10.4.0",
     "@testing-library/react": "^16.2.0",
     "@types/react": "^18.2.70",

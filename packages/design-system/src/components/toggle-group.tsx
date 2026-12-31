@@ -33,7 +33,6 @@ const ToggleGroupRoot = styled(ToggleGroupPrimitive.ToggleGroup, {
   display: "flex",
   flexDirection: "row",
   alignItems: "center",
-  padding: 1,
   background: toggleGroupBackground,
   border: `1px solid ${cssVar("--border-default")}`,
   borderRadius: theme.borderRadius[4],
@@ -41,7 +40,6 @@ const ToggleGroupRoot = styled(ToggleGroupPrimitive.ToggleGroup, {
     variant: {
       framed: {},
       frameless: {
-        padding: 0,
         background: "transparent",
         borderColor: "transparent",
         gap: theme.spacing[5],
@@ -97,6 +95,14 @@ export const ToggleGroup = forwardRef<ElementRef<"div">, ToggleGroupProps>(
 ToggleGroup.displayName = "ToggleGroup";
 
 const IconButtonStyled = styled(IconButton, {
+  "&:first-child": {
+    borderTopRightRadius: 0,
+    borderBottomRightRadius: 0,
+  },
+  "&:last-child": {
+    borderTopLeftRadius: 0,
+    borderBottomLeftRadius: 0,
+  },
   "&[data-focused=true], &:focus-visible": {
     // To not overlap focus-ring by the next button
     zIndex: 0,
@@ -128,7 +134,7 @@ const BaseToggleGroupButton = forwardRef<
           : "default"
       }
       css={{
-        height: theme.spacing[10],
+        height: theme.spacing[11],
         ...textVariants.labels,
         ...css,
       }}

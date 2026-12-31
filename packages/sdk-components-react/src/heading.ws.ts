@@ -1,4 +1,4 @@
-import type { WsComponentMeta } from "@webstudio-is/sdk";
+import { htmlTagDescription, type WsComponentMeta } from "@webstudio-is/sdk";
 import { h1, h2, h3, h4, h5, h6 } from "@webstudio-is/sdk/normalize.css";
 import { props } from "./__generated__/heading.props";
 
@@ -16,6 +16,7 @@ export const meta: WsComponentMeta = {
   props: {
     ...props,
     tag: {
+      description: htmlTagDescription,
       required: true,
       control: "tag",
       type: "string",

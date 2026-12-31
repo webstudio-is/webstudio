@@ -37,7 +37,11 @@ export const ParameterForm = forwardRef<
         id: "variables.update",
         input: {
           dataSourceId: variable.id,
-          values: { scopeInstanceId, name },
+          values: {
+            scopeInstanceId,
+            name,
+            description: formData.get("description")?.toString(),
+          },
         },
       });
     },

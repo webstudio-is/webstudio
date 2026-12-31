@@ -60,6 +60,18 @@
 [video.md](video.md)
 {% endcontent-ref %}
 
+{% content-ref url="shader.md" %}
+[shader.md](shader.md)
+{% endcontent-ref %}
+
+{% content-ref url="lottie.md" %}
+[lottie.md](lottie.md)
+{% endcontent-ref %}
+
+{% content-ref url="rive.md" %}
+[rive.md](rive.md)
+{% endcontent-ref %}
+
 {% content-ref url="vimeo.md" %}
 [vimeo.md](vimeo.md)
 {% endcontent-ref %}
@@ -145,7 +157,7 @@
 {% endcontent-ref %}
 
 {% content-ref url="video-animation.md" %}
-[video-animation.md](video-animation.md)
+[Video Animation (deprecated)](video-animation.md)
 {% endcontent-ref %}
 
 {% content-ref url="stagger-animation.md" %}

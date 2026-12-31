@@ -419,7 +419,7 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "update-props",
     description:
-      'Create or update direct instance prop values; match value to type, for example textarea placeholder uses { "name": "placeholder", "type": "string", "value": "..." }. Use this for fixed strings, numbers, booleans, JSON, assets, pages, and animationAction (including Global Root keyframeName references and validated per-keyframe easing). Animation Group timing supports direction, end delay, iteration start, composite and scroll smoothing. Each keyframe also can set composite and easing. The existing Global Root keyframe selector remains in the Keyframes row. Animation Group entries are off by default under prefers-reduced-motion: reduce (duration, scroll, and view; no automatic fade or property stripping); opt in with a Global Root reduced-motion @keyframes variant (standard CSS via update-styles) or a reduce-only entry with enabled false at Base and true at reduce (explicit false at reduce wins). Parameters are internal scoped runtime values, not a public authoring surface. Editor tokens are limited to content-mode props',
+      'Create or update direct instance prop values; match value to type, for example textarea placeholder uses { "name": "placeholder", "type": "string", "value": "..." }. Use this for fixed strings, numbers, booleans, JSON, assets, pages, and animationAction (including Global Root keyframeName references and validated per-keyframe easing). To switch an Animation Group timeline, send {"instanceId":"GROUP_ID","name":"action","type":"animationTimeline","value":"scroll"} in update-props updates. Use "view" to switch back. Changing the timeline keeps animations and shared settings, and clears ranges and timeline-specific settings. Animation Group timing supports direction, end delay, iteration start, composite and scroll smoothing. Each keyframe also can set composite and easing. The existing Global Root keyframe selector remains in the Keyframes row. Animation Group entries are off by default under prefers-reduced-motion: reduce (duration, scroll, and view; no automatic fade or property stripping); opt in with a Global Root reduced-motion @keyframes variant (standard CSS via update-styles) or a reduce-only entry with enabled false at Base and true at reduce (explicit false at reduce wins). Parameters are internal scoped runtime values, not a public authoring surface. Editor tokens are limited to content-mode props',
     requiredOptions: ["input", "json"],
     examples: ["webstudio update-props --input props.json --json"],
   },
@@ -433,7 +433,7 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "bind-props",
     description:
-      "Bind instance props to dynamic expressions, resources, actions, or existing scoped runtime context such as system. Do not create parameter records, and do not use bindings for fixed string values; use update-props instead",
+      "Bind instance props to dynamic expressions, resources, actions, or existing scoped runtime context such as system. Inside an Animation Group, read a named animation with animationGroup.Fade.progress, currentIteration, overallProgress or playState. Do not create parameter records, and do not use bindings for fixed string values; use update-props instead",
     requiredOptions: ["input", "json"],
     examples: ["webstudio bind-props --input bindings.json --json"],
   },

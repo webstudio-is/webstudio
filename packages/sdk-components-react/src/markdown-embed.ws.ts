@@ -24,6 +24,7 @@ export const meta: WsComponentMeta = {
   props: {
     ...props,
     code: {
+      description: "Enter the Markdown to display on the page.",
       required: true,
       control: "code",
       language: "markdown",

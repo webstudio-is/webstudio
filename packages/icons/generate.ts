@@ -48,17 +48,24 @@ type GenerateOptions = {
   exportName: string;
   file: string;
   content: string;
+  scoped: boolean;
 };
+
+// SVGO rewrites both the definitions and the references, including url() and href.
+const scopeIds: NonNullable<Config["plugins"]> = [
+  { name: "prefixIds", params: { prefix: "${id}", prefixClassNames: false } },
+];
 
 const componentDefaults = new Map<string, { strokeWidth?: number }>([
   ["./icons/folder.svg", { strokeWidth: 1 }],
 ]);
 
-export const generateStringExport = (options: GenerateOptions) => {
+export const generateStringExport = (options: GenerateOptions): string => {
   const { data: optimized } = optimize(options.content, {
     path: options.file,
     plugins: [
       ...sharedPlugins,
+      ...(options.scoped ? scopeIds : []),
       {
         name: "addAttributesToSVGElement",
         params: {
@@ -74,11 +81,49 @@ export const generateStringExport = (options: GenerateOptions) => {
       },
     ],
   });
+  if (options.scoped) {
+    return `const render${options.exportName} = (id: string) => \`${optimized.trim()}\`;
+export const ${options.exportName}: string = /* @__PURE__ */ render${options.exportName}("icon");`;
+  }
   return `export const ${options.exportName} = \`${optimized.trim()}\`;`;
 };
 
 const generateComponentExport = (options: GenerateOptions) => {
   const defaults = componentDefaults.get(options.file);
+  if (options.scoped) {
+    let viewBox;
+    const { data } = optimize(options.content, {
+      path: options.file,
+      plugins: [
+        ...sharedPlugins,
+        ...scopeIds,
+        {
+          name: "extract-icon-contents",
+          fn(root) {
+            const svg = root.children[0];
+            if (svg.type !== "element" || svg.name !== "svg") {
+              throw new Error("Expected an SVG root");
+            }
+            viewBox = svg.attributes.viewBox;
+            root.children = svg.children;
+            return {};
+          },
+        },
+      ],
+    });
+    return `
+export const ${options.exportName}: IconComponent = /* @__PURE__ */ (() => {
+const Icon: IconComponent = forwardRef(
+  ({ fill = "none", size = 16, ...props }, forwardedRef) => {
+    const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+    return <svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" width={size} height={size} fill={fill} {...props} ref={forwardedRef} dangerouslySetInnerHTML={{__html: \`${data}\`}} />;
+  }
+);
+Icon.displayName = "${options.exportName}";
+return Icon;
+})();
+`.trim();
+  }
   const { jsx } = convertSvgToJsx({
     target: "react-dom",
     file: options.file,
@@ -114,8 +159,9 @@ const transformComponentName = (filename: string) => {
 };
 
 let stringContent = "";
+const scopedIcons: string[] = [];
 let componentsContent = `
-import { forwardRef } from "react";
+import { forwardRef, useId } from "react";
 import type { IconComponent } from "../types";
 
 `.trimStart();
@@ -129,12 +175,25 @@ for (const name of await readdir("./icons")) {
     const exportName = transformComponentName(name);
     const file = `./icons/${name}`;
     const content = await readFile(file, "utf-8");
+    const scoped = name === "shader.svg";
+    if (scoped) {
+      scopedIcons.push(exportName);
+      const license = await readFile("./LICENSE-3RD-PARTY", "utf8");
+      const notice = `/*! ${license} */\n`;
+      stringContent += notice;
+      componentsContent += notice;
+    }
     stringContent +=
-      generateStringExport({ exportName, file, content }) + "\n\n";
+      generateStringExport({ exportName, file, content, scoped }) + "\n\n";
     componentsContent +=
-      generateComponentExport({ exportName, file, content }) + "\n\n";
+      generateComponentExport({ exportName, file, content, scoped }) + "\n\n";
   }
 }
+
+stringContent += `export const getIconMarkup = (icon: string, id: string): string => {
+  ${scopedIcons.map((name) => `if (icon === ${name}) { return render${name}(id.replace(/[^a-zA-Z0-9_-]/g, "")); }`).join("\n")}
+  return icon;
+};`;
 
 await mkdir("./src/__generated__", { recursive: true });
 await writeFile("./src/__generated__/svg.ts", stringContent);

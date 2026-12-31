@@ -2,7 +2,7 @@ import type { Browser } from "playwright";
 import { build } from "vite";
 import { assert } from "vitest";
 
-export const buildPlayerSite = async (component: "Box" | "Rive" | "Lottie") => {
+export const buildSiteScripts = async (source: string) => {
   const result = await build({
     configFile: false,
     logLevel: "silent",
@@ -12,22 +12,24 @@ export const buildPlayerSite = async (component: "Box" | "Rive" | "Lottie") => {
       {
         name: "test-site",
         resolveId: (id) => (id === "virtual:site" ? id : undefined),
-        load: (id) =>
-          id === "virtual:site"
-            ? `
-            import { createElement } from "react";
-            import { createRoot } from "react-dom/client";
-            import { ${component} } from "@webstudio-is/sdk-components-react/components";
-            createRoot(document.querySelector("main")).render(createElement(${component},
-              JSON.parse(decodeURIComponent(location.search.slice(1)))
-            ));
-          `
-            : undefined,
+        load: (id) => (id === "virtual:site" ? source : undefined),
       },
     ],
   });
   assert("output" in result);
   const scripts = result.output.filter((file) => file.type === "chunk");
+  return { output: result.output, scripts };
+};
+
+export const buildPlayerSite = async (component: "Box" | "Rive" | "Lottie") => {
+  const { output, scripts } = await buildSiteScripts(`
+    import { createElement } from "react";
+    import { createRoot } from "react-dom/client";
+    import { ${component} } from "@webstudio-is/sdk-components-react/components";
+    createRoot(document.querySelector("main")).render(createElement(${component},
+      JSON.parse(decodeURIComponent(location.search.slice(1)))
+    ));
+  `);
   const entry = scripts.find((file) => file.isEntry)!.fileName;
   const open = async (
     browser: Browser,
@@ -82,5 +84,5 @@ export const buildPlayerSite = async (component: "Box" | "Rive" | "Lottie") => {
     });
     return { page, requests, resume };
   };
-  return { output: result.output, scripts, entry, open };
+  return { output, scripts, entry, open };
 };

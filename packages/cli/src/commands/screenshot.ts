@@ -102,6 +102,11 @@ export const screenshotOptions = (yargs: CommonYargsArgv) =>
       type: "string",
       describe: "CSS selector that must exist before capture.",
     })
+    .option("wait-for-webgl", {
+      type: "string",
+      describe:
+        "CSS selector for the element that contains the WebGL2 canvas. Scroll it into view and wait for a linked program before capture.",
+    })
     .option("wait-for-timeout", {
       type: "number",
       default: defaultScreenshotWaitForTimeout,
@@ -243,6 +248,7 @@ export const screenshot = async (
         browserPath: options.browserPath,
         waitUntil: options.waitUntil ?? defaultScreenshotWaitUntil,
         waitForSelector: options.waitForSelector,
+        waitForWebGL: options.waitForWebgl,
         waitForTimeout:
           options.waitForTimeout ?? defaultScreenshotWaitForTimeout,
         timeout: options.timeout ?? defaultScreenshotTimeout,

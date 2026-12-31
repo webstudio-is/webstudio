@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   blockTemplateComponent,
+  encodeDataVariableId,
   getStyleDeclKey,
   ROOT_INSTANCE_ID,
   type Instance,
@@ -8,7 +9,7 @@ import {
   type StyleDecl,
   type WebstudioData,
 } from "@webstudio-is/sdk";
-import { updateProps } from "./props";
+import { bindExpressionToInstanceScope, encodeDataVariableName } from "./data";
 import { applyBuilderPatchTransactions } from "../state/patch";
 import {
   attachSharedSlot,
@@ -627,44 +628,27 @@ test("extracting and sharing a Slot keeps only player connections within that Sl
   const child = (value: string) => ({ type: "id" as const, value });
   const instances = new Map(
     [
-      instance("outer", group, [child("section")]),
+      { ...instance("outer", group, [child("section")]), label: "Hero" },
       instance("other", group),
-      instance("section", "Box", [child("standalone"), child("inner")]),
+      instance("section", "Box", [child("row"), child("inner")]),
+      instance("row", "Box", [child("standalone")]),
       instance("standalone", "Lottie"),
       instance("inner", group, [child("player")]),
       instance("player", "Rive"),
     ].map((item) => [item.id, item])
   );
   const props = new Map<string, Prop>();
-  for (const [instanceId, value] of [
-    ["standalone", "outer"],
-    ["player", "inner"],
+  for (const [id, instanceId, name, group] of [
+    ["standalone", "standalone", "progress", "outer"],
+    ["player", "player", "modelProperties-a-value", "inner"],
+    ["external", "player", "stateMachineInputs-b-value", "outer"],
   ]) {
-    props.set(instanceId, {
-      type: "string",
-      name: "group",
-      id: instanceId,
+    props.set(id, {
+      id,
       instanceId,
-      value,
-    });
-    props.set(instanceId + "name", {
-      type: "string",
-      name: "animation",
-      id: instanceId + "name",
-      instanceId,
-      value: "Fade",
-    });
-  }
-  for (const [name, value] of [
-    ["modelProperties-a-group", "outer"],
-    ["modelProperties-a-animation", "Fade"],
-  ]) {
-    props.set(name, {
-      type: "string",
-      id: name,
-      instanceId: "player",
       name,
-      value,
+      type: "expression",
+      value: encodeDataVariableId("$animation$" + group) + ".Fade.progress",
     });
   }
   props.set("path", {
@@ -676,20 +660,44 @@ test("extracting and sharing a Slot keeps only player connections within that Sl
   });
   const ids = ["slot", "fragment", "copy"];
   const context = { createId: () => ids.shift() ?? "unused" };
+  const dataSources = new Map([
+    [
+      "hero",
+      {
+        id: "hero",
+        name: "hero",
+        scopeInstanceId: "row",
+        type: "variable" as const,
+        value: { type: "number" as const, value: 1 },
+      },
+    ],
+  ]);
+  props.set("ordinary", {
+    id: "ordinary",
+    instanceId: "standalone",
+    name: "speed",
+    type: "expression",
+    value: encodeDataVariableId("hero"),
+  });
   const extracted = extractSharedSlot(
-    { instances, props },
+    { instances, props, dataSources },
     { instanceSelector: ["section", "outer"] },
     context
   );
   const state = applyBuilderPatchTransactions({ instances, props }, [
     { id: "extract", payload: extracted.payload },
   ]).state;
-  expect(state.props?.has("modelProperties-a-group")).toBe(false);
-  expect(state.props?.has("modelProperties-a-animation")).toBe(false);
   expect(state.props?.get("path")?.value).toEqual(["size"]);
-  expect(state.props?.has("standalone")).toBe(false);
-  expect(state.props?.has("standalonename")).toBe(false);
-  expect(state.props?.get("player")?.value).toBe("inner");
+  expect(state.props?.get("ordinary")?.value).toBe(
+    encodeDataVariableId("hero")
+  );
+  expect(state.props?.get("standalone")?.value).toBe(
+    encodeDataVariableName("hero_1") + ".Fade.progress"
+  );
+  expect(state.props?.get("external")?.value).toBe("hero.Fade.progress");
+  expect(state.props?.get("player")?.value).toBe(
+    encodeDataVariableId("$animation$inner") + ".Fade.progress"
+  );
   const linked = attachSharedSlot(
     state,
     { sourceSlotId: "slot", parentInstanceId: "other" },
@@ -699,21 +707,19 @@ test("extracting and sharing a Slot keeps only player connections within that Sl
     { id: "link", payload: linked.payload },
   ]).state;
   expect(shared.instances?.get("copy")?.children).toEqual([child("fragment")]);
-  const connect = (value: string, name = "group") =>
-    updateProps(
-      shared,
-      {
-        updates: [{ type: "string", instanceId: "player", name, value }],
-      },
-      context
+  const connect = (id: string) =>
+    bindExpressionToInstanceScope({
+      instances: shared.instances!,
+      dataSources: new Map(),
+      instanceId: "player",
+      expression: encodeDataVariableId("$animation$" + id) + ".Fade.progress",
+    });
+  for (const id of ["outer", "other"]) {
+    expect(() => connect(id)).toThrow(
+      expect.objectContaining({ code: "BAD_REQUEST" })
     );
-  expect(() => connect("outer", "modelProperties-a-group")).toThrow();
-  expect(() => connect("outer")).toThrow(
-    "Choose an Animation Group above the player without crossing a Slot."
+  }
+  expect(connect("inner")).toBe(
+    encodeDataVariableId("$animation$inner") + ".Fade.progress"
   );
-  expect(() => connect("other")).toThrow(
-    "Choose an Animation Group above the player without crossing a Slot."
-  );
-  expect(() => connect("nearest")).not.toThrow();
-  expect(() => connect("inner")).not.toThrow();
 });

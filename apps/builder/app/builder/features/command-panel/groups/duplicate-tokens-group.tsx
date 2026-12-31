@@ -11,8 +11,6 @@ import {
   CommandList,
   CommandBackButton,
   Text,
-  Flex,
-  ScrollArea,
   toast,
   useSelectedAction,
 } from "@webstudio-is/design-system";
@@ -153,63 +151,57 @@ const DuplicateTokensList = ({
         prefix={<CommandBackButton onClick={goBack} />}
         onBack={goBack}
       />
-      <Flex direction="column" css={{ maxHeight: 300 }}>
-        <ScrollArea>
-          <CommandList key={tokenName}>
-            <CommandGroup
-              name="duplicates"
-              heading={
-                <CommandGroupHeading>
-                  Duplicates of {tokenName}
-                </CommandGroupHeading>
-              }
-              actions={[
-                { name: "show duplicates", label: "Show duplicates" },
-                { name: "show instances", label: "Show instances" },
-              ]}
+      <CommandList key={tokenName}>
+        <CommandGroup
+          name="duplicates"
+          heading={
+            <CommandGroupHeading>Duplicates of {tokenName}</CommandGroupHeading>
+          }
+          actions={[
+            { name: "show duplicates", label: "Show duplicates" },
+            { name: "show instances", label: "Show instances" },
+          ]}
+        >
+          {matches.map(({ id, token, usages: duplicateUsages }) => (
+            <CommandItem
+              key={id}
+              value={id}
+              onSelect={() => {
+                if (action?.name === "showDuplicates" || !action) {
+                  // Show duplicates of this duplicate token
+                  const allDuplicates = duplicateTokenOptions.find(
+                    (opt) => opt.token.id === id
+                  )?.duplicates;
+                  if (allDuplicates) {
+                    $commandContentKey.set($commandContentKey.get() + 1);
+                    $commandContent.set(
+                      <DuplicateTokensList
+                        duplicateIds={allDuplicates}
+                        tokenName={token.name}
+                      />
+                    );
+                  }
+                }
+                if (
+                  action?.name === "showInstances" ||
+                  action?.name === "findInstances" ||
+                  action?.name === "find"
+                ) {
+                  $commandContentKey.set($commandContentKey.get() + 1);
+                  $commandContent.set(<TokenInstances tokenId={id} />);
+                }
+              }}
             >
-              {matches.map(({ id, token, usages: duplicateUsages }) => (
-                <CommandItem
-                  key={id}
-                  value={id}
-                  onSelect={() => {
-                    if (action?.name === "showDuplicates" || !action) {
-                      // Show duplicates of this duplicate token
-                      const allDuplicates = duplicateTokenOptions.find(
-                        (opt) => opt.token.id === id
-                      )?.duplicates;
-                      if (allDuplicates) {
-                        $commandContentKey.set($commandContentKey.get() + 1);
-                        $commandContent.set(
-                          <DuplicateTokensList
-                            duplicateIds={allDuplicates}
-                            tokenName={token.name}
-                          />
-                        );
-                      }
-                    }
-                    if (
-                      action?.name === "showInstances" ||
-                      action?.name === "findInstances" ||
-                      action?.name === "find"
-                    ) {
-                      $commandContentKey.set($commandContentKey.get() + 1);
-                      $commandContent.set(<TokenInstances tokenId={id} />);
-                    }
-                  }}
-                >
-                  <Text>
-                    {token.name}{" "}
-                    <Text as="span" color="moreSubtle">
-                      {formatUsageCount(duplicateUsages)}
-                    </Text>
-                  </Text>
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          </CommandList>
-        </ScrollArea>
-      </Flex>
+              <Text>
+                {token.name}{" "}
+                <Text as="span" color="moreSubtle">
+                  {formatUsageCount(duplicateUsages)}
+                </Text>
+              </Text>
+            </CommandItem>
+          ))}
+        </CommandGroup>
+      </CommandList>
       <CommandFooter />
     </>
   );
@@ -271,59 +263,51 @@ export const DuplicateTokensGroup = ({
         prefix={<CommandBackButton onClick={goBack} />}
         onBack={goBack}
       />
-      <Flex direction="column" css={{ maxHeight: 300 }}>
-        <ScrollArea>
-          <CommandList key="duplicate-tokens-main">
-            <CommandGroup
-              name="duplicateToken"
-              heading={
-                <CommandGroupHeading>Duplicate tokens</CommandGroupHeading>
-              }
-              actions={[
-                { name: "showDuplicates", label: "Show duplicates" },
-                { name: "showInstances", label: "Show instances" },
-              ]}
+      <CommandList key="duplicate-tokens-main">
+        <CommandGroup
+          name="duplicateToken"
+          heading={<CommandGroupHeading>Duplicate tokens</CommandGroupHeading>}
+          actions={[
+            { name: "showDuplicates", label: "Show duplicates" },
+            { name: "showInstances", label: "Show instances" },
+          ]}
+        >
+          {matches.map(({ token, duplicates, usages }) => (
+            <CommandItem
+              key={token.id}
+              // preserve selected state when rerender
+              value={token.id}
+              onSelect={() => {
+                if (action?.name === "showDuplicates" || !action) {
+                  $commandContentKey.set($commandContentKey.get() + 1);
+                  $commandContent.set(
+                    <DuplicateTokensList
+                      duplicateIds={duplicates}
+                      tokenName={token.name}
+                    />
+                  );
+                }
+                if (
+                  action?.name === "showInstances" ||
+                  action?.name === "findInstances" ||
+                  action?.name === "find"
+                ) {
+                  $commandContentKey.set($commandContentKey.get() + 1);
+                  $commandContent.set(<TokenInstances tokenId={token.id} />);
+                }
+              }}
             >
-              {matches.map(({ token, duplicates, usages }) => (
-                <CommandItem
-                  key={token.id}
-                  // preserve selected state when rerender
-                  value={token.id}
-                  onSelect={() => {
-                    if (action?.name === "showDuplicates" || !action) {
-                      $commandContentKey.set($commandContentKey.get() + 1);
-                      $commandContent.set(
-                        <DuplicateTokensList
-                          duplicateIds={duplicates}
-                          tokenName={token.name}
-                        />
-                      );
-                    }
-                    if (
-                      action?.name === "showInstances" ||
-                      action?.name === "findInstances" ||
-                      action?.name === "find"
-                    ) {
-                      $commandContentKey.set($commandContentKey.get() + 1);
-                      $commandContent.set(
-                        <TokenInstances tokenId={token.id} />
-                      );
-                    }
-                  }}
-                >
-                  <Text variant="labels">
-                    {token.name}{" "}
-                    <Text as="span" color="moreSubtle">
-                      {formatUsageCount(usages)} · {duplicates.length} duplicate
-                      {duplicates.length !== 1 ? "s" : ""}
-                    </Text>
-                  </Text>
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          </CommandList>
-        </ScrollArea>
-      </Flex>
+              <Text variant="labels">
+                {token.name}{" "}
+                <Text as="span" color="moreSubtle">
+                  {formatUsageCount(usages)} · {duplicates.length} duplicate
+                  {duplicates.length !== 1 ? "s" : ""}
+                </Text>
+              </Text>
+            </CommandItem>
+          ))}
+        </CommandGroup>
+      </CommandList>
       <CommandFooter />
     </>
   );

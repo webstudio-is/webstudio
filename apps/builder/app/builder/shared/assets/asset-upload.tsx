@@ -81,7 +81,7 @@ export const acceptFileTypeSpecifier = (specifiers: string, file: File) => {
     }
 
     if (specifier.startsWith(".")) {
-      return file.name.endsWith(specifier);
+      return file.name.toLowerCase().endsWith(specifier.toLowerCase());
     }
 
     if (specifier.endsWith("/*")) {

@@ -15,12 +15,15 @@ export const defaultTag = "div";
 
 // We don't want to enable all tags because Box is usually a container and we have specific components for many tags.
 type Props = {
+  /** Enter the XML element name. */
   tag: string;
+  /** Set the default XML namespace for this element and its children. */
   xmlns?: string;
   children?: ReactNode;
   rel?: string;
   hreflang?: string;
   href?: string;
+  /** Set the namespace for elements with the xhtml prefix. */
   "xmlns:xhtml"?: string;
 };
 

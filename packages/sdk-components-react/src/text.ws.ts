@@ -1,5 +1,5 @@
 import { TextIcon } from "@webstudio-is/icons/svg";
-import type { WsComponentMeta } from "@webstudio-is/sdk";
+import { htmlTagDescription, type WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";
 import { props } from "./__generated__/text.props";
 
@@ -18,6 +18,7 @@ export const meta: WsComponentMeta = {
   props: {
     ...props,
     tag: {
+      description: htmlTagDescription,
       required: true,
       control: "tag",
       type: "string",

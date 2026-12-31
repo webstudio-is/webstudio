@@ -2211,7 +2211,6 @@ describe("content mode permissions", () => {
                 type: "object",
                 required: false,
                 control: "object",
-                rowFields: ["group"],
                 properties: {
                   cta: {
                     type: "object",

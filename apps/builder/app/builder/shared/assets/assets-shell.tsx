@@ -12,7 +12,7 @@ import {
   ContextMenu,
   ContextMenuTrigger,
   Flex,
-  ScrollAreaNative,
+  Box,
   SearchField,
   theme,
   toast,
@@ -510,11 +510,11 @@ export const AssetsShell = ({
           />
         </Flex>
       ) : (
-        <ScrollAreaNative
+        <Box
           data-asset-manager-scroll-area=""
           ref={listViewportRef}
-          style={{ overflowY: "auto" }}
           css={{
+            overflow: "auto",
             display: "flex",
             flexDirection: "column",
             flex: 1,
@@ -522,7 +522,7 @@ export const AssetsShell = ({
           }}
         >
           {children}
-        </ScrollAreaNative>
+        </Box>
       )}
       {interactionOverlay}
       {footer}

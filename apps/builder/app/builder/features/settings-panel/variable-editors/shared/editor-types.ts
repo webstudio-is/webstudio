@@ -10,6 +10,7 @@ export type VariableEditorProps = {
   onSubmit: (formData: FormData) => void;
   disabled: boolean;
   commonFields: ReactNode;
+  trailingFields?: ReactNode;
   title: string;
   titleActions: (options?: {
     onRefresh?: () => void;

@@ -1,6 +1,8 @@
 import {
+  animationPlayerProps,
+  stateMachineInputs,
   playerObject,
-  playerProps,
+  playerProgress,
   playerSelect,
   playerSource,
 } from "../player-meta";
@@ -19,9 +21,8 @@ export const meta: WsComponentMeta = {
   initialProps: [
     "src",
     "alt",
-    "group",
-    "animation",
-    "timeline",
+    "progress",
+    "isPaused",
     "animationId",
     "stateMachine",
     "inputs",
@@ -36,32 +37,60 @@ export const meta: WsComponentMeta = {
     "player",
   ],
   props: {
-    ...props,
-    ...playerProps,
-    group: { ...playerProps.group, label: "Group" },
+    ...animationPlayerProps(props),
+    progress: playerProgress,
+    isPaused: {
+      ...props.isPaused,
+      label: "Paused",
+      description: "Play or pause the animation. This overrides Autoplay.",
+    },
     player: {
       ...props.player,
       label: "Player",
       description:
         "Auto selects a player based on the animation. Lightweight downloads about 80 KB, but may not support features such as expressions. Full downloads about 675 KB and supports more animation features. Try Full if the animation doesn’t look right. Sizes are compressed and exclude the animation file.",
     },
-    alt: {
-      ...props.alt,
-      description: undefined,
-      label: "Alt",
+    loop: {
+      ...props.loop,
+      label: "Loop",
+      description: "Repeat the animation when it ends.",
+    },
+    speed: {
+      ...props.speed,
+      label: "Speed",
+      description:
+        "Set the playback speed. Use 1 for normal speed or 2 for double speed.",
+    },
+    direction: {
+      ...props.direction,
+      label: "Direction",
+      description: "Play the animation forward or in reverse.",
+    },
+    startFrame: {
+      ...props.startFrame,
+      label: "Start frame",
+      description: "Set the first frame of the playback range.",
+    },
+    endFrame: {
+      ...props.endFrame,
+      label: "End frame",
+      description: "Set the last frame of the playback range.",
+    },
+    src: playerSource(
+      ".json,.lottie",
+      "Choose a .json or .lottie file or enter its URL."
+    ),
+    inputs: stateMachineInputs("Inputs"),
+    slots: playerObject(
+      "Slots",
+      "Override colors, numbers or text exposed by the animation."
+    ),
+    animationId: {
+      ...playerSelect(
+        "Animation",
+        "Choose which animation to play from the .lottie file."
+      ),
       contentMode: true,
     },
-    autoplay: { ...props.autoplay, description: undefined, label: "Autoplay" },
-    loop: { ...props.loop, description: undefined, label: "Loop" },
-    speed: { ...props.speed, label: "Speed" },
-    direction: { ...props.direction, label: "Direction" },
-    fit: { ...props.fit, label: "Fit" },
-    startFrame: { ...props.startFrame, label: "Start frame" },
-    endFrame: { ...props.endFrame, label: "End frame" },
-    src: playerSource(".json,.lottie"),
-    stateMachine: playerSelect("State machine"),
-    inputs: playerObject("Inputs"),
-    slots: playerObject("Slots"),
-    animationId: { ...playerSelect("Animation"), contentMode: true },
   },
 };

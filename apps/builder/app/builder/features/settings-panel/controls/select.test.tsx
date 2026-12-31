@@ -1,4 +1,5 @@
-import { page } from "@vitest/browser/context";
+import { page, userEvent } from "@vitest/browser/context";
+import { createRoot } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { afterEach, expect, test, vi } from "vitest";
 import { TooltipProvider } from "@webstudio-is/design-system";
@@ -91,4 +92,73 @@ test("publishes only the selected placement while many copies mount", () => {
       setPropOptions("item," + i, undefined);
     }
   }
+});
+
+test("previews highlighted choices and clears the preview on cancellation and selection", async () => {
+  const onChange = vi.fn();
+  const onPreview = vi.fn();
+  renderer.render(
+    <TooltipProvider>
+      <SelectControl
+        meta={{
+          control: "select",
+          type: "string",
+          required: false,
+          options: ["Inline", "Mesh Gradient", "Warp"],
+        }}
+        instanceId="item"
+        propName="shader"
+        prop={undefined}
+        computedValue="Inline"
+        onChange={onChange}
+        onPreview={onPreview}
+      />
+    </TooltipProvider>
+  );
+  const select = page.getByRole("combobox", { name: "Shader" });
+  await act(async () => select.click());
+  await act(async () =>
+    page.getByRole("option", { name: "Mesh Gradient" }).hover()
+  );
+  expect(onPreview).toHaveBeenLastCalledWith("Mesh Gradient");
+  expect(onChange).not.toHaveBeenCalled();
+  await act(async () => userEvent.keyboard("{Escape}"));
+  expect(onPreview).toHaveBeenLastCalledWith(undefined);
+  expect(onChange).not.toHaveBeenCalled();
+  await act(async () => select.click());
+  await act(async () => page.getByRole("option", { name: "Warp" }).click());
+  expect(onChange).toHaveBeenCalledWith({ type: "string", value: "Warp" });
+  expect(onPreview).toHaveBeenLastCalledWith(undefined);
+});
+
+test("clears preview with the latest callback when the select unmounts", () => {
+  const first = vi.fn();
+  const latest = vi.fn();
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const render = (onPreview: typeof first) => (
+    <TooltipProvider>
+      <SelectControl
+        meta={{
+          control: "select",
+          type: "string",
+          required: false,
+          options: ["Warp"],
+        }}
+        instanceId="item"
+        propName="shader"
+        prop={undefined}
+        computedValue="Warp"
+        onChange={() => {}}
+        onPreview={onPreview}
+      />
+    </TooltipProvider>
+  );
+  act(() => root.render(render(first)));
+  act(() => root.render(render(latest)));
+  act(() => root.unmount());
+  container.remove();
+  expect(first).not.toHaveBeenCalled();
+  expect(latest).toHaveBeenCalledExactlyOnceWith(undefined);
 });

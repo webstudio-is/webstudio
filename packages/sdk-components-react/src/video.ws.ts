@@ -1,4 +1,4 @@
-import { playerProps, playerSource } from "./player-meta";
+import { playerProgress, playerSource } from "./player-meta";
 import { VideoIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 
@@ -26,13 +26,19 @@ export const meta: WsComponentMeta = {
     "muted",
     "preload",
     "playsInline",
-    "group",
-    "animation",
-    "timeline",
+    "progress",
+    "paused",
   ],
   props: {
     ...props,
-    ...playerProps,
+    progress: playerProgress,
+    paused: {
+      label: "Paused",
+      description: "Turn on to pause the video or off to play it.",
+      type: "boolean",
+      control: "boolean",
+      required: false,
+    },
     // Automatically generated props don't have the right control.
     src: playerSource(".mp4,.webm,.mpg,.mpeg,.mov"),
     width: {

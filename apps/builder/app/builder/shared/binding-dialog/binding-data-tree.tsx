@@ -5,7 +5,6 @@ import {
   Button,
   Flex,
   Kbd,
-  ScrollAreaNative,
   SmallIconButton,
   Text,
   Tooltip,
@@ -522,12 +521,12 @@ const BindingTreeView = ({
     direction: "show-previous" | "show-more"
   ) => void;
 }) => (
-  <ScrollAreaNative
+  <Box
     css={{
       flexGrow: 1,
       minHeight: 0,
       minWidth: 0,
-      overflowX: "hidden",
+      overflow: "hidden auto",
     }}
   >
     <Box
@@ -685,7 +684,7 @@ const BindingTreeView = ({
         })}
       </TreeRoot>
     </Box>
-  </ScrollAreaNative>
+  </Box>
 );
 
 const parseBindingNodeId = (

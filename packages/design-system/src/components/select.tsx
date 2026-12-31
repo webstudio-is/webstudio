@@ -4,6 +4,7 @@ import {
   type Ref,
   type ComponentProps,
   type JSX,
+  Fragment,
   useMemo,
   forwardRef,
   useState,
@@ -22,7 +23,6 @@ import {
 } from "./menu";
 import { SelectButton } from "./select-button";
 import { Box } from "./box";
-import { ScrollArea } from "./scroll-area";
 import { cssVar, declareCssVar } from "../css-var";
 
 const selectTriggerWidth = declareCssVar("--radix-select-trigger-width");
@@ -177,6 +177,7 @@ type TriggerPassThroughProps = Omit<
 
 export type SelectProps<Option = SelectOption> = {
   options: readonly Option[];
+  separatorAfter?: string;
   defaultValue?: Option;
   value?: Option;
   onChange?: (option: Option) => void;
@@ -218,6 +219,7 @@ const SelectBase = <Option,>(
     onChange,
     onOpenChange,
     onItemHighlight,
+    separatorAfter,
     open,
     getLabel = defaultGetValue,
     getValue = defaultGetValue,
@@ -289,41 +291,49 @@ const SelectBase = <Option,>(
           sideOffset={Number.parseFloat(rawTheme.spacing[3])}
         >
           <Box
+            as={SelectViewport}
+            // Keep intrinsic sizing and restore the native scrollbar hidden by Radix.
+            style={{ flex: "0 1 auto", scrollbarWidth: "thin" }}
             css={{
-              display: "flex",
-              flexDirection: "column",
               maxHeight: theme.spacing[34],
               order: 1,
+              "&[data-radix-select-viewport]::-webkit-scrollbar": {
+                display: "revert",
+              },
             }}
           >
-            <ScrollArea>
-              <SelectViewport>
-                {children ||
-                  options.map((option, index) => {
-                    const value = getValue(option) ?? "";
-                    const { textValue, ...rest } = getItemProps?.(option) ?? {};
-                    return (
-                      <SelectItem
-                        key={value ?? index}
-                        value={value}
-                        textValue={textValue ?? value}
-                        onFocus={() => {
-                          onItemHighlight?.(option);
-                          setHighlightedItem(option);
-                        }}
-                        onBlur={() => {
-                          onItemHighlight?.(undefined);
-                          setHighlightedItem(undefined);
-                        }}
-                        text="sentence"
-                        {...rest}
-                      >
-                        {getLabel(option)}
-                      </SelectItem>
-                    );
-                  })}
-              </SelectViewport>
-            </ScrollArea>
+            {children ||
+              options.map((option, index) => {
+                const value = getValue(option) ?? "";
+                const { textValue, ...rest } = getItemProps?.(option) ?? {};
+                const item = (
+                  <SelectItem
+                    key={value ?? index}
+                    value={value}
+                    textValue={textValue ?? value}
+                    onFocus={() => {
+                      onItemHighlight?.(option);
+                      setHighlightedItem(option);
+                    }}
+                    onBlur={() => {
+                      onItemHighlight?.(undefined);
+                      setHighlightedItem(undefined);
+                    }}
+                    text="sentence"
+                    {...rest}
+                  >
+                    {getLabel(option)}
+                  </SelectItem>
+                );
+                return value === separatorAfter ? (
+                  <Fragment key={value}>
+                    {item}
+                    <SelectSeparator />
+                  </Fragment>
+                ) : (
+                  item
+                );
+              })}
           </Box>
           {description && (
             <SelectItemDescription descriptions={descriptions}>

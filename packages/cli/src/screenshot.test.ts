@@ -653,6 +653,7 @@ describe("captureScreenshot", () => {
         browser: "auto",
         waitUntil: "networkidle",
         waitForSelector: "#ready",
+        waitForWebGL: "#hero",
         waitForFonts: false,
         waitForTimeout: 500,
         timeout: 10_000,
@@ -664,6 +665,7 @@ describe("captureScreenshot", () => {
       expect.objectContaining({
         waitUntil: "networkidle",
         waitForSelector: "#ready",
+        waitForWebGL: "#hero",
         waitForFonts: false,
         waitForTimeout: 500,
         timeout: 10_000,

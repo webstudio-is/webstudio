@@ -52,10 +52,8 @@ const projectResponse = (projectId = "project") =>
       }),
     },
   });
-const inspect = (
-  source: unknown,
-  dependencies?: Parameters<typeof createComponentOptionsResolver>[1],
-  component = "Lottie"
+const createComponentMcp = (
+  dependencies?: Parameters<typeof createComponentOptionsResolver>[1]
 ) =>
   createProjectSessionMcpCore({
     operations: [],
@@ -69,7 +67,17 @@ const inspect = (
       connection,
       dependencies
     ),
-  }).callTool({ name: "components.get", input: { component, source } });
+  });
+
+const inspect = (
+  source: unknown,
+  dependencies?: Parameters<typeof createComponentOptionsResolver>[1],
+  component = "Lottie"
+) =>
+  createComponentMcp(dependencies).callTool({
+    name: "components.get",
+    input: { component, source },
+  });
 
 const choices = {
   props: {
@@ -200,15 +208,22 @@ test("exposes the selected Rive artboard's number and machine options through pu
   expect(result.structuredContent.data).toMatchObject({
     found: true,
     sourceOptions: {
-      riveBoolean: { options: ["bool-prop"] },
-      riveString: { options: ["pad-string"] },
+      modelProperties: {
+        properties: {
+          "wrong-pad-type": { type: "number", control: "number" },
+          "bool-prop": { type: "boolean", control: "boolean" },
+          "pad-string": { type: "string", control: "text" },
+        },
+      },
+      stateMachineInputs: { properties: expect.any(Object) },
     },
     props: {
       artboard: {
         options: ["artboard-1", "artboard-3", "artboard-2"],
         defaultValue: "artboard-3",
       },
-      number: { options: ["wrong-pad-type"] },
+      modelProperties: { control: "object" },
+      stateMachineInputs: { control: "object" },
       stateMachine: { options: ["State Machine 1"] },
     },
   });
@@ -383,6 +398,42 @@ test("cancels the player worker and leaves subsequent archive reads independent"
   ).resolves.toMatchObject({ animationId: { value: "second" } });
 });
 
+test("expanding attributes preserves source settings without echoing the source", async () => {
+  const mcp = createComponentMcp({
+    external: createProtectedResourceFetch({
+      deniedHostnames: [],
+      transport: async () => ({ response: new Response(archive) }),
+    }),
+  });
+  for (const input of [
+    {
+      component: "Lottie",
+      source: {
+        url: "https://public.example/file.lottie",
+        stateMachine: "None",
+      },
+    },
+    { component: "Shader", source: { shader: "Swirl" } },
+  ]) {
+    const result = await mcp.callTool({ name: "components.get", input });
+    const { props, moreAttributes } = result.structuredContent.data as {
+      props: Record<string, unknown>;
+      moreAttributes: { tool: string; mergeIntoInput: Record<string, unknown> };
+    };
+    expect(moreAttributes).toEqual({
+      tool: "components.get",
+      mergeIntoInput: { includeAttributes: true },
+    });
+    const full = await mcp.callTool({
+      name: moreAttributes.tool,
+      input: { ...input, ...moreAttributes.mergeIntoInput },
+    });
+    expect(full.structuredContent.data).toMatchObject({
+      props: { ...props, "aria-label": { type: "string" } },
+    });
+  }
+});
+
 test("discovers dotLottie state machines and typed inputs through MCP", async () => {
   const file = zipSync({
     "manifest.json": strToU8(
@@ -436,7 +487,7 @@ test("discovers dotLottie state machines and typed inputs through MCP", async ()
   expect(legacy.structuredContent.data).toMatchObject({
     props: {
       stateMachine: { defaultValue: "None" },
-      inputs: { properties: {} },
+      inputs: { hidden: true, properties: {} },
       player: {
         description: expect.stringContaining("Selected: Lightweight."),
       },
@@ -491,4 +542,94 @@ test("inspects legacy Rive input types for the selected machine through public M
       }
     ).sourceOptions.stateMachineInputs.properties
   ).toEqual({});
+});
+
+test("discovers typed Shader inputs without loading images or running a renderer", async () => {
+  const source = {
+    parameters: JSON.stringify({
+      u_image: "//example.org/image.png",
+      u_colors: ["red", "green"],
+      u_fit: "contain",
+      u_shape: { value: "circle", options: { circle: 1, diamond: 3 } },
+      u_enabled: true,
+      u_scale: 1,
+    }),
+  };
+  const result = await inspect(source, {}, "Shader");
+  expect(result.structuredContent.data).toMatchObject({
+    props: {
+      parameterOverrides: {
+        properties: {
+          u_image: { control: "file" },
+          "u_colors[1]": { control: "color" },
+          u_fit: { control: "select", options: ["none", "contain", "cover"] },
+          u_shape: { control: "select", options: ["circle", "diamond"] },
+          u_enabled: { control: "boolean" },
+          u_scale: { control: "number" },
+        },
+      },
+    },
+  });
+  await expect(
+    inspect({ parameters: '{"u_time":1}' }, {}, "Shader")
+  ).rejects.toMatchObject({ code: "COMPONENT_SOURCE_UNAVAILABLE" });
+});
+
+test("discovers the built-in shader's real inputs without a renderer", async () => {
+  const result = await inspect({ shader: "Dithering" }, {}, "Shader");
+  expect(result.structuredContent.data).toMatchObject({
+    props: {
+      parameterOverrides: {
+        properties: {
+          u_pxSize: {
+            control: "number",
+            description: expect.any(String),
+            increment: 0.1,
+          },
+          u_shape: {
+            control: "select",
+            options: expect.arrayContaining(["warp"]),
+          },
+          u_colorBack: { control: "color" },
+        },
+      },
+    },
+  });
+  const swirl = await inspect({ shader: "Swirl" }, {}, "Shader");
+  expect(swirl.structuredContent.data).toMatchObject({
+    props: {
+      speed: { defaultValue: 0.32 },
+      parameterOverrides: {
+        properties: {
+          u_bandCount: { min: 0, step: 1 },
+          u_noise: { min: 0, max: 1, percent: true },
+        },
+      },
+    },
+  });
+  await expect(
+    inspect({ shader: "unknown" }, {}, "Shader")
+  ).rejects.toMatchObject({ code: "COMPONENT_SOURCE_UNAVAILABLE" });
+});
+
+test("discovers built-in Shader palette stops up to the effect's limit", async () => {
+  const shader = "God Rays";
+  const colors = ["red", "green", "blue", "white", "black"];
+  const inspectPalette = (u_colors: string[]) =>
+    inspect({ shader, parameterOverrides: { u_colors } }, {}, "Shader");
+  const result = await inspectPalette(colors);
+  expect(result.structuredContent.data).toMatchObject({
+    props: {
+      parameterOverrides: {
+        properties: {
+          "u_colors[4]": { control: "color", defaultValue: "black" },
+        },
+      },
+    },
+  });
+  const oversized = await inspectPalette([...colors, "purple"]);
+  const preset = await inspect({ shader }, {}, "Shader");
+  expect(oversized.structuredContent.data).toEqual(
+    preset.structuredContent.data
+  );
 });

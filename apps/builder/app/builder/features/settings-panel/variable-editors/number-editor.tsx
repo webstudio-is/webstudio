@@ -7,7 +7,7 @@ import {
   Flex,
   Label,
   InputErrorsTooltip,
-  InputField,
+  NumberField,
   theme,
 } from "@webstudio-is/design-system";
 import type { DataSource } from "@webstudio-is/sdk";
@@ -44,14 +44,13 @@ export const NumberForm = forwardRef<
       <Flex direction="column" css={{ gap: theme.spacing[3] }}>
         <Label htmlFor={valueId}>Value</Label>
         <InputErrorsTooltip errors={valueError ? [valueError] : undefined}>
-          <InputField
+          <NumberField
             inputRef={valueRef}
             name="value"
             id={valueId}
-            inputMode="numeric"
             color={valueError ? "error" : undefined}
-            value={value}
-            onChange={(event) => onChange(event.target.value)}
+            value={value === "" ? "" : Number(value)}
+            onValueChange={(value) => onChange(String(value))}
             onBlur={() => valueRef.current?.checkValidity()}
             onInvalid={(event) =>
               setValueError(event.currentTarget.validationMessage)

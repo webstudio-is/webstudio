@@ -7,7 +7,6 @@ export const props: Record<string, PropMeta> = {
     type: "string",
     description: "Replacement text for use when images are not available",
   },
-  animation: { required: false, control: "text", type: "string" },
   animationId: { required: false, control: "text", type: "string" },
   autoplay: {
     required: false,
@@ -23,7 +22,6 @@ export const props: Record<string, PropMeta> = {
     type: "string",
     defaultValue: "forward",
     options: ["forward", "reverse"],
-    description: "",
   },
   endFrame: { required: false, control: "number", type: "number" },
   fit: {
@@ -33,7 +31,7 @@ export const props: Record<string, PropMeta> = {
     defaultValue: "contain",
     options: ["contain", "cover", "fill", "none", "fit-width", "fit-height"],
   },
-  group: { required: false, control: "text", type: "string" },
+  isPaused: { required: false, control: "boolean", type: "boolean" },
   loop: {
     required: false,
     control: "boolean",
@@ -48,6 +46,7 @@ export const props: Record<string, PropMeta> = {
     defaultValue: "Full",
     options: ["Auto", "Lightweight", "Full"],
   },
+  progress: { required: false, control: "number", type: "number" },
   speed: {
     required: false,
     control: "number",
@@ -62,5 +61,4 @@ export const props: Record<string, PropMeta> = {
   },
   startFrame: { required: false, control: "number", type: "number" },
   stateMachine: { required: false, control: "text", type: "string" },
-  timeline: { required: false, control: "boolean", type: "boolean" },
 };

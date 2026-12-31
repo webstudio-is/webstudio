@@ -61,6 +61,7 @@ type McpScreenshotInput = {
   browserPath?: string;
   waitUntil?: CaptureScreenshotInput["waitUntil"];
   waitForSelector?: string;
+  waitForWebGL?: string;
   waitForFonts?: boolean;
   waitForTimeout?: number;
   timeout?: number;
@@ -122,19 +123,23 @@ export const createPreviewFreshness = () => {
 type CaptureSessionConfig = Pick<
   CaptureScreenshotInput,
   "browser" | "browserPath"
->;
+> & { webgl: boolean };
 
 const getCaptureSessionConfig = (
   input: McpScreenshotInput
 ): CaptureSessionConfig => ({
   browser: input.browser ?? "auto",
   browserPath: input.browserPath,
+  webgl: input.waitForWebGL !== undefined,
 });
 
 const isSameCaptureSessionConfig = (
   left: CaptureSessionConfig,
   right: CaptureSessionConfig
-) => left.browser === right.browser && left.browserPath === right.browserPath;
+) =>
+  left.browser === right.browser &&
+  left.browserPath === right.browserPath &&
+  left.webgl === right.webgl;
 
 const defaultPreviewSource = "session" satisfies PreviewSource;
 const defaultSleep = (durationMs: number) =>
@@ -546,6 +551,7 @@ export const createMcpPreviewHandlers = ({
     browserPath: input.browserPath,
     waitUntil: input.waitUntil,
     waitForSelector: input.waitForSelector,
+    waitForWebGL: input.waitForWebGL,
     waitForFonts: input.waitForFonts,
     waitForTimeout: input.waitForTimeout,
     timeout: input.timeout,
