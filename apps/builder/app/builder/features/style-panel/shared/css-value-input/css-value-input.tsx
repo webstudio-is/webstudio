@@ -222,6 +222,7 @@ const useScrub = ({
 
     const cleanup = numericScrubControl(scrubRefCurrent, {
       distanceThreshold: { pixels: 2 },
+      pixelsPerStep: property === "font-size" ? 8 : 1,
       getAcceleration(event) {
         return getCssStep(property, getUnit(), event);
       },

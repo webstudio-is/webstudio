@@ -171,12 +171,15 @@ test.each<[CssProperty, StyleValue, boolean]>([
   }
 );
 
-test.each<[CssProperty, Unit, number, number, EventModifierInit?]>([
+test.each<[CssProperty, Unit, number, number, EventModifierInit?, number?]>([
   ["line-height", "number", 1.5, 1.6],
   ["line-height", "number", 1.5, 1.51, { altKey: true }],
   ["line-height", "number", 1.5, 2.5, { shiftKey: true }],
   ["line-height", "px", 24, 25],
   ["line-height", "%", 150, 151],
+  ["font-size", "px", 12, 13, undefined, 8],
+  ["font-size", "rem", 1, 1.0625, undefined, 8],
+  ["font-size", "px", 12, 12.1, { altKey: true }, 8],
   ["left", "%", 30, 31],
   ["top", "%", 30, 31],
   ["right", "%", 30, 30.1, { altKey: true }],
@@ -193,7 +196,7 @@ test.each<[CssProperty, Unit, number, number, EventModifierInit?]>([
   ["rotate", "turn", 0.1, 0.11],
 ])(
   "%s in %s steps from %s to %s by keyboard and drag",
-  (property, unit, value, expected, modifiers) => {
+  (property, unit, value, expected, modifiers, distance = 1) => {
     const initial = { type: "unit" as const, unit, value };
     const { input, onChangeComplete, cleanup, render } = renderInput(
       property,
@@ -225,7 +228,7 @@ test.each<[CssProperty, Unit, number, number, EventModifierInit?]>([
       act(() => {
         pointer("pointerdown");
         pointer("pointermove", 2);
-        pointer("pointermove", 1);
+        pointer("pointermove", distance);
         pointer("pointerup");
       });
       expect(onChangeComplete).toHaveBeenCalledWith(
@@ -267,6 +270,34 @@ test("keeps the first drag active when unitless min-width becomes pixels", () =>
       render(saved);
     }
   } finally {
+    capture.mockRestore();
+    cleanup();
+  }
+});
+
+test("font size accumulates small moves and reverses in whole steps", () => {
+  const { input, cleanup } = renderInput("font-size", {
+    type: "unit",
+    unit: "px",
+    value: 12,
+  });
+  const capture = vi
+    .spyOn(input, "setPointerCapture")
+    .mockImplementation(() => {});
+  const pointer = createPointer(input);
+  try {
+    act(() => {
+      pointer("pointerdown");
+      pointer("pointermove", 2);
+    });
+    act(() => pointer("pointermove", 38));
+    expect(input.value).toBe("16");
+    act(() => pointer("pointermove", 2));
+    expect(input.value).toBe("17");
+    act(() => pointer("pointermove", -8));
+    expect(input.value).toBe("16");
+  } finally {
+    act(() => pointer("pointerup"));
     capture.mockRestore();
     cleanup();
   }

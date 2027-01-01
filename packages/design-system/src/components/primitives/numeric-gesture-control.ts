@@ -71,6 +71,7 @@ type NumericScrubCallback = (event: NumericScrubEvent) => void;
 
 export type NumericScrubOptions = {
   inverse?: boolean;
+  pixelsPerStep?: number;
   getAcceleration?: (event: PointerEvent) => number | undefined;
   minValue?: NumericScrubValue;
   maxValue?: NumericScrubValue;
@@ -93,6 +94,7 @@ export type NumericScrubOptions = {
 
 type NumericScrubState = {
   value: number;
+  remainingPixels: number;
   cursor?: HTMLImageElement;
   direction: NumericScrubDirection;
   status: "idle" | "scrubbing";
@@ -109,10 +111,16 @@ const getValueDefault = (
   {
     minValue = Number.MIN_SAFE_INTEGER,
     maxValue = Number.MAX_SAFE_INTEGER,
+    pixelsPerStep = 1,
     getAcceleration = () => 1,
   }: NumericScrubOptions,
   event: PointerEvent
 ) => {
+  if (pixelsPerStep > 1) {
+    const pixels = state.remainingPixels + movement;
+    movement = Math.trunc(pixels / pixelsPerStep);
+    state.remainingPixels = pixels % pixelsPerStep;
+  }
   // toFixed is needed to fix `1.3 - 1 = 0.30000000000000004`
   const acceleration = getAcceleration(event) ?? 1;
   const value = Number((state.value + movement * acceleration).toFixed(6));
@@ -177,6 +185,7 @@ export const numericScrubControl = (
   const state: NumericScrubState = {
     // We will read value lazyly in a moment it will be used to avoid having outdated value
     value: -1,
+    remainingPixels: 0,
     cursor: undefined,
     direction,
     status: "idle",
@@ -294,6 +303,7 @@ export const numericScrubControl = (
         mouseState.x = event.clientX;
         mouseState.y = event.clientY;
 
+        state.remainingPixels = 0;
         onStart?.();
         state.value =
           typeof distanceThreshold === "number" ? getInitialValue() : 0;
