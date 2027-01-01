@@ -1,7 +1,8 @@
-import type { CssProperty, StyleValue } from "@webstudio-is/css-engine";
+import { act } from "react-dom/test-utils";
+import type { CssProperty, StyleValue, Unit } from "@webstudio-is/css-engine";
 import { describe, test, expect, vi } from "vitest";
 import { TooltipProvider } from "@webstudio-is/design-system";
-import { createAssetManagerTestRenderer } from "~/builder/shared/asset-manager/test-utils";
+import { createRoot } from "react-dom/client";
 import { CssValueInput, __testing__ } from "./css-value-input";
 const { getItemColor } = __testing__;
 
@@ -100,6 +101,40 @@ describe("getItemColor", () => {
   });
 });
 
+const renderInput = (property: CssProperty, value: StyleValue) => {
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const onChangeComplete = vi.fn();
+  const render = (value: StyleValue) =>
+    act(() =>
+      root.render(
+        <TooltipProvider>
+          <CssValueInput
+            property={property}
+            styleSource="default"
+            value={value}
+            intermediateValue={undefined}
+            onChange={vi.fn()}
+            onChangeComplete={onChangeComplete}
+            onHighlight={vi.fn()}
+            onAbort={vi.fn()}
+            onReset={vi.fn()}
+          />
+        </TooltipProvider>
+      )
+    );
+  render(value);
+  return {
+    render,
+    input: container.querySelector("input")!,
+    onChangeComplete,
+    cleanup() {
+      act(() => root.unmount());
+      container.remove();
+    },
+  };
+};
+
 test.each<[CssProperty, StyleValue, boolean]>([
   ["color", { type: "rgb", r: 255, g: 0, b: 0, alpha: 1 }, false],
   [
@@ -111,30 +146,88 @@ test.each<[CssProperty, StyleValue, boolean]>([
 ])(
   "shows the scrub cursor only for numeric values (%s)",
   (property, value, scrubbable) => {
-    const renderer = createAssetManagerTestRenderer();
+    const { input, cleanup } = renderInput(property, value);
     try {
-      const container = renderer.render(
-        <TooltipProvider>
-          <CssValueInput
-            property={property}
-            styleSource="default"
-            value={value}
-            intermediateValue={undefined}
-            onChange={vi.fn()}
-            onChangeComplete={vi.fn()}
-            onHighlight={vi.fn()}
-            onAbort={vi.fn()}
-            onReset={vi.fn()}
-          />
-        </TooltipProvider>
-      );
-      const input = container.querySelector("input")!;
       input.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
       expect(getComputedStyle(input).cursor.includes("ew-resize")).toBe(
         scrubbable
       );
     } finally {
-      renderer.cleanup();
+      cleanup();
+    }
+  }
+);
+
+test.each<[CssProperty, Unit, number, number, KeyboardEventInit?]>([
+  ["line-height", "number", 1.5, 1.6],
+  ["line-height", "number", 1.5, 1.51, { altKey: true }],
+  ["line-height", "number", 1.5, 2.5, { shiftKey: true }],
+  ["line-height", "px", 24, 25],
+  ["line-height", "%", 150, 151],
+  ["width", "rem", 1, 1.0625],
+  ["opacity", "number", 0.5, 0.51],
+  ["scale", "number", 1, 1.01],
+  ["z-index", "number", 2, 3, { altKey: true }],
+  ["transition-duration", "s", 0.2, 0.21],
+  ["transition-duration", "ms", 200, 201],
+  ["flex-grow", "number", 1, 1.1],
+  ["order", "number", 1, 2],
+  ["grid-template-columns", "fr", 1, 1.1],
+  ["rotate", "turn", 0.1, 0.11],
+])(
+  "%s in %s steps from %s to %s by keyboard and drag",
+  (property, unit, value, expected, modifiers) => {
+    const initial = { type: "unit" as const, unit, value };
+    const { input, onChangeComplete, cleanup, render } = renderInput(
+      property,
+      property === "line-height"
+        ? { type: "unit", unit: unit === "px" ? "number" : "px", value: 1 }
+        : initial
+    );
+    const capture = vi
+      .spyOn(input, "setPointerCapture")
+      .mockImplementation(() => {});
+    try {
+      render(initial);
+      act(() => {
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            bubbles: true,
+            key: "ArrowUp",
+            ...modifiers,
+          })
+        );
+      });
+      expect(onChangeComplete).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "delta",
+          value: { type: "unit", unit, value: expected },
+        })
+      );
+      const pointer = (type: string, movementX = 0) =>
+        input.dispatchEvent(
+          new PointerEvent(type, {
+            bubbles: true,
+            pressure: 0.5,
+            movementX,
+            ...modifiers,
+          })
+        );
+      act(() => {
+        pointer("pointerdown");
+        pointer("pointermove", 2);
+        pointer("pointermove", 1);
+        pointer("pointerup");
+      });
+      expect(onChangeComplete).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "scrub-end",
+          value: { type: "unit", unit, value: expected },
+        })
+      );
+    } finally {
+      capture.mockRestore();
+      cleanup();
     }
   }
 );

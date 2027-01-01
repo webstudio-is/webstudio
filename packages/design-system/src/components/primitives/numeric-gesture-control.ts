@@ -71,7 +71,7 @@ type NumericScrubCallback = (event: NumericScrubEvent) => void;
 
 export type NumericScrubOptions = {
   inverse?: boolean;
-  getAcceleration?: () => number | undefined;
+  getAcceleration?: (event: PointerEvent) => number | undefined;
   minValue?: NumericScrubValue;
   maxValue?: NumericScrubValue;
   distanceThreshold?: number | { pixels: number };
@@ -110,11 +110,12 @@ const getValueDefault = (
     minValue = Number.MIN_SAFE_INTEGER,
     maxValue = Number.MAX_SAFE_INTEGER,
     getAcceleration = () => 1,
-  }: NumericScrubOptions
+  }: NumericScrubOptions,
+  event: PointerEvent
 ) => {
   // toFixed is needed to fix `1.3 - 1 = 0.30000000000000004`
-  const acceleration = getAcceleration() ?? 1;
-  const value = Number((state.value + movement * acceleration).toFixed(2));
+  const acceleration = getAcceleration(event) ?? 1;
+  const value = Number((state.value + movement * acceleration).toFixed(6));
   return clamp(value, minValue, maxValue);
 };
 
@@ -373,7 +374,7 @@ export const numericScrubControl = (
         const getValue = options.getValue ?? getValueDefault;
         const nextValue = pixels
           ? state.value + movement
-          : getValue(state, movement, options);
+          : getValue(state, movement, options, event);
         if (nextValue === state.value) {
           break;
         }

@@ -13,6 +13,7 @@ import {
   NestedInputButton,
   NestedIconLabel,
   InputField,
+  getNumericInputMultiplier,
   handleNumericInputArrowKeys,
   theme,
   Flex,
@@ -25,6 +26,7 @@ import type {
   KeywordValue,
   StyleValue,
   Unit,
+  UnitValue,
   UnparsedValue,
   VarValue,
 } from "@webstudio-is/css-engine";
@@ -69,17 +71,50 @@ import { $availableVariables, createComputedStyleDeclStore } from "../model";
 import { $isAltPressed } from "../modifier-keys";
 import { getComputedValuePreview } from "../computed-value-preview";
 
-// Subjective adjust ment based on how it feels on macbook/trackpad.
-// It won't be ideal for everyone with different input devices and preferences.
-// Ideally we also need some kind of acceleration setting with 1 value.
-const scrubUnitAcceleration = new Map<Unit, number>([
+const unitSteps = new Map<Unit, number>([
   ["rem", 1 / 16],
   ["em", 1 / 16],
-  ["%", 1 / 10],
-  ["dvw", 1 / 10],
-  ["dvh", 1 / 10],
-  ["number", 1 / 20],
+  ["%", 0.1],
+  ["vw", 0.1],
+  ["vh", 0.1],
+  ["svw", 0.1],
+  ["svh", 0.1],
+  ["lvw", 0.1],
+  ["lvh", 0.1],
+  ["dvw", 0.1],
+  ["dvh", 0.1],
+  ["fr", 0.1],
+  ["s", 0.01],
+  ["turn", 0.01],
+  ["rad", 0.01],
 ]);
+
+const propertySteps = new Map<CssProperty, Partial<Record<Unit, number>>>([
+  ["line-height", { number: 0.1, "%": 1 }],
+  ["opacity", { number: 0.01, "%": 1 }],
+  ["scale", { number: 0.01, "%": 1 }],
+  ["aspect-ratio", { number: 0.1 }],
+  ["flex-grow", { number: 0.1 }],
+  ["flex-shrink", { number: 0.1 }],
+]);
+
+const getCssStep = (
+  property: CssProperty,
+  unit: Unit,
+  modifiers: Modifiers
+) => {
+  const step = propertySteps.get(property)?.[unit] ?? unitSteps.get(unit) ?? 1;
+  const multiplier = getNumericInputMultiplier(modifiers);
+  // Integer-only properties such as z-index cannot accept a fractional step.
+  if (
+    unit === "number" &&
+    multiplier < 1 &&
+    !isValidDeclaration(property, "0.5")
+  ) {
+    return step;
+  }
+  return step * multiplier;
+};
 
 /**
  * Scrub hook for numeric input fields
@@ -93,7 +128,6 @@ const scrubUnitAcceleration = new Map<Unit, number>([
 const useScrub = ({
   value,
   intermediateValue,
-  defaultUnit,
   property,
   disabled,
   onChange,
@@ -101,8 +135,7 @@ const useScrub = ({
   onAbort,
   shouldHandleEvent,
 }: {
-  defaultUnit: Unit | undefined;
-  value: CssValueInputValue;
+  value: UnitValue | undefined;
   intermediateValue: CssValueInputValue | undefined;
   property: CssProperty;
   disabled: boolean | undefined;
@@ -119,14 +152,13 @@ const useScrub = ({
 
   const onChangeRef = useRef(onChange);
   const onChangeCompleteRef = useRef(onChangeComplete);
-  const valueRef = useRef(value);
+  const unit = value?.unit;
+  const getInitialValue = useEffectEvent(() => value?.value ?? 0);
 
   const intermediateValueRef = useRef(intermediateValue);
 
   onChangeCompleteRef.current = onChangeComplete;
   onChangeRef.current = onChange;
-
-  valueRef.current = value;
 
   const updateIntermediateValue = useEffectEvent(() => {
     intermediateValueRef.current = intermediateValue;
@@ -140,11 +172,14 @@ const useScrub = ({
     const inputRefCurrent = inputRef.current;
     const scrubRefCurrent = scrubRef.current;
 
-    if (disabled || inputRefCurrent === null || scrubRefCurrent === null) {
+    if (
+      disabled ||
+      unit === undefined ||
+      inputRefCurrent === null ||
+      scrubRefCurrent === null
+    ) {
       return;
     }
-
-    let unit: Unit = defaultUnit ?? "number";
 
     const validateValue = (numericValue: number) => {
       let value: CssValueInputValue = {
@@ -188,34 +223,12 @@ const useScrub = ({
     };
 
     const cleanup = numericScrubControl(scrubRefCurrent, {
-      distanceThreshold: 2,
-      getAcceleration() {
-        if (valueRef.current.type === "unit") {
-          return scrubUnitAcceleration.get(valueRef.current.unit);
-        }
+      distanceThreshold: { pixels: 2 },
+      getAcceleration(event) {
+        return getCssStep(property, unit, event);
       },
-      // @todo: after this https://github.com/webstudio-is/webstudio/issues/564
-      // we can switch back on using just initial value
-      //
-      // For now we are reusing controls for different selectedInstanceData,
-      // and the best here is to call useEffect every time selectedInstanceData changes
-      // and recreate numericScrubControl.
-      // Until we have decision do we use key properties for this or not,
-      // on of the solution to get value inside scrub is to use ref and lazy getter.
-      // Getter to avoid recreating scrub on every value change
-      getInitialValue() {
-        if (valueRef.current.type === "unit") {
-          return valueRef.current.value;
-        }
-        return 0;
-      },
-      onStart() {
-        if (valueRef.current.type === "unit") {
-          unit = valueRef.current.unit;
-        }
-
-        updateIntermediateValue();
-      },
+      getInitialValue,
+      onStart: updateIntermediateValue,
       onAbort() {
         onAbortStable();
         // Returning focus that we've moved above
@@ -259,17 +272,7 @@ const useScrub = ({
       cleanup();
       scrubRefCurrent.removeAttribute("tabindex");
     };
-    // value.type and value.unit are intentionally in the dependency array
-    // to re-setup scrub when the value type changes (e.g., from keyword to unit)
-  }, [
-    shouldHandleEvent,
-    property,
-    defaultUnit,
-    disabled,
-    value.type,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    "unit" in value ? value.unit : undefined,
-  ]);
+  }, [shouldHandleEvent, property, unit, disabled]);
 
   return [scrubRef, inputRef];
 };
@@ -463,9 +466,14 @@ export const CssValueInput = ({
     [property]
   );
   const value = props.intermediateValue ?? props.value ?? initialValue;
-  const isNumeric =
-    value.type === "unit" ||
-    (value.type === "intermediate" && isNumericString(value.value));
+  const numericValue: UnitValue | undefined =
+    value.type === "unit"
+      ? value
+      : value.type === "intermediate" &&
+          value.unit !== undefined &&
+          isNumericString(value.value)
+        ? { type: "unit", unit: value.unit, value: Number(value.value) }
+        : undefined;
   // Used to show description
   const [highlightedValue, setHighlighedValue] = useState<
     StyleValue | undefined
@@ -706,10 +714,9 @@ export const CssValueInput = ({
   }, []);
 
   const [scrubRef, inputRef] = useScrub({
-    defaultUnit,
-    value,
+    value: numericValue,
     property,
-    disabled: disabled || !isNumeric || value.unit === undefined,
+    disabled,
     intermediateValue: props.intermediateValue,
     onChange: props.onChange,
     onChangeComplete: (value) => onChangeComplete({ value, type: "scrub-end" }),
@@ -861,19 +868,17 @@ export const CssValueInput = ({
     }
 
     if (
-      isNumeric &&
-      value.unit !== undefined &&
+      numericValue !== undefined &&
       (event.key === "ArrowUp" || event.key === "ArrowDown")
     ) {
-      const inputValue =
-        value.type === "unit" ? value.value : Number(value.value.trim());
-
       const meta = { altKey: event.altKey, shiftKey: event.shiftKey };
-
       const newValue = {
-        type: "unit" as const,
-        value: handleNumericInputArrowKeys(inputValue, event),
-        unit: value.unit,
+        ...numericValue,
+        value: handleNumericInputArrowKeys(
+          numericValue.value,
+          event,
+          getCssStep(property, numericValue.unit, event)
+        ),
       };
 
       onChangeComplete({
