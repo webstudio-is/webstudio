@@ -1,12 +1,15 @@
-// We increment by 10 when shift is pressed, by 0.1 when alt/option is pressed and by 1 by default.
+type Modifiers = Pick<KeyboardEvent, "altKey" | "shiftKey">;
+
+export const getNumericInputMultiplier = ({ altKey, shiftKey }: Modifiers) =>
+  shiftKey ? 10 : altKey ? 0.1 : 1;
+
 export const handleNumericInputArrowKeys = (
   value: number,
-  { altKey, shiftKey, key }: { altKey: boolean; shiftKey: boolean; key: string }
+  event: Modifiers & { key: string },
+  step = getNumericInputMultiplier(event)
 ) => {
-  if (key !== "ArrowUp" && key !== "ArrowDown") {
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
     return value;
   }
-  const delta = shiftKey ? 10 : altKey ? 0.1 : 1;
-  const multiplier = key === "ArrowUp" ? 1 : -1;
-  return Number((value + delta * multiplier).toFixed(1));
+  return Number((value + (event.key === "ArrowUp" ? step : -step)).toFixed(6));
 };

@@ -12,6 +12,63 @@ const pointer = (node: Element, type: string) =>
     })
   );
 
+test("adaptive drags accelerate, settle after a pause and reset on reversal", () => {
+  const field = document.createElement("div");
+  document.body.append(field);
+  const capture = vi
+    .spyOn(field, "setPointerCapture")
+    .mockImplementation(() => {});
+  let value = 0;
+  const dispose = numericScrubControl(field, {
+    adaptive: true,
+    distanceThreshold: { pixels: 2 },
+    getInitialValue: () => value,
+    onValueInput: (event) => {
+      value = event.value;
+    },
+  });
+  let time = 0;
+  const move = (movementX: number, elapsed: number) => {
+    const event = new PointerEvent("pointermove", { movementX });
+    time += elapsed;
+    Object.defineProperty(event, "timeStamp", { value: time });
+    field.dispatchEvent(event);
+  };
+  try {
+    pointer(field, "pointerdown");
+    for (let pixel = 1; pixel <= 24; pixel++) {
+      move(1, 16);
+      expect(value).toBe(Math.floor(pixel / 12));
+    }
+    move(12, 8);
+    const first = value;
+    move(12, 8);
+    expect(value - first).toBeGreaterThan(first - 2);
+    const beforeFlick = value;
+    move(120, 10);
+    expect(value - beforeFlick).toBe(240);
+    const fast = value;
+    move(-12, 80);
+    expect(value).toBe(fast - 1);
+    move(-120, 15);
+    const paused = value;
+    move(-12, 500);
+    expect(value).toBe(paused - 1);
+    pointer(field, "pointerup");
+    pointer(field, "pointerdown");
+    move(2, 16);
+    move(6, 64);
+    move(6, 200);
+    expect(value).toBe(paused);
+    pointer(field, "pointerup");
+  } finally {
+    pointer(field, "pointercancel");
+    dispose();
+    capture.mockRestore();
+    field.remove();
+  }
+});
+
 test("hover follows the same changing eligibility as pointerdown and preserves selection", () => {
   const field = document.createElement("div");
   const input = document.createElement("input");
@@ -183,3 +240,47 @@ test.each(["horizontal", "vertical"] as const)(
     }
   }
 );
+
+test("releasing a drag clears its listeners and exits a late pointer lock", async () => {
+  const field = document.createElement("div");
+  document.body.append(field);
+  vi.useFakeTimers();
+  vi.spyOn(field, "setPointerCapture").mockImplementation(() => {});
+  const lock = vi
+    .spyOn(document, "pointerLockElement", "get")
+    .mockReturnValue(null);
+  const exit = vi
+    .spyOn(document, "exitPointerLock")
+    .mockImplementation(() => {});
+  const request = vi
+    .spyOn(field, "requestPointerLock")
+    .mockResolvedValue(undefined);
+  const dispose = numericScrubControl(field, { getInitialValue: () => 1 });
+  const contextMenu = () =>
+    field.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true })
+    );
+  try {
+    pointer(field, "pointerdown");
+    expect(contextMenu()).toBe(false);
+    pointer(field, "pointercancel");
+    vi.advanceTimersByTime(200);
+    expect(request).not.toHaveBeenCalled();
+    expect(contextMenu()).toBe(true);
+    pointer(field, "pointerdown");
+    vi.advanceTimersByTime(200);
+    expect(request).toHaveBeenCalledOnce();
+    pointer(field, "pointerup");
+    lock.mockReturnValue(field);
+    // Release before the lock promise settles.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(exit).toHaveBeenCalledOnce();
+    expect(document.documentElement.inert).toBe(false);
+    expect(contextMenu()).toBe(true);
+  } finally {
+    dispose();
+    field.remove();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});

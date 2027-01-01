@@ -1,3 +1,4 @@
+import { createScrubPointer } from "~/shared/test-utils";
 import { act } from "react-dom/test-utils";
 import { userEvent } from "@vitest/browser/context";
 import { useState, type ReactNode } from "react";
@@ -151,18 +152,12 @@ test("decimal limits on whole numbers must allow at least one integer", async ()
     .spyOn(max.parentElement!, "setPointerCapture")
     .mockImplementation(() => {});
   try {
-    const drag = (type: string, movementX = 0) => {
-      act(() => {
-        max.dispatchEvent(
-          new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
-        );
-      });
-    };
+    const drag = createScrubPointer(max);
     drag("pointerdown");
     drag("pointermove", 3);
-    drag("pointermove", 1);
+    drag("pointermove", 12);
     expect(max.value).toBe("2.3");
-    drag("pointermove", 1);
+    drag("pointermove", 12);
     expect(max.value).toBe("3.3");
     drag("pointercancel");
     expect(max.value).toBe("1.3");

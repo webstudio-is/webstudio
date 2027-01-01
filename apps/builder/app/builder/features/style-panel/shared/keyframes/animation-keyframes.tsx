@@ -89,25 +89,7 @@ export const OffsetInput = ({
           ? { type: "unit", value: roundOffset(value), unit: "%" }
           : undefined
       }
-      onChange={(styleValue) => {
-        if (styleValue === undefined) {
-          setIntermediateValue(styleValue);
-          return;
-        }
-
-        const clampedStyleValue = { ...styleValue };
-        if (
-          clampedStyleValue.type === "unit" &&
-          clampedStyleValue.unit === "%"
-        ) {
-          clampedStyleValue.value = Math.min(
-            100,
-            Math.max(0, clampedStyleValue.value)
-          );
-        }
-
-        setIntermediateValue(clampedStyleValue);
-      }}
+      onChange={setIntermediateValue}
       onHighlight={(_styleValue) => {
         /* @todo: think about preview */
       }}

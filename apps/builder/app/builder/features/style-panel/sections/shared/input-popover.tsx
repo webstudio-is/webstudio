@@ -18,13 +18,12 @@ import {
   CssValueInput,
   type IntermediateStyleValue,
 } from "../../shared/css-value-input";
-import { createBatchUpdate } from "../../shared/use-style-data";
+import { updateProperties } from "../../shared/use-style-data";
 import type { StyleValueSourceColor } from "~/shared/style-object-model";
 import { $availableUnitVariables } from "../../shared/model";
-import type { Modifiers } from "../../shared/modifier-keys";
 import { PropertyLabel } from "../../property-label";
 import { humanizeString } from "~/shared/string-utils";
-import { getChangeCompleteModifiers } from "./input-popover-utils";
+import { getCommitProperties } from "./input-popover-utils";
 
 const slideUpAndFade = keyframes({
   "0%": { opacity: 0, transform: "scale(0.8)" },
@@ -35,12 +34,12 @@ const Input = ({
   styleSource,
   value,
   property,
-  getActiveProperties,
+  activeProperties,
   onClosePopover,
 }: {
   styleSource: StyleValueSourceColor;
   property: CssProperty;
-  getActiveProperties: (modifiers?: Modifiers) => CssProperty[];
+  activeProperties: CssProperty[];
   value: StyleValue;
   onClosePopover: () => void;
 }) => {
@@ -60,65 +59,35 @@ const Input = ({
       autoFocus
       onChange={(styleValue) => {
         setIntermediateValue(styleValue);
-        const activeProperties = getActiveProperties();
-        if (styleValue === undefined) {
-          const batch = createBatchUpdate();
-          for (const property of activeProperties) {
-            batch.deleteProperty(property);
-          }
-          batch.publish({ isEphemeral: true });
-          return;
-        }
-        if (styleValue.type !== "intermediate") {
-          const batch = createBatchUpdate();
-          for (const property of activeProperties) {
-            batch.setProperty(property)(styleValue);
-          }
-          batch.publish({ isEphemeral: true });
+        if (styleValue?.type !== "intermediate") {
+          updateProperties(activeProperties, styleValue, {
+            isEphemeral: true,
+          });
         }
       }}
       onHighlight={(styleValue) => {
-        if (styleValue === undefined) {
-          const batch = createBatchUpdate();
-          const activeProperties = getActiveProperties();
-          for (const property of activeProperties) {
-            batch.deleteProperty(property);
-          }
-          batch.publish({ isEphemeral: true });
-          return;
-        }
-        const batch = createBatchUpdate();
-        batch.setProperty(property)(styleValue);
-        batch.publish({ isEphemeral: true });
-      }}
-      onChangeComplete={({ value, close = true, type, altKey, shiftKey }) => {
-        const activeProperties = getActiveProperties(
-          getChangeCompleteModifiers({ type, altKey, shiftKey })
+        updateProperties(
+          styleValue === undefined ? activeProperties : [property],
+          styleValue,
+          { isEphemeral: true }
         );
-
+      }}
+      onChangeComplete={(event) => {
         setIntermediateValue(undefined);
-        const batch = createBatchUpdate();
-        for (const property of activeProperties) {
-          batch.setProperty(property)(value);
-        }
-        batch.publish();
-        if (close) {
+        updateProperties(
+          getCommitProperties(property, activeProperties, event),
+          event.value
+        );
+        if (event.close !== false) {
           onClosePopover();
         }
       }}
-      onAbort={() => {
-        const batch = createBatchUpdate();
-        batch.deleteProperty(property);
-        batch.publish({ isEphemeral: true });
-      }}
+      onAbort={() =>
+        updateProperties([property], undefined, { isEphemeral: true })
+      }
       onReset={() => {
         setIntermediateValue(undefined);
-        const batch = createBatchUpdate();
-        const activeProperties = getActiveProperties();
-        for (const property of activeProperties) {
-          batch.deleteProperty(property);
-        }
-        batch.publish();
+        updateProperties(activeProperties, undefined);
       }}
     />
   );
@@ -144,14 +113,14 @@ const PopoverContentStyled = styled(PopoverContent, {
 export const InputPopover = ({
   styleSource,
   property,
-  getActiveProperties,
+  activeProperties,
   value,
   isOpen,
   onClose,
 }: {
   styleSource: StyleValueSourceColor;
   property: CssProperty;
-  getActiveProperties: (modifiers?: Modifiers) => CssProperty[];
+  activeProperties: CssProperty[];
   value: StyleValue;
   isOpen: boolean;
   onClose: () => void;
@@ -184,7 +153,7 @@ export const InputPopover = ({
             styleSource={styleSource}
             value={value}
             property={property}
-            getActiveProperties={getActiveProperties}
+            activeProperties={activeProperties}
             onClosePopover={onClose}
           />
         </Flex>

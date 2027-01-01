@@ -1,7 +1,6 @@
 import type { MouseEvent } from "react";
 import { Grid, Box, cssVar, theme, styled } from "@webstudio-is/design-system";
 import type { CssProperty } from "@webstudio-is/css-engine";
-import type { Modifiers } from "../../shared/modifier-keys";
 
 const RECT_HEIGHT = 6;
 const RECT_WIDTH = 42;
@@ -43,7 +42,7 @@ type InsetLayoutProps = {
   onHover: (
     args: { element: HTMLElement; property: InsetProperty } | undefined
   ) => void;
-  getActiveProperties: (modifiers?: Modifiers) => CssProperty[];
+  activeProperties: CssProperty[];
 };
 /**
  *  Grid schema for graphical layout
@@ -61,7 +60,7 @@ type InsetLayoutProps = {
 export const InsetLayout = ({
   renderCell,
   onHover,
-  getActiveProperties,
+  activeProperties,
 }: InsetLayoutProps) => {
   const createHandleHover = (property: InsetProperty) => ({
     onMouseEnter: (e: MouseEvent<HTMLDivElement>) => {
@@ -74,7 +73,6 @@ export const InsetLayout = ({
       onHover(undefined);
     },
   });
-  const activeProperties = getActiveProperties();
 
   return (
     <Grid
@@ -115,7 +113,7 @@ export const InsetLayout = ({
           }px), 0% 100%)`,
           cursor: "w-resize",
         }}
-        isActive={activeProperties?.includes("left")}
+        isActive={activeProperties.includes("left")}
         {...createHandleHover("left")}
       />
 
@@ -148,7 +146,7 @@ export const InsetLayout = ({
           }px))`,
           cursor: "e-resize",
         }}
-        isActive={activeProperties?.includes("right")}
+        isActive={activeProperties.includes("right")}
         {...createHandleHover("right")}
       />
 
@@ -176,7 +174,7 @@ export const InsetLayout = ({
           gridArea: "1/1/2/6",
           cursor: "n-resize",
         }}
-        isActive={activeProperties?.includes("top")}
+        isActive={activeProperties.includes("top")}
         {...createHandleHover("top")}
       >
         {renderCell("top")}
@@ -187,7 +185,7 @@ export const InsetLayout = ({
           gridArea: "3/1/4/6",
           cursor: "s-resize",
         }}
-        isActive={activeProperties?.includes("bottom")}
+        isActive={activeProperties.includes("bottom")}
         {...createHandleHover("bottom")}
       >
         {renderCell("bottom")}

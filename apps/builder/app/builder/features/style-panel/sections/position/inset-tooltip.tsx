@@ -1,35 +1,12 @@
+import { getModifierProperties } from "../shared/input-popover-utils";
 import { useState, type ReactElement } from "react";
 import { Tooltip } from "@webstudio-is/design-system";
 import type { CssProperty } from "@webstudio-is/css-engine";
 import { useModifierKeys } from "../../shared/modifier-keys";
-import { createBatchUpdate } from "../../shared/use-style-data";
+import { updateProperties } from "../../shared/use-style-data";
 import type { InsetProperty } from "./inset-layout";
 import { PropertyInfo } from "../../property-label";
 import { useComputedStyles } from "../../shared/model";
-
-const opposingInsetGroups = [
-  ["top", "bottom"],
-  ["left", "right"],
-] satisfies CssProperty[][];
-
-const circleInsetGroups = [
-  ["top", "right", "bottom", "left"],
-] satisfies CssProperty[][];
-
-export const getInsetModifiersGroup = (
-  property: CssProperty,
-  modifiers: { shiftKey: boolean; altKey: boolean }
-) => {
-  let groups: CssProperty[][] = [];
-
-  if (modifiers.shiftKey) {
-    groups = circleInsetGroups;
-  } else if (modifiers.altKey) {
-    groups = opposingInsetGroups;
-  }
-
-  return groups.find((group) => group.includes(property)) ?? [property];
-};
 
 const sides = {
   top: "top",
@@ -65,18 +42,6 @@ const propertyContents: {
   },
 ];
 
-const isSameUnorderedArrays = <Item,>(
-  arrA: readonly Item[],
-  arrB: readonly Item[]
-) => {
-  if (arrA.length !== arrB.length) {
-    return false;
-  }
-
-  const union = new Set([...arrA, ...arrB]);
-  return union.size === arrA.length;
-};
-
 export const InsetTooltip = ({
   property,
   children,
@@ -90,19 +55,14 @@ export const InsetTooltip = ({
 
   const modifiers = useModifierKeys();
 
-  const properties = [...getInsetModifiersGroup(property, modifiers)];
+  const properties = getModifierProperties(property, modifiers);
   const styles = useComputedStyles(properties);
 
-  const resetProperties = () => {
-    const batch = createBatchUpdate();
-    for (const property of properties) {
-      batch.deleteProperty(property);
-    }
-    batch.publish();
-  };
+  const resetProperties = () => updateProperties(properties, undefined);
 
-  const propertyContent = propertyContents.find((propertyContent) =>
-    isSameUnorderedArrays(propertyContent.properties, properties)
+  const propertyContent = propertyContents.find(
+    ({ properties: group }) =>
+      group.length === properties.length && group.includes(property)
   );
 
   const handleOpenChange = (value: boolean) => {

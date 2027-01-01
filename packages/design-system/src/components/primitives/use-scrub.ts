@@ -40,6 +40,7 @@ export const useScrub = (options: {
       inputRefCurrent.select();
     };
     return numericScrubControl(scrubRefCurrent, {
+      adaptive: true,
       distanceThreshold: { pixels: distanceThreshold ?? 0 },
       get getValue() {
         return latest.current.getValue;

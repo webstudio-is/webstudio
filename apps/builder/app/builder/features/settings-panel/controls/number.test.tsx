@@ -1,3 +1,4 @@
+import { createScrubPointer } from "~/shared/test-utils";
 import { userEvent } from "@vitest/browser/context";
 import { act } from "react-dom/test-utils";
 import { createRoot } from "react-dom/client";
@@ -40,13 +41,7 @@ test("pausing or cancelling a number scrub does not save intermediate settings",
     vi.spyOn(container, "requestPointerLock").mockImplementation(
       () => new Promise(() => {})
     );
-    const pointer = (type: string, movementX = 0) => {
-      act(() => {
-        input.dispatchEvent(
-          new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
-        );
-      });
-    };
+    const pointer = createScrubPointer(input);
     await act(async () => await userEvent.fill(input, "0.8"));
     await vi.waitFor(() =>
       expect(onChange).toHaveBeenCalledWith({ type: "number", value: 0.8 })
@@ -57,7 +52,7 @@ test("pausing or cancelling a number scrub does not save intermediate settings",
     for (const end of ["pointercancel", "pointerup"]) {
       pointer("pointerdown");
       pointer("pointermove", 3);
-      pointer("pointermove", 2);
+      pointer("pointermove", 24);
       expect(input.valueAsNumber).toBe(0.9);
       expect(onNumberPreview).toHaveBeenLastCalledWith(0.9);
       // Let the browser blur the inert scrub container and pass the draft autosave delay.
@@ -150,22 +145,13 @@ test("percent controls keep fractions in bindings, pasted values, arrow steps an
     vi.spyOn(input.parentElement!, "setPointerCapture").mockImplementation(
       () => {}
     );
-    for (const [type, movementX] of [
-      ["pointerdown", 0],
-      ["pointermove", 3],
-      ["pointermove", 2],
-      ["pointerup", 0],
-    ] as const) {
-      act(() => {
-        input.dispatchEvent(
-          new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
-        );
-      });
-      if (movementX === 2) {
-        expect(input.getAttribute("aria-valuetext")).toBe("57.55%");
-        expect(onNumberPreview).toHaveBeenLastCalledWith(0.5755);
-      }
-    }
+    const pointer = createScrubPointer(input);
+    pointer("pointerdown");
+    pointer("pointermove", 3);
+    pointer("pointermove", 24);
+    expect(input.getAttribute("aria-valuetext")).toBe("57.55%");
+    expect(onNumberPreview).toHaveBeenLastCalledWith(0.5755);
+    pointer("pointerup");
     expect(onChange).toHaveBeenLastCalledWith({
       type: "number",
       value: 0.5755,
@@ -214,17 +200,10 @@ test("clears a scrub preview when switching to another instance", () => {
     vi.spyOn(input.parentElement!, "requestPointerLock").mockImplementation(
       () => new Promise(() => {})
     );
-    for (const [type, movementX] of [
-      ["pointerdown", 0],
-      ["pointermove", 3],
-      ["pointermove", 2],
-    ] as const) {
-      act(() =>
-        input.dispatchEvent(
-          new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
-        )
-      );
-    }
+    const pointer = createScrubPointer(input);
+    pointer("pointerdown");
+    pointer("pointermove", 3);
+    pointer("pointermove", 24);
     expect(firstPreview).toHaveBeenLastCalledWith(0.6);
     render("second", nextPreview);
     expect(firstPreview).toHaveBeenLastCalledWith(undefined);
@@ -269,18 +248,13 @@ test("keeps the same preview target for a whole scrub", () => {
     vi.spyOn(input.parentElement!, "requestPointerLock").mockImplementation(
       () => new Promise(() => {})
     );
-    const pointer = (type: string, movementX = 0) =>
-      act(() =>
-        input.dispatchEvent(
-          new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
-        )
-      );
+    const pointer = createScrubPointer(input);
     pointer("pointerdown");
     pointer("pointermove", 3);
-    pointer("pointermove", 2);
+    pointer("pointermove", 24);
     expect(firstPreview).toHaveBeenLastCalledWith(0.6);
     render(nextPreview);
-    pointer("pointermove", 2);
+    pointer("pointermove", 24);
     expect(firstPreview).toHaveBeenLastCalledWith(0.7);
     expect(nextPreview).not.toHaveBeenCalled();
     pointer("pointerup");
@@ -333,17 +307,10 @@ test("clears a scrub preview when the saved value changes or becomes bound", () 
       vi.spyOn(input.parentElement!, "requestPointerLock").mockImplementation(
         () => new Promise(() => {})
       );
-      for (const [type, movementX] of [
-        ["pointerdown", 0],
-        ["pointermove", 3],
-        ["pointermove", 2],
-      ] as const) {
-        act(() =>
-          input.dispatchEvent(
-            new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
-          )
-        );
-      }
+      const pointer = createScrubPointer(input);
+      pointer("pointerdown");
+      pointer("pointermove", 3);
+      pointer("pointermove", 24);
     };
     render(0.5);
     drag();

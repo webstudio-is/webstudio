@@ -1,3 +1,6 @@
+import { Section as Space } from "../space/space";
+import { InsetControl } from "../position/inset-control";
+import { ReadonlyProvider } from "../../shared/readonly";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react-dom/test-utils";
@@ -25,7 +28,7 @@ test("clearing spacing keeps the input focused instead of exposing canvas shortc
           property="paddingTop"
           value={{ type: "unit", value: 200, unit: "px" }}
           isOpen={open}
-          getActiveProperties={() => ["paddingTop"]}
+          activeProperties={["paddingTop"]}
           onClose={() => {
             closes += 1;
             setOpen(false);
@@ -68,7 +71,7 @@ test.each(["light", "dark"] as const)(
               property="paddingTop"
               value={{ type: "unit", value: 20, unit: "px" }}
               isOpen
-              getActiveProperties={() => ["paddingTop"]}
+              activeProperties={["paddingTop"]}
               onClose={() => {}}
             />
           </TooltipProvider>
@@ -89,6 +92,48 @@ test.each(["light", "dark"] as const)(
       act(() => root.unmount());
       container.remove();
       document.documentElement.removeAttribute("data-color-scheme");
+    }
+  }
+);
+
+test.each([
+  [Space, "margin-left", 8],
+  [InsetControl, "left", 4],
+] as const)(
+  "diagram %# opens the side next to the hovered value and restores focus",
+  async (Diagram, property, count) => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const render = (readonly: boolean) =>
+      act(() =>
+        root.render(
+          <TooltipProvider>
+            <ReadonlyProvider value={readonly}>
+              <Diagram />
+            </ReadonlyProvider>
+          </TooltipProvider>
+        )
+      );
+    try {
+      render(true);
+      expect(
+        container.querySelector('[aria-disabled="true"][tabindex="-1"]')
+      ).not.toBeNull();
+      render(false);
+      const layout = container.querySelector<HTMLElement>('div[tabindex="0"]')!;
+      expect(layout.querySelectorAll("button")).toHaveLength(count);
+      await userEvent.hover(layout.querySelectorAll("button")[1]);
+      act(() => layout.focus());
+      await userEvent.keyboard("{ArrowRight}{Enter}");
+      await vi.waitFor(() =>
+        expect(document.activeElement?.getAttribute("name")).toBe(property)
+      );
+      await userEvent.keyboard("{Escape}");
+      await vi.waitFor(() => expect(document.activeElement).toBe(layout));
+    } finally {
+      act(() => root.unmount());
+      container.remove();
     }
   }
 );

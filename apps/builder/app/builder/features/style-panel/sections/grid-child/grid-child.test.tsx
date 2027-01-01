@@ -1,6 +1,11 @@
-import { describe, test, expect } from "vitest";
+import { describe, test, expect, vi } from "vitest";
 import type { StyleValue } from "@webstudio-is/css-engine";
-import { __testing__ } from "./grid-child";
+import { TooltipProvider } from "@webstudio-is/design-system";
+import {
+  createBrowserTestRenderer,
+  createScrubPointer,
+} from "~/shared/test-utils";
+import { GridChildSection, __testing__ } from "./grid-child";
 
 const { derivePositionMode } = __testing__;
 
@@ -107,3 +112,38 @@ describe("derivePositionMode", () => {
     });
   });
 });
+
+test.each(["grid-column-end", "grid-row-end"])(
+  "%s span stops at one and reverses without releasing",
+  async (property) => {
+    const { render, unmount } = createBrowserTestRenderer();
+    try {
+      await render(
+        <TooltipProvider>
+          <GridChildSection />
+        </TooltipProvider>
+      );
+      const input = document.querySelector<HTMLInputElement>(
+        `input[name="${property}"]`
+      )!;
+      expect(input.value).toBe("1");
+      vi.spyOn(input, "setPointerCapture").mockImplementation(() => {});
+      const pointer = createScrubPointer(input);
+      pointer("pointerdown");
+      pointer("pointermove", 2);
+      pointer("pointermove", 12);
+      expect(input.value).toBe("2");
+      pointer("pointermove", -12);
+      expect(input.value).toBe("1");
+      pointer("pointermove", -12);
+      expect(input.value).toBe("1");
+      pointer("pointermove", -60);
+      pointer("pointermove", 12);
+      expect(input.value).toBe("2");
+      pointer("pointerup");
+    } finally {
+      await unmount();
+      vi.restoreAllMocks();
+    }
+  }
+);

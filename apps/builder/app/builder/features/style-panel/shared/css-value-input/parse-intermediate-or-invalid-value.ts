@@ -52,51 +52,35 @@ export const parseIntermediateOrInvalidValue = (
     value = value.slice(0, -1);
   }
 
-  // Round values for properties that require integers when unit is "number"
-  if ("unit" in styleValue && styleValue.unit === "number") {
-    const numericValue = Number(value);
-    if (!Number.isNaN(numericValue) && !Number.isInteger(numericValue)) {
-      // Only round if the decimal value is not valid for this property
-      // (e.g. z-index requires integers, but line-height accepts decimals)
-      const decimalTest = parseCssValue(property, value);
-      if (decimalTest.type === "invalid") {
-        value = String(Math.round(numericValue));
+  const selectedUnit = "unit" in styleValue ? styleValue.unit : undefined;
+  const customProperty = property.startsWith("--");
+  // Round only when the property rejects fractions (z-index, for example).
+  if (selectedUnit === "number") {
+    const number = Number(value);
+    if (!Number.isNaN(number) && !Number.isInteger(number)) {
+      const decimal = parseCssValue(property, value);
+      if (decimal.type !== "invalid") {
+        return decimal;
       }
+      value = String(Math.round(number));
     }
   }
 
-  // When user enters a number, we don't know if its a valid unit value,
-  // so we are going to parse it with a unit and if its not invalid - we take it.
+  // Prefer the selected unit for bare numbers. Custom properties default to unitless.
+  const unit = selectedUnit ?? (customProperty ? "number" : defaultUnit);
   const ast = cssTryParseValue(value);
-
   if (ast === undefined) {
-    return {
-      type: "invalid",
-      value: originalValue ?? value,
-    };
+    return { type: "invalid", value: originalValue ?? value };
   }
-
-  const node =
-    "children" in ast && ast.children?.size === 1
-      ? ast.children.first
-      : undefined;
-
-  if (node?.type === "Number") {
-    const unit = "unit" in styleValue ? styleValue.unit : undefined;
-
-    // Use number as a fallback for custom properties
-    const fallbackUnitAsString = property.startsWith("--")
-      ? ""
-      : defaultUnit === "number"
-        ? ""
-        : defaultUnit;
-
-    const testUnit = unit === "number" ? "" : (unit ?? fallbackUnitAsString);
-
-    const styleInput = parseCssValue(property, `${value}${testUnit}`);
-
-    if (styleInput.type !== "invalid") {
-      return styleInput;
+  if (
+    unit !== "number" &&
+    "children" in ast &&
+    ast.children?.size === 1 &&
+    ast.children.first?.type === "Number"
+  ) {
+    const withUnit = parseCssValue(property, value + unit);
+    if (withUnit.type !== "invalid") {
+      return withUnit;
     }
   }
 
@@ -107,24 +91,15 @@ export const parseIntermediateOrInvalidValue = (
     return styleInput;
   }
 
-  if (property.startsWith("--")) {
+  if (customProperty) {
     return {
       type: "invalid",
       value: originalValue ?? value,
     };
   }
 
-  if ("unit" in styleValue && styleValue.unit === "number") {
-    // when unit is number some properties supports only integer
-    // for example z-index
-    styleInput = parseCssValue(property, value);
-    if (styleInput.type !== "invalid") {
-      return styleInput;
-    }
-
-    // Most css props supports 0 as unitless value, but not other numbers.
-    // Its possible that we had { value: 0, unit: "number" } and value has changed
-    // Lets try to parse it as px value
+  if (selectedUnit === "number") {
+    // A unitless zero can become a nonzero length during a drag.
     styleInput = parseCssValue(property, `${value}px`);
 
     if (styleInput.type !== "invalid") {
@@ -153,16 +128,15 @@ export const parseIntermediateOrInvalidValue = (
   if (unitlessValue.endsWith("-")) {
     unitlessValue = unitlessValue.slice(0, -1).trim();
     // If we have matched unit, use it, otherwise try unitless value
-    matchedUnit = matchedUnit === undefined ? "" : matchedUnit;
+    matchedUnit ??= "";
   }
 
   // Try to evaluate math expression if possible
   const mathResult = evaluateMath(unitlessValue);
 
   if (mathResult != null) {
-    const unit =
-      matchedUnit ?? ("unit" in styleValue ? (styleValue.unit ?? "px") : "px");
-    styleInput = parseCssValue(property, `${String(mathResult)}${unit}`);
+    const mathUnit = matchedUnit ?? selectedUnit ?? "px";
+    styleInput = parseCssValue(property, `${mathResult}${mathUnit}`);
 
     if (styleInput.type !== "invalid") {
       return styleInput;

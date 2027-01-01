@@ -13,6 +13,7 @@ import {
   NestedInputButton,
   NestedIconLabel,
   InputField,
+  getNumericInputMultiplier,
   handleNumericInputArrowKeys,
   theme,
   Flex,
@@ -25,6 +26,7 @@ import type {
   KeywordValue,
   StyleValue,
   Unit,
+  UnitValue,
   UnparsedValue,
   VarValue,
 } from "@webstudio-is/css-engine";
@@ -32,13 +34,11 @@ import {
   type KeyboardEventHandler,
   type KeyboardEvent,
   type ReactNode,
-  useCallback,
   useEffect,
   useRef,
   useState,
   useMemo,
   type ComponentProps,
-  type RefObject,
 } from "react";
 import { useUnitSelect, type UnitOption } from "./unit-select";
 import { parseIntermediateOrInvalidValue } from "./parse-intermediate-or-invalid-value";
@@ -54,7 +54,7 @@ import {
 } from "@webstudio-is/css-data";
 import { $selectedInstanceSizes } from "~/shared/nano-states";
 import { convertUnits } from "./convert-units";
-import { mergeRefs } from "@react-aria/utils";
+import { clamp, mergeRefs } from "@react-aria/utils";
 import { composeEventHandlers } from "~/shared/event-utils";
 import type { StyleValueSourceColor } from "~/shared/style-object-model";
 import {
@@ -68,230 +68,35 @@ import { useStore } from "@nanostores/react";
 import { $availableVariables, createComputedStyleDeclStore } from "../model";
 import { $isAltPressed } from "../modifier-keys";
 import { getComputedValuePreview } from "../computed-value-preview";
+import { getScrubMinimum, getScrubValue, unitSteps } from "../scrub-utils";
 
-// Subjective adjust ment based on how it feels on macbook/trackpad.
-// It won't be ideal for everyone with different input devices and preferences.
-// Ideally we also need some kind of acceleration setting with 1 value.
-const scrubUnitAcceleration = new Map<Unit, number>([
-  ["rem", 1 / 16],
-  ["em", 1 / 16],
-  ["%", 1 / 10],
-  ["dvw", 1 / 10],
-  ["dvh", 1 / 10],
-  ["number", 1 / 20],
+const unitlessSteps = new Map<CssProperty, number>([
+  ["line-height", 0.1],
+  ["opacity", 0.01],
+  ["scale", 0.01],
+  ["aspect-ratio", 0.1],
+  ["flex-grow", 0.1],
+  ["flex-shrink", 0.1],
 ]);
 
-/**
- * Scrub hook for numeric input fields
- * - Works specifically on <input> elements (returns refs to attach)
- * - Handles single property at a time
- * - Manages intermediate values during typing
- * - Has abort functionality (ESC key restores original)
- * - Integrates with input focus/blur/selection behavior
- * - Custom shouldHandleEvent for preventing scrub on vars/unit selects
- */
-const useScrub = ({
-  value,
-  intermediateValue,
-  defaultUnit,
-  property,
-  disabled,
-  onChange,
-  onChangeComplete,
-  onAbort,
-  shouldHandleEvent,
-}: {
-  defaultUnit: Unit | undefined;
-  value: CssValueInputValue;
-  intermediateValue: CssValueInputValue | undefined;
-  property: CssProperty;
-  disabled: boolean | undefined;
-  onChange: (value: CssValueInputValue | undefined) => void;
-  onChangeComplete: (value: StyleValue) => void;
-  onAbort: () => void;
-  shouldHandleEvent?: (node: Node) => boolean;
-}): [
-  RefObject<HTMLInputElement | null>,
-  RefObject<HTMLInputElement | null>,
-] => {
-  const scrubRef = useRef<HTMLInputElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const onChangeRef = useRef(onChange);
-  const onChangeCompleteRef = useRef(onChangeComplete);
-  const valueRef = useRef(value);
-
-  const intermediateValueRef = useRef(intermediateValue);
-
-  onChangeCompleteRef.current = onChangeComplete;
-  onChangeRef.current = onChange;
-
-  valueRef.current = value;
-
-  const updateIntermediateValue = useEffectEvent(() => {
-    intermediateValueRef.current = intermediateValue;
-  });
-
-  const onAbortStable = useEffectEvent(onAbort);
-
-  // const type = valueRef.current.type;
-
-  // Since scrub is going to call onChange and onChangeComplete callbacks, it will result in a new value and potentially new callback refs.
-  // We need this effect to ONLY run when type or unit changes, but not when callbacks or value.value changes.
-  useEffect(() => {
-    const inputRefCurrent = inputRef.current;
-    const scrubRefCurrent = scrubRef.current;
-
-    // Support only auto keyword to be scrubbable
-    if (inputRefCurrent === null || scrubRefCurrent === null) {
-      return;
-    }
-
-    if (disabled) {
-      return;
-    }
-
-    // Don't activate scrub for keyword values
-    if (valueRef.current.type === "keyword") {
-      return;
-    }
-
-    // Don't activate scrub for non-numeric intermediate values
-    if (valueRef.current.type === "intermediate") {
-      const numericValue = Number.parseFloat(valueRef.current.value);
-      if (Number.isNaN(numericValue)) {
-        return;
-      }
-    }
-
-    let unit: Unit = defaultUnit ?? "number";
-
-    const validateValue = (numericValue: number) => {
-      let value: CssValueInputValue = {
-        type: "unit",
-        unit,
-        value: numericValue,
-      };
-
-      if (
-        value.type === "unit" &&
-        isValidDeclaration(property, toValue(value)) === false
-      ) {
-        value = parseIntermediateOrInvalidValue(property, {
-          type: "intermediate",
-          value: `${value.value}`,
-          unit: value.unit,
-        });
-
-        // In case of negative values for some properties, we might end up with invalid value.
-        if (value.type === "invalid") {
-          // Try 0 with same unit
-          if (isValidDeclaration(property, `0${unit}`)) {
-            return {
-              type: "unit",
-              unit,
-              value: 0,
-            } as const;
-          }
-
-          // Try unitless (in case of unit above was `number`
-          if (isValidDeclaration(property, "0")) {
-            return {
-              type: "unit",
-              unit: "number",
-              value: 0,
-            } as const;
-          }
-        }
-      }
-      return value;
-    };
-
-    const cleanup = numericScrubControl(scrubRefCurrent, {
-      distanceThreshold: 2,
-      getAcceleration() {
-        if (valueRef.current.type === "unit") {
-          return scrubUnitAcceleration.get(valueRef.current.unit);
-        }
-      },
-      // @todo: after this https://github.com/webstudio-is/webstudio/issues/564
-      // we can switch back on using just initial value
-      //
-      // For now we are reusing controls for different selectedInstanceData,
-      // and the best here is to call useEffect every time selectedInstanceData changes
-      // and recreate numericScrubControl.
-      // Until we have decision do we use key properties for this or not,
-      // on of the solution to get value inside scrub is to use ref and lazy getter.
-      // Getter to avoid recreating scrub on every value change
-      getInitialValue() {
-        if (valueRef.current.type === "unit") {
-          return valueRef.current.value;
-        }
-        return 0;
-      },
-      onStart() {
-        if (valueRef.current.type === "unit") {
-          unit = valueRef.current.unit;
-        }
-
-        updateIntermediateValue();
-      },
-      onAbort() {
-        onAbortStable();
-        // Returning focus that we've moved above
-        scrubRef.current?.removeAttribute("tabindex");
-        onChangeRef.current(intermediateValueRef.current);
-
-        // Otherwise selectionchange event can be triggered after 300-1000ms after focus
-        requestAnimationFrame(() => {
-          inputRef.current?.focus();
-          inputRef.current?.select();
-        });
-      },
-      onValueInput(event) {
-        // Moving focus to container of the input to hide the caret
-        // (it makes text harder to read and may jump around as you scrub)
-        scrubRef.current?.setAttribute("tabindex", "-1");
-        scrubRef.current?.focus();
-        const value = validateValue(event.value);
-
-        onChangeRef.current(value);
-      },
-      onValueChange(event) {
-        // Will work without but depends on order of setState updates
-        // at text-control, now fixed in both places (order of updates is right, and batched here)
-        const value = validateValue(event.value);
-
-        onChangeCompleteRef.current(value);
-
-        // Returning focus that we've moved above
-        scrubRef.current?.removeAttribute("tabindex");
-
-        // Otherwise selectionchange event can be triggered after 300-1000ms after focus
-        requestAnimationFrame(() => {
-          inputRef.current?.focus();
-          inputRef.current?.select();
-        });
-      },
-      shouldHandleEvent,
-    });
-    return () => {
-      cleanup();
-      scrubRefCurrent.removeAttribute("tabindex");
-    };
-    // value.type and value.unit are intentionally in the dependency array
-    // to re-setup scrub when the value type changes (e.g., from keyword to unit)
-  }, [
-    shouldHandleEvent,
-    property,
-    defaultUnit,
-    disabled,
-    value.type,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    "unit" in value ? value.unit : undefined,
-  ]);
-
-  return [scrubRef, inputRef];
+const getCssStep = (
+  property: CssProperty,
+  unit: Unit,
+  modifiers: Modifiers
+) => {
+  const step =
+    (unit === "number" ? unitlessSteps.get(property) : unitSteps.get(unit)) ??
+    1;
+  const multiplier = getNumericInputMultiplier(modifiers);
+  // Integer-only properties such as z-index cannot accept a fractional step.
+  if (
+    unit === "number" &&
+    multiplier < 1 &&
+    !isValidDeclaration(property, "0.5")
+  ) {
+    return step;
+  }
+  return step * multiplier;
 };
 
 export const isNumericString = (input: string) =>
@@ -364,6 +169,8 @@ type CssValueInputProps = Pick<
   id?: string;
   placeholder?: string;
   minWidth?: string;
+  minValue?: number;
+  maxValue?: number;
 };
 
 const initialValue: IntermediateStyleValue = {
@@ -483,8 +290,14 @@ export const CssValueInput = ({
     [property]
   );
   const value = props.intermediateValue ?? props.value ?? initialValue;
-  const valueRef = useRef(value);
-  valueRef.current = value;
+  const numericValue: UnitValue | undefined =
+    value.type === "unit"
+      ? value
+      : value.type === "intermediate" &&
+          value.unit !== undefined &&
+          isNumericString(value.value)
+        ? { type: "unit", unit: value.unit, value: Number(value.value) }
+        : undefined;
   // Used to show description
   const [highlightedValue, setHighlighedValue] = useState<
     StyleValue | undefined
@@ -527,49 +340,28 @@ export const CssValueInput = ({
       return event.type === "tab";
     }
 
-    if (value.type !== "intermediate" && value.type !== "invalid") {
-      // variables fallback is used for preview value while autocompleting
-      // removed fallback when select variable to not pollute values
-      let newValue = value;
-      if (value.type === "var" && event.type === "keyword-select") {
-        newValue = { ...value };
-        delete newValue.fallback;
-      }
-      if (validateValue?.(newValue) === false) {
-        props.onChange({ type: "invalid", value: toValue(newValue) });
-        return false;
-      }
-      // The value might be valid but not selected from the combo menu. Close the menu.
-      closeMenu();
-      props.onChangeComplete({ ...defaultProps, ...event, value: newValue });
-      return true;
-    }
-
-    const parsedValue = parseIntermediateOrInvalidValue(
-      property,
-      value,
-      defaultUnit
-    );
-
-    if (
-      parsedValue.type === "invalid" ||
-      validateValue?.(parsedValue) === false
-    ) {
-      props.onChange(
-        parsedValue.type === "invalid"
-          ? parsedValue
-          : { type: "invalid", value: value.value }
-      );
+    const draft = value.type === "intermediate" || value.type === "invalid";
+    let next = draft
+      ? parseIntermediateOrInvalidValue(property, value, defaultUnit)
+      : value;
+    if (next.type === "invalid") {
+      props.onChange(next);
       return false;
     }
-
-    // The value might be valid but not selected from the combo menu. Close the menu.
+    // Autocomplete uses the fallback for preview only.
+    if (value.type === "var" && event.type === "keyword-select") {
+      next = { ...value };
+      delete next.fallback;
+    }
+    if (validateValue?.(next) === false) {
+      props.onChange({
+        type: "invalid",
+        value: draft ? value.value : toValue(next),
+      });
+      return false;
+    }
     closeMenu();
-    props.onChangeComplete({
-      ...defaultProps,
-      ...event,
-      value: parsedValue,
-    });
+    props.onChangeComplete({ ...defaultProps, ...event, value: next });
     return true;
   };
 
@@ -590,9 +382,7 @@ export const CssValueInput = ({
     value,
     selectedItem: props.value,
     itemToString,
-    onChange: (inputValue) => {
-      onChange(inputValue);
-    },
+    onChange,
     onItemSelect: (value) => {
       onChangeComplete({ value, type: "keyword-select" });
     },
@@ -617,9 +407,7 @@ export const CssValueInput = ({
     setHighlighedValue(undefined);
     onHighlight(undefined);
   });
-  const closeMenuOnDisable = useEffectEvent(() => {
-    closeMenu();
-  });
+  const closeMenuOnDisable = useEffectEvent(closeMenu);
 
   useEffect(() => {
     if (!disabled) {
@@ -660,28 +448,14 @@ export const CssValueInput = ({
 
       const { unitSizes, propertySizes } = $selectedInstanceSizes.get();
 
-      // Value not edited by the user, we need to convert it to the new unit
-      if (value.type === "unit") {
-        const convertedValue = convertUnits(unitSizes)(
-          value.value,
-          value.unit,
-          unit
-        );
-
-        onChangeComplete({
-          value: {
-            type: "unit",
-            value: Number.parseFloat(convertedValue.toFixed(2)),
-            unit,
-          },
-          type: "unit-select",
-        });
-        return;
-      }
-
-      // value is a keyword or non numeric, try get browser style value and convert it
-      if (value.type === "keyword" || value.type === "intermediate") {
-        const styleValue = propertySizes[property];
+      if (
+        value.type === "unit" ||
+        value.type === "keyword" ||
+        value.type === "intermediate"
+      ) {
+        // Keywords and nonnumeric drafts use the browser's measured size.
+        const styleValue =
+          value.type === "unit" ? value : propertySizes[property];
         const convertedValue = convertUnits(unitSizes)(
           styleValue?.value ?? 0,
           styleValue?.unit ?? "number",
@@ -716,29 +490,65 @@ export const CssValueInput = ({
     },
   });
 
-  const shouldHandleEvent = useCallback((node: Node) => {
-    // prevent scrubbing when css variable is selected
-    if (valueRef.current.type === "var") {
-      return false;
+  const inputRef = useRef<HTMLInputElement>(null);
+  const minValue =
+    props.minValue ??
+    (numericValue ? getScrubMinimum(property, numericValue.unit) : -Infinity);
+  const maxValue =
+    props.maxValue ??
+    (property === "opacity"
+      ? numericValue?.unit === "%"
+        ? 100
+        : 1
+      : Infinity);
+  // A unitless zero can become a length mid-drag. Read the latest value
+  // and handlers without detaching the active pointer listeners.
+  const canScrub = !disabled && numericValue !== undefined;
+  const getNumericValue = useEffectEvent(() => numericValue);
+  const getDraft = useEffectEvent(() => props.intermediateValue);
+  const preview = useEffectEvent(props.onChange);
+  const commit = useEffectEvent((value: StyleValue) =>
+    onChangeComplete({ value, type: "scrub-end" })
+  );
+  const cancel = useEffectEvent(onAbort);
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!canScrub || !input) {
+      return;
     }
-    // prevent scrubbing when unit select is in use
-    if (suffixRef.current?.contains?.(node)) {
-      return false;
-    }
-    return true;
-  }, []);
-
-  const [scrubRef, inputRef] = useScrub({
-    defaultUnit,
-    value,
-    property,
-    disabled,
-    intermediateValue: props.intermediateValue,
-    onChange: props.onChange,
-    onChangeComplete: (value) => onChangeComplete({ value, type: "scrub-end" }),
-    shouldHandleEvent,
-    onAbort,
-  });
+    let draft: CssValueInputValue | undefined;
+    const getUnit = () => getNumericValue()?.unit ?? "number";
+    const restoreFocus = () => {
+      requestAnimationFrame(() => {
+        inputRef.current?.focus();
+        inputRef.current?.select();
+      });
+    };
+    return numericScrubControl(input, {
+      minValue,
+      maxValue,
+      adaptive: true,
+      distanceThreshold: { pixels: 2 },
+      getAcceleration: (event) => getCssStep(property, getUnit(), event),
+      getInitialValue: () => getNumericValue()?.value ?? 0,
+      onStart() {
+        draft = getDraft();
+      },
+      onAbort() {
+        cancel();
+        preview(draft);
+        restoreFocus();
+      },
+      onValueInput(event) {
+        input.focus();
+        preview(getScrubValue(property, getUnit(), event.value));
+      },
+      onValueChange(event) {
+        commit(getScrubValue(property, getUnit(), event.value));
+        restoreFocus();
+      },
+    });
+  }, [property, canScrub, minValue, maxValue]);
 
   const menuProps = getMenuProps();
 
@@ -884,20 +694,21 @@ export const CssValueInput = ({
     }
 
     if (
-      (value.type === "unit" ||
-        (value.type === "intermediate" && isNumericString(value.value))) &&
-      value.unit !== undefined &&
+      numericValue !== undefined &&
       (event.key === "ArrowUp" || event.key === "ArrowDown")
     ) {
-      const inputValue =
-        value.type === "unit" ? value.value : Number(value.value.trim());
-
       const meta = { altKey: event.altKey, shiftKey: event.shiftKey };
-
       const newValue = {
-        type: "unit" as const,
-        value: handleNumericInputArrowKeys(inputValue, event),
-        unit: value.unit,
+        ...numericValue,
+        value: clamp(
+          handleNumericInputArrowKeys(
+            numericValue.value,
+            event,
+            getCssStep(property, numericValue.unit, event)
+          ),
+          minValue,
+          maxValue
+        ),
       };
 
       onChangeComplete({
@@ -935,9 +746,7 @@ export const CssValueInput = ({
     }
   };
 
-  const { abort, ...autoScrollProps } = useMemo(() => {
-    return scrollByPointer();
-  }, []);
+  const { abort, ...autoScrollProps } = useMemo(scrollByPointer, []);
 
   useEffect(() => {
     return () => abort("unmount");
@@ -1003,7 +812,6 @@ export const CssValueInput = ({
     }
   );
 
-  const suffixRef = useRef<HTMLDivElement | null>(null);
   const valueEditorButtonElement =
     !disabled && isComplexValue(value) ? (
       <ValueEditorDialog
@@ -1100,15 +908,11 @@ export const CssValueInput = ({
               }
               inputPropsHandleKeyDown(event);
             }}
-            inputRef={mergeRefs(inputRef, props.inputRef, scrubRef)}
+            inputRef={mergeRefs(inputRef, props.inputRef)}
             name={property}
             color={value.type === "invalid" ? "error" : undefined}
             prefix={finalPrefix}
-            suffix={
-              <Flex align="center" ref={suffixRef}>
-                {suffixElement}
-              </Flex>
-            }
+            suffix={<Flex align="center">{suffixElement}</Flex>}
             css={{
               cursor: "default",
               minWidth,

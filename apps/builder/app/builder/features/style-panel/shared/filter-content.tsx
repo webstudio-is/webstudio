@@ -217,6 +217,14 @@ export const FilterSectionContent = ({
               <CssValueInputContainer
                 disabled={readonly}
                 key="functionValue"
+                minValue={filterFunction === "blur" ? 0 : undefined}
+                maxValue={
+                  filterFunction === "brightness" ||
+                  filterFunction === "contrast" ||
+                  filterFunction === "saturate"
+                    ? Infinity
+                    : undefined
+                }
                 property={
                   filterFunction
                     ? filterFunctions[filterFunction].fakeProperty

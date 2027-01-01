@@ -561,7 +561,7 @@ test("number queries keep arrows and scrubbing inside exclusive fractional bound
   try {
     fireEvent.pointerDown(field, { pressure: 0.5, button: 0 });
     fireEvent.pointerMove(field, { movementX: 3 });
-    fireEvent.pointerMove(field, { movementX: 10 });
+    fireEvent.pointerMove(field, { movementX: 120 });
     fireEvent.pointerUp(field);
     expect(field.valueAsNumber).toBe(1.4999999999999998);
   } finally {
