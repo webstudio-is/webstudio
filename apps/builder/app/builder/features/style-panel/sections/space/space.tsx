@@ -13,11 +13,10 @@ import {
 import { InputPopover } from "../shared/input-popover";
 import { StyleSection } from "../../shared/style-section";
 import { useKeyboardNavigation } from "../shared/keyboard";
-import { useComputedStyleDecl, useComputedStyles } from "../../shared/model";
+import { useComputedStyles } from "../../shared/model";
 import { updateProperties, deleteProperty } from "../../shared/use-style-data";
-import { $isAltPressed, useModifierKeys } from "../../shared/modifier-keys";
+import { useModifierKeys } from "../../shared/modifier-keys";
 import { useReadonly } from "../../shared/readonly";
-import { useStore } from "@nanostores/react";
 import { getComputedValuePreview } from "../../shared/computed-value-preview";
 
 const movementMapSpace = {
@@ -66,67 +65,10 @@ const movementMapSpace = {
   ],
 } as const satisfies Record<SpaceStyleProperty, SpaceStyleProperty[]>;
 
-const Cell = ({
-  isPopoverOpen,
-  onPopoverClose,
-  onHover,
-  property,
-  isAltPreviewed,
-  activeProperties,
-  scrubStatus,
-}: {
-  isPopoverOpen: boolean;
-  onPopoverClose: () => void;
-  onHover: (target: HoverTarget | undefined) => void;
-  property: SpaceStyleProperty;
-  isAltPreviewed: boolean;
-  activeProperties: CssProperty[];
-  scrubStatus: ReturnType<typeof useScrub> & { readonly: boolean };
-}) => {
-  const styleDecl = useComputedStyleDecl(property);
-  const finalValue =
-    (scrubStatus.isActive && scrubStatus.values[property]) ||
-    styleDecl.cascadedValue;
-  const preview =
-    isAltPreviewed && !scrubStatus.isActive
-      ? getComputedValuePreview(property, finalValue, styleDecl)
-      : undefined;
-
-  return (
-    <>
-      <InputPopover
-        styleSource={styleDecl.source.name}
-        value={finalValue}
-        isOpen={scrubStatus.readonly ? false : isPopoverOpen}
-        property={property}
-        activeProperties={activeProperties}
-        onClose={onPopoverClose}
-      />
-      <ValueText
-        value={preview ? { type: "unparsed", value: preview } : finalValue}
-        source={styleDecl.source.name}
-        onMouseEnter={(event) =>
-          onHover({ property, element: event.currentTarget })
-        }
-        onMouseLeave={() => onHover(undefined)}
-        onClick={(event) => {
-          if (scrubStatus.readonly) {
-            return;
-          }
-          if (event.altKey) {
-            deleteProperty(property);
-          }
-        }}
-      />
-    </>
-  );
-};
-
 export { spaceProperties as properties };
 
 export const Section = () => {
   const readonly = useReadonly();
-  const isAltPressed = useStore($isAltPressed);
   const styles = useComputedStyles(spaceProperties);
   const [hoverTarget, setHoverTarget] = useState<HoverTarget>();
   const styleValue = styles.find(
@@ -138,18 +80,18 @@ export const Section = () => {
     onChange: publishScrubValues,
   });
 
-  const [openProperty, setOpenProperty] = useState<CssProperty>();
-  const [activePopoverProperties, setActivePopoverProperties] = useState<
-    undefined | CssProperty[]
-  >();
+  const [popover, setPopover] = useState<{
+    property: CssProperty;
+    properties: CssProperty[];
+  }>();
   const modifiers = useModifierKeys();
-  const handleOpenProperty = (property: undefined | SpaceStyleProperty) => {
-    setOpenProperty(property);
-    setActivePopoverProperties(
-      property ? getModifierProperties(property, modifiers) : undefined
+  const handleOpenProperty = (property?: CssProperty) => {
+    setPopover(
+      property
+        ? { property, properties: getModifierProperties(property, modifiers) }
+        : undefined
     );
   };
-
   const layoutRef = useRef<HTMLDivElement>(null);
 
   const keyboardNavigation = useKeyboardNavigation({
@@ -157,17 +99,58 @@ export const Section = () => {
     movementMap: movementMapSpace,
   });
 
-  const activeProperties: CssProperty[] = [
-    ...(activePopoverProperties ?? scrubStatus.properties),
-  ];
-  // if keyboard navigation is active, highlight its active property
-  if (keyboardNavigation.isActive) {
+  const activeProperties = [...(popover?.properties ?? scrubStatus.properties)];
+  if (keyboardNavigation.activeProperty !== undefined) {
     activeProperties.push(keyboardNavigation.activeProperty);
   }
 
   const handleHover = (target: HoverTarget | undefined) => {
     setHoverTarget(target);
     keyboardNavigation.handleHover(target?.property);
+  };
+
+  const renderCell = ({ property }: { property: SpaceStyleProperty }) => {
+    const styleDecl = styles.find((style) => style.property === property)!;
+    const finalValue =
+      (scrubStatus.isActive && scrubStatus.values[property]) ||
+      styleDecl.cascadedValue;
+    const preview =
+      modifiers.altKey &&
+      hoverTarget?.property === property &&
+      !scrubStatus.isActive
+        ? getComputedValuePreview(property, finalValue, styleDecl)
+        : undefined;
+
+    return (
+      <>
+        <InputPopover
+          styleSource={styleDecl.source.name}
+          value={finalValue}
+          isOpen={!readonly && popover?.property === property}
+          property={property}
+          activeProperties={activeProperties}
+          onClose={() => {
+            if (popover?.property === property) {
+              setPopover(undefined);
+              layoutRef.current?.focus();
+            }
+          }}
+        />
+        <ValueText
+          value={preview ? { type: "unparsed", value: preview } : finalValue}
+          source={styleDecl.source.name}
+          onMouseEnter={(event) =>
+            handleHover({ property, element: event.currentTarget })
+          }
+          onMouseLeave={() => handleHover(undefined)}
+          onClick={(event) => {
+            if (!readonly && event.altKey) {
+              deleteProperty(property);
+            }
+          }}
+        />
+      </>
+    );
   };
 
   return (
@@ -202,37 +185,9 @@ export const Section = () => {
             handleOpenProperty(property);
           }}
           onHover={readonly ? () => undefined : handleHover}
-          onFocus={readonly ? undefined : keyboardNavigation.handleFocus}
-          onBlur={readonly ? undefined : keyboardNavigation.handleBlur}
+          {...(readonly ? undefined : keyboardNavigation.handlers)}
           activeProperties={activeProperties}
-          onKeyDown={readonly ? undefined : keyboardNavigation.handleKeyDown}
-          onMouseMove={
-            readonly ? undefined : keyboardNavigation.handleMouseMove
-          }
-          onMouseLeave={
-            readonly ? undefined : keyboardNavigation.handleMouseLeave
-          }
-          renderCell={({ property }) => (
-            <Cell
-              isPopoverOpen={openProperty === property}
-              onPopoverClose={() => {
-                if (openProperty === property) {
-                  handleOpenProperty(undefined);
-                  layoutRef.current?.focus();
-                }
-              }}
-              onHover={handleHover}
-              property={property}
-              isAltPreviewed={
-                isAltPressed && hoverTarget?.property === property
-              }
-              activeProperties={activeProperties}
-              scrubStatus={{
-                ...scrubStatus,
-                readonly,
-              }}
-            />
-          )}
+          renderCell={renderCell}
         />
       </Flex>
     </StyleSection>

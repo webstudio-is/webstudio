@@ -1,12 +1,12 @@
 import { getModifierProperties } from "../shared/input-popover-utils";
 import { useRef, useState } from "react";
 import { cssVar, Grid, theme } from "@webstudio-is/design-system";
-import type { CssProperty, StyleValue } from "@webstudio-is/css-engine";
+import type { CssProperty } from "@webstudio-is/css-engine";
 import { useKeyboardNavigation } from "../shared/keyboard";
 import { deleteProperty } from "../../shared/use-style-data";
 import { publishScrubValues, useScrub } from "../shared/scrub";
 import { ValueText } from "../shared/value-text";
-import { useComputedStyleDecl, useComputedStyles } from "../../shared/model";
+import { useComputedStyles } from "../../shared/model";
 import { useModifierKeys } from "../../shared/modifier-keys";
 import { useReadonly } from "../../shared/readonly";
 import { InputPopover } from "../shared/input-popover";
@@ -19,50 +19,6 @@ const movementMapInset = {
   bottom: ["top", "right", "top", "left"],
   left: ["top", "right", "bottom", "right"],
 } as const;
-
-const Cell = ({
-  scrubStatus,
-  property,
-  activeProperties,
-  onHover,
-  isPopoverOpen,
-  onPopoverClose,
-}: {
-  isPopoverOpen: boolean;
-  onPopoverClose: () => void;
-  scrubStatus: ReturnType<typeof useScrub>;
-  property: InsetProperty;
-  activeProperties: CssProperty[];
-  onHover: (target: HoverTarget | undefined) => void;
-}) => {
-  const styleDecl = useComputedStyleDecl(property);
-  const finalValue: StyleValue | undefined =
-    (scrubStatus.isActive && scrubStatus.values[property]) ||
-    styleDecl.cascadedValue;
-
-  return (
-    <>
-      <InputPopover
-        styleSource={styleDecl.source.name}
-        value={finalValue}
-        isOpen={isPopoverOpen}
-        property={property}
-        activeProperties={activeProperties}
-        onClose={onPopoverClose}
-      />
-      <InsetTooltip property={property} preventOpen={scrubStatus.isActive}>
-        <ValueText
-          value={finalValue}
-          source={styleDecl.source.name}
-          onMouseEnter={(event) =>
-            onHover({ property, element: event.currentTarget })
-          }
-          onMouseLeave={() => onHover(undefined)}
-        />
-      </InsetTooltip>
-    </>
-  );
-};
 
 type HoverTarget = {
   element: HTMLElement;
@@ -83,18 +39,18 @@ export const InsetControl = () => {
     onChange: publishScrubValues,
   });
 
-  const [openProperty, setOpenProperty] = useState<InsetProperty>();
-  const [activePopoverProperties, setActivePopoverProperties] = useState<
-    undefined | CssProperty[]
-  >();
+  const [popover, setPopover] = useState<{
+    property: CssProperty;
+    properties: CssProperty[];
+  }>();
   const modifiers = useModifierKeys();
-  const handleOpenProperty = (property: undefined | InsetProperty) => {
-    setOpenProperty(property);
-    setActivePopoverProperties(
-      property ? getModifierProperties(property, modifiers) : undefined
+  const handleOpenProperty = (property?: CssProperty) => {
+    setPopover(
+      property
+        ? { property, properties: getModifierProperties(property, modifiers) }
+        : undefined
     );
   };
-
   const layoutRef = useRef<HTMLDivElement>(null);
 
   const keyboardNavigation = useKeyboardNavigation({
@@ -102,16 +58,48 @@ export const InsetControl = () => {
     movementMap: movementMapInset,
   });
 
-  const activeProperties = [
-    ...(activePopoverProperties ?? scrubStatus.properties),
-  ];
-  // if keyboard navigation is active, highlight its active property
-  if (keyboardNavigation.isActive) {
+  const activeProperties = [...(popover?.properties ?? scrubStatus.properties)];
+  if (keyboardNavigation.activeProperty !== undefined) {
     activeProperties.push(keyboardNavigation.activeProperty);
   }
   const handleHover = (target: HoverTarget | undefined) => {
     setHoverTarget(target);
     keyboardNavigation.handleHover(target?.property);
+  };
+
+  const renderCell = (property: InsetProperty) => {
+    const styleDecl = styles.find((style) => style.property === property)!;
+    const finalValue =
+      (scrubStatus.isActive && scrubStatus.values[property]) ||
+      styleDecl.cascadedValue;
+
+    return (
+      <>
+        <InputPopover
+          styleSource={styleDecl.source.name}
+          value={finalValue}
+          isOpen={popover?.property === property}
+          property={property}
+          activeProperties={activeProperties}
+          onClose={() => {
+            if (popover?.property === property) {
+              setPopover(undefined);
+              layoutRef.current?.focus();
+            }
+          }}
+        />
+        <InsetTooltip property={property} preventOpen={scrubStatus.isActive}>
+          <ValueText
+            value={finalValue}
+            source={styleDecl.source.name}
+            onMouseEnter={(event) =>
+              handleHover({ property, element: event.currentTarget })
+            }
+            onMouseLeave={() => handleHover(undefined)}
+          />
+        </InsetTooltip>
+      </>
+    );
   };
 
   return (
@@ -133,23 +121,17 @@ export const InsetControl = () => {
         },
         ...(readonly ? { opacity: 0.5, pointerEvents: "none" } : undefined),
       }}
-      onFocus={readonly ? undefined : keyboardNavigation.handleFocus}
-      onBlur={readonly ? undefined : keyboardNavigation.handleBlur}
-      onKeyDown={readonly ? undefined : keyboardNavigation.handleKeyDown}
-      onMouseMove={readonly ? undefined : keyboardNavigation.handleMouseMove}
-      onMouseLeave={readonly ? undefined : keyboardNavigation.handleMouseLeave}
+      {...(readonly ? undefined : keyboardNavigation.handlers)}
       onClick={
         readonly
           ? undefined
           : (event) => {
               const property = hoverTarget?.property;
-              const styleValueSource = styleValue?.source.name;
+              const source = styleValue?.source.name;
               if (
                 event.altKey &&
                 property &&
-                // reset when the value is set and after try to edit two sides
-                (styleValueSource === "local" ||
-                  styleValueSource === "overwritten")
+                (source === "local" || source === "overwritten")
               ) {
                 deleteProperty(property);
                 return;
@@ -160,21 +142,7 @@ export const InsetControl = () => {
     >
       <InsetLayout
         activeProperties={activeProperties}
-        renderCell={(property) => (
-          <Cell
-            scrubStatus={scrubStatus}
-            property={property}
-            activeProperties={activeProperties}
-            onHover={handleHover}
-            isPopoverOpen={openProperty === property}
-            onPopoverClose={() => {
-              if (openProperty === property) {
-                handleOpenProperty(undefined);
-                layoutRef.current?.focus();
-              }
-            }}
-          />
-        )}
+        renderCell={renderCell}
         onHover={handleHover}
       />
     </Grid>
