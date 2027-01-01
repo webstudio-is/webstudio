@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { Fragment, useRef, type ReactNode } from "react";
 import {
   cssVar,
   Kbd,
@@ -11,6 +11,7 @@ import {
   $dragAndDropState,
   $isContentMode,
   $isPreviewMode,
+  $isStyleManagerOpen,
 } from "~/shared/nano-states";
 import { Flex } from "@webstudio-is/design-system";
 import { theme } from "@webstudio-is/design-system";
@@ -20,6 +21,7 @@ import {
   ImageIcon,
   NavigatorIcon,
   PageIcon,
+  PaintBrushIcon,
   PlusIcon,
   type IconComponent,
 } from "@webstudio-is/icons";
@@ -50,6 +52,7 @@ import { ComponentsPanel } from "~/builder/features/components";
 import { PagesPanel } from "~/builder/features/pages";
 import { NavigatorPanel } from "~/builder/features/navigator";
 import { AssetsPanel } from "~/builder/features/assets";
+import { STYLE_MANAGER_COPY } from "~/builder/features/style-manager/style-manager-copy";
 import { MarketplacePanel } from "~/builder/features/marketplace";
 import type { SidebarPanelName } from "./types";
 
@@ -269,18 +272,32 @@ export const SidebarLeft = ({ publish }: SidebarLeftProps) => {
                 .map(({ name, Icon, label, visibility, ariaLabel }) => {
                   const disabled = isPanelDisabled({ visibility }, modes);
                   return (
-                    <SidebarTabsTrigger
-                      key={name}
-                      label={label}
-                      aria-label={ariaLabel}
-                      value={name}
-                      disabled={disabled}
-                      onClick={() => {
-                        toggleActiveSidebarPanel(name);
-                      }}
-                    >
-                      <Icon size={rawTheme.spacing[10]} />
-                    </SidebarTabsTrigger>
+                    <Fragment key={name}>
+                      <SidebarTabsTrigger
+                        label={label}
+                        aria-label={ariaLabel}
+                        value={name}
+                        disabled={disabled}
+                        onClick={() => {
+                          toggleActiveSidebarPanel(name);
+                        }}
+                      >
+                        <Icon size={rawTheme.spacing[10]} />
+                      </SidebarTabsTrigger>
+                      {name === "navigator" && !isContentMode && (
+                        <SidebarTabsTrigger
+                          value="style-manager"
+                          role="button"
+                          aria-controls={undefined}
+                          aria-selected={undefined}
+                          label={STYLE_MANAGER_COPY.panelTitle}
+                          aria-haspopup="dialog"
+                          onClick={() => $isStyleManagerOpen.set(true)}
+                        >
+                          <PaintBrushIcon size={rawTheme.spacing[10]} />
+                        </SidebarTabsTrigger>
+                      )}
+                    </Fragment>
                   );
                 })}
             </SidebarTabsList>

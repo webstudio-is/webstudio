@@ -39,6 +39,7 @@ import {
 } from "./shared/nano-states";
 import { $settings } from "./shared/client-settings";
 import { Inspector } from "./inspector";
+import { StyleManagerDialog } from "./features/style-manager/style-manager-dialog";
 import { SidebarLeft } from "./sidebar-left/sidebar-left";
 import { Footer } from "./features/footer/footer";
 
@@ -179,6 +180,7 @@ const PanelStory = ({ view }: { view: View }) => {
     return (
       <div style={{ display: "flex", width: 40, height: 800 }}>
         <SidebarLeft publish={() => {}} />
+        <StyleManagerDialog />
       </div>
     );
   }

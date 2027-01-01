@@ -442,6 +442,7 @@ const DeclarationSearch = ({
 };
 
 const OpenStyleManagerDialog = () => {
+  const [opener] = useState(() => document.activeElement);
   const settings = useStore($styleManagerSettings);
   const modes = useStore($styleManagerModes);
   const selectedModeIds = useStore($validSelectedModeIds);
@@ -1851,6 +1852,12 @@ const OpenStyleManagerDialog = () => {
         }}
       >
         <DialogContent
+          onCloseAutoFocus={(event) => {
+            if (opener instanceof HTMLElement && opener.isConnected) {
+              event.preventDefault();
+              opener.focus();
+            }
+          }}
           onEscapeKeyDown={(event) => {
             if (dragHandlers.cancelCurrentDrag()) {
               event.preventDefault();
