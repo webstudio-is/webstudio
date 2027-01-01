@@ -1,3 +1,4 @@
+import { userEvent } from "@vitest/browser/context";
 import { createScrubPointer } from "~/shared/test-utils";
 import { act } from "react-dom/test-utils";
 import type { CssProperty, StyleValue, Unit } from "@webstudio-is/css-engine";
@@ -103,7 +104,11 @@ describe("getItemColor", () => {
   });
 });
 
-const renderInput = (property: CssProperty, value: StyleValue) => {
+const renderInput = (
+  property: CssProperty,
+  value: StyleValue,
+  validateValue?: (value: StyleValue) => boolean
+) => {
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   const onChangeComplete = vi.fn();
@@ -116,6 +121,7 @@ const renderInput = (property: CssProperty, value: StyleValue) => {
             property={property}
             styleSource="default"
             value={value}
+            validateValue={validateValue}
             onUpdate={onUpdate}
             onDelete={vi.fn()}
             onChangeComplete={onChangeComplete}
@@ -305,3 +311,23 @@ test.each<[CssProperty, Unit, number, number]>([
     );
   }
 );
+
+test("validation keeps rejected text editable and prevents an invalid arrow step", async () => {
+  const { input, onChangeComplete } = renderInput(
+    "width",
+    { type: "unit", unit: "px", value: 10 },
+    (value) => value.type === "unit" && value.value <= 10
+  );
+  await userEvent.click(input);
+  await userEvent.keyboard("{ArrowUp}");
+  expect(input.value).toBe("11px");
+  await userEvent.fill(input, "20 + 1");
+  await userEvent.keyboard("{Enter}");
+  expect(input.value).toBe("20 + 1");
+  expect(onChangeComplete).not.toHaveBeenCalled();
+  await userEvent.fill(input, "8px");
+  await userEvent.keyboard("{Enter}");
+  expect(onChangeComplete).toHaveBeenCalledWith(
+    expect.objectContaining({ value: { type: "unit", value: 8, unit: "px" } })
+  );
+});

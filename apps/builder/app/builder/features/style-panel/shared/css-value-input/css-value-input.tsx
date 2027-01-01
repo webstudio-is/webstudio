@@ -340,49 +340,28 @@ export const CssValueInput = ({
       return event.type === "tab";
     }
 
-    if (value.type !== "intermediate" && value.type !== "invalid") {
-      // variables fallback is used for preview value while autocompleting
-      // removed fallback when select variable to not pollute values
-      let newValue = value;
-      if (value.type === "var" && event.type === "keyword-select") {
-        newValue = { ...value };
-        delete newValue.fallback;
-      }
-      if (validateValue?.(newValue) === false) {
-        props.onChange({ type: "invalid", value: toValue(newValue) });
-        return false;
-      }
-      // The value might be valid but not selected from the combo menu. Close the menu.
-      closeMenu();
-      props.onChangeComplete({ ...defaultProps, ...event, value: newValue });
-      return true;
-    }
-
-    const parsedValue = parseIntermediateOrInvalidValue(
-      property,
-      value,
-      defaultUnit
-    );
-
-    if (
-      parsedValue.type === "invalid" ||
-      validateValue?.(parsedValue) === false
-    ) {
-      props.onChange(
-        parsedValue.type === "invalid"
-          ? parsedValue
-          : { type: "invalid", value: value.value }
-      );
+    const draft = value.type === "intermediate" || value.type === "invalid";
+    let next = draft
+      ? parseIntermediateOrInvalidValue(property, value, defaultUnit)
+      : value;
+    if (next.type === "invalid") {
+      props.onChange(next);
       return false;
     }
-
-    // The value might be valid but not selected from the combo menu. Close the menu.
+    // Autocomplete uses the fallback for preview only.
+    if (value.type === "var" && event.type === "keyword-select") {
+      next = { ...value };
+      delete next.fallback;
+    }
+    if (validateValue?.(next) === false) {
+      props.onChange({
+        type: "invalid",
+        value: draft ? value.value : toValue(next),
+      });
+      return false;
+    }
     closeMenu();
-    props.onChangeComplete({
-      ...defaultProps,
-      ...event,
-      value: parsedValue,
-    });
+    props.onChangeComplete({ ...defaultProps, ...event, value: next });
     return true;
   };
 
@@ -403,9 +382,7 @@ export const CssValueInput = ({
     value,
     selectedItem: props.value,
     itemToString,
-    onChange: (inputValue) => {
-      onChange(inputValue);
-    },
+    onChange,
     onItemSelect: (value) => {
       onChangeComplete({ value, type: "keyword-select" });
     },
@@ -430,9 +407,7 @@ export const CssValueInput = ({
     setHighlighedValue(undefined);
     onHighlight(undefined);
   });
-  const closeMenuOnDisable = useEffectEvent(() => {
-    closeMenu();
-  });
+  const closeMenuOnDisable = useEffectEvent(closeMenu);
 
   useEffect(() => {
     if (!disabled) {
@@ -473,28 +448,14 @@ export const CssValueInput = ({
 
       const { unitSizes, propertySizes } = $selectedInstanceSizes.get();
 
-      // Value not edited by the user, we need to convert it to the new unit
-      if (value.type === "unit") {
-        const convertedValue = convertUnits(unitSizes)(
-          value.value,
-          value.unit,
-          unit
-        );
-
-        onChangeComplete({
-          value: {
-            type: "unit",
-            value: Number.parseFloat(convertedValue.toFixed(2)),
-            unit,
-          },
-          type: "unit-select",
-        });
-        return;
-      }
-
-      // value is a keyword or non numeric, try get browser style value and convert it
-      if (value.type === "keyword" || value.type === "intermediate") {
-        const styleValue = propertySizes[property];
+      if (
+        value.type === "unit" ||
+        value.type === "keyword" ||
+        value.type === "intermediate"
+      ) {
+        // Keywords and nonnumeric drafts use the browser's measured size.
+        const styleValue =
+          value.type === "unit" ? value : propertySizes[property];
         const convertedValue = convertUnits(unitSizes)(
           styleValue?.value ?? 0,
           styleValue?.unit ?? "number",
@@ -785,9 +746,7 @@ export const CssValueInput = ({
     }
   };
 
-  const { abort, ...autoScrollProps } = useMemo(() => {
-    return scrollByPointer();
-  }, []);
+  const { abort, ...autoScrollProps } = useMemo(scrollByPointer, []);
 
   useEffect(() => {
     return () => abort("unmount");
