@@ -56,7 +56,7 @@ import {
 } from "@webstudio-is/css-data";
 import { $selectedInstanceSizes } from "~/shared/nano-states";
 import { convertUnits } from "./convert-units";
-import { mergeRefs } from "@react-aria/utils";
+import { clamp, mergeRefs } from "@react-aria/utils";
 import { composeEventHandlers } from "~/shared/event-utils";
 import type { StyleValueSourceColor } from "~/shared/style-object-model";
 import {
@@ -70,7 +70,7 @@ import { useStore } from "@nanostores/react";
 import { $availableVariables, createComputedStyleDeclStore } from "../model";
 import { $isAltPressed } from "../modifier-keys";
 import { getComputedValuePreview } from "../computed-value-preview";
-import { unitSteps } from "../scrub-utils";
+import { getScrubMinimum, unitSteps } from "../scrub-utils";
 
 const unitlessSteps = new Map<CssProperty, number>([
   ["line-height", 0.1],
@@ -112,6 +112,7 @@ const getCssStep = (
  */
 const useScrub = ({
   minValue,
+  maxValue,
   value,
   intermediateValue,
   property,
@@ -122,6 +123,7 @@ const useScrub = ({
   shouldHandleEvent,
 }: {
   minValue?: number;
+  maxValue?: number;
   value: UnitValue | undefined;
   intermediateValue: CssValueInputValue | undefined;
   property: CssProperty;
@@ -208,6 +210,7 @@ const useScrub = ({
 
     const cleanup = numericScrubControl(scrubRefCurrent, {
       minValue,
+      maxValue,
       adaptive: true,
       distanceThreshold: { pixels: 2 },
       getAcceleration(event) {
@@ -258,7 +261,7 @@ const useScrub = ({
       cleanup();
       scrubRefCurrent.removeAttribute("tabindex");
     };
-  }, [shouldHandleEvent, property, canScrub, minValue]);
+  }, [shouldHandleEvent, property, canScrub, minValue, maxValue]);
 
   return [scrubRef, inputRef];
 };
@@ -334,6 +337,7 @@ type CssValueInputProps = Pick<
   placeholder?: string;
   minWidth?: string;
   minValue?: number;
+  maxValue?: number;
 };
 
 const initialValue: IntermediateStyleValue = {
@@ -700,9 +704,20 @@ export const CssValueInput = ({
     return true;
   }, []);
 
+  const minValue =
+    props.minValue ??
+    (numericValue ? getScrubMinimum(property, numericValue.unit) : -Infinity);
+  const maxValue =
+    props.maxValue ??
+    (property === "opacity"
+      ? numericValue?.unit === "%"
+        ? 100
+        : 1
+      : Infinity);
   const [scrubRef, inputRef] = useScrub({
     value: numericValue,
-    minValue: props.minValue,
+    minValue,
+    maxValue,
     property,
     disabled,
     intermediateValue: props.intermediateValue,
@@ -862,13 +877,14 @@ export const CssValueInput = ({
       const meta = { altKey: event.altKey, shiftKey: event.shiftKey };
       const newValue = {
         ...numericValue,
-        value: Math.max(
-          props.minValue ?? -Infinity,
+        value: clamp(
           handleNumericInputArrowKeys(
             numericValue.value,
             event,
             getCssStep(property, numericValue.unit, event)
-          )
+          ),
+          minValue,
+          maxValue
         ),
       };
 

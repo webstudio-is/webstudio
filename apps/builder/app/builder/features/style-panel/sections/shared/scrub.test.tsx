@@ -39,8 +39,18 @@ test.each([
     move(6);
     const values = { [property]: { type: "unit", value: expected, unit } };
     expect(onChange).toHaveBeenLastCalledWith(values, { isEphemeral: true });
+    move(-3000);
+    move(12);
+    if (property === "padding-top") {
+      expect(onChange.mock.lastCall?.[0][property].value).toBe(0.0625);
+    } else {
+      expect(onChange.mock.lastCall?.[0][property].value).toBeLessThan(0);
+    }
+    const lastPreview = onChange.mock.lastCall?.[0];
     pointer("pointerup");
-    expect(onChange).toHaveBeenLastCalledWith(values, { isEphemeral: false });
+    expect(onChange).toHaveBeenLastCalledWith(lastPreview, {
+      isEphemeral: false,
+    });
   } finally {
     capture.mockRestore();
     act(() => root.unmount());

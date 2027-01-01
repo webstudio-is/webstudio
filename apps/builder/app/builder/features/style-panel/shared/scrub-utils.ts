@@ -1,4 +1,4 @@
-import type { Unit } from "@webstudio-is/css-engine";
+import type { CssProperty, Unit } from "@webstudio-is/css-engine";
 
 export const unitSteps = new Map<Unit, number>([
   ["rem", 1 / 16],
@@ -16,3 +16,23 @@ export const unitSteps = new Map<Unit, number>([
   ["turn", 0.01],
   ["rad", 0.01],
 ]);
+
+// Probe both signs so unsupported syntax doesn't restrict the field.
+// A unitless zero in a length field becomes pixels on the first step.
+export const getScrubMinimum = (property: CssProperty, unit: Unit) => {
+  if (property === "opacity") {
+    return 0;
+  }
+  if (typeof CSS === "undefined") {
+    return -Infinity;
+  }
+  const suffix =
+    unit === "number" ? (CSS.supports(property, "1") ? "" : "px") : unit;
+  if (
+    !CSS.supports(property, "1" + suffix) ||
+    CSS.supports(property, "-1" + suffix)
+  ) {
+    return -Infinity;
+  }
+  return CSS.supports(property, "0" + suffix) ? 0 : 1;
+};

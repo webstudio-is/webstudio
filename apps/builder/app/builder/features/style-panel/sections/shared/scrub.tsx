@@ -7,7 +7,7 @@ import type {
 import { toValue } from "@webstudio-is/css-engine";
 import { numericScrubControl } from "@webstudio-is/design-system";
 import { isValidDeclaration } from "@webstudio-is/css-data";
-import { unitSteps } from "../../shared/scrub-utils";
+import { getScrubMinimum, unitSteps } from "../../shared/scrub-utils";
 import { useModifierKeys } from "../../shared/modifier-keys";
 import type { StyleUpdateOptions } from "../../shared/use-style-data";
 import { parseIntermediateOrInvalidValue } from "../../shared/css-value-input/parse-intermediate-or-invalid-value";
@@ -129,6 +129,7 @@ export const useScrub = <P extends CssProperty>(props: {
     };
 
     return numericScrubControl(finalTarget.element, {
+      minValue: getScrubMinimum(property, "px"),
       nativeHoverCursor: true,
       adaptive: true,
       distanceThreshold: { pixels: 2 },

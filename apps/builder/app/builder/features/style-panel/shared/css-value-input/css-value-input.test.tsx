@@ -180,6 +180,9 @@ test.each<[CssProperty, Unit, number, number, EventModifierInit?]>([
   ["z-index", "number", 2, 3, { altKey: true }],
   ["transition-duration", "s", 0.2, 0.21],
   ["transition-duration", "ms", 200, 201],
+  ["transition-delay", "ms", -5, -4],
+  ["animation-delay", "s", -1, -0.99],
+  ["letter-spacing", "px", -2, -1],
   ["flex-grow", "number", 1, 1.1],
   ["order", "number", 1, 2],
   ["grid-template-columns", "fr", 1, 1.1],
@@ -286,3 +289,57 @@ test("font size accumulates small moves and reverses in whole steps", () => {
     cleanup();
   }
 });
+
+test.each<[CssProperty, Unit, number, number]>([
+  ["column-count", "number", 1, 2],
+  ["width", "px", 0, 1],
+  ["height", "%", 0, 1],
+  ["row-gap", "rem", 0, 0.0625],
+  ["border-top-left-radius", "%", 0, 1],
+  ["flex-shrink", "number", 0, 0.1],
+  ["font-size", "px", 0, 1],
+  ["line-height", "number", 0, 0.1],
+  ["border-top-width", "px", 0, 1],
+  ["animation-duration", "s", 0, 0.01],
+  ["animation-iteration-count", "number", 0, 1],
+  ["opacity", "number", 1, 0.99],
+  ["opacity", "%", 100, 99],
+])(
+  "%s stops at %s limit and reverses immediately",
+  (property, unit, value, next) => {
+    const initial = { type: "unit" as const, unit, value };
+    const { input, onChangeComplete, cleanup } = renderInput(property, initial);
+    const capture = vi
+      .spyOn(input, "setPointerCapture")
+      .mockImplementation(() => {});
+    const direction = Math.sign(value - next);
+    try {
+      act(() => {
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            bubbles: true,
+            key: direction > 0 ? "ArrowUp" : "ArrowDown",
+          })
+        );
+      });
+      expect(onChangeComplete).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "delta", value: initial })
+      );
+      const pointer = createScrubPointer(input);
+      pointer("pointerdown");
+      pointer("pointermove", 2);
+      pointer("pointermove", direction * 60);
+      pointer("pointermove", -direction * 12);
+      pointer("pointerup");
+      expect(onChangeComplete).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          type: "scrub-end",
+          value: { ...initial, value: next },
+        })
+      );
+    } finally {
+      capture.mockRestore();
+      cleanup();
+    }
+  }
+);
