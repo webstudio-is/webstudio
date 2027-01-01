@@ -110,51 +110,17 @@ const getValueDefault = (
   {
     minValue = Number.MIN_SAFE_INTEGER,
     maxValue = Number.MAX_SAFE_INTEGER,
-    getAcceleration = () => 1,
+    getAcceleration,
   }: NumericScrubOptions,
   event: PointerEvent
 ) => {
   // toFixed is needed to fix `1.3 - 1 = 0.30000000000000004`
-  const acceleration = getAcceleration(event) ?? 1;
+  const acceleration = getAcceleration?.(event) ?? 1;
   const value = Number((state.value + movement * acceleration).toFixed(6));
   return clamp(value, minValue, maxValue);
 };
 
-const preventContextMenu = () => {
-  const handler = (event: MouseEvent) => {
-    event.preventDefault();
-  };
-  window.addEventListener("contextmenu", handler);
-  return () => {
-    window.removeEventListener("contextmenu", handler);
-  };
-};
-
 const scrubTimeout = 150;
-
-const addScrubUi = () => {
-  const className = scrubUI();
-  const timerId = setTimeout(() => {
-    // Fixes Safari hovers during scrubbing
-    window.document.documentElement.setAttribute("inert", "true");
-  }, scrubTimeout);
-
-  window.document.documentElement.classList.add(className);
-
-  return () => {
-    clearTimeout(timerId);
-    window.document.documentElement.classList.remove(className);
-    window.document.documentElement.removeAttribute("inert");
-  };
-};
-
-const isWindows = () => {
-  if (typeof window !== "undefined") {
-    return navigator.platform.toLowerCase().includes("win");
-  }
-
-  return false;
-};
 
 // Smooth signed velocity over roughly two frames. Keep partial steps so slow
 // drags work even when the browser reports one pixel at a time.
@@ -196,12 +162,12 @@ export const numericScrubControl = (
     shouldHandleEvent,
   } = options;
 
+  const document = targetNode.ownerDocument;
+  const root = document.documentElement;
   let adaptiveMovement: ReturnType<typeof createAdaptiveMovement> | undefined;
-  const cleanupTasks: Array<() => void> = [];
-  const disposeOnCleanup = (fn: () => () => void) => cleanupTasks.push(fn());
+  let endDrag: (() => void) | undefined;
 
   const state: NumericScrubState = {
-    // We will read value lazyly in a moment it will be used to avoid having outdated value
     value: -1,
     cursor: undefined,
     direction,
@@ -217,22 +183,18 @@ export const numericScrubControl = (
   };
 
   const cleanup = () => {
-    for (const task of [...cleanupTasks.reverse()]) {
-      task();
-    }
-
-    cleanupTasks.length = 0;
-
-    if (state.status === "scrubbing") {
+    const scrubbing = state.status === "scrubbing";
+    endDrag?.();
+    endDrag = undefined;
+    if (scrubbing) {
       state.status = "idle";
       onStatusChange?.("idle");
     }
+    return scrubbing;
   };
 
   const cancel = () => {
-    const scrubbing = state.status === "scrubbing";
-    cleanup();
-    if (scrubbing) {
+    if (cleanup()) {
       onAbort?.();
     }
   };
@@ -248,19 +210,15 @@ export const numericScrubControl = (
     !node.matches(":disabled") &&
     shouldHandleEvent?.(node) !== false;
 
-  const removeCursor = () =>
-    document.documentElement.classList.remove(cursorClass);
-
   // Called on ESC key press or in cases of third-party pointer lock exit.
   const handlePointerLockChange = () => {
     if (document.pointerLockElement !== targetNode) {
-      // Reset the value to the initial value
       cleanup();
       onAbort?.();
       return;
     }
 
-    removeCursor();
+    root.classList.remove(cursorClass);
     if (!state.cursor) {
       const image = document.createElement("img");
       image.src = cursor.src;
@@ -273,202 +231,205 @@ export const numericScrubControl = (
         top: `${mouseState.y}px`,
         transform: "translate(-50%, -50%)",
       });
-      document.documentElement.appendChild(image);
+      root.appendChild(image);
       state.cursor = image;
     }
   };
 
-  // Cannot define `event:` as PointerEvent,
-  // because (HTMLElement | SVGElement).addEventListener("pointermove", ...)
-  // takes (Event => void) as a callback
-  const handleEvent = (event: Event) => {
-    // For TypeScript
+  const handleRelease = (event: Event) => {
+    if (cleanup()) {
+      onValueChange?.({
+        type: "scrubend",
+        target: targetNode,
+        value: state.value,
+        preventDefault: () => event.preventDefault(),
+      });
+    }
+  };
+
+  const handleLostCapture = () => {
+    // Windows may lose capture before the pending lock becomes visible.
+    const pendingLock =
+      state.pointerCaptureRequested &&
+      navigator.platform.toLowerCase().includes("win");
+    if (!pendingLock && document.pointerLockElement === null) {
+      cancel();
+    }
+  };
+
+  const handleMove = (event: Event) => {
     if (!(event instanceof PointerEvent)) {
       return;
     }
+    const { movementY, movementX } = event;
 
-    const { type } = event;
+    let movement = direction === "horizontal" ? movementX : -movementY;
 
-    switch (type) {
-      case "pointerup": {
-        const shouldComponentUpdate = state.status === "scrubbing";
+    // A locked pointer moves freely on both axes, even when the value is clamped.
+    if (state.cursor) {
+      mouseState.x = wrapAround(
+        mouseState.x + movementX,
+        0,
+        globalThis.innerWidth
+      );
+      mouseState.y = wrapAround(
+        mouseState.y + movementY,
+        0,
+        globalThis.innerHeight
+      );
+      state.cursor.style.left = `${mouseState.x}px`;
+      state.cursor.style.top = `${mouseState.y}px`;
+    } else {
+      mouseState.x = event.clientX;
+      mouseState.y = event.clientY;
+    }
 
-        cleanup();
-
-        if (shouldComponentUpdate) {
-          onValueChange?.({
-            type: "scrubend",
-            target: targetNode,
-            value: state.value,
-            preventDefault: () => event.preventDefault(),
-          });
-        }
-
-        break;
-      }
-      case "pointerdown": {
-        cleanup();
-
-        if (!canScrub(event.target)) {
-          return;
-        }
-        // light touches don't register corresponding pointerup
-        if (event.pressure === 0 || event.button !== 0) {
-          break;
-        }
-
-        mouseState.x = event.clientX;
-        mouseState.y = event.clientY;
-
-        onStart?.();
-        state.value =
-          typeof distanceThreshold === "number" ? getInitialValue() : 0;
-
-        disposeOnCleanup(() => requestPointerLock(state, event, targetNode));
-        disposeOnCleanup(() => addScrubUi());
-
-        document.documentElement.classList.add(cursorClass);
-        disposeOnCleanup(() => removeCursor);
-
-        disposeOnCleanup(() => {
-          const abortController = new AbortController();
-          const eventOptions = {
-            signal: abortController.signal,
-          };
-
-          targetNode.addEventListener("pointermove", handleEvent, eventOptions);
-
-          document.addEventListener(
-            "pointerlockchange",
-            handlePointerLockChange,
-            eventOptions
-          );
-
-          targetNode.addEventListener(
-            "click",
-            (event) => {
-              // Prevent the click event from firing during scrubbing
-              // Resolves issues with margin scrubbing and opening inputs after scrubbing
-              // Fixes unintended click events triggered during canvas resizing
-              if (state.status === "scrubbing") {
-                event.preventDefault();
-                event.stopImmediatePropagation();
-              }
-            },
-            eventOptions
-          );
-
-          return () => {
-            abortController.abort();
-          };
-        });
-
-        // Pointer event will stop firing on touch after ~300ms because browser starts scrolling the page.
-        // restoreUserSelect = setRootStyle(targetNode, "user-select", "none");
-        // In chrome mobile touch simulation, you will get the context menu because tapping and holding
-        // results in a right click.
-        disposeOnCleanup(preventContextMenu);
-        break;
-      }
-      case "pointermove": {
-        const { movementY, movementX } = event;
-
-        let movement = direction === "horizontal" ? movementX : -movementY;
-
-        // A locked pointer moves freely on both axes, even when the value is clamped.
-        if (state.cursor) {
-          mouseState.x = wrapAround(
-            mouseState.x + movementX,
-            0,
-            globalThis.innerWidth
-          );
-          mouseState.y = wrapAround(
-            mouseState.y + movementY,
-            0,
-            globalThis.innerHeight
-          );
-          state.cursor.style.left = `${mouseState.x}px`;
-          state.cursor.style.top = `${mouseState.y}px`;
-        } else {
-          mouseState.x = event.clientX;
-          mouseState.y = event.clientY;
-        }
-
-        // Accumulate pointer distance separately from the value's scale and precision.
-        const pixels =
-          state.status === "idle" && typeof distanceThreshold !== "number";
-        if (state.status === "scrubbing" && adaptiveMovement) {
-          movement = adaptiveMovement(movement, event.timeStamp);
-          if (movement === 0) {
-            break;
-          }
-        }
-        const getValue = options.getValue ?? getValueDefault;
-        const nextValue = pixels
-          ? state.value + movement
-          : getValue(state, movement, options, event);
-        if (nextValue === state.value) {
-          break;
-        }
-        state.value = nextValue;
-
-        if (state.status !== "scrubbing") {
-          const initialValue = getInitialValue();
-          // If the value is not changing enough, we don't want to start scrubbing.
-          if (
-            typeof distanceThreshold === "number"
-              ? Math.abs(initialValue - nextValue) < distanceThreshold
-              : Math.abs(nextValue) < distanceThreshold.pixels
-          ) {
-            return;
-          }
-          // We need to reset the value to the initial so that the actual value starts from the initial value
-          // when we start calling onValueInput.
-          state.value = initialValue;
-          if (options.adaptive) {
-            // Count the activation distance toward the first step, without
-            // turning a large threshold into multiple steps.
-            const initialPixels = pixels
-              ? Math.sign(nextValue) * Math.min(distanceThreshold.pixels, 11)
-              : 0;
-            adaptiveMovement = createAdaptiveMovement(
-              event.timeStamp,
-              initialPixels
-            );
-          }
-          state.status = "scrubbing";
-          onStatusChange?.("scrubbing");
-        }
-        onValueInput?.({
-          type: "scrubbing",
-          target: targetNode,
-          value: state.value,
-          preventDefault: () => event.preventDefault(),
-        });
-
-        break;
-      }
-
-      case "pointercancel": {
-        cancel();
-        break;
-      }
-
-      case "lostpointercapture": {
-        // On Mac if this happens it's near 100% probability that pointerup event will not fire
-        if (isWindows()) {
-          // This Windows fix cause other bug, in some cases pointerup event will not fire
-          if (state.pointerCaptureRequested) {
-            break;
-          }
-        }
-
-        if (document.pointerLockElement === null) {
-          cancel();
-        }
-        break;
+    // Accumulate pointer distance separately from the value's scale and precision.
+    const pixels =
+      state.status === "idle" && typeof distanceThreshold !== "number";
+    if (state.status === "scrubbing" && adaptiveMovement) {
+      movement = adaptiveMovement(movement, event.timeStamp);
+      if (movement === 0) {
+        return;
       }
     }
+    const getValue = options.getValue ?? getValueDefault;
+    const nextValue = pixels
+      ? state.value + movement
+      : getValue(state, movement, options, event);
+    if (nextValue === state.value) {
+      return;
+    }
+    state.value = nextValue;
+
+    if (state.status !== "scrubbing") {
+      const initialValue = getInitialValue();
+      // If the value is not changing enough, we don't want to start scrubbing.
+      if (
+        typeof distanceThreshold === "number"
+          ? Math.abs(initialValue - nextValue) < distanceThreshold
+          : Math.abs(nextValue) < distanceThreshold.pixels
+      ) {
+        return;
+      }
+      // The first preview echoes the value at activation.
+      state.value = initialValue;
+      if (options.adaptive) {
+        // Count the activation distance toward the first step, without
+        // turning a large threshold into multiple steps.
+        const initialPixels = pixels
+          ? Math.sign(nextValue) * Math.min(distanceThreshold.pixels, 11)
+          : 0;
+        adaptiveMovement = createAdaptiveMovement(
+          event.timeStamp,
+          initialPixels
+        );
+      }
+      state.status = "scrubbing";
+      onStatusChange?.("scrubbing");
+    }
+    onValueInput?.({
+      type: "scrubbing",
+      target: targetNode,
+      value: state.value,
+      preventDefault: () => event.preventDefault(),
+    });
+  };
+
+  const handlePress = (event: Event) => {
+    if (!(event instanceof PointerEvent)) {
+      return;
+    }
+    cleanup();
+
+    if (!canScrub(event.target)) {
+      return;
+    }
+    // light touches don't register corresponding pointerup
+    if (event.pressure === 0 || event.button !== 0) {
+      return;
+    }
+
+    mouseState.x = event.clientX;
+    mouseState.y = event.clientY;
+
+    onStart?.();
+    state.value = typeof distanceThreshold === "number" ? getInitialValue() : 0;
+
+    const { pointerId } = event;
+    // Clear the selection before capture so a second click can place the caret.
+    window.getSelection()?.removeAllRanges();
+    targetNode.setPointerCapture(pointerId);
+
+    const drag = new AbortController();
+    const { signal } = drag;
+    const uiClass = scrubUI().toString();
+    root.classList.add(uiClass, cursorClass);
+    targetNode.addEventListener("pointermove", handleMove, { signal });
+    targetNode.addEventListener("pointerup", handleRelease, { signal });
+    targetNode.addEventListener("pointercancel", cancel, { signal });
+    targetNode.addEventListener("lostpointercapture", handleLostCapture, {
+      signal,
+    });
+    document.addEventListener("pointerlockchange", handlePointerLockChange, {
+      signal,
+    });
+    window.addEventListener("contextmenu", (event) => event.preventDefault(), {
+      signal,
+    });
+    targetNode.addEventListener(
+      "click",
+      (event) => {
+        if (state.status === "scrubbing") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+      },
+      { signal }
+    );
+
+    const exitLock = () => {
+      if (document.pointerLockElement === targetNode) {
+        document.exitPointerLock();
+      }
+    };
+    const timer = window.setTimeout(async () => {
+      // Suppress Safari hover effects, but avoid its layout-shifting lock banner.
+      root.inert = true;
+      const isSafari = /^((?!chrome|android).)*safari/i.test(
+        navigator.userAgent
+      );
+      if (isSafari || typeof targetNode.requestPointerLock !== "function") {
+        return;
+      }
+      state.pointerCaptureRequested = true;
+      try {
+        await requestPointerLockSafe(targetNode);
+        if (signal.aborted) {
+          exitLock();
+        }
+      } catch (error) {
+        console.error("requestPointerLock", error);
+      } finally {
+        if (!signal.aborted) {
+          state.pointerCaptureRequested = false;
+        }
+      }
+    }, scrubTimeout);
+
+    endDrag = () => {
+      drag.abort();
+      clearTimeout(timer);
+      root.classList.remove(uiClass, cursorClass);
+      root.inert = false;
+      state.pointerCaptureRequested = false;
+      state.cursor?.remove();
+      state.cursor = undefined;
+      exitLock();
+      if (targetNode.hasPointerCapture(pointerId)) {
+        targetNode.releasePointerCapture(pointerId);
+      }
+    };
   };
 
   const abortController = new AbortController();
@@ -498,23 +459,11 @@ export const numericScrubControl = (
   targetNode.addEventListener("pointermove", updateHover, eventOptions);
   targetNode.addEventListener("pointerout", () => setHover(), eventOptions);
 
-  const eventNames = [
-    "pointerup",
-    "pointerdown",
-    "pointercancel",
-    "lostpointercapture",
-  ] as const;
-  eventNames.forEach((eventName) =>
-    targetNode.addEventListener(eventName, handleEvent, eventOptions)
-  );
-
-  // Prevents dragging of the input content
-  // Dragging breaks the setPointerCapture
+  targetNode.addEventListener("pointerdown", handlePress, eventOptions);
+  // Dragging selected input text breaks pointer capture.
   targetNode.addEventListener(
     "dragstart",
-    (event) => {
-      event.preventDefault();
-    },
+    (event) => event.preventDefault(),
     eventOptions
   );
 
@@ -534,84 +483,6 @@ const requestPointerLockSafe = async (targetNode: HTMLElement | SVGElement) => {
     // Some platforms may not support unadjusted movement.
     return await targetNode.requestPointerLock();
   }
-};
-
-const requestPointerLock = (
-  state: NumericScrubState,
-  event: PointerEvent,
-  targetNode: HTMLElement | SVGElement
-) => {
-  const cleanupTasks: Array<() => void> = [];
-  const disposeOnCleanup = (fn: () => () => void) => cleanupTasks.push(fn());
-
-  const { pointerId } = event;
-
-  // Fixes an issue where setPointerCapture disrupts the input cursor if the input has a selection.
-  // To reproduce: click into the input and observe that everything is selected.
-  // Then click again and notice the cursor is not placed correctly.
-  window.getSelection()?.removeAllRanges();
-
-  disposeOnCleanup(() => {
-    targetNode.setPointerCapture(pointerId);
-    return () => {
-      if (targetNode.hasPointerCapture(pointerId)) {
-        targetNode.releasePointerCapture(pointerId);
-      }
-    };
-  });
-
-  let isDisposed = false;
-  disposeOnCleanup(() => () => {
-    isDisposed = true;
-  });
-
-  const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
-
-  // Safari supports pointer lock well, but the issue lies with the pointer lock banner.
-  // It shifts the entire page down, which creates a poor user experience.
-  if (!isSafari && typeof targetNode.requestPointerLock === "function") {
-    disposeOnCleanup(() => {
-      const timerId = window.setTimeout(() => {
-        state.pointerCaptureRequested = true;
-        requestPointerLockSafe(targetNode)
-          .then(() => {
-            state.pointerCaptureRequested = false;
-
-            if (
-              isDisposed &&
-              targetNode.ownerDocument.pointerLockElement === targetNode
-            ) {
-              targetNode.ownerDocument.exitPointerLock();
-            }
-          })
-          .catch((error) => {
-            state.pointerCaptureRequested = false;
-            console.error("requestPointerLock", error);
-          });
-      }, scrubTimeout);
-
-      return () => {
-        state.pointerCaptureRequested = false;
-
-        if (state.cursor) {
-          state.cursor.remove();
-          state.cursor = undefined;
-        }
-
-        if (targetNode.ownerDocument.pointerLockElement === targetNode) {
-          targetNode.ownerDocument.exitPointerLock();
-        }
-
-        clearTimeout(timerId);
-      };
-    });
-  }
-
-  return () => {
-    for (const task of [...cleanupTasks.reverse()]) {
-      task();
-    }
-  };
 };
 
 // When the value is outside of the range make it come back to the range from the other side

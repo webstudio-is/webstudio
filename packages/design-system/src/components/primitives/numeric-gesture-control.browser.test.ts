@@ -240,3 +240,47 @@ test.each(["horizontal", "vertical"] as const)(
     }
   }
 );
+
+test("releasing a drag clears its listeners and exits a late pointer lock", async () => {
+  const field = document.createElement("div");
+  document.body.append(field);
+  vi.useFakeTimers();
+  vi.spyOn(field, "setPointerCapture").mockImplementation(() => {});
+  const lock = vi
+    .spyOn(document, "pointerLockElement", "get")
+    .mockReturnValue(null);
+  const exit = vi
+    .spyOn(document, "exitPointerLock")
+    .mockImplementation(() => {});
+  const request = vi
+    .spyOn(field, "requestPointerLock")
+    .mockResolvedValue(undefined);
+  const dispose = numericScrubControl(field, { getInitialValue: () => 1 });
+  const contextMenu = () =>
+    field.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true })
+    );
+  try {
+    pointer(field, "pointerdown");
+    expect(contextMenu()).toBe(false);
+    pointer(field, "pointercancel");
+    vi.advanceTimersByTime(200);
+    expect(request).not.toHaveBeenCalled();
+    expect(contextMenu()).toBe(true);
+    pointer(field, "pointerdown");
+    vi.advanceTimersByTime(200);
+    expect(request).toHaveBeenCalledOnce();
+    pointer(field, "pointerup");
+    lock.mockReturnValue(field);
+    // Release before the lock promise settles.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(exit).toHaveBeenCalledOnce();
+    expect(document.documentElement.inert).toBe(false);
+    expect(contextMenu()).toBe(true);
+  } finally {
+    dispose();
+    field.remove();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});
