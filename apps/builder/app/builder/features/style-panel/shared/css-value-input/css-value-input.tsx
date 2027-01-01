@@ -88,7 +88,7 @@ const scrubUnitAcceleration = new Map<Unit, number>([
  * - Manages intermediate values during typing
  * - Has abort functionality (ESC key restores original)
  * - Integrates with input focus/blur/selection behavior
- * - Custom shouldHandleEvent for preventing scrub on vars/unit selects
+ * - Skip scrubbing on unit selectors
  */
 const useScrub = ({
   value,
@@ -134,34 +134,14 @@ const useScrub = ({
 
   const onAbortStable = useEffectEvent(onAbort);
 
-  // const type = valueRef.current.type;
-
   // Since scrub is going to call onChange and onChangeComplete callbacks, it will result in a new value and potentially new callback refs.
   // We need this effect to ONLY run when type or unit changes, but not when callbacks or value.value changes.
   useEffect(() => {
     const inputRefCurrent = inputRef.current;
     const scrubRefCurrent = scrubRef.current;
 
-    // Support only auto keyword to be scrubbable
-    if (inputRefCurrent === null || scrubRefCurrent === null) {
+    if (disabled || inputRefCurrent === null || scrubRefCurrent === null) {
       return;
-    }
-
-    if (disabled) {
-      return;
-    }
-
-    // Don't activate scrub for keyword values
-    if (valueRef.current.type === "keyword") {
-      return;
-    }
-
-    // Don't activate scrub for non-numeric intermediate values
-    if (valueRef.current.type === "intermediate") {
-      const numericValue = Number.parseFloat(valueRef.current.value);
-      if (Number.isNaN(numericValue)) {
-        return;
-      }
     }
 
     let unit: Unit = defaultUnit ?? "number";
@@ -483,8 +463,9 @@ export const CssValueInput = ({
     [property]
   );
   const value = props.intermediateValue ?? props.value ?? initialValue;
-  const valueRef = useRef(value);
-  valueRef.current = value;
+  const isNumeric =
+    value.type === "unit" ||
+    (value.type === "intermediate" && isNumericString(value.value));
   // Used to show description
   const [highlightedValue, setHighlighedValue] = useState<
     StyleValue | undefined
@@ -717,10 +698,6 @@ export const CssValueInput = ({
   });
 
   const shouldHandleEvent = useCallback((node: Node) => {
-    // prevent scrubbing when css variable is selected
-    if (valueRef.current.type === "var") {
-      return false;
-    }
     // prevent scrubbing when unit select is in use
     if (suffixRef.current?.contains?.(node)) {
       return false;
@@ -732,7 +709,7 @@ export const CssValueInput = ({
     defaultUnit,
     value,
     property,
-    disabled,
+    disabled: disabled || !isNumeric || value.unit === undefined,
     intermediateValue: props.intermediateValue,
     onChange: props.onChange,
     onChangeComplete: (value) => onChangeComplete({ value, type: "scrub-end" }),
@@ -884,8 +861,7 @@ export const CssValueInput = ({
     }
 
     if (
-      (value.type === "unit" ||
-        (value.type === "intermediate" && isNumericString(value.value))) &&
+      isNumeric &&
       value.unit !== undefined &&
       (event.key === "ArrowUp" || event.key === "ArrowDown")
     ) {

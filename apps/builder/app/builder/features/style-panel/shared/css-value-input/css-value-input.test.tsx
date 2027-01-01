@@ -1,5 +1,8 @@
-import { describe, test, expect } from "vitest";
-import { __testing__ } from "./css-value-input";
+import type { CssProperty, StyleValue } from "@webstudio-is/css-engine";
+import { describe, test, expect, vi } from "vitest";
+import { TooltipProvider } from "@webstudio-is/design-system";
+import { createAssetManagerTestRenderer } from "~/builder/shared/asset-manager/test-utils";
+import { CssValueInput, __testing__ } from "./css-value-input";
 const { getItemColor } = __testing__;
 
 describe("getItemColor", () => {
@@ -96,3 +99,42 @@ describe("getItemColor", () => {
     ).toBeUndefined();
   });
 });
+
+test.each<[CssProperty, StyleValue, boolean]>([
+  ["color", { type: "rgb", r: 255, g: 0, b: 0, alpha: 1 }, false],
+  [
+    "background-color",
+    { type: "color", colorSpace: "hex", components: [1, 0, 0], alpha: 1 },
+    false,
+  ],
+  ["width", { type: "unit", value: 16, unit: "px" }, true],
+])(
+  "shows the scrub cursor only for numeric values (%s)",
+  (property, value, scrubbable) => {
+    const renderer = createAssetManagerTestRenderer();
+    try {
+      const container = renderer.render(
+        <TooltipProvider>
+          <CssValueInput
+            property={property}
+            styleSource="default"
+            value={value}
+            intermediateValue={undefined}
+            onChange={vi.fn()}
+            onChangeComplete={vi.fn()}
+            onHighlight={vi.fn()}
+            onAbort={vi.fn()}
+            onReset={vi.fn()}
+          />
+        </TooltipProvider>
+      );
+      const input = container.querySelector("input")!;
+      input.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+      expect(getComputedStyle(input).cursor.includes("ew-resize")).toBe(
+        scrubbable
+      );
+    } finally {
+      renderer.cleanup();
+    }
+  }
+);
