@@ -91,6 +91,7 @@ export const STYLE_MANAGER_COPY = {
     },
   },
   empty: {
+    noResults: "No results",
     tokens: "No tokens yet.",
     variables: "No CSS variables yet.",
     properties: "No properties yet.",

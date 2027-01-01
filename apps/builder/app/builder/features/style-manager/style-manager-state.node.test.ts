@@ -21,6 +21,7 @@ import {
 import { $projectSettings } from "~/shared/sync/data-stores";
 import {
   getSelectionState,
+  getDeclarationSections,
   resolveDeclarationDraft,
   resolveStyleSourceEntries,
   resolveVariablePreviewValue,
@@ -374,4 +375,78 @@ test("creating a declaration checks the full source but permits inherited overri
   expect(
     resolveDeclarationDraft({ name: "brand", variable: true }, entries("base"))
   ).toEqual({ property: "--brand", duplicate: false });
+});
+
+test("select all follows expanded sections, mixed groups and search results", () => {
+  const declarations: StyleDecl[] = [
+    "--gap",
+    "--brand",
+    "display",
+    "color",
+  ].map((property) => ({
+    styleSourceId: "card",
+    breakpointId: "base",
+    property: property as StyleDecl["property"],
+    value: { type: "keyword", value: property === "display" ? "grid" : "red" },
+  }));
+  const entries = resolveStyleSourceEntries({
+    styleSourceId: "card",
+    styles: new Map(declarations.map((decl) => [getStyleDeclKey(decl), decl])),
+    styleSources: new Map(),
+    styleSourceSelections: new Map(),
+    breakpoints,
+    selectedBreakpointId: "base",
+    selectedState: undefined,
+    selectedModeIds: [],
+    modes,
+  });
+  const sections = ({
+    variablesOpen = false,
+    propertiesOpen = false,
+    groupOpen = false,
+    query = "",
+  } = {}) =>
+    getDeclarationSections({
+      entries,
+      groups: [
+        {
+          id: "g",
+          name: "Brand",
+          styleSourceId: "card",
+          variables: ["--brand", "color"],
+        },
+      ],
+      variablesOpen,
+      propertiesOpen,
+      collapsedGroups: new Set(groupOpen ? [] : ["g"]),
+      query,
+    });
+  expect(sections().visibleEntries).toEqual([]);
+  const properties = sections({ propertiesOpen: true }).visibleEntries.map(
+    (entry) => entry.property
+  );
+  expect(properties).toEqual(["display"]);
+  expect(getSelectionState(properties, new Set(["display"]))).toBe(true);
+  expect(
+    sections({ variablesOpen: true }).visibleEntries.map(
+      (entry) => entry.property
+    )
+  ).toEqual(["--gap"]);
+  expect(
+    sections({ groupOpen: true }).visibleEntries.map((entry) => entry.property)
+  ).toEqual(["--brand", "color"]);
+  expect(
+    sections({
+      propertiesOpen: true,
+      groupOpen: true,
+      query: " GRID ",
+    }).visibleEntries.map((entry) => entry.property)
+  ).toEqual(["display"]);
+  expect(
+    sections({ groupOpen: true, query: "brand" }).visibleEntries.map(
+      (entry) => entry.property
+    )
+  ).toEqual(["--brand"]);
+  expect(sections({ query: "brand" }).noResults).toBe(false);
+  expect(sections({ query: "missing" }).noResults).toBe(true);
 });

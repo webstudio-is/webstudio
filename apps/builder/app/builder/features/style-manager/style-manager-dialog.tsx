@@ -57,7 +57,6 @@ import {
 import {
   hyphenateProperty,
   toValue,
-  type CssProperty,
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import {
@@ -102,6 +101,7 @@ import {
 import {
   buildAvailableVariableOptions,
   getSelectionState,
+  getDeclarationSections,
   resolveDeclarationDraft,
   resolveStyleSourceEntries,
   resolveVariablePreviewValue,
@@ -454,28 +454,45 @@ const OpenStyleManagerDialog = () => {
     setDeclarationQuery(query);
     setSelectedDeclarations(new Set());
   };
-  const filter = declarationQuery.trim().toLowerCase();
-  const matches = (entry: ResolvedStyleManagerEntry) =>
-    !filter ||
-    entry.property.toLowerCase().includes(filter) ||
-    toValue(entry.value).toLowerCase().includes(filter);
-  const variables = resolvedEntries.variables.filter(matches);
-  const properties = resolvedEntries.properties.filter(matches);
-  const visibleEntries = [...variables, ...properties];
-  const entryByName = new Map(
-    visibleEntries.map((entry) => [entry.property, entry])
+  const { variables, properties, sections, visibleEntries, noResults } =
+    getDeclarationSections({
+      entries: resolvedEntries,
+      groups: sourceVariableGroups,
+      query: declarationQuery,
+      variablesOpen: variablesSectionOpen,
+      propertiesOpen: propertiesSectionOpen,
+      collapsedGroups: collapsedVariableGroupIds,
+    });
+  const expandedTokens = new Set(
+    settings.collections.flatMap((collection) =>
+      openCollectionIds.has(collection.id) ? collection.tokenIds : []
+    )
   );
-  const grouped = new Set(
-    sourceVariableGroups.flatMap((group) => group.variables)
-  );
-  const filteredTokenIds = filteredTokens.map((token) => token.id);
+  const visibleTokenIds = filteredTokens
+    .filter(
+      (token) =>
+        normalizedQuery ||
+        !tokenIdsInAnyCollection.has(token.id) ||
+        expandedTokens.has(token.id)
+    )
+    .map((token) => token.id);
   const declarationIds = visibleEntries.map((entry) => entry.property);
   const selectedTokenIds = new Set(
-    filteredTokenIds.filter((id) => checkedTokens.has(id))
+    visibleTokenIds.filter((id) => checkedTokens.has(id))
   );
   const selectedDeclarations = new Set<string>(
     declarationIds.filter((id) => checkedDeclarations.has(id))
   );
+  // Reopening a section must not restore a previously hidden selection.
+  if (selectedTokenIds.size !== checkedTokens.size) {
+    setSelectedTokenIds(selectedTokenIds);
+  }
+  if (
+    selectionContext === editContext &&
+    selectedDeclarations.size !== checkedDeclarations.size
+  ) {
+    setSelectedDeclarations(selectedDeclarations);
+  }
   const selectedLocal = visibleEntries.filter(
     (entry) =>
       entry.exactDecl !== undefined && selectedDeclarations.has(entry.property)
@@ -1042,16 +1059,7 @@ const OpenStyleManagerDialog = () => {
   );
 
   const activeToken = tokenById.get(activeSourceId);
-  const hiddenToken =
-    activeToken &&
-    (normalizedQuery
-      ? !filteredTokens.includes(activeToken)
-      : tokenIdsInAnyCollection.has(activeSourceId) &&
-        !settings.collections.some(
-          (collection) =>
-            openCollectionIds.has(collection.id) &&
-            collection.tokenIds.includes(activeSourceId)
-        ));
+  const hiddenToken = activeToken && !visibleTokenIds.includes(activeSourceId);
 
   return (
     <>
@@ -1237,7 +1245,7 @@ const OpenStyleManagerDialog = () => {
                 )}
 
                 {/* Token bulk selection bar */}
-                {filteredTokens.length > 0 && (
+                {visibleTokenIds.length > 0 && (
                   <Flex align="center" justify="between" gap="1">
                     <Flex
                       as="label"
@@ -1248,12 +1256,12 @@ const OpenStyleManagerDialog = () => {
                       <Checkbox
                         aria-label={`${STYLE_MANAGER_COPY.bulk.selectAll} tokens`}
                         checked={getSelectionState(
-                          filteredTokenIds,
+                          visibleTokenIds,
                           selectedTokenIds
                         )}
                         onCheckedChange={(checked) => {
                           if (checked === true) {
-                            setSelectedTokenIds(new Set(filteredTokenIds));
+                            setSelectedTokenIds(new Set(visibleTokenIds));
                           } else {
                             setSelectedTokenIds(new Set());
                           }
@@ -1474,7 +1482,11 @@ const OpenStyleManagerDialog = () => {
                   renderToken
                 )}
                 {filteredTokens.length === 0 && (
-                  <Text color="subtle">{STYLE_MANAGER_COPY.empty.tokens}</Text>
+                  <Text color="subtle">
+                    {normalizedQuery
+                      ? STYLE_MANAGER_COPY.empty.noResults
+                      : STYLE_MANAGER_COPY.empty.tokens}
+                  </Text>
                 )}
               </Flex>
             </Flex>
@@ -1539,7 +1551,12 @@ const OpenStyleManagerDialog = () => {
                   </Flex>
                 )}
 
-                {/* Bulk variable selection bar */}
+                {noResults && (
+                  <Text color="subtle">
+                    {STYLE_MANAGER_COPY.empty.noResults}
+                  </Text>
+                )}
+                {/* Bulk declaration selection bar */}
                 {visibleEntries.length > 0 && (
                   <Flex align="center" justify="between" gap="2">
                     <Flex
@@ -1667,9 +1684,9 @@ const OpenStyleManagerDialog = () => {
                   }
                 >
                   <Box {...dropTarget(null)}>
-                    {variables
-                      .filter((entry) => !grouped.has(entry.property))
-                      .map((entry) => renderDeclarationRow(entry, null))}
+                    {variables.map((entry) =>
+                      renderDeclarationRow(entry, null)
+                    )}
                   </Box>
                 </CollapsibleSectionRoot>
 
@@ -1697,26 +1714,14 @@ const OpenStyleManagerDialog = () => {
                   }
                 >
                   <Box {...dropTarget(null)}>
-                    {properties
-                      .filter((entry) => !grouped.has(entry.property))
-                      .map((entry) => renderDeclarationRow(entry, null))}
+                    {properties.map((entry) =>
+                      renderDeclarationRow(entry, null)
+                    )}
                   </Box>
                 </CollapsibleSectionRoot>
                 <PanelContent as={Flex} direction="column" gap="2">
                   {/* User-defined variable groups */}
-                  {sourceVariableGroups.map((group) => {
-                    const isGroupOpen = !collapsedVariableGroupIds.has(
-                      group.id
-                    );
-                    const groupEntries = group.variables
-                      .map((name) => entryByName.get(name as CssProperty))
-                      .filter(
-                        (entry): entry is ResolvedStyleManagerEntry =>
-                          entry !== undefined
-                      );
-                    if (filter && groupEntries.length === 0) {
-                      return null;
-                    }
+                  {sections.map(({ group, groupEntries, isGroupOpen }) => {
                     return (
                       <Box
                         key={group.id}

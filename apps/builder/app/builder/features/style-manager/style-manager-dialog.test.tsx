@@ -16,6 +16,7 @@ import {
 } from "~/shared/nano-states";
 import {
   $breakpoints,
+  $projectSettings,
   $styles,
   $styleSourceSelections,
   $styleSources,
@@ -32,6 +33,7 @@ beforeEach(async () => {
   const sources = $styleSources.get();
   const selections = $styleSourceSelections.get();
   const styles = $styles.get();
+  const settings = $projectSettings.get();
   const declarations: StyleDecl[] = Array.from({ length: 40 }, (_, index) => ({
     styleSourceId: "local",
     breakpointId: "base",
@@ -85,6 +87,7 @@ beforeEach(async () => {
     container.remove();
     $isStyleManagerOpen.set(false);
     $styles.set(styles);
+    $projectSettings.set(settings);
     $styleSources.set(sources);
     $styleSourceSelections.set(selections);
     $breakpoints.set(breakpoints);
@@ -92,11 +95,12 @@ beforeEach(async () => {
   };
 });
 
+const checkbox = (label: string) =>
+  document.querySelector<HTMLButtonElement>(
+    `[role="dialog"] [role="checkbox"][aria-label="${label}"]`
+  )!;
+
 test("long sections stay in order and each list reveals all checkboxes during selection", async () => {
-  const checkbox = (label: string) =>
-    document.querySelector<HTMLButtonElement>(
-      `[role="dialog"] [role="checkbox"][aria-label="${label}"]`
-    )!;
   const variables = document.querySelectorAll<HTMLButtonElement>(
     '[role="dialog"] [role="checkbox"][aria-label^="--gap-"]'
   );
@@ -193,3 +197,66 @@ test.each([
     expect($styles.get()).toBe(styles);
   }
 );
+
+test("collapsed sections and search remove hidden declarations from bulk actions", async () => {
+  const section = (name: string) =>
+    act(async () => page.getByRole("button", { name, exact: true }).click());
+  const all = () => checkbox("Select all");
+  act(() => all().click());
+  await section("Variables");
+  expect(all().getAttribute("aria-checked")).toBe("true");
+  expect(checkbox("display").getAttribute("aria-checked")).toBe("true");
+  expect(page.getByText("1 selected", { exact: true }).elements()).toHaveLength(
+    1
+  );
+  await section("Properties");
+  expect(all()).toBeNull();
+  expect(
+    page.getByRole("button", { name: "Reset value" }).elements()
+  ).toHaveLength(0);
+  await section("Properties");
+  expect(all().getAttribute("aria-checked")).toBe("false");
+  act(() => all().click());
+  await section("Variables");
+  expect(checkbox("--accent").getAttribute("aria-checked")).toBe("false");
+  expect(all().getAttribute("aria-checked")).toBe("mixed");
+  const search = document.querySelector<HTMLInputElement>(
+    'input[aria-label="Search..."]'
+  )!;
+  await act(async () => userEvent.fill(search, "accent"));
+  expect(all().getAttribute("aria-checked")).toBe("false");
+  act(() => all().click());
+  expect(checkbox("--accent").getAttribute("aria-checked")).toBe("true");
+  await act(async () => userEvent.fill(search, "nothing-matches"));
+  expect(all()).toBeNull();
+  expect(page.getByText("No results", { exact: true }).elements()).toHaveLength(
+    1
+  );
+});
+
+test("collapsed collections exclude hidden tokens from bulk deletion", async () => {
+  act(() => {
+    $projectSettings.set({
+      meta: {},
+      compiler: {},
+      styleManager: {
+        collections: [{ id: "one", name: "Cards", tokenIds: ["a"] }],
+        variableGroups: [],
+        modes: [],
+        siteModeIds: [],
+      },
+    });
+  });
+  const toggle = () =>
+    act(async () => page.getByRole("button", { name: /^Cards/ }).click());
+  const all = () => checkbox("Select all tokens");
+  act(() => all().click());
+  expect(checkbox("Select token B").getAttribute("aria-checked")).toBe("true");
+  await toggle();
+  expect(checkbox("Select token A").getAttribute("aria-checked")).toBe("false");
+  expect(all().getAttribute("aria-checked")).toBe("mixed");
+  act(() => all().click());
+  await toggle();
+  await toggle();
+  expect(checkbox("Select token A").getAttribute("aria-checked")).toBe("false");
+});

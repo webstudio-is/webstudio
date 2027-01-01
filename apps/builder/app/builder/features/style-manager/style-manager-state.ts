@@ -2,6 +2,7 @@ import {
   hyphenateProperty,
   isKeyframesProperty,
   toVarFallback,
+  toValue,
   type CssProperty,
   type StyleValue,
   type VarValue,
@@ -15,6 +16,7 @@ import {
   type CssVariableType,
   type StyleDecl,
   type StyleManagerMode,
+  type StyleManagerVariableGroup,
   type StyleSourceSelections,
   type StyleSources,
   type Styles,
@@ -298,4 +300,69 @@ export const resolveDeclarationDraft = (
     (entry) => entry.property === property && entry.exactDecl !== undefined
   );
   return { property, duplicate };
+};
+
+export const getDeclarationSections = ({
+  entries,
+  groups,
+  query,
+  variablesOpen,
+  propertiesOpen,
+  collapsedGroups,
+}: {
+  entries: ReturnType<typeof resolveStyleSourceEntries>;
+  groups: readonly StyleManagerVariableGroup[];
+  query: string;
+  variablesOpen: boolean;
+  propertiesOpen: boolean;
+  collapsedGroups: ReadonlySet<string>;
+}) => {
+  const filter = query.trim().toLowerCase();
+  const matches = (entry: ResolvedStyleManagerEntry) =>
+    !filter ||
+    entry.property.toLowerCase().includes(filter) ||
+    toValue(entry.value).toLowerCase().includes(filter);
+  const matching = [...entries.variables, ...entries.properties].filter(
+    matches
+  );
+  const ungrouped = new Map<string, ResolvedStyleManagerEntry>(
+    matching.map((entry) => [entry.property, entry])
+  );
+  const sections = groups
+    .map((group) => {
+      const groupEntries: ResolvedStyleManagerEntry[] = [];
+      for (const property of group.variables) {
+        const entry = ungrouped.get(property);
+        if (entry) {
+          groupEntries.push(entry);
+          ungrouped.delete(property);
+        }
+      }
+      return {
+        group,
+        groupEntries,
+        isGroupOpen: !collapsedGroups.has(group.id),
+      };
+    })
+    .filter((section) => !filter || section.groupEntries.length > 0);
+  const variables = entries.variables.filter((entry) =>
+    ungrouped.has(entry.property)
+  );
+  const properties = entries.properties.filter((entry) =>
+    ungrouped.has(entry.property)
+  );
+  const visibleEntries = [
+    ...(variablesOpen ? variables : []),
+    ...(propertiesOpen ? properties : []),
+    ...sections.flatMap((section) =>
+      section.isGroupOpen ? section.groupEntries : []
+    ),
+  ];
+  return {
+    variables,
+    properties,
+    sections,
+    visibleEntries,
+    noResults: filter.length > 0 && matching.length === 0,
+  };
 };
