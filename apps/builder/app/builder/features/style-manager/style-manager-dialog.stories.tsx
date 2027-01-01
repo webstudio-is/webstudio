@@ -45,6 +45,12 @@ export const Sidebar = ({
     registerContainers();
     const declarations: StyleDecl[] = [
       {
+        styleSourceId: "ink",
+        breakpointId: "base",
+        property: "color",
+        value: { type: "keyword", value: "black" },
+      },
+      {
         styleSourceId: "root-style",
         breakpointId: "base",
         property: "--space",
@@ -132,7 +138,10 @@ export const Sidebar = ({
         new Map<string, StyleSource>([
           ["root-style", { id: "root-style", type: "local" }],
           ["hero-style", { id: "hero-style", type: "local" }],
-          ["surface", { id: "surface", type: "token", name: "Surface" }],
+          [
+            "surface",
+            { id: "surface", type: "token", name: "Surface", locked: true },
+          ],
           ["ink", { id: "ink", type: "token", name: "Ink" }],
         ])
       ),

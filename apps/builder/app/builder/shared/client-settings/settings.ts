@@ -15,6 +15,7 @@ const userSettings = z.object({
   showPresetStyles: z.boolean().default(false),
   showGlobalVariables: z.boolean().default(false),
   showGlobalKeyframes: z.boolean().default(false),
+  styleManagerSidebarWidth: z.number().positive().default(288),
   sidebarPanelWidths: z
     .partialRecord(z.enum(sidebarPanelNames), z.number())
     .default({}),

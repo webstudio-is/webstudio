@@ -30,6 +30,14 @@ import {
 } from "@webstudio-is/project-build/runtime";
 import type { StyleValueSourceColor } from "~/shared/style-object-model";
 import { getInstanceKey } from "~/shared/nano-states/instances";
+import { mapGroupBy } from "~/shared/shim";
+import { STYLE_MANAGER_COPY } from "./style-manager-copy";
+
+export type TokenInstanceTarget = {
+  pageId?: string;
+  selector: string[];
+  label: string;
+};
 
 type LocalStyleNode = {
   key: string;
@@ -66,6 +74,7 @@ export const getLocalStyleTree = ({
   styleSourceSelections,
   styled,
   selectedKey,
+  tokenInstanceIds,
   getLabel,
 }: {
   pages?: Pages;
@@ -74,11 +83,13 @@ export const getLocalStyleTree = ({
   styleSourceSelections: StyleSourceSelections;
   styled: ReadonlySet<string>;
   selectedKey: string;
+  tokenInstanceIds?: ReadonlySet<string>;
   getLabel: (instance: Instance) => string;
 }) => {
   const targets = new Map<string, LocalStyleNode>();
-  const paths = new Map<string, string[]>();
+  const tokenTargets: TokenInstanceTarget[] = [];
   const visit = (
+    pageId: string,
     id: string,
     ancestors: string[],
     path: string[]
@@ -103,8 +114,11 @@ export const getLocalStyleTree = ({
         sourceIds.some((sourceId) => styled.has(sourceId)));
     const skip = instance.component === "Fragment" && !selectable;
     const labels = skip ? path : [...path, name];
+    if (tokenInstanceIds?.has(id)) {
+      tokenTargets.push({ pageId, selector, label: labels.join(" / ") });
+    }
     const children = instance.children.flatMap((child) =>
-      child.type === "id" ? visit(child.value, selector, labels) : []
+      child.type === "id" ? visit(pageId, child.value, selector, labels) : []
     );
     if (skip || (!selectable && children.length === 0)) {
       return children;
@@ -119,9 +133,6 @@ export const getLocalStyleTree = ({
     };
     if (selectable) {
       targets.set(key, node);
-      const usages = paths.get(id) ?? [];
-      usages.push(labels.join(" / "));
-      paths.set(id, usages);
     }
     return [node];
   };
@@ -131,13 +142,29 @@ export const getLocalStyleTree = ({
       ...pages.pages.values(),
       ...(pages.pageTemplates?.values() ?? []),
     ]) {
-      const children = visit(page.rootInstanceId, [], [page.name]);
+      const children = visit(page.id, page.rootInstanceId, [], [page.name]);
       if (children.length) {
         roots.push({ key: page.id, name: page.name, sourceIds: [], children });
       }
     }
   }
-  return { roots, targets, paths };
+  if (tokenInstanceIds?.has(ROOT_INSTANCE_ID)) {
+    tokenTargets.push({
+      selector: [ROOT_INSTANCE_ID],
+      label: STYLE_MANAGER_COPY.sections.globalRoot,
+    });
+  }
+  for (const matches of mapGroupBy(
+    tokenTargets,
+    (target) => target.label
+  ).values()) {
+    if (matches.length > 1) {
+      matches.forEach((target, index) => {
+        target.label += ` (${index + 1})`;
+      });
+    }
+  }
+  return { roots, targets, tokenTargets };
 };
 
 export type ResolvedStyleManagerEntry = {

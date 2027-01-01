@@ -161,7 +161,7 @@ export const SectionTitle = forwardRef(
               data-state={openState}
               onKeyDown={handleKeyDown}
             >
-              {collapsible && (
+              {(collapsible || props.onClick) && (
                 <button
                   className={titleButtonStyle()}
                   data-state={openState}
@@ -169,7 +169,9 @@ export const SectionTitle = forwardRef(
                   ref={ref}
                   {...props}
                 >
-                  <ChevronRightIcon className={chevronStyle({ openState })} />
+                  {collapsible && (
+                    <ChevronRightIcon className={chevronStyle({ openState })} />
+                  )}
                 </button>
               )}
               {/*

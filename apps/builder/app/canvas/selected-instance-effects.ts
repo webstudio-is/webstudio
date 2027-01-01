@@ -219,15 +219,16 @@ const subscribeSelectedInstance = (
     selectedInstanceSelector
   );
 
+  // A page switch can deliver the selection before React mounts its element.
+  let scrollPending = syncSingleSelectionStores;
   const updateScroll = () => {
-    if (syncSingleSelectionStores === false) {
-      return;
+    if (scrollPending && visibleElements.length > 0) {
+      scrollPending = false;
+      scrollIntoView(
+        visibleElements[0],
+        getAllElementsBoundingBox(visibleElements)
+      );
     }
-    const bbox = getAllElementsBoundingBox(visibleElements);
-    if (visibleElements.length === 0) {
-      return;
-    }
-    scrollIntoView(visibleElements[0], bbox);
   };
 
   const updateElements = () => {
@@ -414,6 +415,7 @@ const subscribeSelectedInstance = (
       // Having hover etc, element can have no size because of that
       // Newly created element can have 0 size
       updateInflation();
+      updateScroll();
       // contentRect has wrong x/y values for absolutely positioned element.
       // getBoundingClientRect is used instead.
       showOutline();

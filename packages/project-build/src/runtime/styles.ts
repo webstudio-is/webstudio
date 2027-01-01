@@ -2928,6 +2928,20 @@ export const renameStyleSourceMutable = ({
   }
 };
 
+const createTokenLockPatch = (
+  id: string,
+  token: Extract<StyleSource, { type: "token" }>,
+  locked: boolean
+): BuilderPatch => {
+  const value = { ...token };
+  if (locked) {
+    value.locked = true;
+  } else {
+    delete value.locked;
+  }
+  return { op: "replace", path: [id], value };
+};
+
 export const setStyleSourceLock = (
   state: Pick<BuilderState, "styleSources">,
   input: z.infer<typeof styleSourceLockInput>
@@ -2942,22 +2956,12 @@ export const setStyleSourceLock = (
   if (styleSource?.type !== "token") {
     return throwBuilderRuntimeError("NOT_FOUND", "Style source not found");
   }
-  const nextStyleSource = { ...styleSource };
-  if (input.locked) {
-    nextStyleSource.locked = true;
-  } else {
-    delete nextStyleSource.locked;
-  }
   return createRuntimeMutation({
     payload: [
       {
         namespace: "styleSources",
         patches: [
-          {
-            op: "replace",
-            path: [input.styleSourceId],
-            value: nextStyleSource,
-          },
+          createTokenLockPatch(input.styleSourceId, styleSource, input.locked),
         ],
       },
     ],
@@ -3025,6 +3029,51 @@ export const reorderStyleSources = (
   });
 };
 
+const getSourceStyleKeys = (styles: Styles, sourceIds: ReadonlySet<string>) => {
+  const keys: string[] = [];
+  for (const [key, declaration] of styles) {
+    if (sourceIds.has(declaration.styleSourceId)) {
+      keys.push(key);
+    }
+  }
+  return keys;
+};
+
+export const updateStyleManagerTokens = (
+  state: { styles: Styles; styleSources: StyleSources },
+  ids: ReadonlySet<string>,
+  action: "lock" | "unlock" | "clearStyles"
+) => {
+  const patches: BuilderPatch[] = [];
+  for (const id of ids) {
+    const token = state.styleSources.get(id);
+    if (token?.type !== "token") {
+      return throwBuilderRuntimeError("NOT_FOUND", "Style source not found");
+    }
+    if (action === "clearStyles") {
+      if (token.locked) {
+        return throwBuilderRuntimeError(
+          "BAD_REQUEST",
+          "Style source is locked"
+        );
+      }
+    } else if (Boolean(token.locked) !== (action === "lock")) {
+      patches.push(createTokenLockPatch(id, token, action === "lock"));
+    }
+  }
+  const payload =
+    action === "clearStyles"
+      ? createStyleRemovePayload(getSourceStyleKeys(state.styles, ids))
+      : patches.length > 0
+        ? [{ namespace: "styleSources" as const, patches }]
+        : [];
+  return createRuntimeMutation({
+    payload,
+    result: {},
+    invalidatesNamespaces: payload.map(({ namespace }) => namespace),
+  });
+};
+
 export const clearStyleSourceStyles = (
   state: Pick<BuilderState, "styles" | "styleSources">,
   input: z.infer<typeof styleSourceClearStylesInput>
@@ -3038,12 +3087,10 @@ export const clearStyleSourceStyles = (
   if (state.styleSources.has(input.styleSourceId) === false) {
     return throwBuilderRuntimeError("NOT_FOUND", "Style source not found");
   }
-  const styleKeys = [];
-  for (const [styleDeclKey, styleDecl] of state.styles) {
-    if (styleDecl.styleSourceId === input.styleSourceId) {
-      styleKeys.push(styleDeclKey);
-    }
-  }
+  const styleKeys = getSourceStyleKeys(
+    state.styles,
+    new Set([input.styleSourceId])
+  );
   return createRuntimeMutation({
     payload: createStyleRemovePayload(styleKeys),
     result: { styleSourceId: input.styleSourceId, styleKeys },

@@ -14,6 +14,7 @@ import {
 import {
   $isStyleManagerOpen,
   $selectedBreakpointId,
+  $selectedPageId,
   $allSelectedInstanceSelectors,
   selectInstance,
   selectInstances,
@@ -29,7 +30,9 @@ import {
   $styleSourceSelections,
   $styleSources,
 } from "~/shared/sync/data-stores";
-import { registerContainers } from "~/shared/sync/sync-stores";
+import { registerContainers, serverSyncStore } from "~/shared/sync/sync-stores";
+import { setStyleSourceLocked } from "~/builder/shared/style-source-actions";
+import { getSetting, setSetting } from "~/builder/shared/client-settings";
 import { BreakpointsContainer } from "../breakpoints/breakpoints-container";
 import { StyleManagerDialog } from "./style-manager-dialog";
 
@@ -56,6 +59,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   const breakpointId = $selectedBreakpointId.get();
+  const pageId = $selectedPageId.get();
   const modeIds = $selectedModeIds.get();
   $selectedBreakpointId.set("base");
   const container = document.createElement("div");
@@ -122,6 +126,7 @@ beforeEach(async () => {
     $styles.set(styles);
     $pages.set(pages);
     $instances.set(instances);
+    $selectedPageId.set(pageId);
     selectInstances(selected);
     $projectSettings.set(settings);
     $props.set(props);
@@ -138,7 +143,7 @@ const checkbox = (label: string) =>
     `[role="dialog"] [role="checkbox"][aria-label="${label}"]`
   )!;
 
-const openSharedLocalStyles = () => {
+const openSharedLocalStyles = (expand = true) => {
   const pages = createDefaultPages({ rootInstanceId: "body" });
   pages.pages.set("about", {
     ...pages.pages.get(pages.homePageId)!,
@@ -226,9 +231,122 @@ const openSharedLocalStyles = () => {
   const localStyles = page
     .getByRole("button", { name: "Local styles", exact: true })
     .element() as HTMLButtonElement;
-  act(() => localStyles.click());
+  if (expand) {
+    act(() => localStyles.click());
+  }
   return { styles, selections, sources };
 };
+
+test("Show instance opens the chosen shared token occurrence on its own page", async () => {
+  openSharedLocalStyles();
+  await act(async () =>
+    page.getByRole("button", { name: "Settings A" }).click()
+  );
+  const action = page.getByRole("menuitem", { name: "Show instance" });
+  await act(async () => action.click());
+  const destination = page.getByRole("menuitem", {
+    name: "About / Body / Slot / Link",
+  });
+  await act(async () => destination.click());
+  expect($selectedPageId.get()).toBe("about");
+  expect($allSelectedInstanceSelectors.get()).toEqual([
+    ["link", "fragment", "slot", "about-body"],
+  ]);
+  expect(page.getByRole("dialog").elements()).toHaveLength(0);
+});
+
+test("Show instance disables unused tokens and opens a locked token’s only use directly", async () => {
+  const { sources, selections } = openSharedLocalStyles();
+  const settings = page.getByRole("button", { name: "Settings B" });
+  await act(async () => settings.click());
+  const action = page.getByRole("menuitem", { name: "Show instance" });
+  expect(action.element().getAttribute("aria-disabled")).toBe("true");
+  await act(async () => userEvent.keyboard("{Escape}"));
+  act(() => {
+    $styleSources.set(
+      new Map(sources).set("b", {
+        id: "b",
+        name: "B",
+        type: "token",
+        locked: true,
+      })
+    );
+    $styleSourceSelections.set(
+      new Map(selections).set("about-body", {
+        instanceId: "about-body",
+        values: ["b"],
+      })
+    );
+  });
+  await act(async () => settings.click());
+  await act(async () => action.click());
+  expect($selectedPageId.get()).toBe("about");
+  expect($allSelectedInstanceSelectors.get()).toEqual([["about-body"]]);
+  expect($isStyleManagerOpen.get()).toBe(false);
+});
+
+test.each([false, true])(
+  "Show instance waits for a Collection row and respects a later selection (%s)",
+  async (changeSelection) => {
+    openSharedLocalStyles();
+    const instances = new Map($instances.get());
+    instances.set("about-body", {
+      ...instances.get("about-body")!,
+      children: [{ type: "id", value: "list" }],
+    });
+    instances.set("list", {
+      id: "list",
+      type: "instance",
+      component: "ws:collection",
+      children: [{ type: "id", value: "item" }],
+    });
+    instances.set("item", {
+      id: "item",
+      type: "instance",
+      component: "Box",
+      children: [],
+    });
+    act(() => {
+      $instances.set(instances);
+      $styleSourceSelections.set(
+        new Map($styleSourceSelections.get()).set("item", {
+          instanceId: "item",
+          values: ["b"],
+        })
+      );
+    });
+    await act(async () =>
+      page.getByRole("button", { name: "Settings B" }).click()
+    );
+    await act(async () =>
+      page.getByRole("menuitem", { name: "Show instance" }).click()
+    );
+    expect($allSelectedInstanceSelectors.get()).toEqual([
+      ["item", "list", "about-body"],
+    ]);
+    if (changeSelection) {
+      act(() => selectInstance(["about-body"]));
+    }
+    act(() => {
+      $props.set(
+        new Map($props.get()).set("data", {
+          id: "data",
+          instanceId: "list",
+          type: "json",
+          name: "data",
+          value: { first: "One", second: "Two" },
+        })
+      );
+    });
+    await expect
+      .poll(() => $allSelectedInstanceSelectors.get())
+      .toEqual([
+        changeSelection
+          ? ["about-body"]
+          : ["item", "list[first]", "list", "about-body"],
+      ]);
+  }
+);
 
 test("the dialog can be moved and maximized without losing its editing target", async () => {
   const dialog = page.getByRole("dialog").element();
@@ -332,6 +450,7 @@ test("a hidden Builder boundary falls back to the viewport", async () => {
 });
 
 test("Local styles starts collapsed and restores its manual state after search", async () => {
+  openSharedLocalStyles(false);
   const sidebar = page.getByRole("complementary");
   const section = sidebar.getByRole("button", {
     name: "Local styles",
@@ -341,21 +460,24 @@ test("Local styles starts collapsed and restores its manual state after search",
     name: "Global root",
     exact: true,
   });
+  const link = sidebar.getByRole("button", { name: "Link", exact: true });
   const search = sidebar.getByPlaceholder("Search...");
   expect(section.element().getAttribute("aria-expanded")).toBe("false");
+  expect(globalRoot.elements()).toHaveLength(1);
+  expect(link.elements()).toHaveLength(0);
+  await act(async () => search.fill("link"));
+  expect(section.elements()).toHaveLength(0);
+  expect(link.elements()).toHaveLength(3);
   expect(globalRoot.elements()).toHaveLength(0);
+  await act(async () => search.fill(""));
+  expect(link.elements()).toHaveLength(0);
+  await act(async () => section.click());
+  expect(link.elements()).toHaveLength(1);
   await act(async () => search.fill("global"));
   expect(globalRoot.elements()).toHaveLength(1);
-  await act(async () => search.fill(""));
-  expect(globalRoot.elements()).toHaveLength(0);
-  await act(async () => section.click());
-  expect(globalRoot.elements()).toHaveLength(1);
-  await act(async () => search.fill("not a style"));
-  expect(globalRoot.elements()).toHaveLength(0);
+  expect(section.elements()).toHaveLength(0);
   await act(async () => search.fill(""));
   expect(section.element().getAttribute("aria-expanded")).toBe("true");
-  await act(async () => globalRoot.click());
-  expect(globalRoot.element().getAttribute("aria-selected")).toBe("true");
 });
 
 test("Option-click, Option+arrows and Option+Space expand local branches recursively", async () => {
@@ -435,20 +557,44 @@ test("the Local styles header expands or collapses every page only with Option",
   expect(pages()).toEqual(["false", "false", "false"]);
 });
 
-test("global root and pages share keyboard navigation in Local styles", async () => {
-  openSharedLocalStyles();
-  const firstPage = page.getByRole("button", { name: "Home" }).element();
-  const root = page
-    .getByRole("button", { name: "Global root" })
-    .element() as HTMLElement;
-  act(() => root.focus());
-  await act(async () => userEvent.keyboard("{ArrowDown}"));
-  expect(document.activeElement).toBe(firstPage);
-  await act(async () => userEvent.keyboard("{ArrowUp}"));
-  expect(document.activeElement).toBe(root);
+test("Global root is the first section and selects root declarations from the keyboard", async () => {
+  openSharedLocalStyles(false);
+  const settings = $projectSettings.get()!;
+  act(() =>
+    $projectSettings.set({
+      ...settings,
+      styleManager: {
+        ...settings.styleManager!,
+        collections: [{ id: "brand", name: "Brand", tokenIds: ["a"] }],
+      },
+    })
+  );
+  const sidebar = page.getByRole("complementary");
+  const root = sidebar.getByRole("button", {
+    name: "Global root",
+    exact: true,
+  });
+  const collection = sidebar.getByRole("button", { name: "Brand (1)" });
+  const tokens = sidebar.getByRole("button", {
+    name: "All tokens",
+    expanded: true,
+  });
+  await act(async () =>
+    sidebar.getByRole("button", { name: "A", exact: true }).click()
+  );
+  const bounds = root.element().getBoundingClientRect();
+  expect(bounds.top).toBeLessThan(
+    collection.element().getBoundingClientRect().top
+  );
+  expect(bounds.width).toBe(tokens.element().getBoundingClientRect().width);
+  expect(bounds.height).toBe(tokens.element().getBoundingClientRect().height);
+  expect(root.element().hasAttribute("aria-expanded")).toBe(false);
+  act(() => (root.element() as HTMLElement).focus());
   await act(async () => userEvent.keyboard("{Enter}"));
-  expect(root.getAttribute("aria-selected")).toBe("true");
+  expect(root.element().getAttribute("aria-pressed")).toBe("true");
   expect(checkbox("--accent")).not.toBeNull();
+  await act(async () => userEvent.keyboard("{Tab}"));
+  expect(document.activeElement).toBe(collection.element());
 });
 
 test("local styles follow the selected element across shared paths without editing tokens or root", async () => {
@@ -914,6 +1060,47 @@ test("scrolling past a long Variables section reveals the Properties rows", () =
   ).toBe(true);
 });
 
+test("declaration menus follow each name and keep short and long values aligned", async () => {
+  const name =
+    "--an-extra-long-color-variable-that-does-not-fit-in-the-name-column";
+  const declaration: StyleDecl = { ...gapDeclarations(1)[0], property: name };
+  act(() =>
+    $styles.set(
+      new Map($styles.get()).set(getStyleDeclKey(declaration), declaration)
+    )
+  );
+  const row = document.querySelector<HTMLElement>(`[data-property="${name}"]`)!;
+  const label = page.getByText(name, { exact: true }).element();
+  const trigger = page.getByRole("button", { name: `More actions ${name}` });
+  const button = trigger.element();
+  const input = row.querySelector<HTMLInputElement>(
+    `input[aria-label="Value for ${name}"]`
+  )!;
+  const short = document.querySelector<HTMLInputElement>(
+    'input[aria-label="Value for --gap-0"]'
+  )!;
+  expect(
+    label.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+  expect(
+    button.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+  expect(label.getBoundingClientRect().right).toBeLessThanOrEqual(
+    button.getBoundingClientRect().left
+  );
+  const x = input.getBoundingClientRect().left;
+  expect(x).toBe(short.getBoundingClientRect().left);
+  await act(async () => trigger.hover());
+  expect(input.getBoundingClientRect().left).toBe(x);
+  act(() => (button as HTMLElement).focus());
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect(page.getByRole("menu").elements().length).toBeGreaterThan(0);
+  await act(async () => userEvent.keyboard("{Escape}"));
+  expect(document.activeElement).toBe(button);
+  await act(async () => userEvent.keyboard("{Tab}"));
+  expect(document.activeElement).toBe(input);
+});
+
 test("selection skips unchanged CSS editors while conditions and value edits update them", () => {
   let reads = 0;
   const base: StyleDecl = {
@@ -1087,11 +1274,9 @@ test("selected token tree row fills the sidebar with its checkbox inside and its
   const list = page.getByRole("list", { name: "All tokens" }).element();
   const token = page.getByRole("button", { name: "A", exact: true }).element();
   act(() => (token as HTMLElement).click());
+  act(() => setStyleSourceLocked("a", true));
   const row = token.getBoundingClientRect();
   const bounds = list.getBoundingClientRect();
-  await act(async () =>
-    page.getByRole("button", { name: "Local styles", exact: true }).click()
-  );
   const localRoot = page
     .getByRole("button", { name: "Global root", exact: true })
     .element()
@@ -1108,6 +1293,13 @@ test("selected token tree row fills the sidebar with its checkbox inside and its
   act(() => (token as HTMLElement).focus());
   await act(async () => userEvent.keyboard("{ArrowRight}"));
   expect(document.activeElement).toBe(settings);
+  const lock = token
+    .querySelector('[aria-label="Locked"]')!
+    .getBoundingClientRect();
+  expect(lock.right).toBeLessThan(
+    settings.getBoundingClientRect().left -
+      Number.parseFloat(getComputedStyle(settings).outlineWidth)
+  );
   await act(async () => userEvent.keyboard("{Enter}"));
   expect(
     page.getByRole("menuitem", { name: "Rename" }).elements()
@@ -1138,6 +1330,21 @@ test("scrolling past a selected token with a duplicate name preserves just its t
   const [first, second] = list
     .element()
     .querySelectorAll<HTMLButtonElement>("[data-list-item]");
+  const covered = checkbox("Select token extra-1");
+  act(() => covered.click());
+  covered
+    .closest('[role="listitem"]')!
+    .scrollIntoView({ block: "start", behavior: "instant" });
+  const box = covered.getBoundingClientRect();
+  const header = page
+    .getByRole("button", { name: "All tokens", exact: true })
+    .element();
+  expect(
+    header.contains(
+      document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+    )
+  ).toBe(true);
+
   expect.soft(first.textContent).not.toBe(second.textContent);
   act(() => second.click());
   expect(second.getAttribute("aria-selected")).toBe("true");
@@ -1275,8 +1482,24 @@ test("sidebar search preserves collection and instance paths and restores collap
   expect(cards.elements()).toHaveLength(0);
   await find("about");
   expect(row("About").elements()).toHaveLength(1);
-  expect(row("Link").elements()).toHaveLength(1);
+  expect(row("Body").elements()).toHaveLength(0);
+  expect(row("Link").elements()).toHaveLength(0);
   expect(row("Home").elements()).toHaveLength(0);
+  act(() => {
+    const instances = new Map($instances.get());
+    for (const id of ["body", "about-body", "template-body"]) {
+      instances.set(id, { ...instances.get(id)!, label: "Outer container" });
+    }
+    instances.set("slot", {
+      ...instances.get("slot")!,
+      label: "Inner container",
+    });
+    $instances.set(instances);
+  });
+  await find("container");
+  expect(row("Outer container").elements()).toHaveLength(3);
+  expect(row("Inner container").elements()).toHaveLength(3);
+  expect(row("Link").elements()).toHaveLength(0);
   await find("GLOBAL ROOT");
   expect(row("Global root").elements()).toHaveLength(1);
   expect(row("Link").elements()).toHaveLength(0);
@@ -1387,11 +1610,15 @@ const conditionsMenu = () =>
 
 test.each(["light", "dark"])(
   "sticky section headers match the %s dialog surface",
-  (scheme) => {
+  async (scheme) => {
     const root = document.documentElement;
     const previous = root.dataset.colorScheme;
     root.dataset.colorScheme = scheme;
+    openSharedLocalStyles();
     setDeclarationGroups();
+    await act(async () =>
+      page.getByRole("button", { name: "Global root", exact: true }).click()
+    );
     try {
       const dialog = page.getByRole("dialog").element();
       const surface = getComputedStyle(dialog).backgroundColor;
@@ -1480,6 +1707,36 @@ test("declaration search, viewport widths, conditions, state and creation share 
     expect(rect.top).toBeLessThan(state.bottom);
   }
 });
+
+test.each(["sidebar", "declarations", "compact declarations"] as const)(
+  "Escape clears the focused %s search before closing the dialog",
+  async (kind) => {
+    try {
+      if (kind === "compact declarations") {
+        await act(async () => page.viewport(414, 700));
+        const trigger = page.getByRole("button", {
+          name: "Search...",
+          exact: true,
+        });
+        await expect.poll(() => trigger.elements().length).toBe(1);
+        await act(async () => trigger.click());
+      }
+      const search =
+        kind === "sidebar"
+          ? page.getByRole("complementary").getByPlaceholder("Search...")
+          : page.getByRole("textbox", { name: "Search...", exact: true });
+      await act(async () => search.fill(kind === "sidebar" ? "A" : "--accent"));
+      await act(async () => userEvent.keyboard("{Escape}"));
+      expect($isStyleManagerOpen.get()).toBe(true);
+      expect((search.element() as HTMLInputElement).value).toBe("");
+      expect(document.activeElement).toBe(search.element());
+      await act(async () => userEvent.keyboard("{Escape}"));
+      expect($isStyleManagerOpen.get()).toBe(false);
+    } finally {
+      await act(async () => page.viewport(1200, 700));
+    }
+  }
+);
 
 test("compact declaration search opens a full input and preserves the filter", async () => {
   try {
@@ -2023,6 +2280,130 @@ test("tree keyboard navigation moves from collections through tokens", async () 
   ).toBe(true);
 });
 
+test("the sidebar divider saves its width and clamps it when the dialog narrows", async () => {
+  const previous = getSetting("styleManagerSidebarWidth");
+  const divider = page.getByRole("separator", {
+    name: "Style manager",
+    exact: true,
+  });
+  const sidebar = page.getByRole("complementary");
+  const width = () => sidebar.element().getBoundingClientRect().width;
+  try {
+    const initial = width();
+    act(() => (divider.element() as HTMLElement).focus());
+    await act(async () => userEvent.keyboard("{ArrowRight}"));
+    expect(width()).toBeGreaterThan(initial);
+    const resized = width();
+    expect(getSetting("styleManagerSidebarWidth")).toBeCloseTo(resized, 1);
+    act(() => $isStyleManagerOpen.set(false));
+    act(() => $isStyleManagerOpen.set(true));
+    await expect.poll(width).toBeCloseTo(resized, 1);
+    await act(async () => page.viewport(414, 700));
+    await expect.poll(width).toBeLessThan(resized);
+    expect(Math.round(width())).toBe(
+      Number(divider.element().getAttribute("aria-valuemax"))
+    );
+    const endPane = divider
+      .element()
+      .nextElementSibling!.getBoundingClientRect();
+    expect(endPane.width).toBeGreaterThanOrEqual(224);
+    act(() => (divider.element() as HTMLElement).focus());
+    await act(async () => userEvent.keyboard("{ArrowRight}"));
+    expect(getSetting("styleManagerSidebarWidth")).toBeCloseTo(resized, 1);
+    await act(async () => page.viewport(1200, 700));
+    await expect.poll(width).toBeCloseTo(resized, 1);
+  } finally {
+    await act(async () => page.viewport(1200, 700));
+    setSetting("styleManagerSidebarWidth", previous);
+  }
+});
+
+test("the sidebar locks, unlocks and clears checked tokens in one undo step per action", async () => {
+  const sidebar = page.getByRole("complementary");
+  const button = (name: string) =>
+    sidebar.getByRole("button", { name, exact: true });
+  const selectedStyles = new Map($styles.get());
+  for (const id of ["a", "b"]) {
+    for (const breakpointId of ["base", "mobile"]) {
+      const declaration: StyleDecl = {
+        styleSourceId: id,
+        breakpointId,
+        state: ":hover",
+        property: "color",
+        value: { type: "keyword", value: "red" },
+      };
+      selectedStyles.set(getStyleDeclKey(declaration), declaration);
+    }
+  }
+  const sources = $styleSources.get();
+  const attachments = new Map($styleSourceSelections.get()).set("body", {
+    instanceId: "body",
+    values: ["a", "b"],
+  });
+  const originalStyles = $styles.get();
+  act(() => {
+    $styles.set(selectedStyles);
+    $styleSourceSelections.set(attachments);
+    checkbox("Select token A").click();
+  });
+  act(() => checkbox("Select all tokens").click());
+  const lockState = () =>
+    Array.from($styleSources.get().values())
+      .filter((source) => source.type === "token")
+      .map((source) => Boolean(source.locked));
+  act(() => (button("Lock").element() as HTMLElement).focus());
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect(document.activeElement).toBe(checkbox("Select all tokens"));
+  expect(lockState()).toEqual([true, true]);
+  expect((button("Clear styles").element() as HTMLButtonElement).disabled).toBe(
+    true
+  );
+  act(() => serverSyncStore.undo());
+  expect(lockState()).toEqual([false, false]);
+  act(() => setStyleSourceLocked("b", true));
+  expect(button("Lock").elements()).toHaveLength(1);
+  expect((button("Clear styles").element() as HTMLButtonElement).disabled).toBe(
+    true
+  );
+  await act(async () => button("Unlock").click());
+  expect(lockState()).toEqual([false, false]);
+  await act(async () => button("Clear styles").click());
+  const confirmation = page.getByRole("dialog", { name: "Clear styles" });
+  expect(confirmation.getByText("2 selected").elements()).toHaveLength(1);
+  expect(confirmation.getByText("A, B").elements()).toHaveLength(1);
+  expect(confirmation.getByRole("button", { name: "Cancel" }).element()).toBe(
+    document.activeElement
+  );
+  act(() => setStyleSourceLocked("b", true));
+  expect(
+    (
+      confirmation
+        .getByRole("button", { name: "Clear styles" })
+        .element() as HTMLButtonElement
+    ).disabled
+  ).toBe(true);
+  await act(async () =>
+    confirmation.getByRole("button", { name: "Cancel" }).click()
+  );
+  await expect.poll(() => confirmation.elements().length).toBe(0);
+  expect($isStyleManagerOpen.get()).toBe(true);
+  expect(document.activeElement).toBe(checkbox("Select all tokens"));
+  expect($styles.get()).toEqual(selectedStyles);
+  await act(async () => button("Unlock").click());
+  await act(async () => button("Clear styles").click());
+  await act(async () =>
+    confirmation.getByRole("button", { name: "Clear styles" }).click()
+  );
+  expect($styles.get()).toEqual(originalStyles);
+  expect($styleSourceSelections.get()).toEqual(attachments);
+  expect($styleSources.get()).toEqual(sources);
+  expect((button("Clear styles").element() as HTMLButtonElement).disabled).toBe(
+    true
+  );
+  act(() => serverSyncStore.undo());
+  expect($styles.get()).toEqual(selectedStyles);
+});
+
 test("collapsed collections exclude hidden tokens from bulk deletion", async () => {
   act(() => {
     $projectSettings.set({
@@ -2441,7 +2822,10 @@ test("canceling a draft in a search result preserves the collapsed group", async
     page.getByLabelText("New property name").fill("height")
   );
   await act(async () => userEvent.fill(search, ""));
-  expect(page.getByLabelText("New property name").elements()).toHaveLength(1);
+  const draftName = page
+    .getByLabelText("New property name")
+    .element() as HTMLInputElement;
+  act(() => draftName.focus());
   await act(async () => userEvent.keyboard("{Escape}"));
   expect(checkbox("--accent")).toBeNull();
   await click("Brand");

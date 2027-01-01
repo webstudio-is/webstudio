@@ -326,6 +326,14 @@ const commitRuntimeMutation = <Mutation extends BuilderRuntimeMutation>(
   return result;
 };
 
+export const executeDataMutation = (
+  create: (data: WebstudioData) => BuilderRuntimeMutation
+) => {
+  if (canCommitWebstudioData()) {
+    commitRuntimeMutation(create(getWebstudioData()));
+  }
+};
+
 export const executeRuntimeMutation = <
   Id extends BuilderRuntimeMutationOperationId,
 >({

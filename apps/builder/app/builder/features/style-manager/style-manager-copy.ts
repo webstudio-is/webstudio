@@ -69,6 +69,7 @@ export const STYLE_MANAGER_COPY = {
     unlock: "Unlock",
     clearStyles: "Clear styles",
     settings: "Settings",
+    showInstance: "Show instance",
     reset: "Reset value",
     import: "Import",
     export: "Export",
