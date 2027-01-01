@@ -1522,8 +1522,6 @@ const OpenStyleManagerDialog = () => {
     normalizedQuery,
     settings.collections,
   ]);
-  const activePaths =
-    activeLocal?.instance && localTree.paths.get(activeLocal.instance.id);
   const [collapsedNodes, setCollapsedNodes] = useState(() => {
     const rootId =
       $selectedInstanceSelector.get()?.at(-1) ??
@@ -1672,67 +1670,6 @@ const OpenStyleManagerDialog = () => {
           >
             {STYLE_MANAGER_COPY.panelTitle}
           </DialogTitle>
-
-          <Flex
-            align="center"
-            justify="between"
-            gap="3"
-            wrap="wrap"
-            css={{
-              paddingInline: theme.spacing[5],
-              paddingBlock: theme.spacing[2],
-            }}
-          >
-            <Flex align="center" gap="3" wrap="wrap">
-              <BreakpointsSelector />
-              <Separator orientation="vertical" />
-              <ModesControl />
-            </Flex>
-            <Flex
-              align="center"
-              gap="3"
-              onKeyDown={(event) => {
-                if (
-                  event.key === "Enter" &&
-                  customStateInput !== undefined &&
-                  !event.defaultPrevented
-                ) {
-                  commitState(customStateInput);
-                }
-              }}
-            >
-              <Text
-                as="label"
-                id="style-manager-state-label"
-                htmlFor="style-manager-state"
-                color="subtle"
-              >
-                {STYLE_MANAGER_COPY.state.label}
-              </Text>
-              <Box css={{ width: theme.spacing[24] }}>
-                <Combobox<string>
-                  labelId="style-manager-state-label"
-                  inputId="style-manager-state"
-                  placeholder={STYLE_MANAGER_COPY.state.none}
-                  getItems={() =>
-                    COMMON_STATES.map(
-                      (state) => state || STYLE_MANAGER_COPY.state.none
-                    )
-                  }
-                  itemToString={(state) => state ?? ""}
-                  value={customStateInput ?? selectedState}
-                  onChange={setCustomStateInput}
-                  onItemSelect={commitState}
-                  onBlur={() => {
-                    if (customStateInput !== undefined) {
-                      commitState(customStateInput);
-                    }
-                  }}
-                />
-              </Box>
-            </Flex>
-          </Flex>
-          <Separator />
 
           {/* Main 2-column layout: Searchable Collections Sidebar + Right Design-System Sections */}
           <Flex css={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
@@ -2066,6 +2003,67 @@ const OpenStyleManagerDialog = () => {
             <Separator orientation="vertical" />
 
             <Flex direction="column" css={{ flex: 1, minWidth: 0 }}>
+              <Flex
+                align="center"
+                justify="between"
+                gap="3"
+                wrap="wrap"
+                css={{
+                  paddingInline: theme.spacing[5],
+                  paddingBlock: theme.spacing[2],
+                }}
+              >
+                <Flex align="center" gap="3" wrap="wrap">
+                  <BreakpointsSelector />
+                  <Separator orientation="vertical" />
+                  <ModesControl />
+                </Flex>
+                <Flex
+                  align="center"
+                  gap="3"
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === "Enter" &&
+                      customStateInput !== undefined &&
+                      !event.defaultPrevented
+                    ) {
+                      commitState(customStateInput);
+                    }
+                  }}
+                >
+                  <Text
+                    as="label"
+                    id="style-manager-state-label"
+                    htmlFor="style-manager-state"
+                    color="subtle"
+                  >
+                    {STYLE_MANAGER_COPY.state.label}
+                  </Text>
+                  <Box css={{ width: theme.spacing[24] }}>
+                    <Combobox<string>
+                      labelId="style-manager-state-label"
+                      inputId="style-manager-state"
+                      placeholder={STYLE_MANAGER_COPY.state.none}
+                      getItems={() =>
+                        COMMON_STATES.map(
+                          (state) => state || STYLE_MANAGER_COPY.state.none
+                        )
+                      }
+                      itemToString={(state) => state ?? ""}
+                      value={customStateInput ?? selectedState}
+                      onChange={setCustomStateInput}
+                      onItemSelect={commitState}
+                      onBlur={() => {
+                        if (customStateInput !== undefined) {
+                          commitState(customStateInput);
+                        }
+                      }}
+                    />
+                  </Box>
+                </Flex>
+              </Flex>
+              <Separator />
+
               <PanelContent as={Flex} direction="column" gap="2">
                 <Flex gap="3" align="center" justify="between">
                   <Box css={{ width: theme.spacing[27], minWidth: 0 }}>
@@ -2081,17 +2079,6 @@ const OpenStyleManagerDialog = () => {
                   </Box>
                   {addDeclarationMenu()}
                 </Flex>
-                {activePaths && (
-                  <Box
-                    css={{ maxHeight: theme.spacing[19], overflowY: "auto" }}
-                  >
-                    {activePaths.map((path, index) => (
-                      <Text key={index} color="subtle" truncate title={path}>
-                        {path}
-                      </Text>
-                    ))}
-                  </Box>
-                )}
                 {draft?.groupId === undefined && declarationForm}
                 {/* Inline create variable group */}
                 {creatingVarGroup && (
