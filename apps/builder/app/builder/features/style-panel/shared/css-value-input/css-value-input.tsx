@@ -74,7 +74,6 @@ import { getComputedValuePreview } from "../computed-value-preview";
 const unitSteps = new Map<Unit, number>([
   ["rem", 1 / 16],
   ["em", 1 / 16],
-  ["%", 0.1],
   ["vw", 0.1],
   ["vh", 0.1],
   ["svw", 0.1],
@@ -89,13 +88,13 @@ const unitSteps = new Map<Unit, number>([
   ["rad", 0.01],
 ]);
 
-const propertySteps = new Map<CssProperty, Partial<Record<Unit, number>>>([
-  ["line-height", { number: 0.1, "%": 1 }],
-  ["opacity", { number: 0.01, "%": 1 }],
-  ["scale", { number: 0.01, "%": 1 }],
-  ["aspect-ratio", { number: 0.1 }],
-  ["flex-grow", { number: 0.1 }],
-  ["flex-shrink", { number: 0.1 }],
+const unitlessSteps = new Map<CssProperty, number>([
+  ["line-height", 0.1],
+  ["opacity", 0.01],
+  ["scale", 0.01],
+  ["aspect-ratio", 0.1],
+  ["flex-grow", 0.1],
+  ["flex-shrink", 0.1],
 ]);
 
 const getCssStep = (
@@ -103,7 +102,9 @@ const getCssStep = (
   unit: Unit,
   modifiers: Modifiers
 ) => {
-  const step = propertySteps.get(property)?.[unit] ?? unitSteps.get(unit) ?? 1;
+  const step =
+    (unit === "number" ? unitlessSteps.get(property) : unitSteps.get(unit)) ??
+    1;
   const multiplier = getNumericInputMultiplier(modifiers);
   // Integer-only properties such as z-index cannot accept a fractional step.
   if (
