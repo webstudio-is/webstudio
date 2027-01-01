@@ -854,9 +854,9 @@ const OpenStyleManagerDialog = () => {
   const groupSourceId =
     selectedSources.size > 1
       ? undefined
-      : selectedSources.values().next().value ?? activeSourceId;
+      : (selectedSources.values().next().value ?? activeSourceId);
   const groupDestinations = groupSourceId
-    ? groupsBySource.get(groupSourceId) ?? []
+    ? (groupsBySource.get(groupSourceId) ?? [])
     : [];
   const canUngroup = sourceVariableGroups.some((group) =>
     group.variables.some((name) => selectedDeclarations.has(name))
@@ -1105,7 +1105,7 @@ const OpenStyleManagerDialog = () => {
       destination.current = {
         element,
         marker,
-        before: rows ? next?.dataset.property ?? null : undefined,
+        before: rows ? (next?.dataset.property ?? null) : undefined,
       };
     },
   });
@@ -1239,9 +1239,9 @@ const OpenStyleManagerDialog = () => {
   const property = candidate?.property;
   const canCreate = Boolean(
     property &&
-      property !== "--" &&
-      (draft?.variable || !property.startsWith("--")) &&
-      !candidate?.duplicate
+    property !== "--" &&
+    (draft?.variable || !property.startsWith("--")) &&
+    !candidate?.duplicate
   );
   const declarationRowStyle = {
     gridTemplateColumns: `${
@@ -1801,8 +1801,8 @@ const OpenStyleManagerDialog = () => {
               onClick: sourceIds.length
                 ? () => setSelectedSourceId(key)
                 : normalizedQuery
-                ? undefined
-                : toggle,
+                  ? undefined
+                  : toggle,
             }}
           >
             <TreeNodeLabel

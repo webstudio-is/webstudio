@@ -224,8 +224,8 @@ export const resolveStyleSourceEntries = ({
 } => {
   const targetSourceIds = new Set(
     styleSourceId === ROOT_INSTANCE_ID
-      ? styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []
-      : localSourceIds ?? [styleSourceId]
+      ? (styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? [])
+      : (localSourceIds ?? [styleSourceId])
   );
   if (targetSourceIds.size === 0) {
     return { variables: [], properties: [] };

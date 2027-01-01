@@ -1240,8 +1240,9 @@ test.each(["light", "dark"])(
       const dialog = page.getByRole("dialog").element();
       const surface = getComputedStyle(dialog).backgroundColor;
       for (const name of ["All tokens", "Local styles", "Brand", "Layout"]) {
-        const header = page.getByRole("button", { name, exact: true }).element()
-          .parentElement!;
+        const header = page
+          .getByRole("button", { name, exact: true })
+          .element().parentElement!;
         expect(getComputedStyle(header).position).toBe("sticky");
         expect(getComputedStyle(header).backgroundColor).toBe(surface);
       }
