@@ -81,7 +81,10 @@ import {
   RenameCssVariableDialog,
   deleteCssVariable,
 } from "~/builder/shared/css-variable-utils";
-import { CollapsibleSectionRoot } from "~/builder/shared/collapsible-section";
+import {
+  CollapsibleProvider,
+  CollapsibleSectionRoot,
+} from "~/builder/shared/collapsible-section";
 import { BreakpointsSelector } from "~/builder/features/breakpoints/breakpoints-selector";
 import { ModesControl } from "~/builder/features/breakpoints/modes-control";
 import {
@@ -120,6 +123,7 @@ type TokenRowProps = {
   token: StyleSourceToken;
   selected: boolean;
   checked: boolean;
+  selecting: boolean;
   collections: ReadonlyArray<{ id: string; name: string; tokenIds: string[] }>;
   onSelect: () => void;
   onToggleChecked: (checked: boolean) => void;
@@ -132,6 +136,7 @@ const SidebarTokenRow = ({
   token,
   selected,
   checked,
+  selecting,
   collections,
   onSelect,
   onToggleChecked,
@@ -144,7 +149,7 @@ const SidebarTokenRow = ({
       align="center"
       gap="1"
       css={{
-        ...selectableRow,
+        ...(!selecting && selectableRow),
         paddingBlock: theme.spacing[2],
         paddingInline: theme.spacing[3],
         borderRadius: theme.borderRadius[4],
@@ -237,7 +242,11 @@ const SidebarTokenRow = ({
 };
 
 export const StyleManagerDialog = () => {
-  return useStore($isStyleManagerOpen) ? <OpenStyleManagerDialog /> : null;
+  return useStore($isStyleManagerOpen) ? (
+    <CollapsibleProvider stickyHeaders>
+      <OpenStyleManagerDialog />
+    </CollapsibleProvider>
+  ) : null;
 };
 
 const OpenStyleManagerDialog = () => {
@@ -725,7 +734,7 @@ const OpenStyleManagerDialog = () => {
         align="center"
         gap="2"
         css={{
-          ...selectableRow,
+          ...(selectedDeclarations.size === 0 && selectableRow),
           gridTemplateColumns: isVariable
             ? "auto auto minmax(0, 1fr) minmax(120px, 1.4fr) auto auto"
             : "auto auto minmax(0, 1fr) minmax(120px, 1.4fr) auto",
@@ -884,6 +893,7 @@ const OpenStyleManagerDialog = () => {
       token={token}
       selected={activeSourceId === token.id}
       checked={selectedTokenIds.has(token.id)}
+      selecting={selectedTokenIds.size > 0}
       collections={settings.collections}
       onSelect={() => {
         setSelectedSourceId(token.id);
@@ -1468,7 +1478,6 @@ const OpenStyleManagerDialog = () => {
                   fullWidth
                   isOpen={variablesSectionOpen}
                   onOpenChange={setVariablesSectionOpen}
-                  sticky
                   trigger={
                     <SectionTitle
                       suffix={
@@ -1559,7 +1568,6 @@ const OpenStyleManagerDialog = () => {
                   fullWidth
                   isOpen={propertiesSectionOpen}
                   onOpenChange={setPropertiesSectionOpen}
-                  sticky
                   trigger={
                     <SectionTitle
                       suffix={
