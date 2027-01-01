@@ -25,7 +25,7 @@ test("clearing spacing keeps the input focused instead of exposing canvas shortc
           property="paddingTop"
           value={{ type: "unit", value: 200, unit: "px" }}
           isOpen={open}
-          getActiveProperties={() => ["paddingTop"]}
+          activeProperties={["paddingTop"]}
           onClose={() => {
             closes += 1;
             setOpen(false);
@@ -68,7 +68,7 @@ test.each(["light", "dark"] as const)(
               property="paddingTop"
               value={{ type: "unit", value: 20, unit: "px" }}
               isOpen
-              getActiveProperties={() => ["paddingTop"]}
+              activeProperties={["paddingTop"]}
               onClose={() => {}}
             />
           </TooltipProvider>

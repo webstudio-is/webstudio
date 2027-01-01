@@ -1,78 +1,62 @@
-import { describe, expect, test } from "vitest";
-import type { CssProperty } from "@webstudio-is/css-engine";
-import type { Modifiers } from "../../shared/modifier-keys";
-import { getChangeCompleteModifiers } from "./input-popover-utils";
+import { expect, test } from "vitest";
+import {
+  getCommitProperties,
+  getModifierProperties,
+} from "./input-popover-utils";
 
-describe("getChangeCompleteModifiers", () => {
-  const getActiveProperties = (modifiers?: Modifiers): CssProperty[] => {
-    if (modifiers?.shiftKey) {
-      return ["padding-top", "padding-right", "padding-bottom", "padding-left"];
-    }
-    if (modifiers?.altKey) {
-      return ["padding-top", "padding-bottom"];
-    }
-    return ["padding-top"];
-  };
-
-  test("ignores shift key for arrow key deltas", () => {
-    const modifiers = getChangeCompleteModifiers({
+test.each([
+  { shiftKey: true, altKey: false },
+  { shiftKey: false, altKey: true },
+])("arrow keys keep the selected sides with %o", (keys) => {
+  const selected = ["padding-top", "padding-bottom"] as const;
+  expect(
+    getCommitProperties("padding-top", [...selected], {
       type: "delta",
-      altKey: false,
-      shiftKey: true,
-    });
-
-    expect(getActiveProperties(modifiers)).toEqual(["padding-top"]);
-    expect(modifiers).toBeUndefined();
-  });
-
-  test("ignores alt key for arrow key deltas", () => {
-    const modifiers = getChangeCompleteModifiers({
+      ...keys,
+    })
+  ).toEqual(selected);
+  expect(
+    getCommitProperties("padding-top", ["padding-top"], {
       type: "delta",
-      altKey: true,
-      shiftKey: false,
-    });
-
-    expect(getActiveProperties(modifiers)).toEqual(["padding-top"]);
-    expect(modifiers).toBeUndefined();
-  });
-
-  test("preserves shift key for non-delta completions", () => {
-    const modifiers = getChangeCompleteModifiers({
-      type: "enter",
-      altKey: false,
-      shiftKey: true,
-    });
-
-    expect(getActiveProperties(modifiers)).toEqual([
-      "padding-top",
-      "padding-right",
-      "padding-bottom",
-      "padding-left",
-    ]);
-    expect(modifiers).toEqual({
-      altKey: false,
-      shiftKey: true,
-      ctrlKey: false,
-      metaKey: false,
-    });
-  });
-
-  test("preserves alt key for non-delta completions", () => {
-    const modifiers = getChangeCompleteModifiers({
-      type: "enter",
-      altKey: true,
-      shiftKey: false,
-    });
-
-    expect(getActiveProperties(modifiers)).toEqual([
-      "padding-top",
-      "padding-bottom",
-    ]);
-    expect(modifiers).toEqual({
-      altKey: true,
-      shiftKey: false,
-      ctrlKey: false,
-      metaKey: false,
-    });
-  });
+      ...keys,
+    })
+  ).toEqual(["padding-top"]);
 });
+
+test.each([
+  [
+    "padding-top",
+    ["padding-top", "padding-bottom"],
+    ["padding-top", "padding-right", "padding-bottom", "padding-left"],
+  ],
+  [
+    "margin-left",
+    ["margin-right", "margin-left"],
+    ["margin-top", "margin-right", "margin-bottom", "margin-left"],
+  ],
+  ["right", ["left", "right"], ["top", "right", "bottom", "left"]],
+] as const)(
+  "selects only the requested sides for %s",
+  (property, opposite, all) => {
+    expect(
+      getModifierProperties(property, { altKey: false, shiftKey: false })
+    ).toEqual([property]);
+    expect(
+      getCommitProperties(property, [property], {
+        type: "enter",
+        altKey: true,
+        shiftKey: false,
+      })
+    ).toEqual(opposite);
+    expect(
+      getCommitProperties(property, [property], {
+        type: "enter",
+        altKey: false,
+        shiftKey: true,
+      })
+    ).toEqual(all);
+    expect(
+      getModifierProperties(property, { altKey: true, shiftKey: true })
+    ).toEqual(all);
+  }
+);

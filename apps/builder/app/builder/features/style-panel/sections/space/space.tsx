@@ -1,3 +1,4 @@
+import { getModifierProperties } from "../shared/input-popover-utils";
 import { Flex, theme } from "@webstudio-is/design-system";
 import { useState, useRef } from "react";
 import type { CssProperty } from "@webstudio-is/css-engine";
@@ -13,12 +14,8 @@ import { InputPopover } from "../shared/input-popover";
 import { StyleSection } from "../../shared/style-section";
 import { useKeyboardNavigation } from "../shared/keyboard";
 import { useComputedStyleDecl, useComputedStyles } from "../../shared/model";
-import { createBatchUpdate, deleteProperty } from "../../shared/use-style-data";
-import {
-  $isAltPressed,
-  useModifierKeys,
-  type Modifiers,
-} from "../../shared/modifier-keys";
+import { updateProperties, deleteProperty } from "../../shared/use-style-data";
+import { $isAltPressed, useModifierKeys } from "../../shared/modifier-keys";
 import { useReadonly } from "../../shared/readonly";
 import { useStore } from "@nanostores/react";
 import { getComputedValuePreview } from "../../shared/computed-value-preview";
@@ -69,40 +66,13 @@ const movementMapSpace = {
   ],
 } as const satisfies Record<SpaceStyleProperty, SpaceStyleProperty[]>;
 
-const opposingSpaceGroups = [
-  ["padding-top", "padding-bottom"],
-  ["padding-right", "padding-left"],
-  ["margin-top", "margin-bottom"],
-  ["margin-right", "margin-left"],
-] satisfies CssProperty[][];
-
-const circleSpaceGroups = [
-  ["padding-top", "padding-right", "padding-bottom", "padding-left"],
-  ["margin-top", "margin-right", "margin-bottom", "margin-left"],
-] satisfies CssProperty[][];
-
-const getSpaceModifiersGroup = (
-  property: CssProperty,
-  modifiers: { shiftKey: boolean; altKey: boolean }
-) => {
-  let groups: CssProperty[][] = [];
-
-  if (modifiers.shiftKey) {
-    groups = circleSpaceGroups;
-  } else if (modifiers.altKey) {
-    groups = opposingSpaceGroups;
-  }
-
-  return groups.find((group) => group.includes(property)) ?? [property];
-};
-
 const Cell = ({
   isPopoverOpen,
   onPopoverClose,
   onHover,
   property,
   isAltPreviewed,
-  getActiveProperties,
+  activeProperties,
   scrubStatus,
 }: {
   isPopoverOpen: boolean;
@@ -110,7 +80,7 @@ const Cell = ({
   onHover: (target: HoverTarget | undefined) => void;
   property: SpaceStyleProperty;
   isAltPreviewed: boolean;
-  getActiveProperties: (modifiers?: Modifiers) => CssProperty[];
+  activeProperties: CssProperty[];
   scrubStatus: ReturnType<typeof useScrub> & { readonly: boolean };
 }) => {
   const styleDecl = useComputedStyleDecl(property);
@@ -129,7 +99,7 @@ const Cell = ({
         value={finalValue}
         isOpen={scrubStatus.readonly ? false : isPopoverOpen}
         property={property}
-        getActiveProperties={getActiveProperties}
+        activeProperties={activeProperties}
         onClose={onPopoverClose}
       />
       <ValueText
@@ -165,7 +135,6 @@ export const Section = () => {
   const scrubStatus = useScrub({
     value: styleValue?.usedValue,
     target: styleValue?.cascadedValue.type === "unit" ? hoverTarget : undefined,
-    getModifiersGroup: getSpaceModifiersGroup,
     onChange: publishScrubValues,
   });
 
@@ -177,7 +146,7 @@ export const Section = () => {
   const handleOpenProperty = (property: undefined | SpaceStyleProperty) => {
     setOpenProperty(property);
     setActivePopoverProperties(
-      property ? getSpaceModifiersGroup(property, modifiers) : undefined
+      property ? getModifierProperties(property, modifiers) : undefined
     );
   };
 
@@ -188,8 +157,6 @@ export const Section = () => {
     movementMap: movementMapSpace,
   });
 
-  // by deafult highlight hovered or scrubbed properties
-  // if popover is open, highlight its property and hovered properties
   const activeProperties: CssProperty[] = [
     ...(activePopoverProperties ?? scrubStatus.properties),
   ];
@@ -197,12 +164,6 @@ export const Section = () => {
   if (keyboardNavigation.isActive) {
     activeProperties.push(keyboardNavigation.activeProperty);
   }
-
-  const getActiveProperties = (modifiers?: Modifiers) => {
-    return modifiers && openProperty
-      ? getSpaceModifiersGroup(openProperty, modifiers)
-      : activeProperties;
-  };
 
   const handleHover = (target: HoverTarget | undefined) => {
     setHoverTarget(target);
@@ -220,33 +181,22 @@ export const Section = () => {
           disabled={readonly}
           ref={layoutRef}
           onClick={(event) => {
-            const property = hoverTarget?.property;
-            const styleValueSource = styleValue?.source.name;
-
-            if (
-              readonly === false &&
-              property &&
-              // reset when the value is set and after try to edit two sides
-              (styleValueSource === "local" ||
-                styleValueSource === "overwritten")
-            ) {
-              if (event.shiftKey && event.altKey) {
-                const properties = getSpaceModifiersGroup(property, {
-                  shiftKey: true,
-                  altKey: false,
-                });
-                const batch = createBatchUpdate();
-                for (const property of properties) {
-                  batch.deleteProperty(property);
-                }
-                batch.publish();
-                return;
-              }
-              if (event.altKey) {
-                return;
-              }
-            }
             if (readonly) {
+              return;
+            }
+            const property = hoverTarget?.property;
+            const source = styleValue?.source.name;
+            if (
+              event.altKey &&
+              property &&
+              (source === "local" || source === "overwritten")
+            ) {
+              if (event.shiftKey) {
+                updateProperties(
+                  getModifierProperties(property, event),
+                  undefined
+                );
+              }
               return;
             }
             handleOpenProperty(property);
@@ -276,7 +226,7 @@ export const Section = () => {
               isAltPreviewed={
                 isAltPressed && hoverTarget?.property === property
               }
-              getActiveProperties={getActiveProperties}
+              activeProperties={activeProperties}
               scrubStatus={{
                 ...scrubStatus,
                 readonly,

@@ -1,3 +1,4 @@
+import { $ephemeralStyles } from "~/canvas/stores";
 import { enableMapSet } from "immer";
 import { describe, expect, test } from "vitest";
 import { registerContainers, serverSyncStore } from "~/shared/sync/sync-stores";
@@ -20,6 +21,7 @@ import {
 } from "~/shared/sync/data-stores";
 import { $selectedPageId, selectInstance } from "~/shared/nano-states";
 import {
+  updateProperties,
   createBatchUpdate,
   deleteProperty,
   setProperty,
@@ -206,6 +208,25 @@ describe("use-style-data", () => {
         state: undefined,
       },
     ]);
+  });
+
+  test("previews, saves and resets a group of sides together", () => {
+    setupSelection({ id: "token1", type: "token", name: "Primary" });
+    const sides = ["left", "right"] as const;
+    const value = { type: "unit", value: 12, unit: "px" } as const;
+    updateProperties(sides, value, { isEphemeral: true });
+    expect($ephemeralStyles.get().map((style) => style.property)).toEqual(
+      sides
+    );
+    expect($styles.get().size).toBe(0);
+    updateProperties(sides, value);
+    expect($ephemeralStyles.get()).toEqual([]);
+    const saved = Array.from($styles.get().values());
+    expect(saved.map((style) => style.property)).toEqual(sides);
+    updateProperties(sides, undefined);
+    expect($styles.get().size).toBe(0);
+    serverSyncStore.undo();
+    expect(Array.from($styles.get().values())).toEqual(saved);
   });
 
   test("commits mixed batch updates in one undoable transaction", () => {

@@ -7,7 +7,6 @@ import {
   Text,
   theme,
 } from "@webstudio-is/design-system";
-import type { CssProperty } from "@webstudio-is/css-engine";
 
 const Cell = ({ label = "auto" }: { label?: string }) => (
   <Text variant={"spaceSectionValueText"}>{label}</Text>
@@ -20,7 +19,7 @@ export const InsetLayout = () => (
       <Grid css={{ height: theme.spacing[18] }}>
         <InsetLayoutComponent
           renderCell={() => <Cell />}
-          getActiveProperties={() => []}
+          activeProperties={[]}
           onHover={() => {}}
         />
       </Grid>
@@ -31,7 +30,7 @@ export const InsetLayout = () => (
           renderCell={(property) => (
             <Cell label={property === "top" ? "10px" : "auto"} />
           )}
-          getActiveProperties={() => ["top"] as CssProperty[]}
+          activeProperties={["top"]}
           onHover={() => {}}
         />
       </Grid>
@@ -48,7 +47,7 @@ export const InsetLayout = () => (
             }
             return <Cell />;
           }}
-          getActiveProperties={() => ["left", "right"] as CssProperty[]}
+          activeProperties={["left", "right"]}
           onHover={() => {}}
         />
       </Grid>
@@ -65,9 +64,7 @@ export const InsetLayout = () => (
             };
             return <Cell label={values[property] ?? "auto"} />;
           }}
-          getActiveProperties={() =>
-            ["top", "right", "bottom", "left"] as CssProperty[]
-          }
+          activeProperties={["top", "right", "bottom", "left"]}
           onHover={() => {}}
         />
       </Grid>
@@ -82,7 +79,7 @@ export const InsetLayout = () => (
             };
             return <Cell label={values[property] ?? "auto"} />;
           }}
-          getActiveProperties={() => ["top", "right"] as CssProperty[]}
+          activeProperties={["top", "right"]}
           onHover={() => {}}
         />
       </Grid>
@@ -98,9 +95,7 @@ export const InsetLayout = () => (
             };
             return <Cell label={values[property] ?? "auto"} />;
           }}
-          getActiveProperties={() =>
-            ["top", "right", "bottom"] as CssProperty[]
-          }
+          activeProperties={["top", "right", "bottom"]}
           onHover={() => {}}
         />
       </Grid>

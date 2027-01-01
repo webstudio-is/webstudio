@@ -19,7 +19,6 @@ test.each([
     useScrub({
       target,
       value: { type: "unit", value: 12, unit },
-      getModifiersGroup: (property) => [property],
       onChange,
     });
     return null;

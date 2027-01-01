@@ -61,15 +61,6 @@ export const publishStyleUpdates = (
   updates: StyleUpdate[],
   options: StyleUpdateOptions = { isEphemeral: false }
 ) => {
-  const type = options.isEphemeral ? "preview" : "update";
-  publishUpdates(type, updates, options);
-};
-
-const publishUpdates = (
-  type: "update" | "preview",
-  updates: StyleUpdate[],
-  options: StyleUpdateOptions
-) => {
   if (updates.length === 0) {
     return;
   }
@@ -89,7 +80,7 @@ const publishUpdates = (
   }
 
   if (isStyleSourceLocked(selectedStyleSource)) {
-    if (type === "preview") {
+    if (options.isEphemeral) {
       $ephemeralStyles.set([]);
     }
     return;
@@ -108,7 +99,7 @@ const publishUpdates = (
     };
   };
 
-  if (type === "preview") {
+  if (options.isEphemeral) {
     const ephemeralStyles: ReturnType<typeof $ephemeralStyles.get> = [];
     for (const update of updates) {
       if (update.operation === "set") {
@@ -196,70 +187,52 @@ const publishUpdates = (
   executeRuntimeMutationSequence(operations);
 };
 
-export const setProperty: SetProperty = (property) => {
-  return (value, options: StyleUpdateOptions = { isEphemeral: false }) => {
-    if (value.type !== "invalid") {
-      const updates = [{ operation: "set" as const, property, value }];
-      const type = options.isEphemeral ? "preview" : "update";
-      publishUpdates(type, updates, options);
-    }
-  };
-};
-
-export const deleteProperty = (
-  property: CssProperty,
-  options: StyleUpdateOptions = { isEphemeral: false }
+export const updateProperties = (
+  properties: readonly CssProperty[],
+  value: StyleValue | undefined,
+  options?: StyleUpdateOptions
 ) => {
-  const updates = [{ operation: "delete" as const, property }];
-  const type = options.isEphemeral ? "preview" : "update";
-  publishUpdates(type, updates, options);
+  const batch = createBatchUpdate();
+  for (const property of properties) {
+    if (value === undefined) {
+      batch.deleteProperty(property);
+    } else {
+      batch.setProperty(property)(value);
+    }
+  }
+  batch.publish(options);
 };
 
-export const createBatchUpdate = () => {
-  let updates: StyleUpdate[] = [];
+export const setProperty: SetProperty = (property) => (value, options) =>
+  updateProperties([property], value, options);
 
-  const setProperty = (
-    property: CssProperty,
-    options?: { stateless?: boolean }
-  ) => {
-    const setValue = (value: StyleValue) => {
-      if (value.type === "invalid") {
-        return;
+export const deleteProperty: DeleteProperty = (property, options) =>
+  updateProperties([property], undefined, options);
+
+export const createBatchUpdate: CreateBatchUpdate = () => {
+  let updates: StyleUpdate[] = [];
+  return {
+    setProperty: (property, options) => (value) => {
+      if (value.type !== "invalid") {
+        updates.push({
+          operation: "set",
+          property,
+          value,
+          stateless: options?.stateless,
+        });
       }
+    },
+    deleteProperty(property, options) {
       updates.push({
-        operation: "set",
+        operation: "delete",
         property,
-        value,
         stateless: options?.stateless,
       });
-    };
-    return setValue;
-  };
-
-  const deleteProperty = (
-    property: CssProperty,
-    options?: { stateless?: boolean }
-  ) => {
-    updates.push({
-      operation: "delete",
-      property,
-      stateless: options?.stateless,
-    });
-  };
-
-  const publish = (options: StyleUpdateOptions = { isEphemeral: false }) => {
-    if (!updates.length) {
-      return;
-    }
-    const type = options.isEphemeral ? "preview" : "update";
-    publishUpdates(type, updates, options);
-    updates = [];
-  };
-
-  return {
-    setProperty,
-    deleteProperty,
-    publish,
+    },
+    publish(options) {
+      publishStyleUpdates(updates, options);
+      updates = [];
+    },
   };
 };
 

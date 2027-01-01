@@ -9,6 +9,7 @@ import {
   getScrubValue,
   unitSteps,
 } from "../../shared/scrub-utils";
+import { getModifierProperties } from "./input-popover-utils";
 import { useModifierKeys } from "../../shared/modifier-keys";
 import { useReadonly } from "../../shared/readonly";
 import {
@@ -16,7 +17,9 @@ import {
   type StyleUpdateOptions,
 } from "../../shared/use-style-data";
 
-type ScrubValues<P extends CssProperty> = Partial<Record<P, StyleValue>>;
+type ScrubValues<P extends CssProperty = CssProperty> = Partial<
+  Record<P, StyleValue>
+>;
 
 export const publishScrubValues = <P extends CssProperty>(
   values: ScrubValues<P>,
@@ -32,23 +35,19 @@ export const publishScrubValues = <P extends CssProperty>(
   batch.publish(options);
 };
 
-type HoverTarget<P> = {
-  property: P;
+type HoverTarget = {
+  property: CssProperty;
   element: HTMLElement | SVGElement;
 };
 
-export const useScrub = <P extends CssProperty>(props: {
+export const useScrub = (props: {
   value?: StyleValue;
-  target: HoverTarget<P> | undefined;
-  getModifiersGroup: (
-    property: P,
-    modifiers: { shiftKey: boolean; altKey: boolean }
-  ) => ReadonlyArray<P>;
-  onChange: (values: ScrubValues<P>, options: StyleUpdateOptions) => void;
+  target: HoverTarget | undefined;
+  onChange: (values: ScrubValues, options: StyleUpdateOptions) => void;
 }) => {
   const readonly = useReadonly();
   // we want to hold on to the target while scrub is active even if hover changes
-  const [activeTarget, setActiveTarget] = useState<HoverTarget<P>>();
+  const [activeTarget, setActiveTarget] = useState<HoverTarget>();
   const finalTarget = readonly ? undefined : (activeTarget ?? props.target);
 
   const modifiers = useModifierKeys();
@@ -56,10 +55,10 @@ export const useScrub = <P extends CssProperty>(props: {
   const properties =
     finalTarget === undefined
       ? []
-      : props.getModifiersGroup(finalTarget.property, modifiers);
+      : getModifierProperties(finalTarget.property, modifiers);
 
   // Keep all sides touched during this drag if modifier keys change.
-  const [values, setValues] = useState<ScrubValues<P>>({});
+  const [values, setValues] = useState<ScrubValues>({});
 
   // we need these in useEffect, but don't want as dependencies
   const nonDependencies = useRef({ props, values, properties });

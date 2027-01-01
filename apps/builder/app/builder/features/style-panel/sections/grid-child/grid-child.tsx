@@ -27,6 +27,7 @@ import {
   useParentComputedValue,
 } from "../../shared/model";
 import {
+  updateProperties,
   createBatchUpdate,
   deleteProperty,
   resetEphemeralStyles,
@@ -386,18 +387,17 @@ const SpanInput = ({ axis }: { axis: "column" | "row" }) => {
     styleValue: StyleValue | undefined,
     isEphemeral: boolean
   ) => {
-    const batch = createBatchUpdate();
-    if (styleValue === undefined) {
-      batch.deleteProperty(startProperty);
-      batch.deleteProperty(property);
-    } else if (styleValue.type === "unit" && styleValue.unit === "number") {
-      const spanValue = createSpanValue(styleValue.value);
-      batch.setProperty(startProperty)(spanValue);
-      batch.setProperty(property)(spanValue);
-    } else {
+    if (
+      styleValue !== undefined &&
+      (styleValue.type !== "unit" || styleValue.unit !== "number")
+    ) {
       return;
     }
-    batch.publish({ isEphemeral });
+    updateProperties(
+      [startProperty, property],
+      styleValue && createSpanValue(styleValue.value),
+      { isEphemeral }
+    );
   };
 
   return (
