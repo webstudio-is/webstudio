@@ -193,8 +193,12 @@ test.each([
       name: label,
       exact: true,
     });
-    expect(item.element().getAttribute("aria-checked")).toBe("true");
-    await act(async () => item.click());
+    const option = item.element() as HTMLElement;
+    expect(option.getAttribute("aria-checked")).toBe("true");
+    act(() => option.focus());
+    expect(document.activeElement).toBe(option);
+    await act(async () => userEvent.keyboard("{Enter}"));
+    await expect.poll(() => option.isConnected).toBe(false);
     expect($styles.get()).toBe(styles);
   }
 );
