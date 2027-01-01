@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { useStore } from "@nanostores/react";
 import {
   Box,
@@ -260,6 +260,66 @@ export const StyleManagerDialog = () => {
   ) : null;
 };
 
+// Bulk selection only changes row checkboxes. Keep the CSS editors mounted
+// without rerendering their comboboxes and labels on every selection change.
+const DeclarationEditor = memo(function DeclarationEditor({
+  entry,
+  resolvedPreview,
+  suggestedType,
+  availableVariableOptions,
+  updateDeclaration,
+  resetDeclarations,
+}: {
+  entry: ResolvedStyleManagerEntry;
+  resolvedPreview: StyleValue | undefined;
+  suggestedType: CssVariableType | undefined;
+  availableVariableOptions: ReturnType<typeof buildAvailableVariableOptions>;
+  updateDeclaration: (input: { property: string; value: StyleValue }) => void;
+  resetDeclarations: (properties: readonly string[]) => void;
+}) {
+  return (
+    <>
+      <ResettableLabel
+        color={entry.sourceColor}
+        onReset={
+          entry.exactDecl !== undefined
+            ? () => resetDeclarations([entry.property])
+            : undefined
+        }
+        content={
+          <Flex direction="column" gap="1">
+            <Text variant="monoBold">{entry.property}</Text>
+            <Text variant="mono" color="moreSubtle">
+              {toValue(entry.value)}
+            </Text>
+            <Text color="subtle">{entry.originLabel}</Text>
+          </Flex>
+        }
+      >
+        {entry.property}
+      </ResettableLabel>
+      <StyleManagerValueControl
+        property={entry.property}
+        type={entry.type}
+        value={entry.value}
+        computedValue={resolvedPreview}
+        colorPreview={
+          suggestedType === "color" && resolvedPreview
+            ? toValue(resolvedPreview)
+            : undefined
+        }
+        styleSource={entry.sourceColor}
+        aria-label={`Value for ${entry.property}`}
+        getOptions={() => availableVariableOptions}
+        onChangeComplete={(nextValue) =>
+          updateDeclaration({ property: entry.property, value: nextValue })
+        }
+        onReset={() => resetDeclarations([entry.property])}
+      />
+    </>
+  );
+});
+
 const OpenStyleManagerDialog = () => {
   const settings = useStore($styleManagerSettings);
   const modes = useStore($styleManagerModes);
@@ -504,63 +564,71 @@ const OpenStyleManagerDialog = () => {
       entry.exactDecl !== undefined && selectedDeclarations.has(entry.property)
   );
 
-  const updateDeclaration = ({
-    property,
-    value,
-    type,
-    groupId,
-  }: {
-    property: string;
-    value: StyleValue | string;
-    type?: CssVariableType | null;
-    groupId?: string;
-  }) => {
-    try {
-      const operations: RuntimeMutationOperation[] = [
-        {
-          id: "styleManager.setDeclaration",
-          input: {
+  const updateDeclaration = useCallback(
+    ({
+      property,
+      value,
+      type,
+      groupId,
+    }: {
+      property: string;
+      value: StyleValue | string;
+      type?: CssVariableType | null;
+      groupId?: string;
+    }) => {
+      try {
+        const operations: RuntimeMutationOperation[] = [
+          {
+            id: "styleManager.setDeclaration",
+            input: {
+              styleSourceId: activeSourceId,
+              property,
+              value,
+              breakpoint: selectedBreakpoint?.id,
+              state: selectedState || undefined,
+              modeIds: selectedModeIds.length > 0 ? selectedModeIds : undefined,
+              ...(type !== undefined ? { type } : {}),
+            },
+          },
+        ];
+        if (groupId !== undefined) {
+          operations.push({
+            id: "styleManager.updateVariableGroup",
+            input: { groupId, addVariables: [hyphenateProperty(property)] },
+          });
+        }
+        return executeRuntimeMutationSequence(operations);
+      } catch (error) {
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : "Could not update declaration."
+        );
+      }
+    },
+    [activeSourceId, selectedBreakpoint?.id, selectedState, selectedModeIds]
+  );
+
+  const resetDeclarations = useCallback(
+    (properties: readonly string[]) => {
+      if (properties.length === 0) {
+        return;
+      }
+      executeRuntimeMutation({
+        id: "styleManager.deleteDeclarations",
+        input: {
+          declarations: properties.map((property) => ({
             styleSourceId: activeSourceId,
             property,
-            value,
             breakpoint: selectedBreakpoint?.id,
             state: selectedState || undefined,
             modeIds: selectedModeIds.length > 0 ? selectedModeIds : undefined,
-            ...(type !== undefined ? { type } : {}),
-          },
+          })),
         },
-      ];
-      if (groupId !== undefined) {
-        operations.push({
-          id: "styleManager.updateVariableGroup",
-          input: { groupId, addVariables: [hyphenateProperty(property)] },
-        });
-      }
-      return executeRuntimeMutationSequence(operations);
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Could not update declaration."
-      );
-    }
-  };
-
-  const resetDeclarations = (properties: readonly string[]) => {
-    if (properties.length === 0) {
-      return;
-    }
-    executeRuntimeMutation({
-      id: "styleManager.deleteDeclarations",
-      input: {
-        declarations: properties.map((property) => ({
-          styleSourceId: activeSourceId,
-          property,
-          breakpoint: selectedBreakpoint?.id,
-          state: selectedState || undefined,
-          modeIds: selectedModeIds.length > 0 ? selectedModeIds : undefined,
-        })),
-      },
-    });
-  };
+      });
+    },
+    [activeSourceId, selectedBreakpoint?.id, selectedState, selectedModeIds]
+  );
 
   const setVariableType = (
     entry: ResolvedStyleManagerEntry,
@@ -899,42 +967,13 @@ const OpenStyleManagerDialog = () => {
         >
           <DragHandleIcon />
         </Box>
-        <ResettableLabel
-          color={entry.sourceColor}
-          onReset={
-            entry.exactDecl !== undefined
-              ? () => resetDeclarations([entry.property])
-              : undefined
-          }
-          content={
-            <Flex direction="column" gap="1">
-              <Text variant="monoBold">{entry.property}</Text>
-              <Text variant="mono" color="moreSubtle">
-                {toValue(entry.value)}
-              </Text>
-              <Text color="subtle">{entry.originLabel}</Text>
-            </Flex>
-          }
-        >
-          {entry.property}
-        </ResettableLabel>
-        <StyleManagerValueControl
-          property={entry.property}
-          type={entry.type}
-          value={entry.value}
-          computedValue={resolvedPreview}
-          colorPreview={
-            suggestedType === "color" && resolvedPreview
-              ? toValue(resolvedPreview)
-              : undefined
-          }
-          styleSource={entry.sourceColor}
-          aria-label={`Value for ${entry.property}`}
-          getOptions={() => availableVariableOptions}
-          onChangeComplete={(nextValue) =>
-            updateDeclaration({ property: entry.property, value: nextValue })
-          }
-          onReset={() => resetDeclarations([entry.property])}
+        <DeclarationEditor
+          entry={entry}
+          resolvedPreview={resolvedPreview}
+          suggestedType={suggestedType}
+          availableVariableOptions={availableVariableOptions}
+          updateDeclaration={updateDeclaration}
+          resetDeclarations={resetDeclarations}
         />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

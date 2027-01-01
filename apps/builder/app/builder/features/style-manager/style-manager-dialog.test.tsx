@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { page, userEvent } from "@vitest/browser/context";
 import { beforeAll, beforeEach, expect, test } from "vitest";
+import { createDefaultPages } from "@webstudio-is/project-build";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import "@webstudio-is/design-system/global.css";
 import {
@@ -13,14 +14,17 @@ import {
 import {
   $isStyleManagerOpen,
   $selectedBreakpointId,
+  $selectedModeIds,
 } from "~/shared/nano-states";
 import {
   $breakpoints,
+  $pages,
   $projectSettings,
   $styles,
   $styleSourceSelections,
   $styleSources,
 } from "~/shared/sync/data-stores";
+import { registerContainers } from "~/shared/sync/sync-stores";
 import { StyleManagerDialog } from "./style-manager-dialog";
 
 const gapDeclarations = (length: number): StyleDecl[] =>
@@ -33,12 +37,14 @@ const gapDeclarations = (length: number): StyleDecl[] =>
   }));
 
 beforeAll(async () => {
+  registerContainers();
   // Vitest's 414px default leaves only 86px beside the Builder sidebar.
   await page.viewport(1200, 820);
 });
 
 beforeEach(async () => {
   const breakpointId = $selectedBreakpointId.get();
+  const modeIds = $selectedModeIds.get();
   $selectedBreakpointId.set("base");
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -48,6 +54,8 @@ beforeEach(async () => {
   const selections = $styleSourceSelections.get();
   const styles = $styles.get();
   const settings = $projectSettings.get();
+  const pages = $pages.get();
+  $pages.set(createDefaultPages({ rootInstanceId: "body" }));
   const declarations = gapDeclarations(1);
   declarations.push({
     styleSourceId: "local",
@@ -95,11 +103,13 @@ beforeEach(async () => {
     container.remove();
     $isStyleManagerOpen.set(false);
     $styles.set(styles);
+    $pages.set(pages);
     $projectSettings.set(settings);
     $styleSources.set(sources);
     $styleSourceSelections.set(selections);
     $breakpoints.set(breakpoints);
     $selectedBreakpointId.set(breakpointId);
+    $selectedModeIds.set(modeIds);
   };
 });
 
@@ -108,7 +118,7 @@ const checkbox = (label: string) =>
     `[role="dialog"] [role="checkbox"][aria-label="${label}"]`
   )!;
 
-test("long sections stay in order and each list reveals all checkboxes during selection", async () => {
+test("scrolling past a long Variables section reveals the Properties rows", () => {
   act(() => {
     const styles = new Map($styles.get());
     for (const declaration of gapDeclarations(40)) {
@@ -120,7 +130,10 @@ test("long sections stay in order and each list reveals all checkboxes during se
     '[role="dialog"] [role="checkbox"][aria-label^="--gap-"]'
   );
   expect(variables.length).toBe(40);
+  act(() => variables[0].click());
   const last = variables[variables.length - 1];
+  expect(getComputedStyle(last).opacity).toBe("1");
+  expect(checkbox("Select all").getAttribute("aria-checked")).toBe("mixed");
   const property = checkbox("display");
   const verifyLayout = () =>
     expect(property.getBoundingClientRect().top).toBeGreaterThan(
@@ -152,6 +165,122 @@ test("long sections stay in order and each list reveals all checkboxes during se
       )
     )
   ).toBe(true);
+});
+
+test("selection skips unchanged CSS editors while conditions and value edits update them", () => {
+  let reads = 0;
+  const base: StyleDecl = {
+    ...gapDeclarations(1)[0],
+    value: {
+      type: "unit",
+      unit: "px",
+      get value() {
+        reads++;
+        return 11;
+      },
+    },
+  };
+  const mobile: StyleDecl = {
+    ...base,
+    breakpointId: "mobile",
+    value: { type: "unit", unit: "px", value: 22 },
+  };
+  const compact: StyleDecl = {
+    ...mobile,
+    modes: ["compact"],
+    value: { type: "unit", unit: "px", value: 33 },
+  };
+  act(() => {
+    $projectSettings.set({
+      meta: {},
+      compiler: {},
+      styleManager: {
+        collections: [],
+        variableGroups: [],
+        modes: [{ id: "compact", name: "density", value: "compact" }],
+        siteModeIds: [],
+      },
+    });
+    $styles.set(
+      new Map(
+        [base, mobile, compact].map((decl) => [getStyleDeclKey(decl), decl])
+      )
+    );
+  });
+  const value = () =>
+    Number.parseFloat(
+      document.querySelector<HTMLInputElement>(
+        'input[aria-label="Value for --gap-0"]'
+      )!.value
+    );
+  expect(value()).toBe(11);
+  const initialReads = reads;
+  expect(initialReads).toBeGreaterThan(0);
+  act(() => checkbox("--gap-0").click());
+  act(() => checkbox("Select token A").click());
+  expect(reads).toBe(initialReads);
+  act(() => {
+    $selectedBreakpointId.set("mobile");
+  });
+  expect(value()).toBe(22);
+  act(() => {
+    $selectedModeIds.set(["compact"]);
+  });
+  expect(value()).toBe(33);
+  act(() => {
+    $styles.set(
+      new Map($styles.get()).set(getStyleDeclKey(compact), {
+        ...compact,
+        value: { type: "unit", unit: "px", value: 44 },
+      })
+    );
+  });
+  expect(value()).toBe(44);
+});
+
+test("editing and resetting a token state leaves the root and token default intact", async () => {
+  const token: StyleDecl = {
+    ...gapDeclarations(1)[0],
+    styleSourceId: "a",
+    value: { type: "unit", unit: "px", value: 12 },
+  };
+  const original = new Map($styles.get()).set(getStyleDeclKey(token), token);
+  act(() => {
+    $styles.set(original);
+  });
+  const input = () =>
+    document.querySelector<HTMLInputElement>(
+      'input[aria-label="Value for --gap-0"]'
+    )!;
+  expect(input().value).toBe("0");
+  await act(async () =>
+    page.getByRole("button", { name: "A", exact: true }).click()
+  );
+  expect(input().value).toBe("12");
+  await act(async () =>
+    userEvent.fill(
+      document.querySelector<HTMLInputElement>(
+        'input[aria-label="Custom state selector"]'
+      )!,
+      ":hover"
+    )
+  );
+  await act(async () => userEvent.keyboard("{Enter}"));
+  await act(async () => userEvent.fill(input(), "24"));
+  await act(async () => userEvent.keyboard("{Enter}"));
+  const key = getStyleDeclKey({ ...token, state: ":hover" });
+  expect($styles.get().get(key)?.value).toEqual({
+    type: "unit",
+    unit: "px",
+    value: 24,
+  });
+  await act(async () => userEvent.fill(input(), ""));
+  await act(async () => userEvent.keyboard("{Backspace}"));
+  expect($styles.get()).toEqual(original);
+  expect(input().value).toBe("12");
+});
+
+test("untyped colors display a swatch without a persistent suggestion", () => {
   const accentRow = checkbox("--accent").parentElement!;
   expect(
     Array.from(accentRow.querySelectorAll("span")).some(
@@ -159,9 +288,12 @@ test("long sections stay in order and each list reveals all checkboxes during se
     )
   ).toBe(true);
   expect(accentRow.textContent).not.toContain("Suggested:");
+});
+
+test("each list reveals all checkboxes and tracks partial selection", () => {
   for (const [first, other, master] of [
     ["Select token A", "Select token B", "Select all tokens"],
-    ["--gap-0", "--gap-1", "Select all"],
+    ["--gap-0", "--accent", "Select all"],
   ]) {
     act(() => checkbox(first).click());
     expect(checkbox(first).getAttribute("aria-checked")).toBe("true");
@@ -173,6 +305,9 @@ test("long sections stay in order and each list reveals all checkboxes during se
     act(() => checkbox(master).click());
     expect(checkbox(master).getAttribute("aria-checked")).toBe("false");
   }
+});
+
+test("token search keeps the active token accessible outside search results", async () => {
   const tokenButton = () =>
     Array.from(
       document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')
