@@ -273,3 +273,29 @@ export const resolveVariablePreviewValue = (
   }
   return resolveVariablePreviewValue(target, variablesByProp, visited);
 };
+
+export const getSelectionState = (
+  ids: readonly string[],
+  selected: ReadonlySet<string>
+) => {
+  if (!ids.some((id) => selected.has(id))) {
+    return false;
+  }
+  return ids.every((id) => selected.has(id)) ? true : "indeterminate";
+};
+
+export const resolveDeclarationDraft = (
+  draft: { name: string; variable: boolean },
+  entries: ReturnType<typeof resolveStyleSourceEntries>
+) => {
+  const name = draft.name.trim();
+  const property =
+    draft.variable && !name.startsWith("--")
+      ? `--${name}`
+      : hyphenateProperty(name);
+  const candidates = draft.variable ? entries.variables : entries.properties;
+  const duplicate = candidates.some(
+    (entry) => entry.property === property && entry.exactDecl !== undefined
+  );
+  return { property, duplicate };
+};

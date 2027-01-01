@@ -2073,11 +2073,9 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
         usedRuntimeHelpers.has("formatManagedFormErrors")
           ? 'import { formatManagedFormErrors } from "@webstudio-is/sdk";\n'
           : ""
-      }${importsString}${componentBuildSetupString}
-
-      ${
+      }${importsString}${componentBuildSetupString}${
         pagePath === "/" && styleManagerModes.length > 0
-          ? `if (typeof document !== "undefined") { registerModeRuntimeApi(); restorePersistedModes(${JSON.stringify(siteModeAttributes)}); }\n`
+          ? `\n\n      if (typeof document !== "undefined") { registerModeRuntimeApi(); restorePersistedModes(${JSON.stringify(siteModeAttributes)}); }`
           : ""
       }
 

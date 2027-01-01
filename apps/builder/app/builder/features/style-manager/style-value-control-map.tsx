@@ -9,6 +9,7 @@ import {
 } from "@webstudio-is/css-engine";
 import { keywordValues, parseCssValue } from "@webstudio-is/css-data";
 import {
+  ColorThumb,
   Combobox,
   Select,
   Text,
@@ -38,6 +39,7 @@ type StyleValueControlProps = {
   property?: CssProperty;
   value: StyleValue | undefined;
   computedValue?: StyleValue;
+  colorPreview?: string;
   styleSource?: StyleValueSourceColor;
   disabled?: boolean;
   id?: string;
@@ -135,6 +137,7 @@ const resolveCurrentColor = (
 const GenericStyleValueControl = ({
   property,
   defaultProperty = "--value",
+  colorPreview,
   value,
   styleSource = "default",
   disabled,
@@ -154,6 +157,7 @@ const GenericStyleValueControl = ({
   const effectiveProperty = property ?? defaultProperty;
   return (
     <CssValueInputContainer
+      prefix={colorPreview && <ColorThumb color={colorPreview} />}
       id={id}
       aria-label={ariaLabel}
       placeholder={placeholder}

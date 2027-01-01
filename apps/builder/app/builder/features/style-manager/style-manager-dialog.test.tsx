@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { act } from "react-dom/test-utils";
-import { expect, test } from "vitest";
+import { page, userEvent } from "@vitest/browser/context";
+import { beforeEach, expect, test } from "vitest";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import "@webstudio-is/design-system/global.css";
 import {
@@ -9,7 +10,10 @@ import {
   type StyleDecl,
   type StyleSource,
 } from "@webstudio-is/sdk";
-import { $isStyleManagerOpen } from "~/shared/nano-states";
+import {
+  $isStyleManagerOpen,
+  $selectedBreakpointId,
+} from "~/shared/nano-states";
 import {
   $breakpoints,
   $styles,
@@ -18,7 +22,9 @@ import {
 } from "~/shared/sync/data-stores";
 import { StyleManagerDialog } from "./style-manager-dialog";
 
-test("long sections stay in order and each list reveals all checkboxes during selection", async () => {
+beforeEach(async () => {
+  const breakpointId = $selectedBreakpointId.get();
+  $selectedBreakpointId.set("base");
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -31,14 +37,26 @@ test("long sections stay in order and each list reveals all checkboxes during se
     breakpointId: "base",
     property: `--gap-${index}` as const,
     value: { type: "unit", unit: "px", value: index },
+    type: "dimension",
   }));
+  declarations.push({
+    styleSourceId: "local",
+    breakpointId: "base",
+    property: "--accent",
+    value: { type: "unparsed", value: "#ff0000" },
+  });
   declarations.push({
     styleSourceId: "local",
     breakpointId: "base",
     property: "display",
     value: { type: "keyword", value: "grid" },
   });
-  $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+  $breakpoints.set(
+    new Map([
+      ["base", { id: "base", label: "Base" }],
+      ["mobile", { id: "mobile", label: "Mobile", maxWidth: 479 }],
+    ])
+  );
   $styleSources.set(
     new Map<string, StyleSource>([
       ["local", { type: "local", id: "local" }],
@@ -55,40 +73,14 @@ test("long sections stay in order and each list reveals all checkboxes during se
     new Map(declarations.map((decl) => [getStyleDeclKey(decl), decl]))
   );
   $isStyleManagerOpen.set(true);
-  try {
-    await act(async () =>
-      root.render(
-        <TooltipProvider>
-          <StyleManagerDialog />
-        </TooltipProvider>
-      )
-    );
-    const checkbox = (label: string) =>
-      document.querySelector<HTMLButtonElement>(
-        `[role="dialog"] [role="checkbox"][aria-label="${label}"]`
-      )!;
-    const variables = document.querySelectorAll<HTMLButtonElement>(
-      '[role="dialog"] [role="checkbox"][aria-label^="--gap-"]'
-    );
-    expect(variables.length).toBe(40);
-    const last = variables[variables.length - 1];
-    const property = checkbox("display");
-    const verifyLayout = () =>
-      expect(property.getBoundingClientRect().top).toBeGreaterThan(
-        last.getBoundingClientRect().bottom
-      );
-    verifyLayout();
-    property.scrollIntoView({ block: "end" });
-    verifyLayout();
-    for (const [first, other] of [
-      ["Select token A", "Select token B"],
-      ["--gap-0", "--gap-1"],
-    ]) {
-      act(() => checkbox(first).click());
-      expect(checkbox(first).getAttribute("aria-checked")).toBe("true");
-      expect(getComputedStyle(checkbox(other)).opacity).toBe("1");
-    }
-  } finally {
+  await act(async () =>
+    root.render(
+      <TooltipProvider>
+        <StyleManagerDialog />
+      </TooltipProvider>
+    )
+  );
+  return () => {
     act(() => root.unmount());
     container.remove();
     $isStyleManagerOpen.set(false);
@@ -96,5 +88,108 @@ test("long sections stay in order and each list reveals all checkboxes during se
     $styleSources.set(sources);
     $styleSourceSelections.set(selections);
     $breakpoints.set(breakpoints);
-  }
+    $selectedBreakpointId.set(breakpointId);
+  };
 });
+
+test("long sections stay in order and each list reveals all checkboxes during selection", async () => {
+  const checkbox = (label: string) =>
+    document.querySelector<HTMLButtonElement>(
+      `[role="dialog"] [role="checkbox"][aria-label="${label}"]`
+    )!;
+  const variables = document.querySelectorAll<HTMLButtonElement>(
+    '[role="dialog"] [role="checkbox"][aria-label^="--gap-"]'
+  );
+  expect(variables.length).toBe(40);
+  const last = variables[variables.length - 1];
+  const property = checkbox("display");
+  const verifyLayout = () =>
+    expect(property.getBoundingClientRect().top).toBeGreaterThan(
+      last.getBoundingClientRect().bottom
+    );
+  verifyLayout();
+  property.scrollIntoView({ block: "end" });
+  verifyLayout();
+  const accentRow = checkbox("--accent").parentElement!;
+  expect(
+    Array.from(accentRow.querySelectorAll("span")).some(
+      (span) => getComputedStyle(span).backgroundColor === "rgb(255, 0, 0)"
+    )
+  ).toBe(true);
+  expect(accentRow.textContent).not.toContain("Suggested:");
+  for (const [first, other, master] of [
+    ["Select token A", "Select token B", "Select all tokens"],
+    ["--gap-0", "--gap-1", "Select all"],
+  ]) {
+    act(() => checkbox(first).click());
+    expect(checkbox(first).getAttribute("aria-checked")).toBe("true");
+    expect(getComputedStyle(checkbox(other)).opacity).toBe("1");
+    expect(checkbox(master).getAttribute("aria-checked")).toBe("mixed");
+    act(() => checkbox(master).click());
+    expect(checkbox(other).getAttribute("aria-checked")).toBe("true");
+    expect(checkbox(master).getAttribute("aria-checked")).toBe("true");
+    act(() => checkbox(master).click());
+    expect(checkbox(master).getAttribute("aria-checked")).toBe("false");
+  }
+  const tokenButton = () =>
+    Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')
+    ).find((button) => button.textContent === "A")!;
+  act(() => tokenButton().click());
+  const search = document.querySelector<HTMLInputElement>(
+    'input[aria-label="All tokens"]'
+  )!;
+  await act(async () => userEvent.fill(search, "B"));
+  expect(checkbox("Select token A")).toBeNull();
+  expect(tokenButton()).toBeDefined();
+  act(() => tokenButton().click());
+  expect(search.value).toBe("");
+  expect(checkbox("Select token A")).not.toBeNull();
+});
+test("the add menu focuses the new declaration and Escape cancels only the draft", async () => {
+  await act(async () =>
+    page.getByRole("button", { name: "Create", exact: true }).click()
+  );
+  await act(async () =>
+    page.getByRole("menuitem", { name: "Add property" }).click()
+  );
+  const name = document.querySelector<HTMLInputElement>(
+    'input[aria-label="New property name"]'
+  )!;
+  expect(name).not.toBeNull();
+  await expect.poll(() => document.activeElement === name).toBe(true);
+  await act(async () => userEvent.fill(name, "display"));
+  expect(name.getAttribute("aria-invalid")).toBe("true");
+  await act(async () => userEvent.keyboard("{Escape}"));
+  expect(name.isConnected).toBe(false);
+  expect($isStyleManagerOpen.get()).toBe(true);
+  await act(async () => userEvent.keyboard("{Escape}"));
+  expect($isStyleManagerOpen.get()).toBe(false);
+});
+test.each([
+  ["--accent", "None"],
+  ["--gap-0", "Dimension"],
+])(
+  "reselecting the displayed type on inherited %s leaves no override",
+  async (property, label) => {
+    act(() => {
+      $selectedBreakpointId.set("mobile");
+    });
+    const styles = $styles.get();
+    await act(async () =>
+      page
+        .getByRole("button", { name: `More actions ${property}`, exact: true })
+        .click()
+    );
+    await act(async () =>
+      page.getByRole("menuitem", { name: "Type", exact: true }).click()
+    );
+    const item = page.getByRole("menuitemcheckbox", {
+      name: label,
+      exact: true,
+    });
+    expect(item.element().getAttribute("aria-checked")).toBe("true");
+    await act(async () => item.click());
+    expect($styles.get()).toBe(styles);
+  }
+);

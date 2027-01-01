@@ -20,6 +20,8 @@ import {
 } from "~/shared/nano-states/modes";
 import { $projectSettings } from "~/shared/sync/data-stores";
 import {
+  getSelectionState,
+  resolveDeclarationDraft,
   resolveStyleSourceEntries,
   resolveVariablePreviewValue,
 } from "./style-manager-state";
@@ -317,4 +319,59 @@ describe("Style Manager condition cascade and source cues", () => {
       )
     ).toBe("blue");
   });
+});
+
+test("select all reflects only the current results, including partial selections", () => {
+  const selected = new Set(["a", "hidden"]);
+  expect(getSelectionState([], selected)).toBe(false);
+  expect(getSelectionState(["b"], selected)).toBe(false);
+  expect(getSelectionState(["a", "b"], selected)).toBe("indeterminate");
+  expect(getSelectionState(["a"], selected)).toBe(true);
+});
+
+test("creating a declaration checks the full source but permits inherited overrides", () => {
+  const declarations: StyleDecl[] = [
+    {
+      styleSourceId: "card",
+      breakpointId: "base",
+      property: "backgroundColor",
+      value: { type: "keyword", value: "red" },
+    },
+    {
+      styleSourceId: "card",
+      breakpointId: "base",
+      property: "--Brand",
+      value: { type: "unparsed", value: "red" },
+    },
+  ];
+  const entries = (selectedBreakpointId: string) =>
+    resolveStyleSourceEntries({
+      styleSourceId: "card",
+      styles: new Map(
+        declarations.map((decl) => [getStyleDeclKey(decl), decl])
+      ),
+      styleSources: new Map(),
+      styleSourceSelections: new Map(),
+      breakpoints,
+      selectedBreakpointId,
+      selectedState: undefined,
+      selectedModeIds: [],
+      modes,
+    });
+  for (const [name, variable, property] of [
+    [" backgroundColor ", false, "background-color"],
+    ["background-color", false, "background-color"],
+    [" Brand ", true, "--Brand"],
+    ["--Brand", true, "--Brand"],
+  ] as const) {
+    expect(
+      resolveDeclarationDraft({ name, variable }, entries("base"))
+    ).toEqual({ property, duplicate: true });
+    expect(
+      resolveDeclarationDraft({ name, variable }, entries("mobile"))
+    ).toEqual({ property, duplicate: false });
+  }
+  expect(
+    resolveDeclarationDraft({ name: "brand", variable: true }, entries("base"))
+  ).toEqual({ property: "--brand", duplicate: false });
 });
