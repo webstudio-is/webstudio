@@ -318,8 +318,9 @@ export const getDeclarationSections = ({
   collapsedGroups: ReadonlySet<string>;
 }) => {
   const filter = query.trim().toLowerCase();
+  const searching = filter.length > 0;
   const matches = (entry: ResolvedStyleManagerEntry) =>
-    !filter ||
+    !searching ||
     entry.property.toLowerCase().includes(filter) ||
     toValue(entry.value).toLowerCase().includes(filter);
   const matching = [...entries.variables, ...entries.properties].filter(
@@ -341,10 +342,10 @@ export const getDeclarationSections = ({
       return {
         group,
         groupEntries,
-        isGroupOpen: !collapsedGroups.has(group.id),
+        isGroupOpen: searching || !collapsedGroups.has(group.id),
       };
     })
-    .filter((section) => !filter || section.groupEntries.length > 0);
+    .filter((section) => !searching || section.groupEntries.length > 0);
   const variables = entries.variables.filter((entry) =>
     ungrouped.has(entry.property)
   );
@@ -352,8 +353,8 @@ export const getDeclarationSections = ({
     ungrouped.has(entry.property)
   );
   const visibleEntries = [
-    ...(variablesOpen ? variables : []),
-    ...(propertiesOpen ? properties : []),
+    ...(searching || variablesOpen ? variables : []),
+    ...(searching || propertiesOpen ? properties : []),
     ...sections.flatMap((section) =>
       section.isGroupOpen ? section.groupEntries : []
     ),
@@ -363,6 +364,7 @@ export const getDeclarationSections = ({
     properties,
     sections,
     visibleEntries,
-    noResults: filter.length > 0 && matching.length === 0,
+    searching,
+    noResults: searching && matching.length === 0,
   };
 };

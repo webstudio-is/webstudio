@@ -223,10 +223,17 @@ test("collapsed sections and search remove hidden declarations from bulk actions
   const search = document.querySelector<HTMLInputElement>(
     'input[aria-label="Search..."]'
   )!;
+  await section("Variables");
+  expect(checkbox("--accent")).toBeNull();
   await act(async () => userEvent.fill(search, "accent"));
   expect(all().getAttribute("aria-checked")).toBe("false");
   act(() => all().click());
   expect(checkbox("--accent").getAttribute("aria-checked")).toBe("true");
+  await section("New CSS variable");
+  await section("Cancel");
+  await act(async () => userEvent.fill(search, ""));
+  expect(checkbox("--accent")).toBeNull();
+  expect(checkbox("display").getAttribute("aria-checked")).toBe("false");
   await act(async () => userEvent.fill(search, "nothing-matches"));
   expect(all()).toBeNull();
   expect(page.getByText("No results", { exact: true }).elements()).toHaveLength(
@@ -259,4 +266,44 @@ test("collapsed collections exclude hidden tokens from bulk deletion", async () 
   await toggle();
   await toggle();
   expect(checkbox("Select token A").getAttribute("aria-checked")).toBe("false");
+});
+
+test("canceling a draft in a search result preserves the collapsed group", async () => {
+  act(() => {
+    $projectSettings.set({
+      meta: {},
+      compiler: {},
+      styleManager: {
+        collections: [],
+        variableGroups: [
+          {
+            id: "brand",
+            name: "Brand",
+            styleSourceId: ROOT_INSTANCE_ID,
+            variables: ["--accent"],
+          },
+        ],
+        modes: [],
+        siteModeIds: [],
+      },
+    });
+  });
+  const click = (name: string) =>
+    act(async () => page.getByRole("button", { name, exact: true }).click());
+  const search = document.querySelector<HTMLInputElement>(
+    'input[aria-label="Search..."]'
+  )!;
+  await act(async () => page.getByText("Brand", { exact: true }).click());
+  expect(checkbox("--accent")).toBeNull();
+  await act(async () => userEvent.fill(search, "accent"));
+  expect(checkbox("--accent")).not.toBeNull();
+  await click("Create Brand");
+  await act(async () =>
+    page.getByRole("menuitem", { name: "Add property" }).click()
+  );
+  await click("Cancel");
+  await act(async () => userEvent.fill(search, ""));
+  expect(checkbox("--accent")).toBeNull();
+  await act(async () => page.getByText("Brand", { exact: true }).click());
+  expect(checkbox("--accent")).not.toBeNull();
 });

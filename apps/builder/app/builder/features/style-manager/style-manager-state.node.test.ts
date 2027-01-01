@@ -436,17 +436,17 @@ test("select all follows expanded sections, mixed groups and search results", ()
     sections({ groupOpen: true }).visibleEntries.map((entry) => entry.property)
   ).toEqual(["--brand", "color"]);
   expect(
-    sections({
-      propertiesOpen: true,
-      groupOpen: true,
-      query: " GRID ",
-    }).visibleEntries.map((entry) => entry.property)
+    sections({ query: " GRID " }).visibleEntries.map((entry) => entry.property)
   ).toEqual(["display"]);
   expect(
-    sections({ groupOpen: true, query: "brand" }).visibleEntries.map(
-      (entry) => entry.property
-    )
+    sections({ query: "brand" }).visibleEntries.map((entry) => entry.property)
   ).toEqual(["--brand"]);
+  expect(sections({ query: "brand" }).sections[0]?.isGroupOpen).toBe(true);
+  expect(
+    sections({ query: "red" }).visibleEntries.map((entry) => entry.property)
+  ).toEqual(["--gap", "--brand", "color"]);
+  expect(sections({ query: "  " }).visibleEntries).toEqual([]);
+  expect(sections({ query: "  " }).sections[0]?.isGroupOpen).toBe(false);
   expect(sections({ query: "brand" }).noResults).toBe(false);
   expect(sections({ query: "missing" }).noResults).toBe(true);
 });

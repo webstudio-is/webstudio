@@ -454,15 +454,21 @@ const OpenStyleManagerDialog = () => {
     setDeclarationQuery(query);
     setSelectedDeclarations(new Set());
   };
-  const { variables, properties, sections, visibleEntries, noResults } =
-    getDeclarationSections({
-      entries: resolvedEntries,
-      groups: sourceVariableGroups,
-      query: declarationQuery,
-      variablesOpen: variablesSectionOpen,
-      propertiesOpen: propertiesSectionOpen,
-      collapsedGroups: collapsedVariableGroupIds,
-    });
+  const {
+    variables,
+    properties,
+    sections,
+    visibleEntries,
+    searching,
+    noResults,
+  } = getDeclarationSections({
+    entries: resolvedEntries,
+    groups: sourceVariableGroups,
+    query: declarationQuery,
+    variablesOpen: variablesSectionOpen,
+    propertiesOpen: propertiesSectionOpen,
+    collapsedGroups: collapsedVariableGroupIds,
+  });
   const expandedTokens = new Set(
     settings.collections.flatMap((collection) =>
       openCollectionIds.has(collection.id) ? collection.tokenIds : []
@@ -685,6 +691,9 @@ const OpenStyleManagerDialog = () => {
 
   const beginDeclaration = (variable: boolean, groupId?: string) => {
     setDraft({ variable, groupId, name: variable ? "--" : "", value: "" });
+    if (searching) {
+      return;
+    }
     if (groupId !== undefined) {
       setCollapsedVariableGroupIds((prev) => {
         const next = new Set(prev);
@@ -1652,6 +1661,7 @@ const OpenStyleManagerDialog = () => {
               <Box css={{ flex: 1, overflowY: "auto", minWidth: 0 }}>
                 {/* Variables Section */}
                 <CollapsibleSectionRoot
+                  collapsible={!searching}
                   fullWidth
                   isOpen={variablesSectionOpen}
                   onOpenChange={setVariablesSectionOpen}
@@ -1663,7 +1673,9 @@ const OpenStyleManagerDialog = () => {
                             aria-label={STYLE_MANAGER_COPY.create.variableGroup}
                             prefix={<FolderIcon />}
                             onClick={() => {
-                              setVariablesSectionOpen(true);
+                              if (!searching) {
+                                setVariablesSectionOpen(true);
+                              }
                               setCreatingVarGroup((v) => !v);
                             }}
                           />
@@ -1692,6 +1704,7 @@ const OpenStyleManagerDialog = () => {
 
                 {/* Properties Section */}
                 <CollapsibleSectionRoot
+                  collapsible={!searching}
                   fullWidth
                   isOpen={propertiesSectionOpen}
                   onOpenChange={setPropertiesSectionOpen}
@@ -1740,30 +1753,34 @@ const OpenStyleManagerDialog = () => {
                             backgroundColor: cssVar("--background-secondary"),
                           }}
                         >
-                          <Button
-                            type="button"
-                            color="ghost"
-                            prefix={
-                              isGroupOpen ? (
-                                <ChevronDownIcon />
-                              ) : (
-                                <ChevronRightIcon />
-                              )
-                            }
-                            onClick={() => {
-                              setCollapsedVariableGroupIds((prev) => {
-                                const next = new Set(prev);
-                                if (next.has(group.id)) {
-                                  next.delete(group.id);
-                                } else {
-                                  next.add(group.id);
-                                }
-                                return next;
-                              });
-                            }}
-                          >
+                          {searching ? (
                             <Text variant="titles">{group.name}</Text>
-                          </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              color="ghost"
+                              prefix={
+                                isGroupOpen ? (
+                                  <ChevronDownIcon />
+                                ) : (
+                                  <ChevronRightIcon />
+                                )
+                              }
+                              onClick={() => {
+                                setCollapsedVariableGroupIds((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(group.id)) {
+                                    next.delete(group.id);
+                                  } else {
+                                    next.add(group.id);
+                                  }
+                                  return next;
+                                });
+                              }}
+                            >
+                              <Text variant="titles">{group.name}</Text>
+                            </Button>
+                          )}
                           <Flex align="center" gap="1">
                             {addDeclarationMenu(group)}
                             <IconButton
