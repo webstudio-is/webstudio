@@ -502,6 +502,7 @@ export const TreeNode = ({
   level,
   tabbable,
   isSelected,
+  scrollIntoViewOnSelect = true,
   isSelectedDescendant = false,
   isHighlighted,
   isExpanded,
@@ -517,6 +518,7 @@ export const TreeNode = ({
   level: number;
   tabbable?: boolean;
   isSelected: boolean;
+  scrollIntoViewOnSelect?: boolean;
   isSelectedDescendant?: boolean;
   isHighlighted?: boolean;
   isExpanded?: undefined | boolean;
@@ -537,14 +539,14 @@ export const TreeNode = ({
   });
   // scroll the selected button into view when selected from canvas.
   useEffect(() => {
-    if (isSelected) {
+    if (isSelected && scrollIntoViewOnSelect) {
       buttonRef.current?.scrollIntoView({
         // smooth behavior in both canvas and navigator confuses chrome
         behavior: "auto",
         block: "nearest",
       });
     }
-  }, [isSelected]);
+  }, [isSelected, scrollIntoViewOnSelect]);
   const handleKeydown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (
       event.target instanceof Node === false ||

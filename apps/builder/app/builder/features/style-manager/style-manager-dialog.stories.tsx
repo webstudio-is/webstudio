@@ -1,0 +1,141 @@
+import { useEffect } from "react";
+import type { WritableAtom } from "nanostores";
+import { TooltipProvider } from "@webstudio-is/design-system";
+import { createDefaultPages } from "@webstudio-is/project-build";
+import {
+  ROOT_INSTANCE_ID,
+  coreMetas,
+  getStyleDeclKey,
+  type StyleDecl,
+  type StyleSource,
+} from "@webstudio-is/sdk";
+import {
+  $isStyleManagerOpen,
+  $registeredComponentMetas,
+  $selectedBreakpointId,
+  $selectedPageId,
+} from "~/shared/nano-states";
+import {
+  $breakpoints,
+  $instances,
+  $pages,
+  $projectSettings,
+  $styleSourceSelections,
+  $styleSources,
+  $styles,
+} from "~/shared/sync/data-stores";
+import { registerContainers } from "~/shared/sync/sync-stores";
+import { StyleManagerDialog } from "./style-manager-dialog";
+
+export default { title: "Style Manager", component: StyleManagerDialog };
+
+const setForStory = <T,>(store: WritableAtom<T>, value: T) => {
+  const initial = store.get();
+  store.set(value);
+  return () => store.set(initial);
+};
+
+export const Sidebar = () => {
+  useEffect(() => {
+    registerContainers();
+    const declarations: StyleDecl[] = [
+      {
+        styleSourceId: "root-style",
+        breakpointId: "base",
+        property: "--space",
+        value: { type: "unit", value: 16, unit: "px" },
+      },
+      {
+        styleSourceId: "hero-style",
+        breakpointId: "base",
+        property: "display",
+        value: { type: "keyword", value: "grid" },
+      },
+    ];
+    const restore = [
+      setForStory(
+        $pages,
+        createDefaultPages({ rootInstanceId: "body", homePageId: "home" })
+      ),
+      setForStory($selectedPageId, "home"),
+      setForStory(
+        $registeredComponentMetas,
+        new Map(Object.entries(coreMetas))
+      ),
+      setForStory(
+        $instances,
+        new Map([
+          [
+            "body",
+            {
+              id: "body",
+              type: "instance",
+              component: "Body",
+              children: [{ type: "id", value: "hero" }],
+            },
+          ],
+          [
+            "hero",
+            {
+              id: "hero",
+              type: "instance",
+              component: "Box",
+              label: "Hero",
+              children: [],
+            },
+          ],
+        ])
+      ),
+      setForStory(
+        $breakpoints,
+        new Map([["base", { id: "base", label: "Base" }]])
+      ),
+      setForStory($selectedBreakpointId, "base"),
+      setForStory(
+        $styleSources,
+        new Map<string, StyleSource>([
+          ["root-style", { id: "root-style", type: "local" }],
+          ["hero-style", { id: "hero-style", type: "local" }],
+          ["surface", { id: "surface", type: "token", name: "Surface" }],
+          ["ink", { id: "ink", type: "token", name: "Ink" }],
+        ])
+      ),
+      setForStory(
+        $styleSourceSelections,
+        new Map([
+          [
+            ROOT_INSTANCE_ID,
+            { instanceId: ROOT_INSTANCE_ID, values: ["root-style"] },
+          ],
+          ["hero", { instanceId: "hero", values: ["hero-style"] }],
+        ])
+      ),
+      setForStory(
+        $styles,
+        new Map(
+          declarations.map((declaration) => [
+            getStyleDeclKey(declaration),
+            declaration,
+          ])
+        )
+      ),
+      setForStory($projectSettings, {
+        meta: {},
+        compiler: {},
+        styleManager: {
+          collections: [{ id: "brand", name: "Brand", tokenIds: ["ink"] }],
+          variableGroups: [],
+          modes: [],
+          siteModeIds: [],
+        },
+      }),
+      setForStory($isStyleManagerOpen, true),
+    ];
+    return () => restore.reverse().forEach((reset) => reset());
+  }, []);
+  return (
+    <TooltipProvider>
+      <StyleManagerDialog />
+    </TooltipProvider>
+  );
+};

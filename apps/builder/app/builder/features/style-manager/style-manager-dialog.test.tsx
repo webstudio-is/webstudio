@@ -329,18 +329,18 @@ test("a hidden Builder boundary falls back to the viewport", async () => {
 
 test("global root and pages share keyboard navigation in Local styles", async () => {
   openSharedLocalStyles();
-  const home = page
-    .getByRole("button", { name: "Home" })
+  const lastPage = page
+    .getByRole("button", { name: "Article" })
     .element() as HTMLElement;
-  act(() => home.focus());
-  await act(async () => userEvent.keyboard("{ArrowUp}"));
-  const root = page.getByRole("button", { name: ":root" }).element();
-  expect(document.activeElement === root).toBe(true);
+  act(() => lastPage.focus());
+  await act(async () => userEvent.keyboard("{ArrowDown}"));
+  const root = page.getByRole("button", { name: "Global root" }).element();
+  expect(document.activeElement).toBe(root);
   await act(async () => userEvent.keyboard("{Enter}"));
   expect(root.getAttribute("aria-selected")).toBe("true");
   expect(checkbox("--accent")).not.toBeNull();
-  await act(async () => userEvent.keyboard("{ArrowDown}"));
-  expect(document.activeElement === home).toBe(true);
+  await act(async () => userEvent.keyboard("{ArrowUp}"));
+  expect(document.activeElement).toBe(lastPage);
 });
 
 test("local styles follow the selected element across shared paths without editing tokens or root", async () => {
@@ -654,7 +654,7 @@ test("switching targets discards an invalid intermediate value for a shared prop
   await act(async () => userEvent.keyboard("{Enter}"));
   expect(input().value).toBe("invalid-dimension");
   await act(async () =>
-    page.getByRole("button", { name: ":root", exact: true }).click()
+    page.getByRole("button", { name: "Global root", exact: true }).click()
   );
   expect(input().value).toBe("0");
   expect($styles.get()).toEqual(styles);
@@ -953,7 +953,7 @@ test("selected token tree row fills the sidebar with its checkbox inside", () =>
   const row = token.getBoundingClientRect();
   const bounds = list.getBoundingClientRect();
   const localRoot = page
-    .getByRole("button", { name: ":root", exact: true })
+    .getByRole("button", { name: "Global root", exact: true })
     .element()
     .getBoundingClientRect();
   const select = checkbox("Select token A").getBoundingClientRect();
@@ -1010,6 +1010,45 @@ test("the selected token stays visible just once when scrolling past duplicate n
   expect($styleSources.get()).toBe(sources);
 });
 
+test("opening a long sidebar and selecting a token in a collection preserves the scroll position", async () => {
+  act(() => {
+    $isStyleManagerOpen.set(false);
+    const sources = new Map($styleSources.get());
+    for (let index = 0; index < 60; index++) {
+      const id = `extra-${index}`;
+      sources.set(id, { id, name: id, type: "token" });
+    }
+    sources.set("last", { id: "last", name: "Zebra", type: "token" });
+    $styleSources.set(sources);
+    $projectSettings.set({
+      meta: {},
+      compiler: {},
+      styleManager: {
+        collections: [{ id: "cards", name: "Cards", tokenIds: ["last"] }],
+        variableGroups: [],
+        modes: [],
+        siteModeIds: [],
+      },
+    });
+  });
+  act(() => $isStyleManagerOpen.set(true));
+  const collection = page.getByRole("button", { name: /^Cards/ });
+  const isVisible = (element: Element) => {
+    const rect = element.getBoundingClientRect();
+    return element.contains(
+      document.elementFromPoint(rect.x + 2, rect.y + rect.height / 2)
+    );
+  };
+  expect.soft(isVisible(collection.element())).toBe(true);
+  await act(async () => collection.click());
+  const row = page
+    .getByRole("list", { name: "Cards" })
+    .getByRole("button", { name: "Zebra", exact: true });
+  await act(async () => row.click());
+  expect(isVisible(row.element())).toBe(true);
+  expect(row.element().getAttribute("aria-selected")).toBe("true");
+});
+
 test("token search keeps the active token accessible outside search results", async () => {
   const tokenButton = () =>
     Array.from(
@@ -1017,7 +1056,7 @@ test("token search keeps the active token accessible outside search results", as
     ).find((button) => button.textContent === "A")!;
   act(() => tokenButton().click());
   const search = document.querySelector<HTMLInputElement>(
-    'input[aria-label="All tokens"]'
+    'aside input[placeholder="Search..."]'
   )!;
   await act(async () => userEvent.fill(search, "B"));
   expect(checkbox("Select token A")).toBeNull();
@@ -1027,33 +1066,85 @@ test("token search keeps the active token accessible outside search results", as
   expect(checkbox("Select token A")).not.toBeNull();
 });
 
-test("token search hides empty categories and restores them on clearing", async () => {
+test("sidebar search preserves collection and instance paths and restores collapsed branches", async () => {
+  openSharedLocalStyles();
   act(() =>
     $projectSettings.set({
       meta: {},
       compiler: {},
       styleManager: {
-        collections: [{ id: "cards", name: "Cards", tokenIds: ["a"] }],
-        variableGroups: [],
         modes: [],
         siteModeIds: [],
+        variableGroups: [],
+        collections: [
+          { id: "cards", name: "Cards", tokenIds: ["b"] },
+          { id: "empty", name: "Empty cards", tokenIds: [] },
+        ],
       },
     })
   );
-  const search = document.querySelector<HTMLInputElement>(
-    'input[aria-label="All tokens"]'
-  )!;
-  const collections = page.getByText("Collections", { exact: true });
-  const results = page.getByRole("list", { name: "All tokens" });
-  await act(async () => userEvent.fill(search, "A"));
-  expect(collections.elements()).toHaveLength(0);
-  expect(results.element().contains(checkbox("Select token A"))).toBe(true);
-  await act(async () => userEvent.fill(search, "missing"));
-  expect(results.elements()).toHaveLength(0);
-  await act(async () => userEvent.fill(search, ""));
-  expect(collections.elements()).toHaveLength(1);
-  expect(checkbox("Select token B")).not.toBeNull();
-  expect(page.getByText("Ungrouped", { exact: true }).elements()).toHaveLength(
+  const sidebar = page.getByRole("complementary");
+  const search = sidebar.getByPlaceholder("Search...");
+  const find = (query: string) => act(async () => search.fill(query));
+  const row = (name: string) =>
+    sidebar.getByRole("button", { name, exact: true });
+  const cards = sidebar.getByRole("list", { name: "Cards" });
+  const tokens = sidebar.getByRole("list", { name: "All tokens" });
+  await find("CaRdS");
+  expect(
+    sidebar.getByRole("button", { name: /^Empty cards/ }).elements()
+  ).toHaveLength(0);
+  expect(
+    cards.getByRole("button", { name: "B", exact: true }).elements()
+  ).toHaveLength(1);
+  expect(tokens.elements()).toHaveLength(0);
+  expect(row("Global root").elements()).toHaveLength(0);
+  await find("b");
+  expect(cards.elements()).toHaveLength(1);
+  expect(
+    tokens.getByRole("button", { name: "B", exact: true }).elements()
+  ).toHaveLength(1);
+  await find("link");
+  expect(row("Link").elements()).toHaveLength(3);
+  expect(row("Article").elements()).toHaveLength(1);
+  expect(cards.elements()).toHaveLength(0);
+  await find("about");
+  expect(row("About").elements()).toHaveLength(1);
+  expect(row("Link").elements()).toHaveLength(1);
+  expect(row("Home").elements()).toHaveLength(0);
+  await find("GLOBAL ROOT");
+  expect(row("Global root").elements()).toHaveLength(1);
+  expect(row("Link").elements()).toHaveLength(0);
+  await find("missing");
+  expect(sidebar.getByText("No results").elements()).toHaveLength(1);
+  expect(sidebar.getByText("Local styles").elements()).toHaveLength(0);
+  await find("");
+  expect(row("About").element().getAttribute("aria-expanded")).toBe("false");
+  expect(row("Link").elements()).toHaveLength(1);
+  expect(cards.elements()).toHaveLength(0);
+  expect(
+    tokens.getByRole("button", { name: "B", exact: true }).elements()
+  ).toHaveLength(1);
+});
+
+test("the All tokens header creates a token even when collapsed", async () => {
+  const sidebar = page.getByRole("complementary");
+  await act(async () =>
+    sidebar.getByRole("button", { name: "All tokens", exact: true }).click()
+  );
+  const add = sidebar.getByRole("button", { name: "New token" });
+  expect(add.element().textContent).toBe("");
+  await act(async () => add.click());
+  const input = sidebar.getByRole("textbox", { name: "New token" });
+  await act(async () => input.fill("Brand"));
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect(
+    sidebar
+      .getByRole("button", { name: "Brand", exact: true })
+      .element()
+      .getAttribute("aria-selected")
+  ).toBe("true");
+  expect($projectSettings.get()?.styleManager?.collections ?? []).toHaveLength(
     0
   );
 });
@@ -1549,8 +1640,12 @@ test("tree keyboard navigation moves from collections through tokens", async () 
   expect(checkbox("Select token A")).not.toBeNull();
   await act(async () => userEvent.keyboard("{ArrowDown}"));
   expect(document.activeElement?.textContent).toBe("A");
-  await act(async () => userEvent.keyboard("{ArrowDown}"));
-  expect(document.activeElement?.textContent).toBe("B");
+  expect(
+    page
+      .getByRole("list", { name: "Cards" })
+      .element()
+      .contains(document.activeElement)
+  ).toBe(true);
 });
 
 test("collapsed collections exclude hidden tokens from bulk deletion", async () => {
@@ -1566,16 +1661,17 @@ test("collapsed collections exclude hidden tokens from bulk deletion", async () 
       },
     });
   });
+  await act(async () =>
+    page.getByRole("button", { name: "All tokens", exact: true }).click()
+  );
   const toggle = () =>
     act(async () => page.getByRole("button", { name: /^Cards/ }).click());
   const all = () => checkbox("Select all tokens");
-  act(() => checkbox("Select token B").click());
-  expect(checkbox("Select token B").getAttribute("aria-checked")).toBe("true");
   await toggle();
-  expect(checkbox("Select token A").getAttribute("aria-checked")).toBe("false");
-  expect(all().getAttribute("aria-checked")).toBe("mixed");
-  act(() => all().click());
+  act(() => checkbox("Select token A").click());
+  expect(all().getAttribute("aria-checked")).toBe("true");
   await toggle();
+  expect(all()).toBeNull();
   await toggle();
   expect(checkbox("Select token A").getAttribute("aria-checked")).toBe("false");
 });

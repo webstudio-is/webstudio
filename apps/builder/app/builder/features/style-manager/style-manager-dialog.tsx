@@ -29,7 +29,6 @@ import {
   InputField,
   InsetListItem,
   PanelContent,
-  PanelTitle,
   ResettableLabel,
   SearchField,
   SectionTitle,
@@ -220,6 +219,7 @@ const SidebarTokenRow = ({
         level={level}
         tabbable={tabbable}
         isSelected={selected}
+        scrollIntoViewOnSelect={false}
         buttonProps={{
           "data-list-item": "",
           title: label,
@@ -424,7 +424,7 @@ const OpenStyleManagerDialog = () => {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [declarationQuery, setDeclarationQuery] = useState("");
-  const updateTokenSearch = (value: string) => {
+  const updateSidebarSearch = (value: string) => {
     setSearchQuery(value);
     setSelectedTokenIds(new Set());
   };
@@ -440,6 +440,8 @@ const OpenStyleManagerDialog = () => {
   const [openCollectionIds, setOpenCollectionIds] = useState<Set<string>>(
     () => new Set()
   );
+  const [allTokensOpen, setAllTokensOpen] = useState(true);
+  const [localStylesOpen, setLocalStylesOpen] = useState(true);
   const [checkedTokens, setSelectedTokenIds] = useState<Set<string>>(
     () => new Set()
   );
@@ -534,34 +536,28 @@ const OpenStyleManagerDialog = () => {
   }, [allTokens, usages, instances, settings.collections]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filteredTokens = useMemo(() => {
-    if (!normalizedQuery) {
-      return allTokens;
-    }
-    return allTokens.filter((token) =>
-      token.name.toLowerCase().includes(normalizedQuery)
-    );
-  }, [allTokens, normalizedQuery]);
-
-  const tokenIdsInAnyCollection = useMemo(() => {
-    const set = new Set<string>();
-    for (const collection of settings.collections) {
-      for (const tokenId of collection.tokenIds) {
-        if (tokenById.has(tokenId)) {
-          set.add(tokenId);
-        }
-      }
-    }
-    return set;
-  }, [settings.collections, tokenById]);
-
-  const ungroupedTokens = useMemo(
+  const filteredTokens = useMemo(
     () =>
-      filteredTokens.filter(
-        (token) => tokenIdsInAnyCollection.has(token.id) === false
-      ),
-    [filteredTokens, tokenIdsInAnyCollection]
+      normalizedQuery
+        ? allTokens.filter((token) =>
+            tokenLabels.get(token.id)!.toLowerCase().includes(normalizedQuery)
+          )
+        : allTokens,
+    [allTokens, normalizedQuery, tokenLabels]
   );
+  const collections = useMemo(() => {
+    const matches = new Set(filteredTokens.map((token) => token.id));
+    return settings.collections.flatMap((collection) => {
+      const matchName = collection.name.toLowerCase().includes(normalizedQuery);
+      const tokens = collection.tokenIds.flatMap((id) => {
+        const token = tokenById.get(id);
+        return token && (matchName || matches.has(id)) ? [token] : [];
+      });
+      return !normalizedQuery || tokens.length ? [{ collection, tokens }] : [];
+    });
+  }, [settings.collections, filteredTokens, normalizedQuery, tokenById]);
+  const showAllTokens = !normalizedQuery || filteredTokens.length > 0;
+  const expandAllTokens = allTokensOpen || Boolean(normalizedQuery);
 
   const activeSourceId =
     activeLocal?.sourceIds.at(-1) ??
@@ -764,19 +760,16 @@ const OpenStyleManagerDialog = () => {
   ) {
     setDraft(undefined);
   }
-  const expandedTokens = new Set(
-    settings.collections.flatMap((collection) =>
-      openCollectionIds.has(collection.id) ? collection.tokenIds : []
-    )
+  const visibleTokenIds = Array.from(
+    new Set([
+      ...(expandAllTokens ? filteredTokens.map((token) => token.id) : []),
+      ...collections.flatMap(({ collection, tokens }) =>
+        normalizedQuery || openCollectionIds.has(collection.id)
+          ? tokens.map((token) => token.id)
+          : []
+      ),
+    ])
   );
-  const visibleTokenIds = filteredTokens
-    .filter(
-      (token) =>
-        normalizedQuery ||
-        !tokenIdsInAnyCollection.has(token.id) ||
-        expandedTokens.has(token.id)
-    )
-    .map((token) => token.id);
   const declarationIds = visibleEntries.map((entry) => entry.property);
   const selectedTokenIds = new Set(
     visibleTokenIds.filter((id) => checkedTokens.has(id))
@@ -1091,6 +1084,13 @@ const OpenStyleManagerDialog = () => {
     [dragHandlers, drop, scroll]
   );
 
+  const focusSelectedToken = () =>
+    requestAnimationFrame(() =>
+      tokenPane.current
+        ?.querySelector<HTMLElement>('[data-list-item][aria-selected="true"]')
+        ?.focus()
+    );
+
   const handleCreateToken = () => {
     const trimmed = newTokenName.trim();
     if (!trimmed) {
@@ -1103,8 +1103,10 @@ const OpenStyleManagerDialog = () => {
       });
       const createdId = mutation?.result.tokenIds?.[0];
       if (typeof createdId === "string") {
-        updateTokenSearch("");
+        updateSidebarSearch("");
+        setAllTokensOpen(true);
         setSelectedSourceId(createdId);
+        focusSelectedToken();
       }
       setNewTokenName("");
       setCreatingToken(false);
@@ -1133,6 +1135,7 @@ const OpenStyleManagerDialog = () => {
           new Set(prev).add(mutation.result.collectionId)
         );
       }
+      updateSidebarSearch("");
       setNewCollectionName("");
       setCreatingCollection(false);
     } catch (error) {
@@ -1232,9 +1235,9 @@ const OpenStyleManagerDialog = () => {
         color="primary"
         disabled={candidate?.duplicate}
         onClick={() => createDeclaration()}
-      >
-        {STYLE_MANAGER_COPY.actions.create}
-      </Button>
+        aria-label={STYLE_MANAGER_COPY.actions.create}
+        prefix={<PlusIcon />}
+      />
       <Button color="ghost" onClick={() => setDraft(undefined)}>
         {STYLE_MANAGER_COPY.actions.cancel}
       </Button>
@@ -1244,23 +1247,15 @@ const OpenStyleManagerDialog = () => {
   const addDeclarationMenu = (group?: { id: string; name: string }) => (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button
-          color="ghost"
-          prefix={<PlusIcon />}
+        <IconButton
           aria-label={
             group
               ? `${STYLE_MANAGER_COPY.actions.create} ${group.name}`
               : STYLE_MANAGER_COPY.actions.create
           }
         >
-          {!group && (
-            <Text
-              css={{ "@container (max-width: 340px)": { display: "none" } }}
-            >
-              {STYLE_MANAGER_COPY.actions.create}
-            </Text>
-          )}
-        </Button>
+          <PlusIcon />
+        </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
@@ -1574,8 +1569,6 @@ const OpenStyleManagerDialog = () => {
       {tokens.map((token, index) => renderToken(token, level, index === 0))}
     </Box>
   );
-  const noTokenResults =
-    normalizedQuery.length > 0 && filteredTokens.length === 0;
 
   const tokenPane = useRef<HTMLDivElement>(null);
   const activeLabel = tokenLabels.get(activeSourceId);
@@ -1608,6 +1601,7 @@ const OpenStyleManagerDialog = () => {
   }, [
     activeSourceId,
     activeLabel,
+    allTokensOpen,
     openCollectionIds,
     normalizedQuery,
     settings.collections,
@@ -1626,12 +1620,35 @@ const OpenStyleManagerDialog = () => {
         .map((page) => page.key)
     );
   });
+  const localNodes = useMemo(() => {
+    const roots: typeof localTree.roots = [
+      ...localTree.roots,
+      {
+        key: ROOT_INSTANCE_ID,
+        name: STYLE_MANAGER_COPY.sections.globalRoot,
+        instance: virtualInstances.get(ROOT_INSTANCE_ID),
+        sourceIds: [ROOT_INSTANCE_ID],
+        children: [],
+      },
+    ];
+    const filter = (nodes: typeof roots): typeof roots =>
+      nodes.flatMap((node) => {
+        if (node.name.toLowerCase().includes(normalizedQuery)) {
+          return [node];
+        }
+        const children = filter(node.children);
+        return children.length ? [{ ...node, children }] : [];
+      });
+    return normalizedQuery ? filter(roots) : roots;
+  }, [localTree, virtualInstances, normalizedQuery]);
   const renderLocalNodes = (
     nodes: typeof localTree.roots,
     level = 1
   ): React.ReactNode =>
     nodes.map(({ key, instance, name, children, sourceIds }) => {
-      const expanded = children.length ? !collapsedNodes.has(key) : undefined;
+      const expanded = children.length
+        ? Boolean(normalizedQuery) || !collapsedNodes.has(key)
+        : undefined;
       const toggle = () =>
         setCollapsedNodes((prev) => {
           const next = new Set(prev);
@@ -1647,16 +1664,25 @@ const OpenStyleManagerDialog = () => {
           <TreeNode
             level={level}
             tabbable={level === 1}
-            isSelected={key === selectedSourceId}
-            isExpanded={expanded}
-            onExpand={toggle}
+            isSelected={
+              key === ROOT_INSTANCE_ID
+                ? activeSourceId === key
+                : selectedSourceId === key
+            }
+            scrollIntoViewOnSelect={
+              key !== ROOT_INSTANCE_ID && !normalizedQuery
+            }
+            isExpanded={normalizedQuery ? undefined : expanded}
+            onExpand={normalizedQuery ? undefined : toggle}
             action={undefined}
             buttonProps={{
-              "aria-expanded": expanded,
+              "aria-expanded": normalizedQuery ? undefined : expanded,
               title: name,
               onClick: sourceIds.length
                 ? () => setSelectedSourceId(key)
-                : toggle,
+                : normalizedQuery
+                  ? undefined
+                  : toggle,
             }}
           >
             <TreeNodeLabel
@@ -1765,6 +1791,7 @@ const OpenStyleManagerDialog = () => {
           <Flex css={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
             {/* Left Sidebar */}
             <Flex
+              as="aside"
               direction="column"
               css={{
                 width: theme.spacing[32],
@@ -1779,43 +1806,26 @@ const OpenStyleManagerDialog = () => {
                   <Box css={{ flex: 1, minWidth: 0 }}>
                     <SearchField
                       value={searchQuery}
-                      placeholder={STYLE_MANAGER_COPY.sections.allTokens}
-                      aria-label={STYLE_MANAGER_COPY.sections.allTokens}
+                      placeholder={STYLE_MANAGER_COPY.searchPlaceholder}
+                      aria-label={[
+                        STYLE_MANAGER_COPY.sections.collections,
+                        STYLE_MANAGER_COPY.sections.allTokens,
+                        STYLE_MANAGER_COPY.sections.localStyles,
+                      ].join(", ")}
                       onChange={(event) =>
-                        updateTokenSearch(event.target.value)
+                        updateSidebarSearch(event.target.value)
                       }
-                      onAbort={() => updateTokenSearch("")}
+                      onAbort={() => updateSidebarSearch("")}
                     />
                   </Box>
-                  <Button
-                    color="ghost"
-                    prefix={<PlusIcon />}
-                    onClick={() => setCreatingToken((v) => !v)}
+                  <IconButton
+                    title={STYLE_MANAGER_COPY.create.collection}
+                    aria-label={STYLE_MANAGER_COPY.create.collection}
+                    onClick={() => setCreatingCollection((value) => !value)}
                   >
-                    {STYLE_MANAGER_COPY.create.token}
-                  </Button>
+                    <PlusIcon />
+                  </IconButton>
                 </Flex>
-
-                {creatingToken && (
-                  <Flex data-create="token" gap="1">
-                    <InputField
-                      autoFocus
-                      aria-label={STYLE_MANAGER_COPY.create.token}
-                      placeholder={STYLE_MANAGER_COPY.create.token}
-                      value={newTokenName}
-                      onChange={(event) => setNewTokenName(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") {
-                          handleCreateToken();
-                        }
-                      }}
-                    />
-                    <Button color="primary" onClick={handleCreateToken}>
-                      {STYLE_MANAGER_COPY.actions.create}
-                    </Button>
-                  </Flex>
-                )}
-
                 {/* Token bulk selection bar */}
                 {selectedTokenIds.size > 0 && (
                   <Flex align="center" justify="between" gap="1">
@@ -1888,22 +1898,9 @@ const OpenStyleManagerDialog = () => {
                     <InsetListItem
                       aria-current
                       onClick={() => {
-                        updateTokenSearch("");
-                        const collection = settings.collections.find((item) =>
-                          item.tokenIds.includes(activeSourceId)
-                        );
-                        if (collection) {
-                          setOpenCollectionIds((prev) =>
-                            new Set(prev).add(collection.id)
-                          );
-                        }
-                        requestAnimationFrame(() =>
-                          tokenPane.current
-                            ?.querySelector<HTMLElement>(
-                              '[data-list-item][aria-current="true"]'
-                            )
-                            ?.focus()
-                        );
+                        updateSidebarSearch("");
+                        setAllTokensOpen(true);
+                        focusSelectedToken();
                       }}
                     >
                       <Text variant="titles" truncate>
@@ -1915,29 +1912,6 @@ const OpenStyleManagerDialog = () => {
               <Separator />
 
               <Box ref={tokenPane} css={{ flex: 1, overflowY: "auto" }}>
-                <PanelTitle
-                  suffix={
-                    !normalizedQuery && (
-                      <Button
-                        color="ghost"
-                        prefix={<PlusIcon />}
-                        onClick={() => setCreatingCollection((v) => !v)}
-                      >
-                        {STYLE_MANAGER_COPY.create.collection}
-                      </Button>
-                    )
-                  }
-                >
-                  {noTokenResults ? (
-                    <Text color="subtle">
-                      {STYLE_MANAGER_COPY.empty.noResults}
-                    </Text>
-                  ) : normalizedQuery || settings.collections.length === 0 ? (
-                    STYLE_MANAGER_COPY.sections.allTokens
-                  ) : (
-                    STYLE_MANAGER_COPY.sections.collections
-                  )}
-                </PanelTitle>
                 <Box css={{ px: theme.panel.paddingInline }}>
                   {creatingCollection && (
                     <Flex data-create="collection" gap="1">
@@ -1955,129 +1929,165 @@ const OpenStyleManagerDialog = () => {
                           }
                         }}
                       />
-                      <Button color="primary" onClick={handleCreateCollection}>
-                        {STYLE_MANAGER_COPY.actions.create}
-                      </Button>
+                      <Button
+                        color="primary"
+                        onClick={handleCreateCollection}
+                        aria-label={STYLE_MANAGER_COPY.actions.create}
+                        prefix={<PlusIcon />}
+                      />
                     </Flex>
                   )}
                 </Box>
                 <TreeRoot>
                   <Box>
-                    {!normalizedQuery &&
-                      settings.collections.map((collection, index) => {
-                        const isExpanded = openCollectionIds.has(collection.id);
-                        const collectionTokens = collection.tokenIds
-                          .map((id) => tokenById.get(id))
-                          .filter(
-                            (token): token is StyleSourceToken =>
-                              token !== undefined
-                          );
-                        return (
-                          <Box key={collection.id}>
-                            <TreeNode
-                              level={1}
-                              tabbable={index === 0}
-                              isSelected={false}
-                              isExpanded={isExpanded}
-                              onExpand={(nextOpen) => {
-                                setOpenCollectionIds((prev) => {
-                                  const next = new Set(prev);
-                                  if (nextOpen) {
-                                    next.add(collection.id);
-                                  } else {
-                                    next.delete(collection.id);
-                                  }
-                                  return next;
-                                });
-                              }}
-                              buttonProps={{
-                                onClick: () => {
-                                  setOpenCollectionIds((prev) => {
-                                    const next = new Set(prev);
-                                    if (isExpanded) {
-                                      next.delete(collection.id);
-                                    } else {
-                                      next.add(collection.id);
-                                    }
-                                    return next;
+                    {collections.map(({ collection, tokens }, index) => {
+                      const isExpanded =
+                        Boolean(normalizedQuery) ||
+                        openCollectionIds.has(collection.id);
+                      const toggle = () => {
+                        setOpenCollectionIds((prev) => {
+                          const next = new Set(prev);
+                          if (isExpanded) {
+                            next.delete(collection.id);
+                          } else {
+                            next.add(collection.id);
+                          }
+                          return next;
+                        });
+                      };
+                      return (
+                        <Box key={collection.id}>
+                          <TreeNode
+                            level={1}
+                            tabbable={index === 0}
+                            isSelected={false}
+                            isExpanded={
+                              normalizedQuery ? undefined : isExpanded
+                            }
+                            onExpand={normalizedQuery ? undefined : toggle}
+                            buttonProps={{
+                              onClick: normalizedQuery ? undefined : toggle,
+                            }}
+                            action={
+                              <IconButton
+                                aria-label={`Delete collection ${collection.name}`}
+                                onClick={() => {
+                                  executeRuntimeMutation({
+                                    id: "styleManager.deleteCollection",
+                                    input: { collectionId: collection.id },
                                   });
-                                },
-                              }}
-                              action={
-                                <IconButton
-                                  aria-label={`Delete collection ${collection.name}`}
-                                  onClick={() => {
-                                    executeRuntimeMutation({
-                                      id: "styleManager.deleteCollection",
-                                      input: { collectionId: collection.id },
-                                    });
-                                  }}
-                                >
-                                  <TrashIcon />
-                                </IconButton>
-                              }
-                            >
-                              <TreeNodeLabel prefix={<FolderIcon />}>
-                                {collection.name} ({collectionTokens.length})
-                              </TreeNodeLabel>
-                            </TreeNode>
-                            {isExpanded &&
-                              renderTokenList(
-                                collection.name,
-                                collectionTokens,
-                                2
-                              )}
-                          </Box>
-                        );
-                      })}
+                                }}
+                              >
+                                <TrashIcon />
+                              </IconButton>
+                            }
+                          >
+                            <TreeNodeLabel prefix={<FolderIcon />}>
+                              {collection.name} ({tokens.length})
+                            </TreeNodeLabel>
+                          </TreeNode>
+                          {isExpanded &&
+                            tokens.length > 0 &&
+                            renderTokenList(collection.name, tokens, 2)}
+                        </Box>
+                      );
+                    })}
                   </Box>
-                  {!normalizedQuery &&
-                    settings.collections.length > 0 &&
-                    ungroupedTokens.length > 0 && <Separator />}
-                  <Box>
-                    {!noTokenResults &&
-                      renderTokenList(
+                </TreeRoot>
+                {showAllTokens && (
+                  <CollapsibleSectionRoot
+                    fullWidth
+                    collapsible={!normalizedQuery}
+                    isOpen={expandAllTokens}
+                    onOpenChange={setAllTokensOpen}
+                    trigger={
+                      <SectionTitle
+                        suffixPlaceholder={<PlusIcon />}
+                        suffix={
+                          <SectionTitleButton
+                            aria-label={STYLE_MANAGER_COPY.create.token}
+                            prefix={<PlusIcon />}
+                            onClick={() => {
+                              setAllTokensOpen(true);
+                              setCreatingToken((value) => !value);
+                            }}
+                          />
+                        }
+                      >
+                        <SectionTitleLabel>
+                          {STYLE_MANAGER_COPY.sections.allTokens}
+                        </SectionTitleLabel>
+                      </SectionTitle>
+                    }
+                  >
+                    {creatingToken && (
+                      <Flex
+                        data-create="token"
+                        gap="1"
+                        css={{ px: theme.panel.paddingInline }}
+                      >
+                        <InputField
+                          autoFocus
+                          aria-label={STYLE_MANAGER_COPY.create.token}
+                          placeholder={STYLE_MANAGER_COPY.create.token}
+                          value={newTokenName}
+                          onChange={(event) =>
+                            setNewTokenName(event.target.value)
+                          }
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              handleCreateToken();
+                            }
+                          }}
+                        />
+                        <Button
+                          color="primary"
+                          onClick={handleCreateToken}
+                          aria-label={STYLE_MANAGER_COPY.actions.create}
+                          prefix={<PlusIcon />}
+                        />
+                      </Flex>
+                    )}
+                    <TreeRoot>
+                      {renderTokenList(
                         STYLE_MANAGER_COPY.sections.allTokens,
-                        normalizedQuery ? filteredTokens : ungroupedTokens
+                        filteredTokens
                       )}
-                    {!normalizedQuery && filteredTokens.length === 0 && (
+                    </TreeRoot>
+                    {filteredTokens.length === 0 && (
                       <PanelContent>
                         <Text color="subtle">
                           {STYLE_MANAGER_COPY.empty.tokens}
                         </Text>
                       </PanelContent>
                     )}
-                  </Box>
-                </TreeRoot>
-                {!normalizedQuery && (
-                  <>
-                    <Separator />
-                    <CollapsibleSectionRoot
-                      label={STYLE_MANAGER_COPY.sections.localStyles}
-                      fullWidth
-                      showSeparator={false}
-                    >
-                      <TreeRoot>
-                        <Box css={{ minWidth: "max-content" }}>
-                          <TreeNode
-                            level={0}
-                            isSelected={activeSourceId === ROOT_INSTANCE_ID}
-                            action={undefined}
-                            buttonProps={{
-                              onClick: () =>
-                                setSelectedSourceId(ROOT_INSTANCE_ID),
-                            }}
-                          >
-                            <TreeNodeLabel>
-                              {STYLE_MANAGER_COPY.sections.globalRoot}
-                            </TreeNodeLabel>
-                          </TreeNode>
-                          {renderLocalNodes(localTree.roots)}
-                        </Box>
-                      </TreeRoot>
-                    </CollapsibleSectionRoot>
-                  </>
+                  </CollapsibleSectionRoot>
                 )}
+                {localNodes.length > 0 && (
+                  <CollapsibleSectionRoot
+                    label={STYLE_MANAGER_COPY.sections.localStyles}
+                    fullWidth
+                    showSeparator={false}
+                    collapsible={!normalizedQuery}
+                    isOpen={localStylesOpen}
+                    onOpenChange={setLocalStylesOpen}
+                  >
+                    <TreeRoot>
+                      <Box css={{ minWidth: "max-content" }}>
+                        {renderLocalNodes(localNodes)}
+                      </Box>
+                    </TreeRoot>
+                  </CollapsibleSectionRoot>
+                )}
+                {!showAllTokens &&
+                  !collections.length &&
+                  !localNodes.length && (
+                    <PanelContent>
+                      <Text color="subtle">
+                        {STYLE_MANAGER_COPY.empty.noResults}
+                      </Text>
+                    </PanelContent>
+                  )}
               </Box>
             </Flex>
             <Separator orientation="vertical" />
@@ -2203,9 +2213,9 @@ const OpenStyleManagerDialog = () => {
                       color="primary"
                       disabled={groupSourceId === undefined}
                       onClick={handleCreateVariableGroup}
-                    >
-                      {STYLE_MANAGER_COPY.actions.create}
-                    </Button>
+                      aria-label={STYLE_MANAGER_COPY.actions.create}
+                      prefix={<PlusIcon />}
+                    />
                     <Button
                       color="ghost"
                       onClick={() => setCreatingVarGroup(false)}

@@ -6,7 +6,7 @@ export const STYLE_MANAGER_COPY = {
   sections: {
     collections: "Collections",
     allTokens: "All tokens",
-    globalRoot: ":root",
+    globalRoot: "Global root",
     localStyles: "Local styles",
     variables: "Variables",
     properties: "Properties",
