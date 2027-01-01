@@ -1182,12 +1182,45 @@ const setConditions = (theme = "Theme") => {
 const conditionsMenu = () =>
   page.getByRole("button", { name: "Breakpoints with custom conditions" });
 
+test.each(["light", "dark"])(
+  "sticky section headers match the %s dialog surface",
+  (scheme) => {
+    const root = document.documentElement;
+    const previous = root.dataset.colorScheme;
+    root.dataset.colorScheme = scheme;
+    try {
+      const dialog = page.getByRole("dialog").element();
+      const surface = getComputedStyle(dialog).backgroundColor;
+      for (const name of [
+        "All tokens",
+        "Local styles",
+        "Variables",
+        "Properties",
+      ]) {
+        const header = page
+          .getByRole("button", { name, exact: true })
+          .element().parentElement!;
+        expect(getComputedStyle(header).position).toBe("sticky");
+        expect(getComputedStyle(header).backgroundColor).toBe(surface);
+      }
+    } finally {
+      if (previous === undefined) {
+        delete root.dataset.colorScheme;
+      } else {
+        root.dataset.colorScheme = previous;
+      }
+    }
+  }
+);
+
 test("declaration search, viewport widths, conditions, state and creation share one row in that order", () => {
   setConditions();
   const state = page
     .getByRole("textbox", { name: "State" })
     .element()
     .getBoundingClientRect();
+  const search = page.getByLabelText("Search...").element().parentElement!;
+  expect(search.getBoundingClientRect().width).toBe(144);
   let right = 0;
   for (const control of [
     page.getByLabelText("Search..."),

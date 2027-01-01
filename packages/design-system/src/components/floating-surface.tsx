@@ -10,6 +10,11 @@ import { cssVar, declareCssVar } from "../css-var";
 
 const SurfaceLevel = createContext(0);
 const surfaceColor = declareCssVar("--floating-surface-color");
+// Sticky panel content must paint the same surface as its surroundings.
+export const panelBackground = cssVar(
+  surfaceColor,
+  cssVar("--background-primary")
+);
 export const floatingBackground = cssVar(
   surfaceColor,
   cssVar("--background-floating-raised")

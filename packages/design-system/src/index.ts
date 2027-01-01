@@ -3,6 +3,7 @@ export { cssVar, declareCssVar } from "./css-var";
 export type { ThemeVariableName } from "./colors/__generated__/css-variable-names";
 export { rotateBoundedBackgroundHue } from "./color-utils";
 export { webstudioBrand } from "./brand";
+export { panelBackground } from "./components/floating-surface";
 export { selectedItemBackground } from "./components/component-state-color";
 export { chromeControlStyle } from "./components/chrome-control-style";
 export * from "./components/storybook";

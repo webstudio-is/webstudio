@@ -1,3 +1,4 @@
+import type { StoryObj } from "@storybook/react";
 import { useEffect } from "react";
 import type { WritableAtom } from "nanostores";
 import { TooltipProvider } from "@webstudio-is/design-system";
@@ -43,6 +44,12 @@ export const Sidebar = () => {
         styleSourceId: "root-style",
         breakpointId: "base",
         property: "--space",
+        value: { type: "unit", value: 16, unit: "px" },
+      },
+      {
+        styleSourceId: "root-style",
+        breakpointId: "base",
+        property: "fontSize",
         value: { type: "unit", value: 16, unit: "px" },
       },
       {
@@ -138,4 +145,9 @@ export const Sidebar = () => {
       <StyleManagerDialog />
     </TooltipProvider>
   );
+};
+
+export const SidebarDark: StoryObj = {
+  render: Sidebar,
+  globals: { colorScheme: "dark" },
 };

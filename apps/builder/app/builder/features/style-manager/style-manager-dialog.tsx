@@ -2109,7 +2109,7 @@ const OpenStyleManagerDialog = () => {
               >
                 <Box
                   css={{
-                    flex: 1,
+                    width: theme.spacing[24],
                     minWidth: theme.spacing[21],
                     "@container (max-width: 440px)": {
                       minWidth: theme.spacing[15],
