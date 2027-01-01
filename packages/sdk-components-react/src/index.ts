@@ -1,5 +1,5 @@
 import { createLink, type LinkProps } from "./create-link";
-import { LinkCurrentUrlContext } from "./link-current-url";
+import { LinkCurrentUrlContext } from "./shared/link-current-url";
 import { BrowserCurrentUrlProvider } from "./browser-current-url";
 
 export {

@@ -180,7 +180,7 @@ Place [Text Animation](text-animation.md) or [Stagger Animation](stagger-animati
 
 Place [Video](video.md#control-playback-on-scroll), [Lottie](lottie.md), [Rive](rive.md) or [Shader](shader.md) anywhere inside the group. Bind the setting you want to change to a named animation. A player inside a Slot can only use groups inside that Slot.
 
-Choose **New animation** if you only need timing; you can leave the keyframes empty. For existing video wrappers, see [Video Animation](video-animation.md).
+Choose **New animation** if you only need timing; you can leave the keyframes empty.
 
 ## CSS input fields
 

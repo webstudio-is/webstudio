@@ -1,8 +1,12 @@
-# Lottie
+---
+description: Play and control Lottie animations from JSON or .lottie files.
+---
+
+# 🎞️ Lottie
 
 Add **Lottie** from the **Components** panel. In **Settings**, upload a JSON or `.lottie` file or paste its URL. If you host the file elsewhere, the host must allow cross-origin requests from the Builder and your published site. If the file contains several animations, choose one under **Animation**.
 
-<figure><picture><source srcset="../../.gitbook/assets/lottie-settings-dark.jpg" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/lottie-settings-light.jpg" alt="Lottie settings show a .lottie source, StateMachine1, no configured inputs, and the Full player." width="240"></picture></figure>
+<figure><picture><source srcset="../../.gitbook/assets/lottie-progress-dark.jpg" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/lottie-progress-light.jpg" alt="Lottie settings show a .lottie source, a bound Progress value, playback options, and the Full player." width="240"></picture></figure>
 
 **Player** defaults to **Auto**, which selects a player based on the animation. The Player description reports the selection and, when available, the compatibility reason. If the animation doesn’t look right, try **Full** or **Lightweight**.
 

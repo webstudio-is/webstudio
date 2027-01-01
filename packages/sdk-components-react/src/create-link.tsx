@@ -11,9 +11,9 @@ import {
 } from "react";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import { BaseLink } from "./link";
-import { LinkCurrentUrlContext } from "./link-current-url";
+import { LinkCurrentUrlContext } from "./shared/link-current-url";
 import { isInternalHref, type UrlParts } from "@webstudio-is/sdk/link-utils";
-import { getCurrentLinkProps, stripRouterOnlyProps } from "./link-utils";
+import { getCurrentLinkProps, stripRouterOnlyProps } from "./shared/link-utils";
 
 export type LinkProps = Omit<
   ComponentPropsWithoutRef<typeof BaseLink>,

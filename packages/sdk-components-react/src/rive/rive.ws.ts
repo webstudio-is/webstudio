@@ -8,7 +8,7 @@ import {
   playerObject,
   playerSelect,
   playerSource,
-} from "../player-meta";
+} from "../shared/player-meta";
 
 export const meta: WsComponentMeta = {
   icon: RiveIcon,

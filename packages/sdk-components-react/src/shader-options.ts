@@ -3,7 +3,7 @@ import type { PropOptions } from "@webstudio-is/react-sdk/runtime";
 import type { PropMeta } from "@webstudio-is/sdk";
 import { extend } from "colord";
 import namesPlugin from "colord/plugins/names";
-import { parsePlayerColor } from "./player-range";
+import { parsePlayerColor } from "./shared/player-range";
 
 const isUniformName = (name: string) =>
   /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) &&

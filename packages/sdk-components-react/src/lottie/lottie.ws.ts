@@ -5,7 +5,7 @@ import {
   playerProgress,
   playerSelect,
   playerSource,
-} from "../player-meta";
+} from "../shared/player-meta";
 import { LottieIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 import { div } from "@webstudio-is/sdk/normalize.css";

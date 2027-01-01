@@ -1,4 +1,4 @@
-import { parsePlayerColor } from "../player-range";
+import { parsePlayerColor } from "../shared/player-range";
 import { getLottieInputs } from "./lottie-options";
 import { DotLottie } from "@lottiefiles/dotlottie-web";
 import { extend } from "colord";

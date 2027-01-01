@@ -393,7 +393,7 @@ test("Builder can draft, stage, copy, duplicate, and delete a page from the head
     page,
     text: "GraphQL resource variable configured",
   });
-  await waitForCanvasText({ page, text: "2026" });
+  await waitForCanvasText({ page, text: String(new Date().getUTCFullYear()) });
   const templateBuild = await loadDevBuild({ projectId: fixture.projectId });
   expectDataResourceCopies(
     dataResourceCountsBefore,
@@ -533,7 +533,10 @@ test("Builder can draft, stage, copy, duplicate, and delete a page from the head
         page,
         text: "GraphQL resource variable configured",
       });
-      await waitForCanvasText({ page, text: "2026" });
+      await waitForCanvasText({
+        page,
+        text: String(new Date().getUTCFullYear()),
+      });
       expectDataResourceCopies(
         dataResourceCountsBefore,
         getDataResourceCounts(

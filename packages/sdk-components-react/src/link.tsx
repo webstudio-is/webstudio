@@ -5,8 +5,8 @@
 import { forwardRef, useContext, type ComponentProps } from "react";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import { isInternalHref } from "@webstudio-is/sdk/link-utils";
-import { getCurrentLinkProps, stripRouterOnlyProps } from "./link-utils";
-import { LinkCurrentUrlContext } from "./link-current-url";
+import { getCurrentLinkProps, stripRouterOnlyProps } from "./shared/link-utils";
+import { LinkCurrentUrlContext } from "./shared/link-current-url";
 
 export const defaultTag = "a";
 
