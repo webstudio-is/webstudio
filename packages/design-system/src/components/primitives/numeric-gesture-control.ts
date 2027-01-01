@@ -158,13 +158,12 @@ const isWindows = () => {
 
 // Smooth signed velocity over roughly two frames. Keep partial steps so slow
 // drags work even when the browser reports one pixel at a time.
-const createAdaptiveMovement = (lastTime: number) => {
+const createAdaptiveMovement = (lastTime: number, remainder: number) => {
   let velocity = 0;
-  let remainder = 0;
   return (pixels: number, time: number) => {
     const elapsed = Math.max(0, time - lastTime);
     lastTime = time;
-    if (velocity * pixels < 0) {
+    if ((velocity || remainder) * pixels < 0) {
       velocity = 0;
       remainder = 0;
     }
@@ -427,7 +426,15 @@ export const numericScrubControl = (
           // when we start calling onValueInput.
           state.value = initialValue;
           if (options.adaptive) {
-            adaptiveMovement = createAdaptiveMovement(event.timeStamp);
+            // Count the activation distance toward the first step, without
+            // turning a large threshold into multiple steps.
+            const initialPixels = pixels
+              ? Math.sign(nextValue) * Math.min(distanceThreshold.pixels, 11)
+              : 0;
+            adaptiveMovement = createAdaptiveMovement(
+              event.timeStamp,
+              initialPixels
+            );
           }
           state.status = "scrubbing";
           onStatusChange?.("scrubbing");

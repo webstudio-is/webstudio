@@ -36,15 +36,22 @@ test("adaptive drags accelerate, settle after a pause and reset on reversal", ()
   };
   try {
     pointer(field, "pointerdown");
-    move(2, 16);
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 11; i++) {
+      move(1, 16);
+    }
+    expect(value).toBe(0);
+    move(1, 16);
+    expect(value).toBe(1);
+    for (let i = 0; i < 11; i++) {
       move(1, 16);
     }
     expect(value).toBe(1);
+    move(1, 16);
+    expect(value).toBe(2);
     move(12, 8);
     const first = value;
     move(12, 8);
-    expect(value - first).toBeGreaterThan(first - 1);
+    expect(value - first).toBeGreaterThan(first - 2);
     const beforeFlick = value;
     move(120, 10);
     expect(value - beforeFlick).toBe(240);

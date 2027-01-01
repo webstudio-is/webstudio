@@ -253,7 +253,7 @@ test("font size accumulates small moves, reverses and restores on cancel", async
   const pointer = createScrubPointer(input);
   pointer("pointerdown");
   pointer("pointermove", 2);
-  pointer("pointermove", 58);
+  pointer("pointermove", 56);
   expect(input.value).toBe("16");
   pointer("pointermove", 2);
   expect(input.value).toBe("17");
