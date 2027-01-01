@@ -270,19 +270,7 @@ export const ModesControl = ({
   const selectedModeIds = useStore($validSelectedModeIds);
   const selectedInstance = useStore($selectedInstance);
   const propsMap = useStore($props);
-  const [manageOpen, setManageOpen] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [newValue, setNewValue] = useState("");
-  const [deleteImpact, setDeleteImpact] = useState<
-    StyleModeDeleteImpact | undefined
-  >();
-
   const groupedModes = useMemo(() => groupModesByAttribute(modes), [modes]);
-  const selectedModeById = useMemo(
-    () => new Map(modes.map((mode) => [mode.id, mode])),
-    [modes]
-  );
-
   const elementModeProps = useMemo(() => {
     const map = new Map<string, string>();
     if (
@@ -303,51 +291,6 @@ export const ModesControl = ({
     }
     return map;
   }, [showElementScope, selectedInstance, propsMap]);
-
-  const handleCreateMode = () => {
-    const trimmedName = newName.trim();
-    const trimmedValue = newValue.trim();
-    if (!trimmedName || !trimmedValue) {
-      return;
-    }
-    try {
-      executeRuntimeMutation({
-        id: "styleManager.createMode",
-        input: { name: trimmedName, value: trimmedValue },
-      });
-      setNewName("");
-      setNewValue("");
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Could not create mode."
-      );
-    }
-  };
-
-  const handleToggleSiteDefault = (mode: StyleManagerMode) => {
-    const attr = deriveModeAttributeName(mode.name);
-    if (!attr) {
-      return;
-    }
-    const current = settings.siteModeIds;
-    const isCurrentlyDefault = current.includes(mode.id);
-    const next = isCurrentlyDefault
-      ? current.filter((id) => id !== mode.id)
-      : [
-          ...current.filter((id) => {
-            const other = selectedModeById.get(id);
-            return (
-              other !== undefined &&
-              deriveModeAttributeName(other.name) !== attr
-            );
-          }),
-          mode.id,
-        ];
-    executeRuntimeMutation({
-      id: "styleManager.setSiteModes",
-      input: { modeIds: next },
-    });
-  };
 
   const handleSetElementMode = (
     attribute: string,
@@ -378,26 +321,6 @@ export const ModesControl = ({
         ],
       },
     });
-  };
-
-  const handleRequestDelete = (modeId: string) => {
-    const projectSettings = $projectSettings.get();
-    if (!projectSettings) {
-      return;
-    }
-    const impact = getStyleModeDeleteImpact(
-      { projectSettings, styles: $styles.get() },
-      modeId
-    );
-    setDeleteImpact(impact);
-  };
-
-  const handleConfirmDelete = (modeId: string) => {
-    executeRuntimeMutation({
-      id: "styleManager.deleteMode",
-      input: { modeId, force: true },
-    });
-    setDeleteImpact(undefined);
   };
 
   return (
@@ -466,13 +389,101 @@ export const ModesControl = ({
             })}
           </>
         )}
+    </>
+  );
+};
+
+export const ManageModes = () => {
+  const settings = useStore($styleManagerSettings);
+  const modes = useStore($styleManagerModes);
+  const [manageOpen, setManageOpen] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newValue, setNewValue] = useState("");
+  const [deleteImpact, setDeleteImpact] = useState<
+    StyleModeDeleteImpact | undefined
+  >();
+
+  const selectedModeById = useMemo(
+    () => new Map(modes.map((mode) => [mode.id, mode])),
+    [modes]
+  );
+
+  const handleCreateMode = () => {
+    const trimmedName = newName.trim();
+    const trimmedValue = newValue.trim();
+    if (!trimmedName || !trimmedValue) {
+      return;
+    }
+    try {
+      executeRuntimeMutation({
+        id: "styleManager.createMode",
+        input: { name: trimmedName, value: trimmedValue },
+      });
+      setNewName("");
+      setNewValue("");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not create mode."
+      );
+    }
+  };
+
+  const handleToggleSiteDefault = (mode: StyleManagerMode) => {
+    const attr = deriveModeAttributeName(mode.name);
+    if (!attr) {
+      return;
+    }
+    const current = settings.siteModeIds;
+    const isCurrentlyDefault = current.includes(mode.id);
+    const next = isCurrentlyDefault
+      ? current.filter((id) => id !== mode.id)
+      : [
+          ...current.filter((id) => {
+            const other = selectedModeById.get(id);
+            return (
+              other !== undefined &&
+              deriveModeAttributeName(other.name) !== attr
+            );
+          }),
+          mode.id,
+        ];
+    executeRuntimeMutation({
+      id: "styleManager.setSiteModes",
+      input: { modeIds: next },
+    });
+  };
+
+  const handleRequestDelete = (modeId: string) => {
+    const projectSettings = $projectSettings.get();
+    if (!projectSettings) {
+      return;
+    }
+    const impact = getStyleModeDeleteImpact(
+      { projectSettings, styles: $styles.get() },
+      modeId
+    );
+    setDeleteImpact(impact);
+  };
+
+  const handleConfirmDelete = (modeId: string) => {
+    executeRuntimeMutation({
+      id: "styleManager.deleteMode",
+      input: { modeId, force: true },
+    });
+    setDeleteImpact(undefined);
+  };
+
+  return (
+    <>
       <Popover open={manageOpen} onOpenChange={setManageOpen} modal>
         <PopoverTrigger asChild>
           <DropdownMenuItem
-            icon={<SettingsIcon />}
+            asChild
             onSelect={(event) => event.preventDefault()}
           >
-            {STYLE_MANAGER_COPY.modes.manage}
+            <Button prefix={<SettingsIcon />}>
+              {STYLE_MANAGER_COPY.modes.manage}
+            </Button>
           </DropdownMenuItem>
         </PopoverTrigger>
         <PopoverContent css={{ width: theme.spacing[33] }}>

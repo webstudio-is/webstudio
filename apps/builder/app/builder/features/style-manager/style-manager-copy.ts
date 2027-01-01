@@ -1,6 +1,7 @@
 import type { CssVariableType } from "@webstudio-is/sdk";
 
 export const STYLE_MANAGER_COPY = {
+  groupAlreadyExists: "group already exists",
   panelTitle: "Style manager",
   searchPlaceholder: "Search...",
   sections: {
@@ -31,7 +32,9 @@ export const STYLE_MANAGER_COPY = {
     deleteBody: (label: string) =>
       `Are you sure you want to delete "${label}"?`,
     deleteImpact: (singleCount: number, combinedCount: number) =>
-      `${singleCount + combinedCount} conditional declarations (${singleCount} single, ${combinedCount} combined) will be removed. Tokens will be kept.`,
+      `${
+        singleCount + combinedCount
+      } conditional declarations (${singleCount} single, ${combinedCount} combined) will be removed. Tokens will be kept.`,
     moveUp: "Move up",
     moveDown: "Move down",
   },

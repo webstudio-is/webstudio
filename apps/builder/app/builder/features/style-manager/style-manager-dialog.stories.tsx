@@ -53,6 +53,18 @@ export const Sidebar = () => {
         value: { type: "unit", value: 16, unit: "px" },
       },
       {
+        styleSourceId: "root-style",
+        breakpointId: "base",
+        property: "borderBottomRightRadius",
+        value: { type: "unparsed", value: "calc(var(--space) * 2 + 1px)" },
+      },
+      {
+        styleSourceId: "root-style",
+        breakpointId: "base",
+        property: "--corner",
+        value: { type: "unit", value: 8, unit: "px" },
+      },
+      {
         styleSourceId: "hero-style",
         breakpointId: "base",
         property: "display",
@@ -95,7 +107,12 @@ export const Sidebar = () => {
       ),
       setForStory(
         $breakpoints,
-        new Map([["base", { id: "base", label: "Base" }]])
+        new Map([
+          ["base", { id: "base", label: "Base" }],
+          ["tablet", { id: "tablet", label: "Tablet", maxWidth: 991 }],
+          ["landscape", { id: "landscape", label: "Landscape", maxWidth: 767 }],
+          ["mobile", { id: "mobile", label: "Mobile", maxWidth: 479 }],
+        ])
       ),
       setForStory($selectedBreakpointId, "base"),
       setForStory(
@@ -131,7 +148,14 @@ export const Sidebar = () => {
         compiler: {},
         styleManager: {
           collections: [{ id: "brand", name: "Brand", tokenIds: ["ink"] }],
-          variableGroups: [],
+          variableGroups: [
+            {
+              id: "shape",
+              name: "Shape",
+              styleSourceId: ROOT_INSTANCE_ID,
+              variables: ["border-bottom-right-radius", "--corner"],
+            },
+          ],
           modes: [],
           siteModeIds: [],
         },

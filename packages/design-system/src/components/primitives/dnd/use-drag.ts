@@ -152,8 +152,8 @@ export const useDrag = <DragItemData>(
         window.addEventListener(
           "click",
           (event) => {
-            // if more than 300ms have passed, we assume this click is unrelated to the drag.
-            if (Date.now() - addedAt > 300) {
+            // Keyboard activation and later pointer clicks are unrelated to the drag.
+            if (event.detail === 0 || Date.now() - addedAt > 300) {
               return;
             }
             event.preventDefault();

@@ -946,7 +946,7 @@ test("each list reveals all checkboxes and tracks partial selection", () => {
   }
 });
 
-test("selected token tree row fills the sidebar with its checkbox inside", () => {
+test("selected token tree row fills the sidebar with its checkbox inside and its menu at the edge", async () => {
   const list = page.getByRole("list", { name: "All tokens" }).element();
   const token = page.getByRole("button", { name: "A", exact: true }).element();
   act(() => (token as HTMLElement).click());
@@ -961,8 +961,17 @@ test("selected token tree row fills the sidebar with its checkbox inside", () =>
   expect(row.right).toBe(bounds.right);
   expect(row.left).toBe(localRoot.left);
   expect(row.right).toBe(localRoot.right);
+  const settings = page.getByRole("button", { name: "Settings A" }).element();
+  expect(row.right - settings.getBoundingClientRect().right).toBe(16);
   expect(select.left).toBeGreaterThanOrEqual(row.left);
   expect(select.right).toBeLessThanOrEqual(row.right);
+  act(() => (token as HTMLElement).focus());
+  await act(async () => userEvent.keyboard("{ArrowRight}"));
+  expect(document.activeElement).toBe(settings);
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect(
+    page.getByRole("menuitem", { name: "Rename" }).elements()
+  ).toHaveLength(1);
 });
 
 test("arrow keys move between tokens without changing the editing target", async () => {
@@ -1136,7 +1145,14 @@ test("the All tokens header creates a token even when collapsed", async () => {
   expect(add.element().textContent).toBe("");
   await act(async () => add.click());
   const input = sidebar.getByRole("textbox", { name: "New token" });
-  await act(async () => input.fill("Brand"));
+  expect(input.element()).toBe(document.activeElement);
+  const form = input.element().closest("[data-create]")!;
+  const field = input.element().parentElement!.getBoundingClientRect();
+  expect(field.right).toBe(
+    form.getBoundingClientRect().right -
+      Number.parseFloat(getComputedStyle(form).paddingRight)
+  );
+  await act(async () => input.fill("  Brand  "));
   await act(async () => userEvent.keyboard("{Enter}"));
   expect(
     sidebar
@@ -1147,6 +1163,37 @@ test("the All tokens header creates a token even when collapsed", async () => {
   expect($projectSettings.get()?.styleManager?.collections ?? []).toHaveLength(
     0
   );
+});
+
+test("new token commits on blur and discards empty or cancelled names", async () => {
+  const sidebar = page.getByRole("complementary");
+  const add = sidebar.getByRole("button", { name: "New token" });
+  const input = sidebar.getByRole("textbox", { name: "New token" });
+  const search = sidebar.getByPlaceholder("Search...");
+  await act(async () => add.click());
+  await act(async () => input.fill("  Ink  "));
+  await act(async () => search.click());
+  expect(
+    sidebar.getByRole("button", { name: "Ink", exact: true }).elements()
+  ).toHaveLength(1);
+  expect(search.element()).toBe(document.activeElement);
+
+  for (const [value, key] of [
+    ["   ", "{Enter}"],
+    ["Draft", "{Escape}"],
+    ["  ", "{Tab}"],
+  ]) {
+    await act(async () => add.click());
+    expect((input.element() as HTMLInputElement).value).toBe("");
+    await act(async () => input.fill(value));
+    await act(async () => userEvent.keyboard(key));
+    expect(input.elements()).toHaveLength(0);
+  }
+  expect(
+    Array.from($styleSources.get().values())
+      .filter((source) => source.type === "token")
+      .map((source) => source.name)
+  ).toEqual(["A", "B", "Ink"]);
 });
 
 const setConditions = (theme = "Theme") => {
@@ -1188,18 +1235,13 @@ test.each(["light", "dark"])(
     const root = document.documentElement;
     const previous = root.dataset.colorScheme;
     root.dataset.colorScheme = scheme;
+    setDeclarationGroups();
     try {
       const dialog = page.getByRole("dialog").element();
       const surface = getComputedStyle(dialog).backgroundColor;
-      for (const name of [
-        "All tokens",
-        "Local styles",
-        "Variables",
-        "Properties",
-      ]) {
-        const header = page
-          .getByRole("button", { name, exact: true })
-          .element().parentElement!;
+      for (const name of ["All tokens", "Local styles", "Brand", "Layout"]) {
+        const header = page.getByRole("button", { name, exact: true }).element()
+          .parentElement!;
         expect(getComputedStyle(header).position).toBe("sticky");
         expect(getComputedStyle(header).backgroundColor).toBe(surface);
       }
@@ -1212,6 +1254,51 @@ test.each(["light", "dark"])(
     }
   }
 );
+
+test("the header menu opens and focuses the new collection field", async () => {
+  act(() => $projectSettings.set({ meta: {}, compiler: {} }));
+  await act(async () =>
+    page.getByRole("button", { name: "More actions", exact: true }).click()
+  );
+  const item = page.getByRole("menuitem", { name: "New collection" });
+  expect(item.elements()).toHaveLength(1);
+  await act(async () => item.click());
+  const field = page.getByRole("textbox", { name: "New collection" });
+  await expect
+    .poll(() => document.activeElement === field.element())
+    .toBe(true);
+  await act(async () => field.fill("Brand"));
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect($projectSettings.get()?.styleManager?.collections[0]?.name).toBe(
+    "Brand"
+  );
+});
+
+test("the breakpoint buttons are centered together and the ellipsis is centered in its button", () => {
+  const selector = page
+    .getByLabelText("Breakpoints", { exact: true })
+    .element();
+  const menu = conditionsMenu().element();
+  const left = page
+    .getByRole("complementary")
+    .element()
+    .getBoundingClientRect().right;
+  const right = page
+    .getByRole("dialog")
+    .element()
+    .getBoundingClientRect().right;
+  const button = menu.getBoundingClientRect();
+  const icon = menu.querySelector("svg")!.getBoundingClientRect();
+  expect(
+    Math.abs(icon.left + icon.width / 2 - (button.left + button.width / 2))
+  ).toBeLessThan(1);
+  expect(
+    Math.abs(
+      (selector.getBoundingClientRect().left + button.right) / 2 -
+        (left + right) / 2
+    )
+  ).toBeLessThan(1);
+});
 
 test("declaration search, viewport widths, conditions, state and creation share one row in that order", () => {
   setConditions();
@@ -1237,6 +1324,41 @@ test("declaration search, viewport widths, conditions, state and creation share 
   }
 });
 
+test("compact declaration search opens a full input and preserves the filter", async () => {
+  try {
+    await act(async () => page.viewport(414, 700));
+    const trigger = page.getByRole("button", {
+      name: "Search...",
+      exact: true,
+    });
+    const field = page.getByRole("textbox", { name: "Search...", exact: true });
+    await expect.poll(() => trigger.elements().length).toBe(1);
+    expect(field.elements()).toHaveLength(0);
+    act(() => (trigger.element() as HTMLElement).focus());
+    await act(async () => userEvent.keyboard("{Enter}"));
+    await expect
+      .poll(() => document.activeElement === field.element())
+      .toBe(true);
+    expect(
+      field.element().parentElement!.getBoundingClientRect().width
+    ).toBeGreaterThanOrEqual(144);
+    await act(async () => field.fill("--accent"));
+    await act(async () => trigger.click());
+    expect(field.elements()).toHaveLength(0);
+    await act(async () => trigger.click());
+    expect((field.element() as HTMLInputElement).value).toBe("--accent");
+    await act(async () => userEvent.keyboard("{Escape}"));
+    expect((field.element() as HTMLInputElement).value).toBe("");
+    await act(async () => field.fill("--accent"));
+    await act(async () => page.viewport(1200, 700));
+    await expect.poll(() => trigger.elements().length).toBe(0);
+    expect(field.elements()).toHaveLength(1);
+    expect((field.element() as HTMLInputElement).value).toBe("--accent");
+  } finally {
+    await act(async () => page.viewport(1200, 700));
+  }
+});
+
 test("the closed menu identifies the active breakpoint when the viewport shrinks", async () => {
   const dialog = page.getByRole("dialog").element();
   try {
@@ -1256,7 +1378,7 @@ test("the closed menu identifies the active breakpoint when the viewport shrinks
       page.getByRole("textbox", { name: "State" }).elements()
     ).toHaveLength(1);
     const search = page
-      .getByLabelText("Search...")
+      .getByRole("button", { name: "Search...", exact: true })
       .element()
       .getBoundingClientRect();
     const create = page
@@ -1344,9 +1466,12 @@ test("the breakpoint menu separates viewport widths, custom conditions and indep
   await act(async () => check("dark").click());
   expect($selectedModeIds.get()).toEqual([]);
   expect($selectedBreakpointId.get()).toBe("reduce");
-  await act(async () =>
-    menu.getByRole("menuitem", { name: "Manage modes" }).click()
+  const manage = menu.getByRole("menuitem", { name: "Manage modes" });
+  const edit = menu.getByRole("menuitem", { name: "Edit breakpoints" });
+  expect(manage.element().getBoundingClientRect().top).toBe(
+    edit.element().getBoundingClientRect().top
   );
+  await act(async () => manage.click());
   await act(async () => page.getByLabelText("New mode name").fill("Density"));
   await act(async () => page.getByLabelText("New mode value").fill("Compact"));
   await act(async () => userEvent.keyboard("{Enter}"));
@@ -1415,30 +1540,35 @@ test("the canvas menu keeps element modes separate from Style Manager and the br
   }
 });
 
+const addDeclaration = async (action: string) => {
+  await act(async () =>
+    page.getByRole("button", { name: "Create", exact: true }).click()
+  );
+  await act(async () =>
+    page.getByRole("menuitem", { name: action, exact: true }).click()
+  );
+};
+
 test.each([
-  ["Variables", "New CSS variable", "New CSS variable name"],
-  ["Properties", "Add property", "New property name"],
+  ["New CSS variable", "New CSS variable name"],
+  ["Add property", "New property name"],
 ])(
-  "adding to collapsed %s appends a focused draft",
-  async (section, action, field) => {
-    await act(async () =>
-      page.getByRole("button", { name: section, exact: true }).click()
-    );
-    const add = page.getByRole("button", { name: action, exact: true });
-    await act(async () => add.click());
+  "adding with %s appends a focused draft in the same list",
+  async (action, field) => {
+    await addDeclaration(action);
     const input = page.getByLabelText(field).element();
-    const list = page.getByRole("list", { name: section }).element();
-    expect(list.lastElementChild?.contains(input)).toBe(true);
-    expect(document.activeElement === input).toBe(true);
-    const row = list.lastElementChild!;
+    const list = checkbox("display").closest("[role=list]")!;
+    expect(list.contains(checkbox("--accent"))).toBe(true);
+    const row = list.querySelector("[data-create=declaration]")!;
+    expect(row.contains(input)).toBe(true);
+    expect(document.activeElement).toBe(input);
     expect(row.querySelector('[aria-label="Create"]')).toBeNull();
     expect(
       page.getByRole("button", { name: "Cancel", exact: true }).elements()
     ).toHaveLength(0);
-    const columns = (element: Element) =>
-      getComputedStyle(element).gridTemplateColumns;
-    expect(columns(row)).toBe(columns(list.firstElementChild!));
-    expect(add.element().textContent).toBe("");
+    expect(getComputedStyle(row).gridTemplateColumns).toBe(
+      getComputedStyle(checkbox("display").parentElement!).gridTemplateColumns
+    );
   }
 );
 
@@ -1462,9 +1592,7 @@ test.each([
         new Map($styles.get()).set(getStyleDeclKey(variable), variable)
       )
     );
-    await act(async () =>
-      page.getByRole("button", { name: "Add property", exact: true }).click()
-    );
+    await addDeclaration("Add property");
     await act(async () => userEvent.keyboard("color{Tab}red"));
     const option = page.getByRole("option", { name: "--red" });
     expect(option.elements()).toHaveLength(1);
@@ -1521,9 +1649,7 @@ test.each([
         new Map($styles.get()).set(getStyleDeclKey(variable), variable)
       )
     );
-    await act(async () =>
-      page.getByRole("button", { name: "Add property", exact: true }).click()
-    );
+    await addDeclaration("Add property");
     await act(async () => userEvent.keyboard(`${property}{Tab}${raw}`));
     expect(
       page.getByRole("option", { name: variable.property }).elements()
@@ -1541,9 +1667,7 @@ test.each([
 );
 
 test("the new property value uses the CSS editor and Enter resolves a length", async () => {
-  await act(async () =>
-    page.getByRole("button", { name: "Add property", exact: true }).click()
-  );
+  await addDeclaration("Add property");
   await act(async () => userEvent.keyboard("width{Tab}"));
   const input = page
     .getByRole("textbox", { name: "New property value" })
@@ -1563,9 +1687,7 @@ test.each([
 ])(
   "a new %s declaration accepts its full CSS value",
   async (property, value, type) => {
-    await act(async () =>
-      page.getByRole("button", { name: "Add property", exact: true }).click()
-    );
+    await addDeclaration("Add property");
     await act(async () =>
       page.getByLabelText("New property name").fill(property)
     );
@@ -1581,9 +1703,7 @@ test.each([
 );
 
 test("an empty normalized CSS variable value leaves the draft editable", async () => {
-  await act(async () =>
-    page.getByRole("button", { name: "New CSS variable", exact: true }).click()
-  );
+  await addDeclaration("New CSS variable");
   await act(async () =>
     page.getByLabelText("New CSS variable name").fill("--new")
   );
@@ -1600,27 +1720,27 @@ test("an empty normalized CSS variable value leaves the draft editable", async (
 });
 
 test("starting the next declaration clears the previous invalid value", async () => {
-  const add = page.getByRole("button", { name: "Add property", exact: true });
-  await act(async () => add.click());
+  const add = () => addDeclaration("Add property");
+  await add();
   const name = page.getByLabelText("New property name");
   await act(async () => name.fill("width"));
   const value = page.getByRole("textbox", { name: "New property value" });
   await act(async () => value.fill("invalid-width"));
   await act(async () => userEvent.keyboard("{Enter}"));
-  await act(async () => add.click());
+  await add();
   expect((name.element() as HTMLInputElement).value).toBe("");
   expect((value.element() as HTMLInputElement).value).toBe("");
 });
 
 test("leaving an unnamed draft discards it and an invalid value is never saved", async () => {
-  const add = page.getByRole("button", { name: "Add property", exact: true });
+  const add = () => addDeclaration("Add property");
   const name = page.getByLabelText("New property name");
-  await act(async () => add.click());
+  await add();
   await act(async () =>
     page.getByLabelText("Search...", { exact: true }).click()
   );
   expect(name.elements()).toHaveLength(0);
-  await act(async () => add.click());
+  await add();
   await act(async () => userEvent.keyboard("width{Enter}invalid-width{Enter}"));
   expect(checkbox("width")).toBeNull();
   const value = page.getByRole("textbox", { name: "New property value" });
@@ -1683,61 +1803,26 @@ test.each([
   }
 );
 
-test("collapsed sections and search remove hidden declarations from bulk actions", async () => {
-  const toggleSection = async (name: string, expanded: boolean) => {
-    expect(
-      page.getByRole("button", { name, exact: true }).elements()
-    ).toHaveLength(1);
-    await act(async () =>
-      page.getByRole("button", { name, exact: true, expanded }).click()
-    );
-    expect(
-      page
-        .getByRole("button", { name, exact: true, expanded: !expanded })
-        .elements()
-    ).toHaveLength(1);
-  };
-  const all = () => checkbox("Select all");
-  act(() => checkbox("display").click());
-  act(() => all().click());
-  await toggleSection("Variables", true);
-  expect(all().getAttribute("aria-checked")).toBe("true");
-  expect(checkbox("display").getAttribute("aria-checked")).toBe("true");
-  expect(page.getByText("1 selected", { exact: true }).elements()).toHaveLength(
-    1
-  );
-  await toggleSection("Properties", true);
-  expect(all()).toBeNull();
-  expect(
-    page.getByRole("button", { name: "Reset value" }).elements()
-  ).toHaveLength(0);
-  await toggleSection("Properties", false);
-  expect(all()).toBeNull();
-  act(() => checkbox("display").click());
-  await toggleSection("Variables", false);
-  expect(checkbox("--accent").getAttribute("aria-checked")).toBe("false");
-  expect(all().getAttribute("aria-checked")).toBe("mixed");
-  const search = document.querySelector<HTMLInputElement>(
-    'input[aria-label="Search..."]'
-  )!;
-  await toggleSection("Variables", true);
-  expect(checkbox("--accent")).toBeNull();
-  await act(async () => userEvent.fill(search, "accent"));
-  expect(all()).toBeNull();
+test("collapsing a custom group drops its selection, and search reveals its matches", async () => {
+  setDeclarationGroups();
   act(() => checkbox("--accent").click());
-  expect(checkbox("--accent").getAttribute("aria-checked")).toBe("true");
   await act(async () =>
-    page.getByRole("button", { name: "New CSS variable", exact: true }).click()
+    page.getByRole("button", { name: "Brand", exact: true }).click()
   );
-  await act(async () => userEvent.keyboard("{Escape}"));
-  await act(async () => userEvent.fill(search, ""));
+  expect(checkbox("Select all")).toBeNull();
   expect(checkbox("--accent")).toBeNull();
-  expect(checkbox("display").getAttribute("aria-checked")).toBe("false");
-  await act(async () => userEvent.fill(search, "nothing-matches"));
-  expect(all()).toBeNull();
+  const search = page.getByLabelText("Search...", { exact: true });
+  await act(async () => search.fill("accent"));
+  expect(checkbox("--accent").getAttribute("aria-checked")).toBe("false");
+  act(() => checkbox("--accent").click());
+  await act(async () => search.fill("nothing-matches"));
+  expect(checkbox("Select all")).toBeNull();
   expect(page.getByText("No results", { exact: true }).elements()).toHaveLength(
     1
   );
+  await act(async () => search.fill(""));
+  expect(checkbox("--accent")).toBeNull();
+  expect(checkbox("display").getAttribute("aria-checked")).toBe("false");
 });
 
 test("tree keyboard navigation moves from collections through tokens", async () => {
@@ -1824,6 +1909,60 @@ const setDeclarationGroups = () =>
     });
   });
 
+test("the keyboard list moves between declarations and into each row's controls", async () => {
+  const first = checkbox("--accent").parentElement!;
+  const second = checkbox("--gap-0").parentElement!;
+  act(() => first.focus());
+  await act(async () => userEvent.keyboard("{ArrowDown}"));
+  expect(document.activeElement).toBe(second);
+  await act(async () => userEvent.keyboard("{ArrowUp}"));
+  expect(document.activeElement).toBe(first);
+  await act(async () => userEvent.keyboard("{ArrowRight}"));
+  expect(document.activeElement).toBe(checkbox("--accent"));
+});
+
+test.each(["Enter", "click"])(
+  "a duplicate group on %s keeps the name focused and explains the error locally",
+  async (submit) => {
+    setDeclarationGroups();
+    await addDeclaration("New group");
+    const field = page.getByLabelText("New group", { exact: true });
+    await act(async () => field.fill("brand"));
+    if (submit === "Enter") {
+      await act(async () => userEvent.keyboard("{Enter}"));
+    } else {
+      await act(async () =>
+        userEvent.click(
+          field
+            .element()
+            .closest("[data-create]")!
+            .querySelector('button[aria-label="Create"]')!
+        )
+      );
+    }
+    expect(field.element().getAttribute("aria-invalid")).toBe("true");
+    expect(field.element().getAttribute("aria-description")).toContain(
+      "group already exists"
+    );
+    expect(document.activeElement).toBe(field.element());
+    expect(page.getByRole("tooltip").element().textContent).toContain(
+      "group already exists"
+    );
+    if (submit === "click") {
+      const cancel = page.getByRole("button", { name: "Cancel", exact: true });
+      await act(async () => cancel.click());
+      expect(field.elements()).toHaveLength(0);
+      return;
+    }
+    await act(async () => field.fill("Brand two"));
+    expect(field.element().getAttribute("aria-invalid")).toBe("false");
+    await act(async () => userEvent.keyboard("{Enter}"));
+    expect(
+      page.getByRole("group", { name: "Brand two" }).elements()
+    ).toHaveLength(1);
+  }
+);
+
 test("a group draft stays visible through search and clears if the group disappears", async () => {
   setDeclarationGroups();
   await act(async () =>
@@ -1850,39 +1989,42 @@ test("a group draft stays visible through search and clears if the group disappe
   await expect.poll(() => $isStyleManagerOpen.get()).toBe(false);
 });
 
-test("only the hovered or focused group reveals its delete action", async () => {
+test("only the hovered or focused group reveals its header actions", async () => {
   setDeclarationGroups();
   const group = page.getByRole("group", { name: "Brand" });
-  const button = group.getByRole("button", { name: "Delete", exact: true });
+  const button = group.getByRole("button", { name: "Create Brand" }).first();
+  const actions = button.element().parentElement!;
   const title = group.getByRole("button", { name: "Brand", exact: true });
   const other = page.getByRole("button", { name: "Layout", exact: true });
   await other.hover();
-  expect(getComputedStyle(button.element()).opacity).toBe("0");
+  expect(getComputedStyle(actions).opacity).toBe("0");
   await title.hover();
-  expect(getComputedStyle(button.element()).opacity).toBe("1");
+  expect(getComputedStyle(actions).opacity).toBe("1");
   await other.hover();
   act(() => (title.element() as HTMLElement).focus());
-  expect(getComputedStyle(button.element()).opacity).toBe("1");
+  expect(getComputedStyle(actions).opacity).toBe("1");
   expect(
-    group.getByRole("button", { name: "Create Brand" }).elements()
-  ).toHaveLength(2);
+    actions.contains(group.getByRole("button", { name: "Delete" }).element())
+  ).toBe(true);
+  expect(
+    page.getByRole("button", { name: "Create Layout" }).elements()
+  ).toHaveLength(1);
 });
 
-test("the plus after a group's last row adds a focused variable to that group", async () => {
+test("the nonempty group footer adds a focused variable to its list", async () => {
   setDeclarationGroups();
   const group = page.getByRole("group", { name: "Brand" });
   const add = group.getByRole("button", { name: "Create Brand" }).last();
-  expect(add.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
-    checkbox("--accent").getBoundingClientRect().bottom
-  );
   await act(async () => add.click());
   await act(async () =>
     page.getByRole("menuitem", { name: "New CSS variable" }).click()
   );
   const name = page.getByLabelText("New CSS variable name").element();
   await expect.poll(() => document.activeElement === name).toBe(true);
-  const list = group.getByRole("list", { name: "Variables" }).element();
-  expect(list.lastElementChild?.contains(name)).toBe(true);
+  const list = group.getByRole("list", { name: "Brand" }).element();
+  expect(list.querySelector("[data-create=declaration]")?.contains(name)).toBe(
+    true
+  );
   await act(async () => userEvent.fill(name, "font"));
   await act(async () =>
     userEvent.fill(
@@ -1908,25 +2050,19 @@ test("an inherited property offers actions only when it can move into a group", 
   ).toHaveLength(1);
 });
 
-test("declaration search shows only categories with matching rows", async () => {
+test("declaration search shows only matching rows and their groups", async () => {
   setDeclarationGroups();
-  const search = document.querySelector<HTMLInputElement>(
-    'input[aria-label="Search..."]'
-  )!;
-  const variables = page.getByRole("list", { name: "Variables" });
-  const properties = page.getByRole("list", { name: "Properties" });
+  const search = page.getByLabelText("Search...", { exact: true });
   const brand = page.getByRole("group", { name: "Brand" });
-  await act(async () => userEvent.fill(search, "accent"));
-  expect(variables.elements()).toHaveLength(1);
-  expect(brand.element().contains(variables.element())).toBe(true);
-  expect(properties.elements()).toHaveLength(0);
-  await act(async () => userEvent.fill(search, "grid"));
-  expect(variables.elements()).toHaveLength(0);
+  await act(async () => search.fill("accent"));
+  expect(brand.element().contains(checkbox("--accent"))).toBe(true);
+  expect(checkbox("display")).toBeNull();
+  await act(async () => search.fill("grid"));
   expect(brand.elements()).toHaveLength(0);
-  expect(properties.element().contains(checkbox("display"))).toBe(true);
-  await act(async () => userEvent.fill(search, " "));
-  expect(variables.elements()).toHaveLength(2);
-  expect(properties.elements()).toHaveLength(1);
+  expect(checkbox("display")).not.toBeNull();
+  await act(async () => search.fill(""));
+  expect(brand.element().contains(checkbox("--accent"))).toBe(true);
+  expect(checkbox("display")).not.toBeNull();
 });
 
 test("dragging from the grip moves declarations into closed groups and back without editing styles", async () => {
@@ -1955,20 +2091,29 @@ test("dragging from the grip moves declarations into closed groups and back with
   const grip = checkbox("display").parentElement!.querySelector<HTMLElement>(
     "[data-declaration-handle]"
   )!;
-  const layout = page
-    .getByRole("group", { name: "Layout", exact: true })
-    .element();
-  const pane = layout.parentElement!;
+  const accent = checkbox("--accent").parentElement!;
   await act(async () =>
-    userEvent.dragAndDrop(grip, pane, {
-      targetPosition: {
-        x: 40,
-        y:
-          layout.getBoundingClientRect().bottom -
-          pane.getBoundingClientRect().top +
-          10,
-      },
-    })
+    userEvent.dragAndDrop(grip, accent, { targetPosition: { x: 40, y: 1 } })
+  );
+  expect(members()).toEqual([[], ["display", "--accent"]]);
+  const actions = page.getByRole("button", { name: "More actions display" });
+  await expect
+    .poll(() => document.activeElement === actions.element())
+    .toBe(true);
+  await act(async () => userEvent.keyboard("{Enter}"));
+  const moveDown = page.getByRole("menuitem", { name: "Move down" });
+  expect(moveDown.element().getAttribute("aria-disabled")).not.toBe("true");
+  act(() => (moveDown.element() as HTMLElement).focus());
+  expect(document.activeElement).toBe(moveDown.element());
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect(members()).toEqual([[], ["--accent", "display"]]);
+  await act(async () =>
+    userEvent.dragAndDrop(
+      checkbox("display").parentElement!.querySelector(
+        "[data-declaration-handle]"
+      )!,
+      checkbox("--gap-0")
+    )
   );
   expect(members()).toEqual([[], ["--accent"]]);
   expect($styles.get()).toBe(styles);
@@ -1981,7 +2126,8 @@ test("dragging a search result reveals missing destinations only during the drag
   )!;
   await act(async () => userEvent.fill(search, "display"));
   const brand = page.getByRole("group", { name: "Brand" });
-  const properties = page.getByRole("list", { name: "Properties" });
+  const properties = () =>
+    document.querySelector("[data-ungrouped] [role=list]");
   expect(brand.elements()).toHaveLength(0);
   const dropBelowResult = async () => {
     const grip = checkbox("display").parentElement!.querySelector<HTMLElement>(
@@ -2003,7 +2149,7 @@ test("dragging a search result reveals missing destinations only during the drag
   expect(checkbox("--accent")).toBeNull();
   await dropBelowResult();
   expect(brand.elements()).toHaveLength(0);
-  expect(properties.element().contains(checkbox("display"))).toBe(true);
+  expect(properties()?.contains(checkbox("display"))).toBe(true);
   expect(search.value).toBe("display");
 });
 

@@ -2,6 +2,7 @@ import type { Breakpoint, Breakpoints } from "@webstudio-is/sdk";
 import {
   PanelContent,
   Flex,
+  Grid,
   Button,
   Text,
   theme,
@@ -15,7 +16,7 @@ import {
 import { EllipsesIcon } from "@webstudio-is/icons";
 import { groupBreakpoints } from "@webstudio-is/project-build/runtime";
 import { useStore } from "@nanostores/react";
-import { ModesControl } from "./modes-control";
+import { ManageModes, ModesControl } from "./modes-control";
 import {
   $selectedBreakpointId,
   $styleManagerModes,
@@ -83,29 +84,34 @@ export const BreakpointsMenu = ({
           prefix={
             selectedCustom && showElementScope ? undefined : <EllipsesIcon />
           }
-        >
-          {summary && (
-            <Text
-              truncate
-              css={{
-                maxWidth: theme.spacing[25],
-                [compact]: { display: "none" },
-              }}
-            >
-              {summary}
-            </Text>
-          )}
-          <Text
-            truncate
-            css={{
-              display: "none",
-              [compact]: { display: "block", maxWidth: theme.spacing[21] },
-              "@container (max-width: 340px)": { maxWidth: theme.spacing[17] },
-            }}
-          >
-            {compactSummary}
-          </Text>
-        </Button>
+          suffix={
+            <>
+              {summary && (
+                <Text
+                  truncate
+                  css={{
+                    maxWidth: theme.spacing[25],
+                    [compact]: { display: "none" },
+                  }}
+                >
+                  {summary}
+                </Text>
+              )}
+              <Text
+                truncate
+                css={{
+                  display: "none",
+                  [compact]: { display: "block", maxWidth: theme.spacing[21] },
+                  "@container (max-width: 340px)": {
+                    maxWidth: theme.spacing[17],
+                  },
+                }}
+              >
+                {compactSummary}
+              </Text>
+            </>
+          }
+        />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         css={{
@@ -166,15 +172,14 @@ export const BreakpointsMenu = ({
             </Flex>
           </DropdownMenuCheckboxItem>
         ))}
-        {(grouped.widthBased.length > 0 || grouped.custom.length > 0) && (
-          <DropdownMenuSeparator />
-        )}
+        {modes.length > 0 && <DropdownMenuSeparator />}
 
         <ModesControl showElementScope={showElementScope} />
         <DropdownMenuSeparator />
-        <PanelContent as={Flex} align="center" justify="center">
+        <PanelContent as={Grid} columns={2} gap="2">
+          <ManageModes />
           <DropdownMenuItem asChild onSelect={onEditClick}>
-            <Button css={{ width: "100%" }}>Edit breakpoints</Button>
+            <Button>Edit breakpoints</Button>
           </DropdownMenuItem>
         </PanelContent>
       </DropdownMenuContent>

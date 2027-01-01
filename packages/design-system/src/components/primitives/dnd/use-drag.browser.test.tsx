@@ -94,3 +94,20 @@ test.each(["pending", "active"])(
     ).toBe(true);
   }
 );
+
+test.each([0, 1])(
+  "only a pointer-generated click is consumed after dropping (detail %i)",
+  (detail) => {
+    const { pointer, unmount } = setup();
+    try {
+      pointer("pointerdown");
+      pointer("pointermove", 8);
+      pointer("pointerup");
+      const click = new MouseEvent("click", { cancelable: true, detail });
+      window.dispatchEvent(click);
+      expect(click.defaultPrevented).toBe(detail > 0);
+    } finally {
+      unmount();
+    }
+  }
+);

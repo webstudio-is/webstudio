@@ -400,12 +400,7 @@ test("select all follows expanded sections, mixed groups and search results", ()
     selectedModeIds: [],
     modes,
   });
-  const sections = ({
-    variablesOpen = false,
-    propertiesOpen = false,
-    groupOpen = false,
-    query = "",
-  } = {}) =>
+  const sections = ({ groupOpen = false, query = "" } = {}) =>
     getDeclarationSections({
       entries,
       groups: [
@@ -416,25 +411,15 @@ test("select all follows expanded sections, mixed groups and search results", ()
           variables: ["--brand", "color"],
         },
       ],
-      variablesOpen,
-      propertiesOpen,
       collapsedGroups: new Set(groupOpen ? [] : ["g"]),
       query,
     });
-  expect(sections().visibleEntries).toEqual([]);
-  const properties = sections({ propertiesOpen: true }).visibleEntries.map(
-    (entry) => entry.property
-  );
-  expect(properties).toEqual(["display"]);
-  expect(getSelectionState(properties, new Set(["display"]))).toBe(true);
-  expect(
-    sections({ variablesOpen: true }).visibleEntries.map(
-      (entry) => entry.property
-    )
-  ).toEqual(["--gap"]);
+  const names = sections().visibleEntries.map((entry) => entry.property);
+  expect(names).toEqual(["--gap", "display"]);
+  expect(getSelectionState(names, new Set(["display"]))).toBe("indeterminate");
   expect(
     sections({ groupOpen: true }).visibleEntries.map((entry) => entry.property)
-  ).toEqual(["--brand", "color"]);
+  ).toEqual(["--gap", "display", "--brand", "color"]);
   expect(
     sections({ query: " GRID " }).visibleEntries.map((entry) => entry.property)
   ).toEqual(["display"]);
@@ -445,7 +430,9 @@ test("select all follows expanded sections, mixed groups and search results", ()
   expect(
     sections({ query: "red" }).visibleEntries.map((entry) => entry.property)
   ).toEqual(["--gap", "--brand", "color"]);
-  expect(sections({ query: "  " }).visibleEntries).toEqual([]);
+  expect(sections({ query: "  " }).visibleEntries).toEqual(
+    sections().visibleEntries
+  );
   expect(sections({ query: "  " }).sections[0]?.isGroupOpen).toBe(false);
   expect(sections({ query: "brand" }).noResults).toBe(false);
   expect(sections({ query: "missing" }).noResults).toBe(true);

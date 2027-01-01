@@ -224,8 +224,8 @@ export const resolveStyleSourceEntries = ({
 } => {
   const targetSourceIds = new Set(
     styleSourceId === ROOT_INSTANCE_ID
-      ? (styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? [])
-      : (localSourceIds ?? [styleSourceId])
+      ? styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []
+      : localSourceIds ?? [styleSourceId]
   );
   if (targetSourceIds.size === 0) {
     return { variables: [], properties: [] };
@@ -422,16 +422,12 @@ export const getDeclarationSections = ({
   groups,
   draftGroupId,
   query,
-  variablesOpen,
-  propertiesOpen,
   collapsedGroups,
 }: {
   entries: ReturnType<typeof resolveStyleSourceEntries>;
   groups: readonly StyleManagerVariableGroup[];
   draftGroupId?: string;
   query: string;
-  variablesOpen: boolean;
-  propertiesOpen: boolean;
   collapsedGroups: ReadonlySet<string>;
 }) => {
   const filter = query.trim().toLowerCase();
@@ -471,22 +467,15 @@ export const getDeclarationSections = ({
         section.group.id === draftGroupId ||
         section.groupEntries.length > 0
     );
-  const variables = entries.variables.filter((entry) =>
-    ungrouped.has(entry.property)
-  );
-  const properties = entries.properties.filter((entry) =>
-    ungrouped.has(entry.property)
-  );
+  const ungroupedEntries = Array.from(ungrouped.values());
   const visibleEntries = [
-    ...(searching || variablesOpen ? variables : []),
-    ...(searching || propertiesOpen ? properties : []),
+    ...ungroupedEntries,
     ...sections.flatMap((section) =>
       section.isGroupOpen ? section.groupEntries : []
     ),
   ];
   return {
-    variables,
-    properties,
+    ungroupedEntries,
     sections,
     visibleEntries,
     searching,
