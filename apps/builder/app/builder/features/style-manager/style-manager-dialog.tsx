@@ -50,7 +50,6 @@ import {
   FolderIcon,
   LockIcon,
   PlusIcon,
-  SettingsIcon,
   TrashIcon,
 } from "@webstudio-is/icons";
 import {
@@ -206,7 +205,7 @@ const SidebarTokenRow = ({
             data-row-action
             aria-label={`${STYLE_MANAGER_COPY.actions.settings} ${token.name}`}
           >
-            <SettingsIcon />
+            <EllipsesIcon />
           </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
