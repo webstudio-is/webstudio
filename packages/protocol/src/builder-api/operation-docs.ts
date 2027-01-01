@@ -558,6 +558,126 @@ const curatedPublicApiOperationDocumentation = [
     ],
   },
   {
+    command: "get-style-manager",
+    description:
+      "Read Style Manager collections, user-defined variable groups, independent modes (with derived data-* attributes, precedence order, and conditional declaration counts), and site default modes.",
+    examples: ["MCP/API: get-style-manager {}"],
+  },
+  {
+    command: "create-style-collection",
+    description:
+      "Create a Style Manager collection for organizing tokens in the sidebar. Tokens may belong to multiple collections without changing CSS rendering.",
+    examples: [
+      'MCP/API: create-style-collection {"name":"Buttons","tokenIds":["token-1"]}',
+    ],
+  },
+  {
+    command: "update-style-collection",
+    description:
+      "Rename a Style Manager collection or update its token membership using tokenIds, addTokenIds, or removeTokenIds.",
+    examples: [
+      'MCP/API: update-style-collection {"collectionId":"col-1","addTokenIds":["token-2"]}',
+    ],
+  },
+  {
+    command: "delete-style-collection",
+    description:
+      "Delete a Style Manager collection while keeping all underlying tokens.",
+    examples: ['MCP/API: delete-style-collection {"collectionId":"col-1"}'],
+  },
+  {
+    command: "create-variable-group",
+    description:
+      "Create a user-defined group for CSS variables inside a style source (:root or a token ID). Listed variables move out of any previous group in that style source.",
+    examples: [
+      'MCP/API: create-variable-group {"styleSourceId":":root","name":"Surface","variables":["--bg","--fg"]}',
+    ],
+  },
+  {
+    command: "update-variable-group",
+    description:
+      "Rename, reorder, or move CSS variables into/out of a user-defined variable group inside a style source.",
+    examples: [
+      'MCP/API: update-variable-group {"groupId":"grp-1","addVariables":["--border"]}',
+    ],
+  },
+  {
+    command: "delete-variable-group",
+    description:
+      "Delete a user-defined variable group while leaving its CSS variables ungrouped.",
+    examples: ['MCP/API: delete-variable-group {"groupId":"grp-1"}'],
+  },
+  {
+    command: "create-style-mode",
+    description:
+      "Create a switchable Style Manager mode with a name and value. Derives a validated data-* HTML attribute from name; independent mode names can be active simultaneously, and defined order decides ties (later wins).",
+    examples: [
+      'MCP/API: create-style-mode {"name":"theme","value":"dark"}',
+      'MCP/API: create-style-mode {"name":"density","value":"compact"}',
+    ],
+  },
+  {
+    command: "update-style-mode",
+    description:
+      "Rename a mode's name/value (updating generated selectors and matching static data-* element props while reporting custom code or dynamic binding references that cannot be safely rewritten) or reorder its cascade precedence index.",
+    examples: [
+      'MCP/API: update-style-mode {"modeId":"mode-1","value":"midnight","index":1}',
+    ],
+  },
+  {
+    command: "delete-style-mode",
+    description:
+      "Delete a mode and remove its single-mode and combined-mode conditional declarations while keeping underlying tokens. Returns CONFLICT with exact impact counts if conditional declarations exist unless force is true.",
+    examples: ['MCP/API: delete-style-mode {"modeId":"mode-1","force":true}'],
+  },
+  {
+    command: "set-site-modes",
+    description:
+      "Set the project's default site-wide mode IDs (at most one mode per derived data-* attribute). Separate from Builder editing context; client-side persistence uses localStorage while cookie-backed SSR persistence is a separate follow-up.",
+    examples: ['MCP/API: set-site-modes {"modeIds":["mode-dark"]}'],
+  },
+  {
+    command: "set-style-manager-declaration",
+    description:
+      "Create or update an individual CSS property or custom property declaration on :root or any token (including locked tokens) for an optional breakpoint, state, and single or combined modeIds, plus optional CSS variable type and DTCG metadata.",
+    examples: [
+      'MCP/API: set-style-manager-declaration {"styleSourceId":":root","property":"--surface","value":"#111111","modeIds":["mode-dark"],"type":"color"}',
+    ],
+  },
+  {
+    command: "delete-style-manager-declarations",
+    description:
+      "Delete one or more individual conditional or unconditional CSS declarations from :root or tokens (supports bulk deletion).",
+    examples: [
+      'MCP/API: delete-style-manager-declarations {"declarations":[{"styleSourceId":":root","property":"--surface","modeIds":["mode-dark"]}]}',
+    ],
+  },
+  {
+    command: "set-css-variable-type",
+    description:
+      "Set or clear (null) optional per-definition type metadata on a CSS custom property declaration. Unset type uses the generic Style Value Input.",
+    examples: [
+      'MCP/API: set-css-variable-type {"styleSourceId":":root","property":"--surface","type":"color"}',
+    ],
+  },
+  {
+    command: "export-dtcg",
+    description:
+      "Export DTCG 2025.10 Format or Resolver JSON with the versioned Webstudio extension ($extensions['is.webstudio.style-manager'] v1). Standard DTCG fields contain only valid portable values (with clear type inference and alias resolution); unsupported CSS expressions (such as calc() or var() fallbacks), collections, variable groups, breakpoints, states, and Webstudio tokens are preserved in the extension without replacing calculations with computed snapshots. Returns structured portability warnings without warning for routine ordinary token CSS properties.",
+    examples: [
+      'MCP/API: export-dtcg {"scope":"project","format":"auto"}',
+      'MCP/API: export-dtcg {"scope":"collections","collectionIds":["col-1"]}',
+    ],
+  },
+  {
+    command: "import-dtcg",
+    description:
+      "Import DTCG 2025.10 Format or Resolver JSON (including bundled external documents and $extensions['is.webstudio.style-manager'] v1). Honors DTCG type inheritance, leaves Webstudio type unset when $type is absent or unsupported, requires explicit contexts for fixed Resolver modifiers without defaults, preserves $description/$deprecated/third-party $extensions, maps Resolver modifiers to independent Webstudio modes, and returns CONFLICT with conflicting names if collision ('skip' | 'overwrite' | 'rename') is omitted.",
+    examples: [
+      'MCP/API: import-dtcg {"document":{"color":{"brand":{"$type":"color","$value":"#1a56db"}}},"collision":"overwrite"}',
+    ],
+  },
+  {
     command: "update-design-token-styles",
     description: "Create or update declarations on a reusable style token",
     requiredOptions: ["design-token", "input", "json"],

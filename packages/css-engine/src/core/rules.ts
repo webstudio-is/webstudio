@@ -23,18 +23,93 @@ const mapGroupBy = <Item, Key>(
   return groups;
 };
 
+const getScopeKey = (scopes?: ReadonlyArray<ScopeCondition>): string => {
+  if (scopes === undefined || scopes.length === 0) {
+    return "";
+  }
+  return scopes.map(([attribute, value]) => `${attribute}=${value}`).join("&");
+};
+
+const getScopePermutations = (
+  scopes: ReadonlyArray<ScopeCondition>
+): Array<ReadonlyArray<ScopeCondition>> => {
+  if (scopes.length <= 1) {
+    return [scopes];
+  }
+  if (scopes.length === 2) {
+    return [
+      [scopes[0], scopes[1]],
+      [scopes[1], scopes[0]],
+    ];
+  }
+  if (scopes.length === 3) {
+    const [a, b, c] = scopes;
+    return [
+      [a, b, c],
+      [a, c, b],
+      [b, a, c],
+      [b, c, a],
+      [c, a, b],
+      [c, b, a],
+    ];
+  }
+  return [scopes, [...scopes].reverse()];
+};
+
+const escapeScopeValue = (value: string) =>
+  value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+
+const renderScopedRule = ({
+  scopes,
+  selector,
+  style,
+  indent,
+  transformValue,
+}: {
+  scopes: ReadonlyArray<ScopeCondition>;
+  selector: string;
+  style: StyleMap;
+  indent: number;
+  transformValue?: TransformValue;
+}): string => {
+  const depth = scopes.length;
+  const innerIndent = indent + depth * 2;
+  const innerSpaces = " ".repeat(innerIndent);
+  const content = generateStyleMap(prefixStyles(style), {
+    indent: innerIndent + 2,
+    transformValue,
+  });
+  const block = `${innerSpaces}${selector} {\n${content}\n${innerSpaces}}\n`;
+  if (depth === 0) {
+    return block;
+  }
+  return getScopePermutations(scopes)
+    .map((orderedScopes) => {
+      let wrapped = block;
+      for (let index = orderedScopes.length - 1; index >= 0; index -= 1) {
+        const [attribute, value] = orderedScopes[index];
+        const scopeSpaces = " ".repeat(indent + index * 2);
+        const escapedValue = escapeScopeValue(value);
+        wrapped = `${scopeSpaces}@scope ([${attribute}="${escapedValue}"]) to ([${attribute}]) {\n${wrapped}${scopeSpaces}}\n`;
+      }
+      return wrapped;
+    })
+    .join("");
+};
+
 /**
- * Merge styles on every group by breakpoint and selector
+ * Merge styles on every group by breakpoint, selector, and scope condition
  * and convert back to declarations list
  */
 const mergeDeclarations = (declarations: Iterable<Declaration>) => {
   const newDeclarations: Declaration[] = [];
   const groups = mapGroupBy(
     declarations,
-    (declaration) => declaration.breakpoint + declaration.selector
+    (declaration) =>
+      `${declaration.breakpoint}\0${declaration.selector}\0${getScopeKey(declaration.scopes)}`
   );
   for (const groupDeclarations of groups.values()) {
-    const { breakpoint, selector } = groupDeclarations[0];
+    const { breakpoint, selector, scopes, scopeOrder } = groupDeclarations[0];
     const merged = mergeStyles(
       new Map(
         groupDeclarations.map((item) => [item.property, item.value] as const)
@@ -44,6 +119,8 @@ const mergeDeclarations = (declarations: Iterable<Declaration>) => {
       newDeclarations.push({
         breakpoint,
         selector,
+        ...(scopes !== undefined ? { scopes } : {}),
+        ...(scopeOrder !== undefined ? { scopeOrder } : {}),
         property,
         value,
       });
@@ -79,9 +156,13 @@ export const generateStyleMap = (
   return lines;
 };
 
+export type ScopeCondition = readonly [attribute: string, value: string];
+
 export type Declaration = {
   breakpoint: string;
   selector: string;
+  scopes?: ReadonlyArray<ScopeCondition>;
+  scopeOrder?: number;
   property: string;
   value: StyleValue;
 };
@@ -96,8 +177,11 @@ const normalizeDeclaration = <Type extends DeclarationKey>(
 type DeclarationKey = Omit<Declaration, "value">;
 
 const getDeclarationKey = (declaraionKey: DeclarationKey) => {
-  const { breakpoint, selector, property } = declaraionKey;
-  return `${breakpoint}:${selector}:${property}`;
+  const { breakpoint, selector, scopes, property } = declaraionKey;
+  const scopeKey = getScopeKey(scopes);
+  return scopeKey === ""
+    ? `${breakpoint}:${selector}:${property}`
+    : `${breakpoint}:${selector}:${scopeKey}:${property}`;
 };
 
 /**
@@ -164,10 +248,18 @@ export class NestingRule {
   #mixins = new Set<string>();
   // use map to avoid duplicated properties
   #declarations = new Map<string, Declaration>();
-  // cached generated rule by breakpoint
+  // cached generated rule segments by breakpoint
   #cache = new Map<
     string,
-    { generated: string; indent: number; transformValue?: TransformValue }
+    {
+      segments: Array<{
+        arity: number;
+        scopeOrder: number;
+        cssText: string;
+      }>;
+      indent: number;
+      transformValue?: TransformValue;
+    }
   >();
   constructor(
     mixinRules: Map<string, MixinRule>,
@@ -228,7 +320,7 @@ export class NestingRule {
   getMergedDeclarations() {
     return mergeDeclarations(this.#getDeclarations());
   }
-  toString({
+  toRuleSegments({
     breakpoint,
     indent = 0,
     transformValue,
@@ -252,9 +344,17 @@ export class NestingRule {
       cached.indent === indent &&
       cached.transformValue === transformValue
     ) {
-      return cached.generated;
+      return cached.segments;
     }
-    const styleBySelector = new Map<string, StyleMap>();
+    const groupedStyles = new Map<
+      string,
+      {
+        selector: string;
+        scopes: ReadonlyArray<ScopeCondition>;
+        scopeOrder: number;
+        style: StyleMap;
+      }
+    >();
     for (const declaration of this.getMergedDeclarations()) {
       // generate declarations only for specified breakpoint
       if (declaration.breakpoint !== breakpoint) {
@@ -265,38 +365,100 @@ export class NestingRule {
       if (nestedSelector === ":local-link") {
         nestedSelector = "[aria-current=page]";
       }
+      const scopes = declaration.scopes ?? [];
+      const scopeKey = getScopeKey(scopes);
       const isDescendant =
         this.#descendantSuffix.startsWith(" ") ||
         nestedSelector.startsWith(" ");
-      const baseSelector =
-        isDescendant && this.#selector
-          ? `:where(${this.#selector})`
+      // Scoped :root declarations target :scope so site-wide and section-scoped
+      // mode attributes both activate custom properties and root styles.
+      const effectiveRootSelector =
+        scopes.length > 0 && this.#selector === ":root"
+          ? ":scope"
           : this.#selector;
+      const baseSelector =
+        isDescendant && effectiveRootSelector
+          ? `:where(${effectiveRootSelector})`
+          : effectiveRootSelector;
       const selector = baseSelector + this.#descendantSuffix + nestedSelector;
-      let style = styleBySelector.get(selector);
-      if (style === undefined) {
-        style = new Map();
-        styleBySelector.set(selector, style);
+      const bucketKey = `${scopeKey}\0${selector}`;
+      let entry = groupedStyles.get(bucketKey);
+      if (entry === undefined) {
+        entry = {
+          selector,
+          scopes,
+          scopeOrder: declaration.scopeOrder ?? 0,
+          style: new Map(),
+        };
+        groupedStyles.set(bucketKey, entry);
       }
-      style.set(declaration.property, declaration.value);
+      entry.style.set(declaration.property, declaration.value);
     }
-    const spaces = " ".repeat(indent);
-    // sort by selector to put values without nested selector first
-    const generated = Array.from(styleBySelector)
-      .sort(([leftSelector], [rightSelector]) =>
-        leftSelector.localeCompare(rightSelector)
-      )
-      .map(([selector, style]) => {
-        const content = generateStyleMap(prefixStyles(style), {
-          indent: indent + 2,
-          transformValue,
-        });
-        return `${spaces}${selector} {\n${content}\n${spaces}}\n`;
+    // Group by (arity, scopeOrder) so base rules precede single-mode rules,
+    // later defined modes beat earlier ones, and combined conditions beat single modes.
+    const byScopeBucket = new Map<
+      string,
+      {
+        arity: number;
+        scopeOrder: number;
+        entries: Array<{
+          selector: string;
+          scopes: ReadonlyArray<ScopeCondition>;
+          style: StyleMap;
+        }>;
+      }
+    >();
+    for (const entry of groupedStyles.values()) {
+      const bucketId = `${entry.scopes.length}:${entry.scopeOrder}`;
+      let bucket = byScopeBucket.get(bucketId);
+      if (bucket === undefined) {
+        bucket = {
+          arity: entry.scopes.length,
+          scopeOrder: entry.scopeOrder,
+          entries: [],
+        };
+        byScopeBucket.set(bucketId, bucket);
+      }
+      bucket.entries.push(entry);
+    }
+    const segments = Array.from(byScopeBucket.values())
+      .sort((a, b) => a.arity - b.arity || a.scopeOrder - b.scopeOrder)
+      .map((bucket) => {
+        const cssText = bucket.entries
+          .sort((left, right) => left.selector.localeCompare(right.selector))
+          .map(({ selector, scopes, style }) =>
+            renderScopedRule({
+              scopes,
+              selector,
+              style,
+              indent,
+              transformValue,
+            })
+          )
+          .join("")
+          .trimEnd();
+        return {
+          arity: bucket.arity,
+          scopeOrder: bucket.scopeOrder,
+          cssText,
+        };
       })
-      .join("")
-      .trimEnd();
-    this.#cache.set(breakpoint, { generated, indent, transformValue });
-    return generated;
+      .filter((segment) => segment.cssText !== "");
+    this.#cache.set(breakpoint, { segments, indent, transformValue });
+    return segments;
+  }
+  toString({
+    breakpoint,
+    indent = 0,
+    transformValue,
+  }: {
+    breakpoint: string;
+    indent?: number;
+    transformValue?: TransformValue;
+  }) {
+    return this.toRuleSegments({ breakpoint, indent, transformValue })
+      .map((segment) => segment.cssText)
+      .join("\n");
   }
 }
 
@@ -366,15 +528,25 @@ export class MediaRule {
         rules.push(generatedRule);
       }
     }
+    const ruleSegments: Array<{
+      arity: number;
+      scopeOrder: number;
+      cssText: string;
+    }> = [];
     for (const rule of nestingRules) {
-      const generatedRule = rule.toString({
+      for (const segment of rule.toRuleSegments({
         breakpoint: this.#name,
         indent: 2,
         transformValue,
-      });
-      if (generatedRule !== "") {
-        rules.push(generatedRule);
+      })) {
+        ruleSegments.push(segment);
       }
+    }
+    ruleSegments.sort(
+      (a, b) => a.arity - b.arity || a.scopeOrder - b.scopeOrder
+    );
+    for (const segment of ruleSegments) {
+      rules.push(segment.cssText);
     }
     // avoid rendering empty media queries
     if (rules.length === 0) {

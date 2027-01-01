@@ -27,6 +27,7 @@ import {
 import { $allSelectedInstanceSelectors } from "~/shared/nano-states/instance-selection";
 import {
   $breakpoints,
+  $projectSettings,
   $instances,
   $styles,
   $styleSources,
@@ -133,6 +134,40 @@ const createStylesMap = (decls: readonly StyleDecl[]) =>
   new Map(decls.map((decl) => [getStyleDeclKey(decl), decl]));
 
 describe("renderStateStyles", () => {
+  test("keeps dark-only hover previews inside the dark mode boundary", () => {
+    const restore = saveStore($projectSettings);
+    try {
+      $projectSettings.set({
+        meta: {},
+        compiler: {},
+        styleManager: {
+          modes: [{ id: "dark", name: "theme", value: "dark" }],
+          collections: [],
+          variableGroups: [],
+          siteModeIds: [],
+        },
+      });
+      const sheet = createTestSheet();
+      renderStateStyles({
+        instanceStyles: {
+          instanceId: "box",
+          selectedState: ":hover",
+          breakpoints: [{ id: "base", label: "Base" }],
+          styles: [createStyleDecl({ state: ":hover", modes: ["dark"] })],
+        },
+        sheet,
+        transformValue: mockTransformValue,
+        toStyleValue: mockToStyleValue,
+      });
+      expect(sheet.cssText).toContain(
+        '@scope ([data-theme="dark"]) to ([data-theme])'
+      );
+      expect(sheet.cssText).toContain("color: red");
+    } finally {
+      restore();
+    }
+  });
+
   test("clears sheet when instanceStyles is undefined", () => {
     const sheet = createTestSheet();
     sheet.addMediaRule("base");

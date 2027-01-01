@@ -806,6 +806,159 @@ export const runtimeOutputSchemas = {
       looseObject({ name: z.string(), count: z.number().int().positive() })
     ),
   }),
+  "styleManager.get": looseObject({
+    collections: z.array(
+      looseObject({
+        id: id,
+        name: z.string(),
+        tokenIds: stringArray,
+      })
+    ),
+    variableGroups: z.array(
+      looseObject({
+        id: id,
+        styleSourceId: id,
+        name: z.string(),
+        variables: stringArray,
+      })
+    ),
+    modes: z.array(
+      looseObject({
+        id: id,
+        name: z.string(),
+        value: z.string(),
+        attribute: z.string(),
+        order: z.number().int().nonnegative(),
+        singleDeclarationCount: z.number().int().nonnegative(),
+        combinedDeclarationCount: z.number().int().nonnegative(),
+        isSiteDefault: z.boolean(),
+      })
+    ),
+    siteModeIds: stringArray,
+  }),
+  "styleManager.createCollection": looseObject({
+    collectionId: id,
+    collection: looseObject({
+      id: id,
+      name: z.string(),
+      tokenIds: stringArray,
+    }),
+  }),
+  "styleManager.updateCollection": looseObject({
+    collectionId: id,
+    collection: looseObject({
+      id: id,
+      name: z.string(),
+      tokenIds: stringArray,
+    }),
+  }),
+  "styleManager.deleteCollection": looseObject({
+    collectionId: id,
+  }),
+  "styleManager.createVariableGroup": looseObject({
+    groupId: id,
+    group: looseObject({
+      id: id,
+      styleSourceId: id,
+      name: z.string(),
+      variables: stringArray,
+    }),
+  }),
+  "styleManager.updateVariableGroup": looseObject({
+    groupId: id,
+    group: looseObject({
+      id: id,
+      styleSourceId: id,
+      name: z.string(),
+      variables: stringArray,
+    }),
+  }),
+  "styleManager.deleteVariableGroup": looseObject({
+    groupId: id,
+  }),
+  "styleManager.createMode": looseObject({
+    modeId: id,
+    mode: looseObject({
+      id: id,
+      name: z.string(),
+      value: z.string(),
+    }),
+    attribute: z.string(),
+  }),
+  "styleManager.updateMode": looseObject({
+    modeId: id,
+    mode: looseObject({
+      id: id,
+      name: z.string(),
+      value: z.string(),
+    }),
+    attribute: z.string(),
+    rewrittenPropCount: z.number().int().nonnegative(),
+    unrewrittenReferences: z.array(
+      looseObject({
+        location: z.enum(["customCode", "prop", "dataSource"]),
+        id: z.string(),
+        detail: z.string(),
+      })
+    ),
+  }),
+  "styleManager.deleteMode": looseObject({
+    modeId: id,
+    removedDeclarationCount: z.number().int().nonnegative(),
+    singleDeclarationCount: z.number().int().nonnegative(),
+    combinedDeclarationCount: z.number().int().nonnegative(),
+  }),
+  "styleManager.setSiteModes": looseObject({
+    siteModeIds: stringArray,
+  }),
+  "styleManager.setDeclaration": looseObject({
+    styleKey: z.string(),
+    styleSourceId: id,
+    breakpointId: id,
+    property: z.string(),
+    modes: stringArray,
+    type: z.string().nullable(),
+  }),
+  "styleManager.deleteDeclarations": looseObject({
+    styleKeys: stringArray,
+  }),
+  "styleManager.setVariableType": looseObject({
+    styleKey: z.string(),
+    type: z.string().nullable(),
+  }),
+  "styleManager.exportDtcg": looseObject({
+    format: z.enum(["format", "resolver"]),
+    document: z.record(z.string(), z.unknown()),
+    warnings: z.array(
+      looseObject({
+        code: z.enum([
+          "non_portable_expression",
+          "uncertain_type",
+          "non_portable_value",
+        ]),
+        property: z.string(),
+        styleSource: z.string(),
+        message: z.string(),
+      })
+    ),
+    counts: looseObject({
+      portableTokens: z.number().int().nonnegative(),
+      nonPortableVariables: z.number().int().nonnegative(),
+      exportedModes: z.number().int().nonnegative(),
+      exportedCollections: z.number().int().nonnegative(),
+      exportedWebstudioTokens: z.number().int().nonnegative(),
+    }),
+  }),
+  "styleManager.importDtcg": looseObject({
+    kind: z.enum(["format", "resolver"]),
+    counts: looseObject({
+      importedVariables: z.number().int().nonnegative(),
+      importedTokens: z.number().int().nonnegative(),
+      createdModes: z.number().int().nonnegative(),
+      skipped: z.number().int().nonnegative(),
+      conflicts: z.number().int().nonnegative(),
+    }),
+  }),
   "variables.list": looseObject({
     variables: z.array(variable),
     ...outputPage,

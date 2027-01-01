@@ -16,4 +16,5 @@ export * from "./schema/props";
 export * from "./schema/resources";
 export * from "./schema/style-source-selections";
 export * from "./schema/style-sources";
+export * from "./schema/style-manager";
 export * from "./schema/styles";

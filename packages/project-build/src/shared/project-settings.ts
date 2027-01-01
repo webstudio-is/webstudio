@@ -1,9 +1,15 @@
-import { compilerSettings, projectMeta, type Pages } from "@webstudio-is/sdk";
+import {
+  compilerSettings,
+  projectMeta,
+  styleManagerSettings,
+  type Pages,
+} from "@webstudio-is/sdk";
 import { z } from "zod";
 
 export const projectSettings = z.object({
   meta: projectMeta,
   compiler: compilerSettings,
+  styleManager: styleManagerSettings.optional(),
 });
 
 export type ProjectSettings = z.infer<typeof projectSettings>;

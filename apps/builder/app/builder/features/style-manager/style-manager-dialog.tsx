@@ -1,0 +1,1823 @@
+import { useMemo, useState } from "react";
+import { useStore } from "@nanostores/react";
+import {
+  Box,
+  Button,
+  Checkbox,
+  Collapsible,
+  Dialog,
+  DialogActions,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
+  DialogTitleActions,
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  Flex,
+  Grid,
+  IconButton,
+  InputField,
+  PanelContent,
+  ResettableLabel,
+  SearchField,
+  SectionTitle,
+  SectionTitleButton,
+  SectionTitleLabel,
+  Select,
+  Separator,
+  Text,
+  cssVar,
+  theme,
+  toast,
+} from "@webstudio-is/design-system";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  DragHandleIcon,
+  EllipsesIcon,
+  FolderIcon,
+  LockIcon,
+  PlusIcon,
+  SettingsIcon,
+  TrashIcon,
+} from "@webstudio-is/icons";
+import {
+  ROOT_INSTANCE_ID,
+  cssVariableTypes,
+  type CssVariableType,
+  type StyleSourceToken,
+} from "@webstudio-is/sdk";
+import {
+  toValue,
+  type CssProperty,
+  type StyleValue,
+} from "@webstudio-is/css-engine";
+import {
+  $isStyleManagerOpen,
+  $selectedBreakpoint,
+  $styleManagerModes,
+  $styleManagerSettings,
+  $validSelectedModeIds,
+} from "~/shared/nano-states";
+import {
+  $breakpoints,
+  $styleSourceSelections,
+  $styleSources,
+  $styles,
+} from "~/shared/sync/data-stores";
+import { executeRuntimeMutation } from "~/shared/instance-utils/data";
+import {
+  DeleteStyleSourceDialog,
+  RenameStyleSourceDialog,
+  deleteStyleSource,
+  setStyleSourceLocked,
+} from "~/builder/shared/style-source-actions";
+import {
+  DeleteCssVariableDialog,
+  RenameCssVariableDialog,
+  deleteCssVariable,
+} from "~/builder/shared/css-variable-utils";
+import { CollapsibleSectionRoot } from "~/builder/shared/collapsible-section";
+import { BreakpointsSelector } from "~/builder/features/breakpoints/breakpoints-selector";
+import { ModesControl } from "~/builder/features/breakpoints/modes-control";
+import {
+  CSS_VARIABLE_TYPE_LABELS,
+  STYLE_MANAGER_COPY,
+} from "./style-manager-copy";
+import {
+  buildAvailableVariableOptions,
+  resolveStyleSourceEntries,
+  resolveVariablePreviewValue,
+  type ResolvedStyleManagerEntry,
+} from "./style-manager-state";
+import { StyleManagerValueControl } from "./style-value-control-map";
+import { inferCssVariableTypeFromValue } from "@webstudio-is/project-build/runtime";
+import { DtcgExportDialog, DtcgImportDialog } from "./dtcg-transfer-dialogs";
+
+const COMMON_STATES = [
+  "",
+  ":hover",
+  ":focus",
+  ":focus-visible",
+  ":active",
+  ":disabled",
+] as const;
+
+const selectableRow = {
+  "@media (hover: hover)": {
+    '&:not(:hover):not(:focus-within) > [role="checkbox"][aria-checked="false"]':
+      {
+        opacity: 0,
+      },
+  },
+};
+
+type TokenRowProps = {
+  token: StyleSourceToken;
+  selected: boolean;
+  checked: boolean;
+  collections: ReadonlyArray<{ id: string; name: string; tokenIds: string[] }>;
+  onSelect: () => void;
+  onToggleChecked: (checked: boolean) => void;
+  onRename: () => void;
+  onDelete: () => void;
+  onToggleCollection: (collectionId: string, included: boolean) => void;
+};
+
+const SidebarTokenRow = ({
+  token,
+  selected,
+  checked,
+  collections,
+  onSelect,
+  onToggleChecked,
+  onRename,
+  onDelete,
+  onToggleCollection,
+}: TokenRowProps) => {
+  return (
+    <Flex
+      align="center"
+      gap="1"
+      css={{
+        ...selectableRow,
+        paddingBlock: theme.spacing[2],
+        paddingInline: theme.spacing[3],
+        borderRadius: theme.borderRadius[4],
+        backgroundColor: selected
+          ? cssVar("--background-secondary")
+          : "transparent",
+        "&:hover": {
+          backgroundColor: selected
+            ? cssVar("--background-secondary")
+            : cssVar("--overlay-interaction-hover"),
+        },
+      }}
+    >
+      <Checkbox
+        aria-label={`Select token ${token.name}`}
+        checked={checked}
+        onCheckedChange={(next) => onToggleChecked(next === true)}
+      />
+      <Button
+        type="button"
+        color="ghost"
+        onClick={onSelect}
+        css={{
+          flex: 1,
+          minWidth: 0,
+          justifyContent: "flex-start",
+          paddingInline: theme.spacing[2],
+        }}
+      >
+        <Text truncate>{token.name}</Text>
+      </Button>
+      {token.locked && <LockIcon aria-label="Locked" />}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <IconButton
+            aria-label={`${STYLE_MANAGER_COPY.actions.settings} ${token.name}`}
+          >
+            <SettingsIcon />
+          </IconButton>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onSelect={onRename}>
+            {STYLE_MANAGER_COPY.actions.rename}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onSelect={() => setStyleSourceLocked(token.id, !token.locked)}
+          >
+            {token.locked
+              ? STYLE_MANAGER_COPY.actions.unlock
+              : STYLE_MANAGER_COPY.actions.lock}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onSelect={() => {
+              executeRuntimeMutation({
+                id: "styleSources.clearStyles",
+                input: { styleSourceId: token.id },
+              });
+            }}
+          >
+            {STYLE_MANAGER_COPY.actions.clearStyles}
+          </DropdownMenuItem>
+          {collections.length > 0 && (
+            <>
+              <DropdownMenuSeparator />
+              {collections.map((collection) => {
+                const isMember = collection.tokenIds.includes(token.id);
+                return (
+                  <DropdownMenuCheckboxItem
+                    key={collection.id}
+                    checked={isMember}
+                    onSelect={(event) => {
+                      event.preventDefault();
+                      onToggleCollection(collection.id, !isMember);
+                    }}
+                  >
+                    {collection.name}
+                  </DropdownMenuCheckboxItem>
+                );
+              })}
+            </>
+          )}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem destructive onSelect={onDelete}>
+            {STYLE_MANAGER_COPY.actions.delete}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </Flex>
+  );
+};
+
+export const StyleManagerDialog = () => {
+  return useStore($isStyleManagerOpen) ? <OpenStyleManagerDialog /> : null;
+};
+
+const OpenStyleManagerDialog = () => {
+  const settings = useStore($styleManagerSettings);
+  const modes = useStore($styleManagerModes);
+  const selectedModeIds = useStore($validSelectedModeIds);
+  const breakpoints = useStore($breakpoints);
+  const selectedBreakpoint = useStore($selectedBreakpoint);
+  const styleSources = useStore($styleSources);
+  const styleSourceSelections = useStore($styleSourceSelections);
+  const styles = useStore($styles);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [declarationQuery, setDeclarationQuery] = useState("");
+  const updateTokenSearch = (value: string) => {
+    setSearchQuery(value);
+    setSelectedTokenIds(new Set());
+  };
+  const [selectedSourceId, setSelectedSourceId] =
+    useState<string>(ROOT_INSTANCE_ID);
+  const [selectedState, setSelectedState] = useState<string>("");
+  const [customStateInput, setCustomStateInput] = useState("");
+  const [openCollectionIds, setOpenCollectionIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [selectedTokenIds, setSelectedTokenIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [selectedDeclarations, setSelectedDeclarations] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [variablesSectionOpen, setVariablesSectionOpen] = useState(true);
+  const [propertiesSectionOpen, setPropertiesSectionOpen] = useState(true);
+  const [collapsedVariableGroupIds, setCollapsedVariableGroupIds] = useState<
+    Set<string>
+  >(() => new Set());
+  const [draggedDeclaration, setDraggedDeclaration] = useState<
+    string | undefined
+  >();
+
+  // Creation / inline dialogs
+  const [creatingToken, setCreatingToken] = useState(false);
+  const [newTokenName, setNewTokenName] = useState("");
+  const [creatingCollection, setCreatingCollection] = useState(false);
+  const [newCollectionName, setNewCollectionName] = useState("");
+  const [creatingVariableTargetGroupId, setCreatingVariableTargetGroupId] =
+    useState<string | null | undefined>(undefined);
+  const [newVariableName, setNewVariableName] = useState("--");
+  const [newVariableValue, setNewVariableValue] = useState("");
+  const [creatingVarGroup, setCreatingVarGroup] = useState(false);
+  const [newVarGroupName, setNewVarGroupName] = useState("");
+  const [addingProperty, setAddingProperty] = useState(false);
+  const [newPropertyName, setNewPropertyName] = useState("");
+  const [newPropertyValue, setNewPropertyValue] = useState("");
+
+  // Reused confirmation/rename dialogs & DTCG dialogs
+  const [tokenToDelete, setTokenToDelete] = useState<
+    { id: string; name: string } | undefined
+  >();
+  const [tokenToRename, setTokenToRename] = useState<
+    { id: string; name: string } | undefined
+  >();
+  const [bulkDeleteTokensOpen, setBulkDeleteTokensOpen] = useState(false);
+  const [varToDelete, setVarToDelete] = useState<
+    { property: string } | undefined
+  >();
+  const [varToRename, setVarToRename] = useState<
+    { property: string } | undefined
+  >();
+  const [importOpen, setImportOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+
+  const allTokens = useMemo(() => {
+    const tokens: StyleSourceToken[] = [];
+    for (const source of styleSources.values()) {
+      if (source.type === "token") {
+        tokens.push(source);
+      }
+    }
+    return tokens.sort((a, b) => a.name.localeCompare(b.name));
+  }, [styleSources]);
+
+  const tokenById = useMemo(
+    () => new Map(allTokens.map((token) => [token.id, token])),
+    [allTokens]
+  );
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredTokens = useMemo(() => {
+    if (!normalizedQuery) {
+      return allTokens;
+    }
+    return allTokens.filter((token) =>
+      token.name.toLowerCase().includes(normalizedQuery)
+    );
+  }, [allTokens, normalizedQuery]);
+
+  const tokenIdsInAnyCollection = useMemo(() => {
+    const set = new Set<string>();
+    for (const collection of settings.collections) {
+      for (const tokenId of collection.tokenIds) {
+        if (tokenById.has(tokenId)) {
+          set.add(tokenId);
+        }
+      }
+    }
+    return set;
+  }, [settings.collections, tokenById]);
+
+  const ungroupedTokens = useMemo(
+    () =>
+      filteredTokens.filter(
+        (token) => tokenIdsInAnyCollection.has(token.id) === false
+      ),
+    [filteredTokens, tokenIdsInAnyCollection]
+  );
+
+  const activeSourceId =
+    selectedSourceId === ROOT_INSTANCE_ID || tokenById.has(selectedSourceId)
+      ? selectedSourceId
+      : ROOT_INSTANCE_ID;
+
+  const {
+    resolvedEntries,
+    allRootAndSourceVariables,
+    availableVariableOptions,
+  } = useMemo(() => {
+    const resolve = (styleSourceId: string) =>
+      resolveStyleSourceEntries({
+        styleSourceId,
+        styles,
+        styleSources,
+        styleSourceSelections,
+        breakpoints,
+        selectedBreakpointId: selectedBreakpoint?.id,
+        selectedState: selectedState || undefined,
+        selectedModeIds,
+        modes,
+      });
+    const resolvedEntries = resolve(activeSourceId);
+    const allRootAndSourceVariables = new Map<string, StyleValue>();
+    if (activeSourceId !== ROOT_INSTANCE_ID) {
+      for (const entry of resolve(ROOT_INSTANCE_ID).variables) {
+        allRootAndSourceVariables.set(entry.property, entry.value);
+      }
+    }
+    for (const entry of resolvedEntries.variables) {
+      allRootAndSourceVariables.set(entry.property, entry.value);
+    }
+    return {
+      resolvedEntries,
+      allRootAndSourceVariables,
+      availableVariableOptions: buildAvailableVariableOptions(
+        allRootAndSourceVariables
+      ),
+    };
+  }, [
+    activeSourceId,
+    styles,
+    styleSources,
+    styleSourceSelections,
+    breakpoints,
+    selectedBreakpoint?.id,
+    selectedState,
+    selectedModeIds,
+    modes,
+  ]);
+
+  const sourceVariableGroups = useMemo(
+    () =>
+      settings.variableGroups.filter(
+        (group) => group.styleSourceId === activeSourceId
+      ),
+    [settings.variableGroups, activeSourceId]
+  );
+
+  const editContext = JSON.stringify([
+    activeSourceId,
+    selectedBreakpoint?.id,
+    selectedState,
+    selectedModeIds,
+  ]);
+  const [selectionContext, setSelectionContext] = useState(editContext);
+  if (selectionContext !== editContext) {
+    setSelectionContext(editContext);
+    setSelectedDeclarations(new Set());
+    setCreatingVariableTargetGroupId(undefined);
+    setCreatingVarGroup(false);
+    setAddingProperty(false);
+    setDraggedDeclaration(undefined);
+    setDeclarationQuery("");
+  }
+  const updateDeclarationSearch = (query: string) => {
+    setDeclarationQuery(query);
+    setSelectedDeclarations(new Set());
+  };
+  const filter = declarationQuery.trim().toLowerCase();
+  const matches = (entry: ResolvedStyleManagerEntry) =>
+    !filter ||
+    entry.property.toLowerCase().includes(filter) ||
+    toValue(entry.value).toLowerCase().includes(filter);
+  const variables = resolvedEntries.variables.filter(matches);
+  const properties = resolvedEntries.properties.filter(matches);
+  const visibleEntries = [...variables, ...properties];
+  const entryByName = new Map(
+    visibleEntries.map((entry) => [entry.property, entry])
+  );
+  const grouped = new Set(
+    sourceVariableGroups.flatMap((group) => group.variables)
+  );
+  const selectedLocal = visibleEntries.filter(
+    (entry) =>
+      entry.exactDecl !== undefined && selectedDeclarations.has(entry.property)
+  );
+
+  const updateDeclaration = (
+    property: string,
+    value: StyleValue | string,
+    type?: CssVariableType | null
+  ) => {
+    try {
+      executeRuntimeMutation({
+        id: "styleManager.setDeclaration",
+        input: {
+          styleSourceId: activeSourceId,
+          property,
+          value,
+          breakpoint: selectedBreakpoint?.id,
+          state: selectedState || undefined,
+          modeIds: selectedModeIds.length > 0 ? selectedModeIds : undefined,
+          ...(type !== undefined ? { type } : {}),
+        },
+      });
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not update declaration."
+      );
+    }
+  };
+
+  const resetDeclarations = (properties: readonly string[]) => {
+    if (properties.length === 0) {
+      return;
+    }
+    executeRuntimeMutation({
+      id: "styleManager.deleteDeclarations",
+      input: {
+        declarations: properties.map((property) => ({
+          styleSourceId: activeSourceId,
+          property,
+          breakpoint: selectedBreakpoint?.id,
+          state: selectedState || undefined,
+          modeIds: selectedModeIds.length > 0 ? selectedModeIds : undefined,
+        })),
+      },
+    });
+  };
+
+  const setVariableType = (
+    entry: ResolvedStyleManagerEntry,
+    nextType: CssVariableType | null
+  ) => {
+    const targetDecl = entry.exactDecl;
+    if (targetDecl === undefined) {
+      updateDeclaration(entry.property, entry.value, nextType);
+      return;
+    }
+    executeRuntimeMutation({
+      id: "styleManager.setVariableType",
+      input: {
+        styleSourceId: activeSourceId,
+        property: entry.property,
+        breakpoint: targetDecl.breakpointId,
+        state: targetDecl.state,
+        modeIds: targetDecl.modes,
+        type: nextType,
+      },
+    });
+  };
+
+  const moveDeclarationsToGroup = (
+    variables: readonly string[],
+    targetGroupId: string | null
+  ) => {
+    if (variables.length === 0) {
+      return;
+    }
+    if (targetGroupId !== null) {
+      executeRuntimeMutation({
+        id: "styleManager.updateVariableGroup",
+        input: {
+          groupId: targetGroupId,
+          addVariables: [...variables],
+        },
+      });
+      return;
+    }
+    // Ungroup: remove from whichever group currently holds each variable
+    for (const group of sourceVariableGroups) {
+      const toRemove = variables.filter((v) => group.variables.includes(v));
+      if (toRemove.length > 0) {
+        executeRuntimeMutation({
+          id: "styleManager.updateVariableGroup",
+          input: {
+            groupId: group.id,
+            removeVariables: toRemove,
+          },
+        });
+      }
+    }
+  };
+
+  const dropTarget = (groupId: string | null) => ({
+    onDragOver(event: React.DragEvent) {
+      if (draggedDeclaration) {
+        event.preventDefault();
+      }
+    },
+    onDrop(event: React.DragEvent) {
+      if (draggedDeclaration) {
+        event.preventDefault();
+        moveDeclarationsToGroup([draggedDeclaration], groupId);
+        setDraggedDeclaration(undefined);
+      }
+    },
+  });
+
+  const handleCreateToken = () => {
+    const trimmed = newTokenName.trim();
+    if (!trimmed) {
+      return;
+    }
+    try {
+      const mutation = executeRuntimeMutation({
+        id: "designTokens.create",
+        input: { tokens: [{ name: trimmed }] },
+      });
+      const createdId = mutation?.result.tokenIds?.[0];
+      if (typeof createdId === "string") {
+        updateTokenSearch("");
+        setSelectedSourceId(createdId);
+      }
+      setNewTokenName("");
+      setCreatingToken(false);
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not create token."
+      );
+    }
+  };
+
+  const handleCreateCollection = () => {
+    const trimmed = newCollectionName.trim();
+    if (!trimmed) {
+      return;
+    }
+    try {
+      const mutation = executeRuntimeMutation({
+        id: "styleManager.createCollection",
+        input: {
+          name: trimmed,
+          tokenIds: Array.from(selectedTokenIds),
+        },
+      });
+      if (mutation?.result.collectionId) {
+        setOpenCollectionIds((prev) =>
+          new Set(prev).add(mutation.result.collectionId)
+        );
+      }
+      setNewCollectionName("");
+      setCreatingCollection(false);
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not create collection."
+      );
+    }
+  };
+
+  const handleCreateVariable = () => {
+    const trimmedName = newVariableName.trim();
+    const normalizedName = trimmedName.startsWith("--")
+      ? trimmedName
+      : `--${trimmedName}`;
+    const trimmedValue = newVariableValue.trim();
+    if (normalizedName.length <= 2 || !trimmedValue) {
+      return;
+    }
+    try {
+      executeRuntimeMutation({
+        id: "styleManager.setDeclaration",
+        input: {
+          styleSourceId: activeSourceId,
+          property: normalizedName,
+          value: trimmedValue,
+          breakpoint: selectedBreakpoint?.id,
+          state: selectedState || undefined,
+          modeIds: selectedModeIds.length > 0 ? selectedModeIds : undefined,
+        },
+      });
+      if (
+        creatingVariableTargetGroupId !== undefined &&
+        creatingVariableTargetGroupId !== null
+      ) {
+        executeRuntimeMutation({
+          id: "styleManager.updateVariableGroup",
+          input: {
+            groupId: creatingVariableTargetGroupId,
+            addVariables: [normalizedName],
+          },
+        });
+      }
+      setNewVariableName("--");
+      setNewVariableValue("");
+      setCreatingVariableTargetGroupId(undefined);
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not create variable."
+      );
+    }
+  };
+
+  const handleCreateVariableGroup = (initialVariables: string[] = []) => {
+    const trimmed = newVarGroupName.trim();
+    if (!trimmed) {
+      return;
+    }
+    try {
+      executeRuntimeMutation({
+        id: "styleManager.createVariableGroup",
+        input: {
+          styleSourceId: activeSourceId,
+          name: trimmed,
+          variables: initialVariables,
+        },
+      });
+      setNewVarGroupName("");
+      setCreatingVarGroup(false);
+      setSelectedDeclarations(new Set());
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not create group."
+      );
+    }
+  };
+
+  const handleAddProperty = () => {
+    const trimmedProp = newPropertyName.trim();
+    const trimmedVal = newPropertyValue.trim();
+    if (!trimmedProp || trimmedProp.startsWith("--") || !trimmedVal) {
+      return;
+    }
+    updateDeclaration(trimmedProp, trimmedVal);
+    setNewPropertyName("");
+    setNewPropertyValue("");
+    setAddingProperty(false);
+  };
+
+  const renderDeclarationRow = (
+    entry: ResolvedStyleManagerEntry,
+    currentGroupId: string | null
+  ) => {
+    const resolvedPreview = resolveVariablePreviewValue(
+      entry.value,
+      allRootAndSourceVariables
+    );
+    const suggestedType =
+      entry.type === undefined
+        ? inferCssVariableTypeFromValue({
+            value: entry.value,
+            resolvedValue: resolvedPreview,
+          })
+        : undefined;
+    const isVariable = entry.property.startsWith("--");
+    const isChecked = selectedDeclarations.has(entry.property);
+    return (
+      <Grid
+        key={entry.property}
+        draggable
+        onDragStart={(event) => {
+          setDraggedDeclaration(entry.property);
+          event.dataTransfer.setData("text/plain", entry.property);
+          event.dataTransfer.effectAllowed = "move";
+        }}
+        onDragEnd={() => setDraggedDeclaration(undefined)}
+        align="center"
+        gap="2"
+        css={{
+          ...selectableRow,
+          gridTemplateColumns: isVariable
+            ? "auto auto minmax(0, 1fr) minmax(120px, 1.4fr) auto auto"
+            : "auto auto minmax(0, 1fr) minmax(120px, 1.4fr) auto",
+          paddingBlock: theme.spacing[2],
+          paddingInline: theme.spacing[3],
+          borderBottom: `1px solid ${cssVar("--border-default")}`,
+        }}
+      >
+        <Checkbox
+          aria-label={entry.property}
+          checked={isChecked}
+          onCheckedChange={(checked) => {
+            setSelectedDeclarations((prev) => {
+              const next = new Set(prev);
+              if (checked === true) {
+                next.add(entry.property);
+              } else {
+                next.delete(entry.property);
+              }
+              return next;
+            });
+          }}
+        />
+        <Box css={{ cursor: "grab", color: cssVar("--foreground-secondary") }}>
+          <DragHandleIcon />
+        </Box>
+        <ResettableLabel
+          color={entry.sourceColor}
+          onReset={
+            entry.exactDecl !== undefined
+              ? () => resetDeclarations([entry.property])
+              : undefined
+          }
+          content={
+            <Flex direction="column" gap="1">
+              <Text variant="monoBold">{entry.property}</Text>
+              <Text variant="mono" color="moreSubtle">
+                {toValue(entry.value)}
+              </Text>
+              <Text color="subtle">{entry.originLabel}</Text>
+            </Flex>
+          }
+        >
+          {entry.property}
+        </ResettableLabel>
+        <StyleManagerValueControl
+          property={entry.property}
+          type={entry.type}
+          value={entry.value}
+          computedValue={resolvedPreview}
+          styleSource={entry.sourceColor}
+          aria-label={`Value for ${entry.property}`}
+          getOptions={() => availableVariableOptions}
+          onChangeComplete={(nextValue) =>
+            updateDeclaration(entry.property, nextValue)
+          }
+          onReset={() => resetDeclarations([entry.property])}
+        />
+        {isVariable && (
+          <Flex align="center" gap="1">
+            <Select<"none" | CssVariableType>
+              aria-label={`${STYLE_MANAGER_COPY.typeSelector.label} ${entry.property}`}
+              options={["none", ...cssVariableTypes]}
+              getLabel={(opt: "none" | CssVariableType) =>
+                opt === "none"
+                  ? STYLE_MANAGER_COPY.typeSelector.none
+                  : CSS_VARIABLE_TYPE_LABELS[opt]
+              }
+              value={entry.type ?? "none"}
+              onChange={(opt) =>
+                setVariableType(entry, opt === "none" ? null : opt)
+              }
+            />
+            {suggestedType !== undefined && (
+              <Button
+                type="button"
+                color="ghost"
+                onClick={() => setVariableType(entry, suggestedType)}
+              >
+                {STYLE_MANAGER_COPY.typeSelector.suggested(
+                  CSS_VARIABLE_TYPE_LABELS[suggestedType]
+                )}
+              </Button>
+            )}
+          </Flex>
+        )}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <IconButton
+              aria-label={`${STYLE_MANAGER_COPY.actions.moreActions} ${entry.property}`}
+            >
+              <EllipsesIcon />
+            </IconButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {isVariable && (
+              <DropdownMenuItem
+                onSelect={() => setVarToRename({ property: entry.property })}
+              >
+                {STYLE_MANAGER_COPY.actions.rename}
+              </DropdownMenuItem>
+            )}
+            {entry.exactDecl !== undefined && (
+              <DropdownMenuItem
+                onSelect={() => resetDeclarations([entry.property])}
+              >
+                {STYLE_MANAGER_COPY.actions.reset}
+              </DropdownMenuItem>
+            )}
+            {sourceVariableGroups.length > 0 && (
+              <>
+                <DropdownMenuSeparator />
+                {sourceVariableGroups.map((group) => (
+                  <DropdownMenuCheckboxItem
+                    key={group.id}
+                    checked={currentGroupId === group.id}
+                    onSelect={() =>
+                      moveDeclarationsToGroup([entry.property], group.id)
+                    }
+                  >
+                    {group.name}
+                  </DropdownMenuCheckboxItem>
+                ))}
+                {currentGroupId !== null && (
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      moveDeclarationsToGroup([entry.property], null)
+                    }
+                  >
+                    {STYLE_MANAGER_COPY.bulk.ungroup}
+                  </DropdownMenuItem>
+                )}
+              </>
+            )}
+            {isVariable && (
+              <>
+                {" "}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  destructive
+                  onSelect={() => setVarToDelete({ property: entry.property })}
+                >
+                  {STYLE_MANAGER_COPY.actions.delete}
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </Grid>
+    );
+  };
+
+  const renderToken = (token: StyleSourceToken) => (
+    <SidebarTokenRow
+      key={token.id}
+      token={token}
+      selected={activeSourceId === token.id}
+      checked={selectedTokenIds.has(token.id)}
+      collections={settings.collections}
+      onSelect={() => {
+        setSelectedSourceId(token.id);
+        setSelectedDeclarations(new Set());
+      }}
+      onToggleChecked={(checked) => {
+        setSelectedTokenIds((prev) => {
+          const next = new Set(prev);
+          if (checked) {
+            next.add(token.id);
+          } else {
+            next.delete(token.id);
+          }
+          return next;
+        });
+      }}
+      onRename={() => setTokenToRename({ id: token.id, name: token.name })}
+      onDelete={() => setTokenToDelete({ id: token.id, name: token.name })}
+      onToggleCollection={(colId, included) => {
+        executeRuntimeMutation({
+          id: "styleManager.updateCollection",
+          input: included
+            ? { collectionId: colId, addTokenIds: [token.id] }
+            : { collectionId: colId, removeTokenIds: [token.id] },
+        });
+      }}
+    />
+  );
+
+  const allFilteredTokensChecked =
+    filteredTokens.length > 0 &&
+    filteredTokens.every((token) => selectedTokenIds.has(token.id));
+
+  const allDeclarationsChecked =
+    visibleEntries.length > 0 &&
+    visibleEntries.every((entry) => selectedDeclarations.has(entry.property));
+
+  return (
+    <>
+      <Dialog
+        open
+        onOpenChange={(nextOpen) => {
+          $isStyleManagerOpen.set(nextOpen);
+        }}
+      >
+        <DialogContent
+          css={{
+            width: "min(1120px, calc(100vw - 48px))",
+            maxWidth: "none",
+            height: "min(760px, calc(100vh - 48px))",
+            display: "flex",
+            flexDirection: "column",
+            overflow: "hidden",
+          }}
+        >
+          <DialogTitle
+            suffix={
+              <DialogTitleActions>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <IconButton
+                      aria-label={STYLE_MANAGER_COPY.actions.moreActions}
+                    >
+                      <EllipsesIcon />
+                    </IconButton>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => setImportOpen(true)}>
+                      {STYLE_MANAGER_COPY.actions.import}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setExportOpen(true)}>
+                      {STYLE_MANAGER_COPY.actions.export}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <DialogClose />
+              </DialogTitleActions>
+            }
+          >
+            {STYLE_MANAGER_COPY.panelTitle}
+          </DialogTitle>
+
+          {/* Shared Global Conditions bar: Breakpoints + Modes + separate Token State */}
+          <Flex
+            align="center"
+            justify="between"
+            gap="3"
+            wrap="wrap"
+            css={{
+              paddingInline: theme.spacing[5],
+              paddingBlock: theme.spacing[2],
+              borderBottom: `1px solid ${cssVar("--border-default")}`,
+            }}
+          >
+            <Flex align="center" gap="3" wrap="wrap">
+              <BreakpointsSelector />
+              <Separator orientation="vertical" css={{ height: 18 }} />
+              <ModesControl />
+            </Flex>
+            <Flex align="center" gap="2">
+              <Text color="subtle">{STYLE_MANAGER_COPY.state.label}</Text>
+              <Select<(typeof COMMON_STATES)[number]>
+                aria-label={STYLE_MANAGER_COPY.state.label}
+                options={[...COMMON_STATES]}
+                getValue={(state: string) => state || "default"}
+                getLabel={(state: string) =>
+                  state === "" ? STYLE_MANAGER_COPY.state.none : state
+                }
+                value={
+                  COMMON_STATES.includes(
+                    selectedState as (typeof COMMON_STATES)[number]
+                  )
+                    ? (selectedState as (typeof COMMON_STATES)[number])
+                    : ""
+                }
+                onChange={(next) => {
+                  setSelectedState(next);
+                  setCustomStateInput("");
+                }}
+              />
+              <InputField
+                aria-label="Custom state selector"
+                placeholder={STYLE_MANAGER_COPY.state.placeholder}
+                value={customStateInput}
+                css={{ width: theme.spacing[22] }}
+                onChange={(event) => setCustomStateInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && customStateInput.trim()) {
+                    setSelectedState(customStateInput.trim());
+                  }
+                }}
+                onBlur={() => {
+                  if (customStateInput.trim()) {
+                    setSelectedState(customStateInput.trim());
+                  }
+                }}
+              />
+            </Flex>
+          </Flex>
+
+          {/* Main 2-column layout: Searchable Collections Sidebar + Right Design-System Sections */}
+          <Flex css={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+            {/* Left Sidebar */}
+            <Flex
+              direction="column"
+              css={{
+                width: 280,
+                flexShrink: 0,
+                borderRight: `1px solid ${cssVar("--border-default")}`,
+                minHeight: 0,
+              }}
+            >
+              {/* Sticky Search + Creation actions */}
+              <Flex
+                direction="column"
+                gap="2"
+                css={{
+                  padding: theme.spacing[3],
+                  borderBottom: `1px solid ${cssVar("--border-default")}`,
+                }}
+              >
+                <Flex gap="1" align="center">
+                  <Box css={{ flex: 1 }}>
+                    <SearchField
+                      value={searchQuery}
+                      placeholder={STYLE_MANAGER_COPY.searchPlaceholder}
+                      aria-label={STYLE_MANAGER_COPY.sections.allTokens}
+                      onChange={(event) =>
+                        updateTokenSearch(event.target.value)
+                      }
+                      onAbort={() => updateTokenSearch("")}
+                    />
+                  </Box>
+                  <IconButton
+                    aria-label={STYLE_MANAGER_COPY.create.token}
+                    onClick={() => setCreatingToken((v) => !v)}
+                  >
+                    <PlusIcon />
+                  </IconButton>
+                </Flex>
+
+                {creatingToken && (
+                  <Flex gap="1">
+                    <InputField
+                      autoFocus
+                      aria-label={STYLE_MANAGER_COPY.create.token}
+                      placeholder={STYLE_MANAGER_COPY.create.token}
+                      value={newTokenName}
+                      onChange={(event) => setNewTokenName(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          handleCreateToken();
+                        }
+                        if (event.key === "Escape") {
+                          setCreatingToken(false);
+                        }
+                      }}
+                    />
+                    <Button color="primary" onClick={handleCreateToken}>
+                      {STYLE_MANAGER_COPY.actions.create}
+                    </Button>
+                  </Flex>
+                )}
+
+                {/* Token bulk selection bar */}
+                {filteredTokens.length > 0 && (
+                  <Flex align="center" justify="between" gap="1">
+                    <Flex
+                      as="label"
+                      align="center"
+                      gap="1"
+                      css={{ cursor: "pointer" }}
+                    >
+                      <Checkbox
+                        aria-label={`${STYLE_MANAGER_COPY.bulk.selectAll} tokens`}
+                        checked={allFilteredTokensChecked}
+                        onCheckedChange={(checked) => {
+                          if (checked === true) {
+                            setSelectedTokenIds(
+                              new Set(filteredTokens.map((t) => t.id))
+                            );
+                          } else {
+                            setSelectedTokenIds(new Set());
+                          }
+                        }}
+                      />
+                      <Text color="subtle">
+                        {selectedTokenIds.size > 0
+                          ? STYLE_MANAGER_COPY.bulk.selectedCount(
+                              selectedTokenIds.size
+                            )
+                          : STYLE_MANAGER_COPY.bulk.selectAll}
+                      </Text>
+                    </Flex>
+                    {selectedTokenIds.size > 0 && (
+                      <Flex gap="1">
+                        {settings.collections.length > 0 && (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button color="ghost">
+                                {STYLE_MANAGER_COPY.bulk.addToCollection}
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              {settings.collections.map((collection) => (
+                                <DropdownMenuItem
+                                  key={collection.id}
+                                  onSelect={() => {
+                                    executeRuntimeMutation({
+                                      id: "styleManager.updateCollection",
+                                      input: {
+                                        collectionId: collection.id,
+                                        addTokenIds:
+                                          Array.from(selectedTokenIds),
+                                      },
+                                    });
+                                  }}
+                                >
+                                  {collection.name}
+                                </DropdownMenuItem>
+                              ))}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
+                        <IconButton
+                          aria-label="Delete selected tokens"
+                          onClick={() => setBulkDeleteTokensOpen(true)}
+                        >
+                          <TrashIcon />
+                        </IconButton>
+                      </Flex>
+                    )}
+                  </Flex>
+                )}
+              </Flex>
+
+              {/* Scrollable :root + Collections + Ungrouped tokens */}
+              <Flex
+                direction="column"
+                gap="2"
+                css={{ flex: 1, overflowY: "auto", padding: theme.spacing[3] }}
+              >
+                {/* Global Root (:root) */}
+                <Button
+                  type="button"
+                  color="ghost"
+                  state={
+                    activeSourceId === ROOT_INSTANCE_ID ? "pressed" : "auto"
+                  }
+                  onClick={() => {
+                    setSelectedSourceId(ROOT_INSTANCE_ID);
+                    setSelectedDeclarations(new Set());
+                  }}
+                  css={{ justifyContent: "flex-start" }}
+                >
+                  <Text variant="monoBold">
+                    {STYLE_MANAGER_COPY.sections.globalRoot}
+                  </Text>
+                </Button>
+
+                <Separator />
+
+                {/* Collections header + New collection button */}
+                <Flex align="center" justify="between">
+                  <Text variant="titles" color="subtle">
+                    {STYLE_MANAGER_COPY.sections.collections}
+                  </Text>
+                  <IconButton
+                    aria-label={STYLE_MANAGER_COPY.create.collection}
+                    onClick={() => setCreatingCollection((v) => !v)}
+                  >
+                    <PlusIcon />
+                  </IconButton>
+                </Flex>
+
+                {creatingCollection && (
+                  <Flex gap="1">
+                    <InputField
+                      autoFocus
+                      aria-label={STYLE_MANAGER_COPY.create.collection}
+                      placeholder={STYLE_MANAGER_COPY.create.collection}
+                      value={newCollectionName}
+                      onChange={(event) =>
+                        setNewCollectionName(event.target.value)
+                      }
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          handleCreateCollection();
+                        }
+                        if (event.key === "Escape") {
+                          setCreatingCollection(false);
+                        }
+                      }}
+                    />
+                    <Button color="primary" onClick={handleCreateCollection}>
+                      {STYLE_MANAGER_COPY.actions.create}
+                    </Button>
+                  </Flex>
+                )}
+
+                {!normalizedQuery &&
+                  settings.collections.map((collection) => {
+                    const isExpanded = openCollectionIds.has(collection.id);
+                    const collectionTokens = collection.tokenIds
+                      .map((id) => tokenById.get(id))
+                      .filter(
+                        (token): token is StyleSourceToken =>
+                          token !== undefined
+                      );
+                    return (
+                      <Collapsible.Root
+                        key={collection.id}
+                        open={isExpanded}
+                        onOpenChange={(nextOpen) => {
+                          setOpenCollectionIds((prev) => {
+                            const next = new Set(prev);
+                            if (nextOpen) {
+                              next.add(collection.id);
+                            } else {
+                              next.delete(collection.id);
+                            }
+                            return next;
+                          });
+                        }}
+                      >
+                        <Flex align="center" justify="between" gap="1">
+                          <Collapsible.Trigger asChild>
+                            <Button
+                              type="button"
+                              color="ghost"
+                              prefix={
+                                isExpanded ? (
+                                  <ChevronDownIcon />
+                                ) : (
+                                  <ChevronRightIcon />
+                                )
+                              }
+                              css={{ flex: 1, justifyContent: "flex-start" }}
+                            >
+                              <Flex align="center" gap="1">
+                                <FolderIcon />
+                                <Text truncate>{collection.name}</Text>
+                                <Text color="subtle">
+                                  ({collectionTokens.length})
+                                </Text>
+                              </Flex>
+                            </Button>
+                          </Collapsible.Trigger>
+                          <IconButton
+                            aria-label={`Delete collection ${collection.name}`}
+                            onClick={() => {
+                              executeRuntimeMutation({
+                                id: "styleManager.deleteCollection",
+                                input: { collectionId: collection.id },
+                              });
+                            }}
+                          >
+                            <TrashIcon />
+                          </IconButton>
+                        </Flex>
+                        <Collapsible.Content>
+                          <Flex
+                            direction="column"
+                            css={{ paddingLeft: theme.spacing[4] }}
+                          >
+                            {collectionTokens.map(renderToken)}
+                          </Flex>
+                        </Collapsible.Content>
+                      </Collapsible.Root>
+                    );
+                  })}
+
+                <Separator />
+
+                {/* Ungrouped tokens list */}
+                <Text variant="titles" color="subtle">
+                  {normalizedQuery
+                    ? STYLE_MANAGER_COPY.sections.allTokens
+                    : STYLE_MANAGER_COPY.sections.ungrouped}
+                </Text>
+                {(normalizedQuery ? filteredTokens : ungroupedTokens).map(
+                  renderToken
+                )}
+                {filteredTokens.length === 0 && (
+                  <Text color="subtle">{STYLE_MANAGER_COPY.empty.tokens}</Text>
+                )}
+              </Flex>
+            </Flex>
+
+            {/* Right Pane: Design-system Variables & Properties sections (no repeated token heading, no permanent collection selector) */}
+            <Flex direction="column" css={{ flex: 1, minWidth: 0 }}>
+              <Flex
+                direction="column"
+                gap="2"
+                css={{ padding: theme.spacing[3] }}
+              >
+                <SearchField
+                  value={declarationQuery}
+                  aria-label={STYLE_MANAGER_COPY.searchPlaceholder}
+                  placeholder={STYLE_MANAGER_COPY.searchPlaceholder}
+                  onChange={(event) =>
+                    updateDeclarationSearch(event.target.value)
+                  }
+                  onAbort={() => updateDeclarationSearch("")}
+                />
+                {/* Inline create variable group */}
+                {creatingVarGroup && (
+                  <Flex gap="2" align="center">
+                    <InputField
+                      autoFocus
+                      aria-label={STYLE_MANAGER_COPY.create.variableGroup}
+                      placeholder={STYLE_MANAGER_COPY.create.variableGroup}
+                      value={newVarGroupName}
+                      onChange={(event) =>
+                        setNewVarGroupName(event.target.value)
+                      }
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          handleCreateVariableGroup(
+                            Array.from(selectedDeclarations)
+                          );
+                        }
+                        if (event.key === "Escape") {
+                          setCreatingVarGroup(false);
+                        }
+                      }}
+                    />
+                    <Button
+                      color="primary"
+                      onClick={() =>
+                        handleCreateVariableGroup(
+                          Array.from(selectedDeclarations)
+                        )
+                      }
+                    >
+                      {STYLE_MANAGER_COPY.actions.create}
+                    </Button>
+                    <Button
+                      color="ghost"
+                      onClick={() => setCreatingVarGroup(false)}
+                    >
+                      {STYLE_MANAGER_COPY.actions.cancel}
+                    </Button>
+                  </Flex>
+                )}
+
+                {/* Bulk variable selection bar */}
+                {visibleEntries.length > 0 && (
+                  <Flex align="center" justify="between" gap="2">
+                    <Flex
+                      as="label"
+                      align="center"
+                      gap="1"
+                      css={{ cursor: "pointer" }}
+                    >
+                      <Checkbox
+                        aria-label={STYLE_MANAGER_COPY.bulk.selectAll}
+                        checked={allDeclarationsChecked}
+                        onCheckedChange={(checked) => {
+                          if (checked === true) {
+                            setSelectedDeclarations(
+                              new Set(visibleEntries.map((e) => e.property))
+                            );
+                          } else {
+                            setSelectedDeclarations(new Set());
+                          }
+                        }}
+                      />
+                      <Text color="subtle">
+                        {selectedDeclarations.size > 0
+                          ? STYLE_MANAGER_COPY.bulk.selectedCount(
+                              selectedDeclarations.size
+                            )
+                          : STYLE_MANAGER_COPY.bulk.selectAll}
+                      </Text>
+                    </Flex>
+                    {selectedDeclarations.size > 0 && (
+                      <Flex gap="1" align="center">
+                        <Button
+                          color="ghost"
+                          onClick={() => setCreatingVarGroup(true)}
+                        >
+                          {STYLE_MANAGER_COPY.bulk.group}
+                        </Button>
+                        {sourceVariableGroups.length > 0 && (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button color="ghost">
+                                {STYLE_MANAGER_COPY.bulk.move}
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              {sourceVariableGroups.map((group) => (
+                                <DropdownMenuItem
+                                  key={group.id}
+                                  onSelect={() => {
+                                    moveDeclarationsToGroup(
+                                      Array.from(selectedDeclarations),
+                                      group.id
+                                    );
+                                    setSelectedDeclarations(new Set());
+                                  }}
+                                >
+                                  {group.name}
+                                </DropdownMenuItem>
+                              ))}
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                onSelect={() => {
+                                  moveDeclarationsToGroup(
+                                    Array.from(selectedDeclarations),
+                                    null
+                                  );
+                                  setSelectedDeclarations(new Set());
+                                }}
+                              >
+                                {STYLE_MANAGER_COPY.bulk.ungroup}
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
+                        <Button
+                          color="destructive"
+                          disabled={selectedLocal.length === 0}
+                          onClick={() => {
+                            resetDeclarations(
+                              selectedLocal.map((entry) => entry.property)
+                            );
+                            setSelectedDeclarations(new Set());
+                          }}
+                        >
+                          {STYLE_MANAGER_COPY.actions.reset}
+                        </Button>
+                      </Flex>
+                    )}
+                  </Flex>
+                )}
+              </Flex>
+              <Box css={{ flex: 1, overflowY: "auto", minWidth: 0 }}>
+                {/* Variables Section */}
+                <CollapsibleSectionRoot
+                  fullWidth
+                  isOpen={variablesSectionOpen}
+                  onOpenChange={setVariablesSectionOpen}
+                  sticky
+                  trigger={
+                    <SectionTitle
+                      suffix={
+                        <Flex align="center" gap="1">
+                          <SectionTitleButton
+                            aria-label={STYLE_MANAGER_COPY.create.variableGroup}
+                            prefix={<FolderIcon />}
+                            onClick={() => {
+                              setVariablesSectionOpen(true);
+                              setCreatingVarGroup((v) => !v);
+                            }}
+                          />
+                          <SectionTitleButton
+                            aria-label={STYLE_MANAGER_COPY.create.cssVariable}
+                            prefix={<PlusIcon />}
+                            onClick={() => {
+                              setVariablesSectionOpen(true);
+                              setCreatingVariableTargetGroupId(null);
+                            }}
+                          />
+                        </Flex>
+                      }
+                    >
+                      <SectionTitleLabel>
+                        {STYLE_MANAGER_COPY.sections.variables}
+                      </SectionTitleLabel>
+                    </SectionTitle>
+                  }
+                >
+                  <PanelContent as={Flex} direction="column" gap="2">
+                    {/* Inline add CSS variable */}
+                    {creatingVariableTargetGroupId !== undefined && (
+                      <Flex gap="2" align="center">
+                        <InputField
+                          autoFocus
+                          aria-label="New CSS variable name"
+                          placeholder="--token-name"
+                          value={newVariableName}
+                          onChange={(event) =>
+                            setNewVariableName(event.target.value)
+                          }
+                        />
+                        <InputField
+                          aria-label="New CSS variable value"
+                          placeholder="#000000"
+                          value={newVariableValue}
+                          onChange={(event) =>
+                            setNewVariableValue(event.target.value)
+                          }
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              handleCreateVariable();
+                            }
+                            if (event.key === "Escape") {
+                              setCreatingVariableTargetGroupId(undefined);
+                            }
+                          }}
+                        />
+                        <Button color="primary" onClick={handleCreateVariable}>
+                          {STYLE_MANAGER_COPY.actions.create}
+                        </Button>
+                        <Button
+                          color="ghost"
+                          onClick={() =>
+                            setCreatingVariableTargetGroupId(undefined)
+                          }
+                        >
+                          {STYLE_MANAGER_COPY.actions.cancel}
+                        </Button>
+                      </Flex>
+                    )}
+
+                    <Box {...dropTarget(null)}>
+                      {variables
+                        .filter((entry) => !grouped.has(entry.property))
+                        .map((entry) => renderDeclarationRow(entry, null))}
+                    </Box>
+                    {resolvedEntries.variables.length === 0 && (
+                      <Text color="subtle">
+                        {STYLE_MANAGER_COPY.empty.variables}
+                      </Text>
+                    )}
+                  </PanelContent>
+                </CollapsibleSectionRoot>
+
+                {/* Properties Section */}
+                <CollapsibleSectionRoot
+                  fullWidth
+                  isOpen={propertiesSectionOpen}
+                  onOpenChange={setPropertiesSectionOpen}
+                  sticky
+                  trigger={
+                    <SectionTitle
+                      suffix={
+                        <SectionTitleButton
+                          aria-label={STYLE_MANAGER_COPY.create.property}
+                          prefix={<PlusIcon />}
+                          onClick={() => {
+                            setPropertiesSectionOpen(true);
+                            setAddingProperty((v) => !v);
+                          }}
+                        />
+                      }
+                    >
+                      <SectionTitleLabel>
+                        {STYLE_MANAGER_COPY.sections.properties}
+                      </SectionTitleLabel>
+                    </SectionTitle>
+                  }
+                >
+                  <PanelContent as={Flex} direction="column" gap="2">
+                    {addingProperty && (
+                      <Flex gap="2" align="center">
+                        <InputField
+                          autoFocus
+                          aria-label="New property name"
+                          placeholder="color"
+                          value={newPropertyName}
+                          onChange={(event) =>
+                            setNewPropertyName(event.target.value)
+                          }
+                        />
+                        <InputField
+                          aria-label="New property value"
+                          placeholder="value"
+                          value={newPropertyValue}
+                          onChange={(event) =>
+                            setNewPropertyValue(event.target.value)
+                          }
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              handleAddProperty();
+                            }
+                            if (event.key === "Escape") {
+                              setAddingProperty(false);
+                            }
+                          }}
+                        />
+                        <Button color="primary" onClick={handleAddProperty}>
+                          {STYLE_MANAGER_COPY.actions.create}
+                        </Button>
+                        <Button
+                          color="ghost"
+                          onClick={() => setAddingProperty(false)}
+                        >
+                          {STYLE_MANAGER_COPY.actions.cancel}
+                        </Button>
+                      </Flex>
+                    )}
+
+                    <Box {...dropTarget(null)}>
+                      {properties
+                        .filter((entry) => !grouped.has(entry.property))
+                        .map((entry) => renderDeclarationRow(entry, null))}
+                    </Box>
+                    {resolvedEntries.properties.length === 0 && (
+                      <Text color="subtle">
+                        {STYLE_MANAGER_COPY.empty.properties}
+                      </Text>
+                    )}
+                  </PanelContent>
+                </CollapsibleSectionRoot>
+                <PanelContent as={Flex} direction="column" gap="2">
+                  {/* User-defined variable groups */}
+                  {sourceVariableGroups.map((group) => {
+                    const isGroupOpen = !collapsedVariableGroupIds.has(
+                      group.id
+                    );
+                    const groupEntries = group.variables
+                      .map((name) => entryByName.get(name as CssProperty))
+                      .filter(
+                        (entry): entry is ResolvedStyleManagerEntry =>
+                          entry !== undefined
+                      );
+                    if (filter && groupEntries.length === 0) {
+                      return null;
+                    }
+                    return (
+                      <Box
+                        key={group.id}
+                        {...dropTarget(group.id)}
+                        css={{
+                          border: `1px solid ${cssVar("--border-default")}`,
+                          borderRadius: theme.borderRadius[4],
+                        }}
+                      >
+                        <Flex
+                          align="center"
+                          justify="between"
+                          css={{
+                            paddingInline: theme.spacing[3],
+                            paddingBlock: theme.spacing[2],
+                            backgroundColor: cssVar("--background-secondary"),
+                          }}
+                        >
+                          <Button
+                            type="button"
+                            color="ghost"
+                            prefix={
+                              isGroupOpen ? (
+                                <ChevronDownIcon />
+                              ) : (
+                                <ChevronRightIcon />
+                              )
+                            }
+                            onClick={() => {
+                              setCollapsedVariableGroupIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(group.id)) {
+                                  next.delete(group.id);
+                                } else {
+                                  next.add(group.id);
+                                }
+                                return next;
+                              });
+                            }}
+                          >
+                            <Text variant="titles">{group.name}</Text>
+                          </Button>
+                          <Flex align="center" gap="1">
+                            <IconButton
+                              aria-label={`Add variable to ${group.name}`}
+                              onClick={() => {
+                                setVariablesSectionOpen(true);
+                                setCreatingVariableTargetGroupId(group.id);
+                              }}
+                            >
+                              <PlusIcon />
+                            </IconButton>
+                            <IconButton
+                              aria-label={group.name}
+                              onClick={() => {
+                                executeRuntimeMutation({
+                                  id: "styleManager.deleteVariableGroup",
+                                  input: { groupId: group.id },
+                                });
+                              }}
+                            >
+                              <TrashIcon />
+                            </IconButton>
+                          </Flex>
+                        </Flex>
+                        {isGroupOpen &&
+                          [true, false].map((isVariable) => {
+                            const entries = groupEntries.filter(
+                              (entry) =>
+                                entry.property.startsWith("--") === isVariable
+                            );
+                            if (entries.length === 0) {
+                              return null;
+                            }
+                            return (
+                              <Box key={String(isVariable)}>
+                                <Text color="subtle">
+                                  {isVariable
+                                    ? STYLE_MANAGER_COPY.sections.variables
+                                    : STYLE_MANAGER_COPY.sections.properties}
+                                </Text>
+                                {entries.map((entry) =>
+                                  renderDeclarationRow(entry, group.id)
+                                )}
+                              </Box>
+                            );
+                          })}
+                      </Box>
+                    );
+                  })}
+                </PanelContent>
+              </Box>
+            </Flex>
+          </Flex>
+        </DialogContent>
+      </Dialog>
+
+      {/* Reused Webstudio token & CSS variable dialogs */}
+      <DeleteStyleSourceDialog
+        styleSource={tokenToDelete}
+        onClose={() => setTokenToDelete(undefined)}
+        onConfirm={(id) => {
+          deleteStyleSource(id);
+          if (selectedSourceId === id) {
+            setSelectedSourceId(ROOT_INSTANCE_ID);
+          }
+          setSelectedTokenIds((prev) => {
+            const next = new Set(prev);
+            next.delete(id);
+            return next;
+          });
+        }}
+      />
+      <RenameStyleSourceDialog
+        styleSource={tokenToRename}
+        onClose={() => setTokenToRename(undefined)}
+        onConfirm={() => setTokenToRename(undefined)}
+      />
+      <DeleteCssVariableDialog
+        cssVariable={varToDelete}
+        onClose={() => setVarToDelete(undefined)}
+        onConfirm={(property) => deleteCssVariable(property)}
+      />
+      <RenameCssVariableDialog
+        cssVariable={varToRename}
+        onClose={() => setVarToRename(undefined)}
+        onConfirm={() => setVarToRename(undefined)}
+      />
+
+      {/* Bulk token delete confirmation */}
+      <Dialog
+        open={bulkDeleteTokensOpen}
+        onOpenChange={setBulkDeleteTokensOpen}
+      >
+        <DialogContent>
+          <DialogTitle>Delete confirmation</DialogTitle>
+          <PanelContent>
+            <Text>
+              Delete {selectedTokenIds.size}{" "}
+              {selectedTokenIds.size === 1 ? "token" : "tokens"} from the
+              project including all of their styles?
+            </Text>
+          </PanelContent>
+          <DialogActions>
+            <Button
+              color="destructive"
+              onClick={() => {
+                const ids = Array.from(selectedTokenIds);
+                executeRuntimeMutation({
+                  id: "styleSources.delete",
+                  input: { styleSourceIds: ids },
+                });
+                if (ids.includes(selectedSourceId)) {
+                  setSelectedSourceId(ROOT_INSTANCE_ID);
+                }
+                setSelectedTokenIds(new Set());
+                setBulkDeleteTokensOpen(false);
+              }}
+            >
+              {STYLE_MANAGER_COPY.actions.delete}
+            </Button>
+            <DialogClose>
+              <Button autoFocus color="ghost">
+                {STYLE_MANAGER_COPY.actions.cancel}
+              </Button>
+            </DialogClose>
+          </DialogActions>
+        </DialogContent>
+      </Dialog>
+
+      <DtcgImportDialog open={importOpen} onOpenChange={setImportOpen} />
+      <DtcgExportDialog open={exportOpen} onOpenChange={setExportOpen} />
+    </>
+  );
+};

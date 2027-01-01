@@ -11814,6 +11814,15 @@ export const runtimeOperationContractData = [
                           state: {
                             type: "string",
                           },
+                          modes: {
+                            description:
+                              "Optional mode IDs scoping this individual declaration to active mode condition(s)",
+                            type: "array",
+                            items: {
+                              type: "string",
+                              minLength: 1,
+                            },
+                          },
                           property: {
                             type: "string",
                           },
@@ -11824,6 +11833,58 @@ export const runtimeOperationContractData = [
                             description:
                               "Whether the style is from the Advanced panel",
                             type: "boolean",
+                          },
+                          type: {
+                            description:
+                              "Optional type metadata for CSS custom property definitions",
+                            type: "string",
+                            enum: [
+                              "color",
+                              "dimension",
+                              "fontFamily",
+                              "fontWeight",
+                              "duration",
+                              "cubicBezier",
+                              "number",
+                              "strokeStyle",
+                              "border",
+                              "transition",
+                              "shadow",
+                              "gradient",
+                              "typography",
+                            ],
+                          },
+                          dtcg: {
+                            description:
+                              "Optional DTCG metadata ($description, $deprecated, third-party $extensions, original path) preserved across round trips",
+                            type: "object",
+                            properties: {
+                              path: {
+                                type: "string",
+                                minLength: 1,
+                              },
+                              description: {
+                                type: "string",
+                              },
+                              deprecated: {
+                                anyOf: [
+                                  {
+                                    type: "boolean",
+                                  },
+                                  {
+                                    type: "string",
+                                  },
+                                ],
+                              },
+                              extensions: {
+                                type: "object",
+                                propertyNames: {
+                                  type: "string",
+                                },
+                                additionalProperties: {},
+                              },
+                            },
+                            required: [],
                           },
                         },
                         required: [
@@ -15441,6 +15502,15 @@ export const runtimeOperationContractData = [
                           state: {
                             type: "string",
                           },
+                          modes: {
+                            description:
+                              "Optional mode IDs scoping this individual declaration to active mode condition(s)",
+                            type: "array",
+                            items: {
+                              type: "string",
+                              minLength: 1,
+                            },
+                          },
                           property: {
                             type: "string",
                           },
@@ -15451,6 +15521,58 @@ export const runtimeOperationContractData = [
                             description:
                               "Whether the style is from the Advanced panel",
                             type: "boolean",
+                          },
+                          type: {
+                            description:
+                              "Optional type metadata for CSS custom property definitions",
+                            type: "string",
+                            enum: [
+                              "color",
+                              "dimension",
+                              "fontFamily",
+                              "fontWeight",
+                              "duration",
+                              "cubicBezier",
+                              "number",
+                              "strokeStyle",
+                              "border",
+                              "transition",
+                              "shadow",
+                              "gradient",
+                              "typography",
+                            ],
+                          },
+                          dtcg: {
+                            description:
+                              "Optional DTCG metadata ($description, $deprecated, third-party $extensions, original path) preserved across round trips",
+                            type: "object",
+                            properties: {
+                              path: {
+                                type: "string",
+                                minLength: 1,
+                              },
+                              description: {
+                                type: "string",
+                              },
+                              deprecated: {
+                                anyOf: [
+                                  {
+                                    type: "boolean",
+                                  },
+                                  {
+                                    type: "string",
+                                  },
+                                ],
+                              },
+                              extensions: {
+                                type: "object",
+                                propertyNames: {
+                                  type: "string",
+                                },
+                                additionalProperties: {},
+                              },
+                            },
+                            required: [],
                           },
                         },
                         required: [
@@ -19187,6 +19309,15 @@ export const runtimeOperationContractData = [
                           state: {
                             type: "string",
                           },
+                          modes: {
+                            description:
+                              "Optional mode IDs scoping this individual declaration to active mode condition(s)",
+                            type: "array",
+                            items: {
+                              type: "string",
+                              minLength: 1,
+                            },
+                          },
                           property: {
                             type: "string",
                           },
@@ -19197,6 +19328,58 @@ export const runtimeOperationContractData = [
                             description:
                               "Whether the style is from the Advanced panel",
                             type: "boolean",
+                          },
+                          type: {
+                            description:
+                              "Optional type metadata for CSS custom property definitions",
+                            type: "string",
+                            enum: [
+                              "color",
+                              "dimension",
+                              "fontFamily",
+                              "fontWeight",
+                              "duration",
+                              "cubicBezier",
+                              "number",
+                              "strokeStyle",
+                              "border",
+                              "transition",
+                              "shadow",
+                              "gradient",
+                              "typography",
+                            ],
+                          },
+                          dtcg: {
+                            description:
+                              "Optional DTCG metadata ($description, $deprecated, third-party $extensions, original path) preserved across round trips",
+                            type: "object",
+                            properties: {
+                              path: {
+                                type: "string",
+                                minLength: 1,
+                              },
+                              description: {
+                                type: "string",
+                              },
+                              deprecated: {
+                                anyOf: [
+                                  {
+                                    type: "boolean",
+                                  },
+                                  {
+                                    type: "string",
+                                  },
+                                ],
+                              },
+                              extensions: {
+                                type: "object",
+                                propertyNames: {
+                                  type: "string",
+                                },
+                                additionalProperties: {},
+                              },
+                            },
+                            required: [],
                           },
                         },
                         required: [
@@ -22814,6 +22997,15 @@ export const runtimeOperationContractData = [
                           state: {
                             type: "string",
                           },
+                          modes: {
+                            description:
+                              "Optional mode IDs scoping this individual declaration to active mode condition(s)",
+                            type: "array",
+                            items: {
+                              type: "string",
+                              minLength: 1,
+                            },
+                          },
                           property: {
                             type: "string",
                           },
@@ -22824,6 +23016,58 @@ export const runtimeOperationContractData = [
                             description:
                               "Whether the style is from the Advanced panel",
                             type: "boolean",
+                          },
+                          type: {
+                            description:
+                              "Optional type metadata for CSS custom property definitions",
+                            type: "string",
+                            enum: [
+                              "color",
+                              "dimension",
+                              "fontFamily",
+                              "fontWeight",
+                              "duration",
+                              "cubicBezier",
+                              "number",
+                              "strokeStyle",
+                              "border",
+                              "transition",
+                              "shadow",
+                              "gradient",
+                              "typography",
+                            ],
+                          },
+                          dtcg: {
+                            description:
+                              "Optional DTCG metadata ($description, $deprecated, third-party $extensions, original path) preserved across round trips",
+                            type: "object",
+                            properties: {
+                              path: {
+                                type: "string",
+                                minLength: 1,
+                              },
+                              description: {
+                                type: "string",
+                              },
+                              deprecated: {
+                                anyOf: [
+                                  {
+                                    type: "boolean",
+                                  },
+                                  {
+                                    type: "string",
+                                  },
+                                ],
+                              },
+                              extensions: {
+                                type: "object",
+                                propertyNames: {
+                                  type: "string",
+                                },
+                                additionalProperties: {},
+                              },
+                            },
+                            required: [],
                           },
                         },
                         required: [
@@ -29562,6 +29806,15 @@ export const runtimeOperationContractData = [
                                 state: {
                                   type: "string",
                                 },
+                                modes: {
+                                  description:
+                                    "Optional mode IDs scoping this individual declaration to active mode condition(s)",
+                                  type: "array",
+                                  items: {
+                                    type: "string",
+                                    minLength: 1,
+                                  },
+                                },
                                 property: {
                                   type: "string",
                                 },
@@ -29572,6 +29825,58 @@ export const runtimeOperationContractData = [
                                   description:
                                     "Whether the style is from the Advanced panel",
                                   type: "boolean",
+                                },
+                                type: {
+                                  description:
+                                    "Optional type metadata for CSS custom property definitions",
+                                  type: "string",
+                                  enum: [
+                                    "color",
+                                    "dimension",
+                                    "fontFamily",
+                                    "fontWeight",
+                                    "duration",
+                                    "cubicBezier",
+                                    "number",
+                                    "strokeStyle",
+                                    "border",
+                                    "transition",
+                                    "shadow",
+                                    "gradient",
+                                    "typography",
+                                  ],
+                                },
+                                dtcg: {
+                                  description:
+                                    "Optional DTCG metadata ($description, $deprecated, third-party $extensions, original path) preserved across round trips",
+                                  type: "object",
+                                  properties: {
+                                    path: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    description: {
+                                      type: "string",
+                                    },
+                                    deprecated: {
+                                      anyOf: [
+                                        {
+                                          type: "boolean",
+                                        },
+                                        {
+                                          type: "string",
+                                        },
+                                      ],
+                                    },
+                                    extensions: {
+                                      type: "object",
+                                      propertyNames: {
+                                        type: "string",
+                                      },
+                                      additionalProperties: {},
+                                    },
+                                  },
+                                  required: [],
                                 },
                               },
                               required: [
@@ -33399,6 +33704,15 @@ export const runtimeOperationContractData = [
                                 state: {
                                   type: "string",
                                 },
+                                modes: {
+                                  description:
+                                    "Optional mode IDs scoping this individual declaration to active mode condition(s)",
+                                  type: "array",
+                                  items: {
+                                    type: "string",
+                                    minLength: 1,
+                                  },
+                                },
                                 property: {
                                   type: "string",
                                 },
@@ -33409,6 +33723,58 @@ export const runtimeOperationContractData = [
                                   description:
                                     "Whether the style is from the Advanced panel",
                                   type: "boolean",
+                                },
+                                type: {
+                                  description:
+                                    "Optional type metadata for CSS custom property definitions",
+                                  type: "string",
+                                  enum: [
+                                    "color",
+                                    "dimension",
+                                    "fontFamily",
+                                    "fontWeight",
+                                    "duration",
+                                    "cubicBezier",
+                                    "number",
+                                    "strokeStyle",
+                                    "border",
+                                    "transition",
+                                    "shadow",
+                                    "gradient",
+                                    "typography",
+                                  ],
+                                },
+                                dtcg: {
+                                  description:
+                                    "Optional DTCG metadata ($description, $deprecated, third-party $extensions, original path) preserved across round trips",
+                                  type: "object",
+                                  properties: {
+                                    path: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    description: {
+                                      type: "string",
+                                    },
+                                    deprecated: {
+                                      anyOf: [
+                                        {
+                                          type: "boolean",
+                                        },
+                                        {
+                                          type: "string",
+                                        },
+                                      ],
+                                    },
+                                    extensions: {
+                                      type: "object",
+                                      propertyNames: {
+                                        type: "string",
+                                      },
+                                      additionalProperties: {},
+                                    },
+                                  },
+                                  required: [],
                                 },
                               },
                               required: [
@@ -49034,6 +49400,15 @@ export const runtimeOperationContractData = [
                           state: {
                             type: "string",
                           },
+                          modes: {
+                            description:
+                              "Optional mode IDs scoping this individual declaration to active mode condition(s)",
+                            type: "array",
+                            items: {
+                              type: "string",
+                              minLength: 1,
+                            },
+                          },
                           property: {
                             type: "string",
                           },
@@ -49044,6 +49419,58 @@ export const runtimeOperationContractData = [
                             description:
                               "Whether the style is from the Advanced panel",
                             type: "boolean",
+                          },
+                          type: {
+                            description:
+                              "Optional type metadata for CSS custom property definitions",
+                            type: "string",
+                            enum: [
+                              "color",
+                              "dimension",
+                              "fontFamily",
+                              "fontWeight",
+                              "duration",
+                              "cubicBezier",
+                              "number",
+                              "strokeStyle",
+                              "border",
+                              "transition",
+                              "shadow",
+                              "gradient",
+                              "typography",
+                            ],
+                          },
+                          dtcg: {
+                            description:
+                              "Optional DTCG metadata ($description, $deprecated, third-party $extensions, original path) preserved across round trips",
+                            type: "object",
+                            properties: {
+                              path: {
+                                type: "string",
+                                minLength: 1,
+                              },
+                              description: {
+                                type: "string",
+                              },
+                              deprecated: {
+                                anyOf: [
+                                  {
+                                    type: "boolean",
+                                  },
+                                  {
+                                    type: "string",
+                                  },
+                                ],
+                              },
+                              extensions: {
+                                type: "object",
+                                propertyNames: {
+                                  type: "string",
+                                },
+                                additionalProperties: {},
+                              },
+                            },
+                            required: [],
                           },
                         },
                         required: [
@@ -52746,6 +53173,15 @@ export const runtimeOperationContractData = [
                           state: {
                             type: "string",
                           },
+                          modes: {
+                            description:
+                              "Optional mode IDs scoping this individual declaration to active mode condition(s)",
+                            type: "array",
+                            items: {
+                              type: "string",
+                              minLength: 1,
+                            },
+                          },
                           property: {
                             type: "string",
                           },
@@ -52756,6 +53192,58 @@ export const runtimeOperationContractData = [
                             description:
                               "Whether the style is from the Advanced panel",
                             type: "boolean",
+                          },
+                          type: {
+                            description:
+                              "Optional type metadata for CSS custom property definitions",
+                            type: "string",
+                            enum: [
+                              "color",
+                              "dimension",
+                              "fontFamily",
+                              "fontWeight",
+                              "duration",
+                              "cubicBezier",
+                              "number",
+                              "strokeStyle",
+                              "border",
+                              "transition",
+                              "shadow",
+                              "gradient",
+                              "typography",
+                            ],
+                          },
+                          dtcg: {
+                            description:
+                              "Optional DTCG metadata ($description, $deprecated, third-party $extensions, original path) preserved across round trips",
+                            type: "object",
+                            properties: {
+                              path: {
+                                type: "string",
+                                minLength: 1,
+                              },
+                              description: {
+                                type: "string",
+                              },
+                              deprecated: {
+                                anyOf: [
+                                  {
+                                    type: "boolean",
+                                  },
+                                  {
+                                    type: "string",
+                                  },
+                                ],
+                              },
+                              extensions: {
+                                type: "object",
+                                propertyNames: {
+                                  type: "string",
+                                },
+                                additionalProperties: {},
+                              },
+                            },
+                            required: [],
                           },
                         },
                         required: [
@@ -60123,6 +60611,15 @@ export const runtimeOperationContractData = [
                   state: {
                     type: "string",
                   },
+                  modes: {
+                    description:
+                      "Optional mode IDs scoping this individual declaration to active mode condition(s)",
+                    type: "array",
+                    items: {
+                      type: "string",
+                      minLength: 1,
+                    },
+                  },
                   property: {
                     type: "string",
                   },
@@ -60132,6 +60629,58 @@ export const runtimeOperationContractData = [
                   listed: {
                     description: "Whether the style is from the Advanced panel",
                     type: "boolean",
+                  },
+                  type: {
+                    description:
+                      "Optional type metadata for CSS custom property definitions",
+                    type: "string",
+                    enum: [
+                      "color",
+                      "dimension",
+                      "fontFamily",
+                      "fontWeight",
+                      "duration",
+                      "cubicBezier",
+                      "number",
+                      "strokeStyle",
+                      "border",
+                      "transition",
+                      "shadow",
+                      "gradient",
+                      "typography",
+                    ],
+                  },
+                  dtcg: {
+                    description:
+                      "Optional DTCG metadata ($description, $deprecated, third-party $extensions, original path) preserved across round trips",
+                    type: "object",
+                    properties: {
+                      path: {
+                        type: "string",
+                        minLength: 1,
+                      },
+                      description: {
+                        type: "string",
+                      },
+                      deprecated: {
+                        anyOf: [
+                          {
+                            type: "boolean",
+                          },
+                          {
+                            type: "string",
+                          },
+                        ],
+                      },
+                      extensions: {
+                        type: "object",
+                        propertyNames: {
+                          type: "string",
+                        },
+                        additionalProperties: {},
+                      },
+                    },
+                    required: [],
                   },
                 },
                 required: [
@@ -66472,6 +67021,15 @@ export const runtimeOperationContractData = [
                   state: {
                     type: "string",
                   },
+                  modes: {
+                    description:
+                      "Optional mode IDs scoping this individual declaration to active mode condition(s)",
+                    type: "array",
+                    items: {
+                      type: "string",
+                      minLength: 1,
+                    },
+                  },
                   property: {
                     type: "string",
                   },
@@ -66481,6 +67039,58 @@ export const runtimeOperationContractData = [
                   listed: {
                     description: "Whether the style is from the Advanced panel",
                     type: "boolean",
+                  },
+                  type: {
+                    description:
+                      "Optional type metadata for CSS custom property definitions",
+                    type: "string",
+                    enum: [
+                      "color",
+                      "dimension",
+                      "fontFamily",
+                      "fontWeight",
+                      "duration",
+                      "cubicBezier",
+                      "number",
+                      "strokeStyle",
+                      "border",
+                      "transition",
+                      "shadow",
+                      "gradient",
+                      "typography",
+                    ],
+                  },
+                  dtcg: {
+                    description:
+                      "Optional DTCG metadata ($description, $deprecated, third-party $extensions, original path) preserved across round trips",
+                    type: "object",
+                    properties: {
+                      path: {
+                        type: "string",
+                        minLength: 1,
+                      },
+                      description: {
+                        type: "string",
+                      },
+                      deprecated: {
+                        anyOf: [
+                          {
+                            type: "boolean",
+                          },
+                          {
+                            type: "string",
+                          },
+                        ],
+                      },
+                      extensions: {
+                        type: "object",
+                        propertyNames: {
+                          type: "string",
+                        },
+                        additionalProperties: {},
+                      },
+                    },
+                    required: [],
                   },
                 },
                 required: [
@@ -74454,6 +75064,13 @@ export const runtimeOperationContractData = [
     inputSchema: {
       type: "object",
       properties: {
+        modeIds: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
         updates: {
           minItems: 1,
           type: "array",
@@ -74560,6 +75177,7 @@ export const runtimeOperationContractData = [
       "styleSources",
       "styleSourceSelections",
       "breakpoints",
+      "projectSettings",
     ],
     writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
     invalidatesNamespaces: ["styles", "styleSources", "styleSourceSelections"],
@@ -74573,6 +75191,13 @@ export const runtimeOperationContractData = [
     inputSchema: {
       type: "object",
       properties: {
+        modeIds: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
         deletions: {
           minItems: 1,
           type: "array",
@@ -74620,6 +75245,7 @@ export const runtimeOperationContractData = [
       "styleSources",
       "styleSourceSelections",
       "breakpoints",
+      "projectSettings",
     ],
     writeNamespaces: ["styles"],
     invalidatesNamespaces: ["styles"],
@@ -74634,6 +75260,13 @@ export const runtimeOperationContractData = [
     inputSchema: {
       type: "object",
       properties: {
+        modeIds: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
         updates: {
           minItems: 1,
           type: "array",
@@ -74705,6 +75338,7 @@ export const runtimeOperationContractData = [
       "styleSources",
       "styleSourceSelections",
       "breakpoints",
+      "projectSettings",
     ],
     writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
     invalidatesNamespaces: ["styles", "styleSources", "styleSourceSelections"],
@@ -74718,6 +75352,13 @@ export const runtimeOperationContractData = [
     inputSchema: {
       type: "object",
       properties: {
+        modeIds: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
         deletions: {
           minItems: 1,
           type: "array",
@@ -74768,6 +75409,7 @@ export const runtimeOperationContractData = [
       "styleSources",
       "styleSourceSelections",
       "breakpoints",
+      "projectSettings",
     ],
     writeNamespaces: ["styles"],
     invalidatesNamespaces: ["styles"],
@@ -75596,6 +76238,3969 @@ export const runtimeOperationContractData = [
     retryOnConflict: false,
   },
   {
+    id: "styleManager.get",
+    command: "get-style-manager",
+    client: "getStyleManager",
+    kind: "read",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+      required: [],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        collections: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              id: {
+                type: "string",
+              },
+              name: {
+                type: "string",
+              },
+              tokenIds: {
+                type: "array",
+                items: {
+                  type: "string",
+                },
+              },
+            },
+            required: ["id", "name", "tokenIds"],
+            additionalProperties: {},
+          },
+        },
+        variableGroups: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              id: {
+                type: "string",
+              },
+              styleSourceId: {
+                type: "string",
+              },
+              name: {
+                type: "string",
+              },
+              variables: {
+                type: "array",
+                items: {
+                  type: "string",
+                },
+              },
+            },
+            required: ["id", "styleSourceId", "name", "variables"],
+            additionalProperties: {},
+          },
+        },
+        modes: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              id: {
+                type: "string",
+              },
+              name: {
+                type: "string",
+              },
+              value: {
+                type: "string",
+              },
+              attribute: {
+                type: "string",
+              },
+              order: {
+                type: "integer",
+                minimum: 0,
+                maximum: 9007199254740991,
+              },
+              singleDeclarationCount: {
+                type: "integer",
+                minimum: 0,
+                maximum: 9007199254740991,
+              },
+              combinedDeclarationCount: {
+                type: "integer",
+                minimum: 0,
+                maximum: 9007199254740991,
+              },
+              isSiteDefault: {
+                type: "boolean",
+              },
+            },
+            required: [
+              "id",
+              "name",
+              "value",
+              "attribute",
+              "order",
+              "singleDeclarationCount",
+              "combinedDeclarationCount",
+              "isSiteDefault",
+            ],
+            additionalProperties: {},
+          },
+        },
+        siteModeIds: {
+          type: "array",
+          items: {
+            type: "string",
+          },
+        },
+      },
+      required: ["collections", "variableGroups", "modes", "siteModeIds"],
+      additionalProperties: {},
+    },
+    readNamespaces: ["projectSettings", "styles", "styleSources"],
+    writeNamespaces: [],
+    invalidatesNamespaces: [],
+    retryOnConflict: false,
+  },
+  {
+    id: "styleManager.createCollection",
+    command: "create-style-collection",
+    client: "createStyleCollection",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: {
+          type: "string",
+          minLength: 1,
+        },
+        tokenIds: {
+          default: [],
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+      required: ["name"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        collectionId: {
+          type: "string",
+        },
+        collection: {
+          type: "object",
+          properties: {
+            id: {
+              type: "string",
+            },
+            name: {
+              type: "string",
+            },
+            tokenIds: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          required: ["id", "name", "tokenIds"],
+          additionalProperties: {},
+        },
+      },
+      required: ["collectionId", "collection"],
+      additionalProperties: {},
+    },
+    readNamespaces: ["projectSettings", "styleSources"],
+    writeNamespaces: ["projectSettings"],
+    invalidatesNamespaces: ["projectSettings"],
+    retryOnConflict: false,
+  },
+  {
+    id: "styleManager.updateCollection",
+    command: "update-style-collection",
+    client: "updateStyleCollection",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        collectionId: {
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          type: "string",
+          minLength: 1,
+        },
+        tokenIds: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        addTokenIds: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        removeTokenIds: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+      required: ["collectionId"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        collectionId: {
+          type: "string",
+        },
+        collection: {
+          type: "object",
+          properties: {
+            id: {
+              type: "string",
+            },
+            name: {
+              type: "string",
+            },
+            tokenIds: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          required: ["id", "name", "tokenIds"],
+          additionalProperties: {},
+        },
+      },
+      required: ["collectionId", "collection"],
+      additionalProperties: {},
+    },
+    readNamespaces: ["projectSettings", "styleSources"],
+    writeNamespaces: ["projectSettings"],
+    invalidatesNamespaces: ["projectSettings"],
+    retryOnConflict: false,
+  },
+  {
+    id: "styleManager.deleteCollection",
+    command: "delete-style-collection",
+    client: "deleteStyleCollection",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        collectionId: {
+          type: "string",
+          minLength: 1,
+        },
+      },
+      required: ["collectionId"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        collectionId: {
+          type: "string",
+        },
+      },
+      required: ["collectionId"],
+      additionalProperties: {},
+    },
+    readNamespaces: ["projectSettings"],
+    writeNamespaces: ["projectSettings"],
+    invalidatesNamespaces: ["projectSettings"],
+    retryOnConflict: false,
+    requiresConfirm: true,
+  },
+  {
+    id: "styleManager.createVariableGroup",
+    command: "create-variable-group",
+    client: "createVariableGroup",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        styleSourceId: {
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          type: "string",
+          minLength: 1,
+        },
+        variables: {
+          default: [],
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+      required: ["styleSourceId", "name"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        groupId: {
+          type: "string",
+        },
+        group: {
+          type: "object",
+          properties: {
+            id: {
+              type: "string",
+            },
+            styleSourceId: {
+              type: "string",
+            },
+            name: {
+              type: "string",
+            },
+            variables: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          required: ["id", "styleSourceId", "name", "variables"],
+          additionalProperties: {},
+        },
+      },
+      required: ["groupId", "group"],
+      additionalProperties: {},
+    },
+    readNamespaces: ["projectSettings", "styleSources"],
+    writeNamespaces: ["projectSettings"],
+    invalidatesNamespaces: ["projectSettings"],
+    retryOnConflict: false,
+  },
+  {
+    id: "styleManager.updateVariableGroup",
+    command: "update-variable-group",
+    client: "updateVariableGroup",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        groupId: {
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          type: "string",
+          minLength: 1,
+        },
+        variables: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        addVariables: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        removeVariables: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        index: {
+          type: "integer",
+          minimum: 0,
+          maximum: 9007199254740991,
+        },
+      },
+      required: ["groupId"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        groupId: {
+          type: "string",
+        },
+        group: {
+          type: "object",
+          properties: {
+            id: {
+              type: "string",
+            },
+            styleSourceId: {
+              type: "string",
+            },
+            name: {
+              type: "string",
+            },
+            variables: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          required: ["id", "styleSourceId", "name", "variables"],
+          additionalProperties: {},
+        },
+      },
+      required: ["groupId", "group"],
+      additionalProperties: {},
+    },
+    readNamespaces: ["projectSettings"],
+    writeNamespaces: ["projectSettings"],
+    invalidatesNamespaces: ["projectSettings"],
+    retryOnConflict: false,
+  },
+  {
+    id: "styleManager.deleteVariableGroup",
+    command: "delete-variable-group",
+    client: "deleteVariableGroup",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        groupId: {
+          type: "string",
+          minLength: 1,
+        },
+      },
+      required: ["groupId"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        groupId: {
+          type: "string",
+        },
+      },
+      required: ["groupId"],
+      additionalProperties: {},
+    },
+    readNamespaces: ["projectSettings"],
+    writeNamespaces: ["projectSettings"],
+    invalidatesNamespaces: ["projectSettings"],
+    retryOnConflict: false,
+    requiresConfirm: true,
+  },
+  {
+    id: "styleManager.createMode",
+    command: "create-style-mode",
+    client: "createStyleMode",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: {
+          type: "string",
+          minLength: 1,
+        },
+        value: {
+          type: "string",
+          minLength: 1,
+        },
+        index: {
+          type: "integer",
+          minimum: 0,
+          maximum: 9007199254740991,
+        },
+      },
+      required: ["name", "value"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        modeId: {
+          type: "string",
+        },
+        mode: {
+          type: "object",
+          properties: {
+            id: {
+              type: "string",
+            },
+            name: {
+              type: "string",
+            },
+            value: {
+              type: "string",
+            },
+          },
+          required: ["id", "name", "value"],
+          additionalProperties: {},
+        },
+        attribute: {
+          type: "string",
+        },
+      },
+      required: ["modeId", "mode", "attribute"],
+      additionalProperties: {},
+    },
+    readNamespaces: ["projectSettings"],
+    writeNamespaces: ["projectSettings"],
+    invalidatesNamespaces: ["projectSettings"],
+    retryOnConflict: false,
+  },
+  {
+    id: "styleManager.updateMode",
+    command: "update-style-mode",
+    client: "updateStyleMode",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        modeId: {
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          type: "string",
+          minLength: 1,
+        },
+        value: {
+          type: "string",
+          minLength: 1,
+        },
+        index: {
+          type: "integer",
+          minimum: 0,
+          maximum: 9007199254740991,
+        },
+      },
+      required: ["modeId"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        modeId: {
+          type: "string",
+        },
+        mode: {
+          type: "object",
+          properties: {
+            id: {
+              type: "string",
+            },
+            name: {
+              type: "string",
+            },
+            value: {
+              type: "string",
+            },
+          },
+          required: ["id", "name", "value"],
+          additionalProperties: {},
+        },
+        attribute: {
+          type: "string",
+        },
+        rewrittenPropCount: {
+          type: "integer",
+          minimum: 0,
+          maximum: 9007199254740991,
+        },
+        unrewrittenReferences: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              location: {
+                type: "string",
+                enum: ["customCode", "prop", "dataSource"],
+              },
+              id: {
+                type: "string",
+              },
+              detail: {
+                type: "string",
+              },
+            },
+            required: ["location", "id", "detail"],
+            additionalProperties: {},
+          },
+        },
+      },
+      required: [
+        "modeId",
+        "mode",
+        "attribute",
+        "rewrittenPropCount",
+        "unrewrittenReferences",
+      ],
+      additionalProperties: {},
+    },
+    readNamespaces: ["projectSettings", "props", "dataSources", "styles"],
+    writeNamespaces: ["projectSettings", "props"],
+    invalidatesNamespaces: ["projectSettings", "props"],
+    retryOnConflict: false,
+  },
+  {
+    id: "styleManager.deleteMode",
+    command: "delete-style-mode",
+    client: "deleteStyleMode",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        modeId: {
+          type: "string",
+          minLength: 1,
+        },
+        force: {
+          description:
+            "Must be true to delete a mode that has conditional style declarations (both single-mode and combined-mode declarations referencing this mode will be removed; underlying tokens are preserved).",
+          type: "boolean",
+        },
+      },
+      required: ["modeId"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        modeId: {
+          type: "string",
+        },
+        removedDeclarationCount: {
+          type: "integer",
+          minimum: 0,
+          maximum: 9007199254740991,
+        },
+        singleDeclarationCount: {
+          type: "integer",
+          minimum: 0,
+          maximum: 9007199254740991,
+        },
+        combinedDeclarationCount: {
+          type: "integer",
+          minimum: 0,
+          maximum: 9007199254740991,
+        },
+      },
+      required: [
+        "modeId",
+        "removedDeclarationCount",
+        "singleDeclarationCount",
+        "combinedDeclarationCount",
+      ],
+      additionalProperties: {},
+    },
+    readNamespaces: ["projectSettings", "styles", "props"],
+    writeNamespaces: ["projectSettings", "styles", "props"],
+    invalidatesNamespaces: ["projectSettings", "styles", "props"],
+    retryOnConflict: false,
+    requiresConfirm: true,
+  },
+  {
+    id: "styleManager.setSiteModes",
+    command: "set-site-modes",
+    client: "setSiteModes",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        modeIds: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+      required: ["modeIds"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        siteModeIds: {
+          type: "array",
+          items: {
+            type: "string",
+          },
+        },
+      },
+      required: ["siteModeIds"],
+      additionalProperties: {},
+    },
+    readNamespaces: ["projectSettings"],
+    writeNamespaces: ["projectSettings"],
+    invalidatesNamespaces: ["projectSettings"],
+    retryOnConflict: false,
+  },
+  {
+    id: "styleManager.setDeclaration",
+    command: "set-style-manager-declaration",
+    client: "setStyleManagerDeclaration",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        styleSourceId: {
+          type: "string",
+          minLength: 1,
+        },
+        property: {
+          type: "string",
+          minLength: 1,
+        },
+        value: {
+          anyOf: [
+            {
+              type: "string",
+            },
+            {
+              $ref: "#/$defs/__schema0",
+            },
+          ],
+        },
+        breakpoint: {
+          type: "string",
+        },
+        state: {
+          type: "string",
+        },
+        modeIds: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        type: {
+          anyOf: [
+            {
+              type: "string",
+              enum: [
+                "color",
+                "dimension",
+                "fontFamily",
+                "fontWeight",
+                "duration",
+                "cubicBezier",
+                "number",
+                "strokeStyle",
+                "border",
+                "transition",
+                "shadow",
+                "gradient",
+                "typography",
+              ],
+            },
+            {
+              type: "null",
+            },
+          ],
+        },
+        dtcg: {
+          anyOf: [
+            {
+              type: "object",
+              properties: {
+                path: {
+                  type: "string",
+                  minLength: 1,
+                },
+                description: {
+                  type: "string",
+                },
+                deprecated: {
+                  anyOf: [
+                    {
+                      type: "boolean",
+                    },
+                    {
+                      type: "string",
+                    },
+                  ],
+                },
+                extensions: {
+                  type: "object",
+                  propertyNames: {
+                    type: "string",
+                  },
+                  additionalProperties: {},
+                },
+              },
+              required: [],
+            },
+            {
+              type: "null",
+            },
+          ],
+        },
+      },
+      required: ["styleSourceId", "property", "value"],
+      $defs: {
+        __schema0: {
+          anyOf: [
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "image",
+                },
+                value: {
+                  anyOf: [
+                    {
+                      type: "object",
+                      properties: {
+                        type: {
+                          type: "string",
+                          const: "asset",
+                        },
+                        value: {
+                          type: "string",
+                        },
+                      },
+                      required: ["type", "value"],
+                    },
+                    {
+                      type: "object",
+                      properties: {
+                        type: {
+                          type: "string",
+                          const: "url",
+                        },
+                        url: {
+                          type: "string",
+                        },
+                      },
+                      required: ["type", "url"],
+                    },
+                  ],
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
+            },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "layers",
+                },
+                value: {
+                  type: "array",
+                  items: {
+                    anyOf: [
+                      {
+                        type: "object",
+                        properties: {
+                          type: {
+                            type: "string",
+                            const: "unit",
+                          },
+                          unit: {
+                            type: "string",
+                          },
+                          value: {
+                            type: "number",
+                          },
+                          hidden: {
+                            type: "boolean",
+                          },
+                        },
+                        required: ["type", "unit", "value"],
+                      },
+                      {
+                        type: "object",
+                        properties: {
+                          type: {
+                            type: "string",
+                            const: "keyword",
+                          },
+                          value: {
+                            type: "string",
+                          },
+                          hidden: {
+                            type: "boolean",
+                          },
+                        },
+                        required: ["type", "value"],
+                      },
+                      {
+                        type: "object",
+                        properties: {
+                          type: {
+                            type: "string",
+                            const: "unparsed",
+                          },
+                          value: {
+                            type: "string",
+                          },
+                          hidden: {
+                            type: "boolean",
+                          },
+                        },
+                        required: ["type", "value"],
+                      },
+                      {
+                        type: "object",
+                        properties: {
+                          type: {
+                            type: "string",
+                            const: "image",
+                          },
+                          value: {
+                            anyOf: [
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "asset",
+                                  },
+                                  value: {
+                                    type: "string",
+                                  },
+                                },
+                                required: ["type", "value"],
+                              },
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "url",
+                                  },
+                                  url: {
+                                    type: "string",
+                                  },
+                                },
+                                required: ["type", "url"],
+                              },
+                            ],
+                          },
+                          hidden: {
+                            type: "boolean",
+                          },
+                        },
+                        required: ["type", "value"],
+                      },
+                      {
+                        type: "object",
+                        properties: {
+                          type: {
+                            type: "string",
+                            const: "tuple",
+                          },
+                          value: {
+                            type: "array",
+                            items: {
+                              anyOf: [
+                                {
+                                  type: "object",
+                                  properties: {
+                                    type: {
+                                      type: "string",
+                                      const: "unit",
+                                    },
+                                    unit: {
+                                      type: "string",
+                                    },
+                                    value: {
+                                      type: "number",
+                                    },
+                                    hidden: {
+                                      type: "boolean",
+                                    },
+                                  },
+                                  required: ["type", "unit", "value"],
+                                },
+                                {
+                                  type: "object",
+                                  properties: {
+                                    type: {
+                                      type: "string",
+                                      const: "keyword",
+                                    },
+                                    value: {
+                                      type: "string",
+                                    },
+                                    hidden: {
+                                      type: "boolean",
+                                    },
+                                  },
+                                  required: ["type", "value"],
+                                },
+                                {
+                                  type: "object",
+                                  properties: {
+                                    type: {
+                                      type: "string",
+                                      const: "unparsed",
+                                    },
+                                    value: {
+                                      type: "string",
+                                    },
+                                    hidden: {
+                                      type: "boolean",
+                                    },
+                                  },
+                                  required: ["type", "value"],
+                                },
+                                {
+                                  type: "object",
+                                  properties: {
+                                    type: {
+                                      type: "string",
+                                      const: "image",
+                                    },
+                                    value: {
+                                      anyOf: [
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "asset",
+                                            },
+                                            value: {
+                                              type: "string",
+                                            },
+                                          },
+                                          required: ["type", "value"],
+                                        },
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "url",
+                                            },
+                                            url: {
+                                              type: "string",
+                                            },
+                                          },
+                                          required: ["type", "url"],
+                                        },
+                                      ],
+                                    },
+                                    hidden: {
+                                      type: "boolean",
+                                    },
+                                  },
+                                  required: ["type", "value"],
+                                },
+                                {
+                                  $ref: "#/$defs/__schema1",
+                                },
+                                {
+                                  type: "object",
+                                  properties: {
+                                    type: {
+                                      type: "string",
+                                      const: "rgb",
+                                    },
+                                    r: {
+                                      type: "number",
+                                    },
+                                    g: {
+                                      type: "number",
+                                    },
+                                    b: {
+                                      type: "number",
+                                    },
+                                    alpha: {
+                                      type: "number",
+                                    },
+                                    hidden: {
+                                      type: "boolean",
+                                    },
+                                  },
+                                  required: ["type", "r", "g", "b", "alpha"],
+                                },
+                                {
+                                  type: "object",
+                                  properties: {
+                                    type: {
+                                      type: "string",
+                                      const: "function",
+                                    },
+                                    name: {
+                                      type: "string",
+                                    },
+                                    args: {
+                                      $ref: "#/$defs/__schema0",
+                                    },
+                                    hidden: {
+                                      type: "boolean",
+                                    },
+                                  },
+                                  required: ["type", "name", "args"],
+                                },
+                                {
+                                  type: "object",
+                                  properties: {
+                                    type: {
+                                      type: "string",
+                                      const: "var",
+                                    },
+                                    value: {
+                                      type: "string",
+                                    },
+                                    fallback: {
+                                      anyOf: [
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "unparsed",
+                                            },
+                                            value: {
+                                              type: "string",
+                                            },
+                                            hidden: {
+                                              type: "boolean",
+                                            },
+                                          },
+                                          required: ["type", "value"],
+                                        },
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "keyword",
+                                            },
+                                            value: {
+                                              type: "string",
+                                            },
+                                            hidden: {
+                                              type: "boolean",
+                                            },
+                                          },
+                                          required: ["type", "value"],
+                                        },
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "unit",
+                                            },
+                                            unit: {
+                                              type: "string",
+                                            },
+                                            value: {
+                                              type: "number",
+                                            },
+                                            hidden: {
+                                              type: "boolean",
+                                            },
+                                          },
+                                          required: ["type", "unit", "value"],
+                                        },
+                                        {
+                                          $ref: "#/$defs/__schema1",
+                                        },
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "rgb",
+                                            },
+                                            r: {
+                                              type: "number",
+                                            },
+                                            g: {
+                                              type: "number",
+                                            },
+                                            b: {
+                                              type: "number",
+                                            },
+                                            alpha: {
+                                              type: "number",
+                                            },
+                                            hidden: {
+                                              type: "boolean",
+                                            },
+                                          },
+                                          required: [
+                                            "type",
+                                            "r",
+                                            "g",
+                                            "b",
+                                            "alpha",
+                                          ],
+                                        },
+                                      ],
+                                    },
+                                    hidden: {
+                                      type: "boolean",
+                                    },
+                                  },
+                                  required: ["type", "value"],
+                                },
+                              ],
+                            },
+                          },
+                          hidden: {
+                            type: "boolean",
+                          },
+                        },
+                        required: ["type", "value"],
+                      },
+                      {
+                        type: "object",
+                        properties: {
+                          type: {
+                            type: "string",
+                            const: "shadow",
+                          },
+                          hidden: {
+                            type: "boolean",
+                          },
+                          position: {
+                            anyOf: [
+                              {
+                                type: "string",
+                                const: "inset",
+                              },
+                              {
+                                type: "string",
+                                const: "outset",
+                              },
+                            ],
+                          },
+                          offsetX: {
+                            anyOf: [
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "unit",
+                                  },
+                                  unit: {
+                                    type: "string",
+                                  },
+                                  value: {
+                                    type: "number",
+                                  },
+                                  hidden: {
+                                    type: "boolean",
+                                  },
+                                },
+                                required: ["type", "unit", "value"],
+                              },
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "var",
+                                  },
+                                  value: {
+                                    type: "string",
+                                  },
+                                  fallback: {
+                                    anyOf: [
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "unparsed",
+                                          },
+                                          value: {
+                                            type: "string",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: ["type", "value"],
+                                      },
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "keyword",
+                                          },
+                                          value: {
+                                            type: "string",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: ["type", "value"],
+                                      },
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "unit",
+                                          },
+                                          unit: {
+                                            type: "string",
+                                          },
+                                          value: {
+                                            type: "number",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: ["type", "unit", "value"],
+                                      },
+                                      {
+                                        $ref: "#/$defs/__schema1",
+                                      },
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "rgb",
+                                          },
+                                          r: {
+                                            type: "number",
+                                          },
+                                          g: {
+                                            type: "number",
+                                          },
+                                          b: {
+                                            type: "number",
+                                          },
+                                          alpha: {
+                                            type: "number",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: [
+                                          "type",
+                                          "r",
+                                          "g",
+                                          "b",
+                                          "alpha",
+                                        ],
+                                      },
+                                    ],
+                                  },
+                                  hidden: {
+                                    type: "boolean",
+                                  },
+                                },
+                                required: ["type", "value"],
+                              },
+                            ],
+                          },
+                          offsetY: {
+                            anyOf: [
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "unit",
+                                  },
+                                  unit: {
+                                    type: "string",
+                                  },
+                                  value: {
+                                    type: "number",
+                                  },
+                                  hidden: {
+                                    type: "boolean",
+                                  },
+                                },
+                                required: ["type", "unit", "value"],
+                              },
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "var",
+                                  },
+                                  value: {
+                                    type: "string",
+                                  },
+                                  fallback: {
+                                    anyOf: [
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "unparsed",
+                                          },
+                                          value: {
+                                            type: "string",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: ["type", "value"],
+                                      },
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "keyword",
+                                          },
+                                          value: {
+                                            type: "string",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: ["type", "value"],
+                                      },
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "unit",
+                                          },
+                                          unit: {
+                                            type: "string",
+                                          },
+                                          value: {
+                                            type: "number",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: ["type", "unit", "value"],
+                                      },
+                                      {
+                                        $ref: "#/$defs/__schema1",
+                                      },
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "rgb",
+                                          },
+                                          r: {
+                                            type: "number",
+                                          },
+                                          g: {
+                                            type: "number",
+                                          },
+                                          b: {
+                                            type: "number",
+                                          },
+                                          alpha: {
+                                            type: "number",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: [
+                                          "type",
+                                          "r",
+                                          "g",
+                                          "b",
+                                          "alpha",
+                                        ],
+                                      },
+                                    ],
+                                  },
+                                  hidden: {
+                                    type: "boolean",
+                                  },
+                                },
+                                required: ["type", "value"],
+                              },
+                            ],
+                          },
+                          blur: {
+                            anyOf: [
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "unit",
+                                  },
+                                  unit: {
+                                    type: "string",
+                                  },
+                                  value: {
+                                    type: "number",
+                                  },
+                                  hidden: {
+                                    type: "boolean",
+                                  },
+                                },
+                                required: ["type", "unit", "value"],
+                              },
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "var",
+                                  },
+                                  value: {
+                                    type: "string",
+                                  },
+                                  fallback: {
+                                    anyOf: [
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "unparsed",
+                                          },
+                                          value: {
+                                            type: "string",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: ["type", "value"],
+                                      },
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "keyword",
+                                          },
+                                          value: {
+                                            type: "string",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: ["type", "value"],
+                                      },
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "unit",
+                                          },
+                                          unit: {
+                                            type: "string",
+                                          },
+                                          value: {
+                                            type: "number",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: ["type", "unit", "value"],
+                                      },
+                                      {
+                                        $ref: "#/$defs/__schema1",
+                                      },
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "rgb",
+                                          },
+                                          r: {
+                                            type: "number",
+                                          },
+                                          g: {
+                                            type: "number",
+                                          },
+                                          b: {
+                                            type: "number",
+                                          },
+                                          alpha: {
+                                            type: "number",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: [
+                                          "type",
+                                          "r",
+                                          "g",
+                                          "b",
+                                          "alpha",
+                                        ],
+                                      },
+                                    ],
+                                  },
+                                  hidden: {
+                                    type: "boolean",
+                                  },
+                                },
+                                required: ["type", "value"],
+                              },
+                            ],
+                          },
+                          spread: {
+                            anyOf: [
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "unit",
+                                  },
+                                  unit: {
+                                    type: "string",
+                                  },
+                                  value: {
+                                    type: "number",
+                                  },
+                                  hidden: {
+                                    type: "boolean",
+                                  },
+                                },
+                                required: ["type", "unit", "value"],
+                              },
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "var",
+                                  },
+                                  value: {
+                                    type: "string",
+                                  },
+                                  fallback: {
+                                    anyOf: [
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "unparsed",
+                                          },
+                                          value: {
+                                            type: "string",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: ["type", "value"],
+                                      },
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "keyword",
+                                          },
+                                          value: {
+                                            type: "string",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: ["type", "value"],
+                                      },
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "unit",
+                                          },
+                                          unit: {
+                                            type: "string",
+                                          },
+                                          value: {
+                                            type: "number",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: ["type", "unit", "value"],
+                                      },
+                                      {
+                                        $ref: "#/$defs/__schema1",
+                                      },
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "rgb",
+                                          },
+                                          r: {
+                                            type: "number",
+                                          },
+                                          g: {
+                                            type: "number",
+                                          },
+                                          b: {
+                                            type: "number",
+                                          },
+                                          alpha: {
+                                            type: "number",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: [
+                                          "type",
+                                          "r",
+                                          "g",
+                                          "b",
+                                          "alpha",
+                                        ],
+                                      },
+                                    ],
+                                  },
+                                  hidden: {
+                                    type: "boolean",
+                                  },
+                                },
+                                required: ["type", "value"],
+                              },
+                            ],
+                          },
+                          color: {
+                            anyOf: [
+                              {
+                                $ref: "#/$defs/__schema1",
+                              },
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "rgb",
+                                  },
+                                  r: {
+                                    type: "number",
+                                  },
+                                  g: {
+                                    type: "number",
+                                  },
+                                  b: {
+                                    type: "number",
+                                  },
+                                  alpha: {
+                                    type: "number",
+                                  },
+                                  hidden: {
+                                    type: "boolean",
+                                  },
+                                },
+                                required: ["type", "r", "g", "b", "alpha"],
+                              },
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "keyword",
+                                  },
+                                  value: {
+                                    type: "string",
+                                  },
+                                  hidden: {
+                                    type: "boolean",
+                                  },
+                                },
+                                required: ["type", "value"],
+                              },
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "var",
+                                  },
+                                  value: {
+                                    type: "string",
+                                  },
+                                  fallback: {
+                                    anyOf: [
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "unparsed",
+                                          },
+                                          value: {
+                                            type: "string",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: ["type", "value"],
+                                      },
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "keyword",
+                                          },
+                                          value: {
+                                            type: "string",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: ["type", "value"],
+                                      },
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "unit",
+                                          },
+                                          unit: {
+                                            type: "string",
+                                          },
+                                          value: {
+                                            type: "number",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: ["type", "unit", "value"],
+                                      },
+                                      {
+                                        $ref: "#/$defs/__schema1",
+                                      },
+                                      {
+                                        type: "object",
+                                        properties: {
+                                          type: {
+                                            type: "string",
+                                            const: "rgb",
+                                          },
+                                          r: {
+                                            type: "number",
+                                          },
+                                          g: {
+                                            type: "number",
+                                          },
+                                          b: {
+                                            type: "number",
+                                          },
+                                          alpha: {
+                                            type: "number",
+                                          },
+                                          hidden: {
+                                            type: "boolean",
+                                          },
+                                        },
+                                        required: [
+                                          "type",
+                                          "r",
+                                          "g",
+                                          "b",
+                                          "alpha",
+                                        ],
+                                      },
+                                    ],
+                                  },
+                                  hidden: {
+                                    type: "boolean",
+                                  },
+                                },
+                                required: ["type", "value"],
+                              },
+                            ],
+                          },
+                        },
+                        required: ["type", "position", "offsetX", "offsetY"],
+                      },
+                      {
+                        $ref: "#/$defs/__schema1",
+                      },
+                      {
+                        type: "object",
+                        properties: {
+                          type: {
+                            type: "string",
+                            const: "rgb",
+                          },
+                          r: {
+                            type: "number",
+                          },
+                          g: {
+                            type: "number",
+                          },
+                          b: {
+                            type: "number",
+                          },
+                          alpha: {
+                            type: "number",
+                          },
+                          hidden: {
+                            type: "boolean",
+                          },
+                        },
+                        required: ["type", "r", "g", "b", "alpha"],
+                      },
+                      {
+                        type: "object",
+                        properties: {
+                          type: {
+                            type: "string",
+                            const: "invalid",
+                          },
+                          value: {
+                            type: "string",
+                          },
+                          hidden: {
+                            type: "boolean",
+                          },
+                        },
+                        required: ["type", "value"],
+                      },
+                      {
+                        type: "object",
+                        properties: {
+                          type: {
+                            type: "string",
+                            const: "function",
+                          },
+                          name: {
+                            type: "string",
+                          },
+                          args: {
+                            $ref: "#/$defs/__schema0",
+                          },
+                          hidden: {
+                            type: "boolean",
+                          },
+                        },
+                        required: ["type", "name", "args"],
+                      },
+                      {
+                        type: "object",
+                        properties: {
+                          type: {
+                            type: "string",
+                            const: "var",
+                          },
+                          value: {
+                            type: "string",
+                          },
+                          fallback: {
+                            anyOf: [
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "unparsed",
+                                  },
+                                  value: {
+                                    type: "string",
+                                  },
+                                  hidden: {
+                                    type: "boolean",
+                                  },
+                                },
+                                required: ["type", "value"],
+                              },
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "keyword",
+                                  },
+                                  value: {
+                                    type: "string",
+                                  },
+                                  hidden: {
+                                    type: "boolean",
+                                  },
+                                },
+                                required: ["type", "value"],
+                              },
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "unit",
+                                  },
+                                  unit: {
+                                    type: "string",
+                                  },
+                                  value: {
+                                    type: "number",
+                                  },
+                                  hidden: {
+                                    type: "boolean",
+                                  },
+                                },
+                                required: ["type", "unit", "value"],
+                              },
+                              {
+                                $ref: "#/$defs/__schema1",
+                              },
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "rgb",
+                                  },
+                                  r: {
+                                    type: "number",
+                                  },
+                                  g: {
+                                    type: "number",
+                                  },
+                                  b: {
+                                    type: "number",
+                                  },
+                                  alpha: {
+                                    type: "number",
+                                  },
+                                  hidden: {
+                                    type: "boolean",
+                                  },
+                                },
+                                required: ["type", "r", "g", "b", "alpha"],
+                              },
+                            ],
+                          },
+                          hidden: {
+                            type: "boolean",
+                          },
+                        },
+                        required: ["type", "value"],
+                      },
+                    ],
+                  },
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
+            },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "unit",
+                },
+                unit: {
+                  type: "string",
+                },
+                value: {
+                  type: "number",
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "unit", "value"],
+            },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "keyword",
+                },
+                value: {
+                  type: "string",
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
+            },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "fontFamily",
+                },
+                value: {
+                  type: "array",
+                  items: {
+                    type: "string",
+                  },
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
+            },
+            {
+              $ref: "#/$defs/__schema1",
+            },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "rgb",
+                },
+                r: {
+                  type: "number",
+                },
+                g: {
+                  type: "number",
+                },
+                b: {
+                  type: "number",
+                },
+                alpha: {
+                  type: "number",
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "r", "g", "b", "alpha"],
+            },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "unparsed",
+                },
+                value: {
+                  type: "string",
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
+            },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "tuple",
+                },
+                value: {
+                  type: "array",
+                  items: {
+                    anyOf: [
+                      {
+                        type: "object",
+                        properties: {
+                          type: {
+                            type: "string",
+                            const: "unit",
+                          },
+                          unit: {
+                            type: "string",
+                          },
+                          value: {
+                            type: "number",
+                          },
+                          hidden: {
+                            type: "boolean",
+                          },
+                        },
+                        required: ["type", "unit", "value"],
+                      },
+                      {
+                        type: "object",
+                        properties: {
+                          type: {
+                            type: "string",
+                            const: "keyword",
+                          },
+                          value: {
+                            type: "string",
+                          },
+                          hidden: {
+                            type: "boolean",
+                          },
+                        },
+                        required: ["type", "value"],
+                      },
+                      {
+                        type: "object",
+                        properties: {
+                          type: {
+                            type: "string",
+                            const: "unparsed",
+                          },
+                          value: {
+                            type: "string",
+                          },
+                          hidden: {
+                            type: "boolean",
+                          },
+                        },
+                        required: ["type", "value"],
+                      },
+                      {
+                        type: "object",
+                        properties: {
+                          type: {
+                            type: "string",
+                            const: "image",
+                          },
+                          value: {
+                            anyOf: [
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "asset",
+                                  },
+                                  value: {
+                                    type: "string",
+                                  },
+                                },
+                                required: ["type", "value"],
+                              },
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "url",
+                                  },
+                                  url: {
+                                    type: "string",
+                                  },
+                                },
+                                required: ["type", "url"],
+                              },
+                            ],
+                          },
+                          hidden: {
+                            type: "boolean",
+                          },
+                        },
+                        required: ["type", "value"],
+                      },
+                      {
+                        $ref: "#/$defs/__schema1",
+                      },
+                      {
+                        type: "object",
+                        properties: {
+                          type: {
+                            type: "string",
+                            const: "rgb",
+                          },
+                          r: {
+                            type: "number",
+                          },
+                          g: {
+                            type: "number",
+                          },
+                          b: {
+                            type: "number",
+                          },
+                          alpha: {
+                            type: "number",
+                          },
+                          hidden: {
+                            type: "boolean",
+                          },
+                        },
+                        required: ["type", "r", "g", "b", "alpha"],
+                      },
+                      {
+                        type: "object",
+                        properties: {
+                          type: {
+                            type: "string",
+                            const: "function",
+                          },
+                          name: {
+                            type: "string",
+                          },
+                          args: {
+                            $ref: "#/$defs/__schema0",
+                          },
+                          hidden: {
+                            type: "boolean",
+                          },
+                        },
+                        required: ["type", "name", "args"],
+                      },
+                      {
+                        type: "object",
+                        properties: {
+                          type: {
+                            type: "string",
+                            const: "var",
+                          },
+                          value: {
+                            type: "string",
+                          },
+                          fallback: {
+                            anyOf: [
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "unparsed",
+                                  },
+                                  value: {
+                                    type: "string",
+                                  },
+                                  hidden: {
+                                    type: "boolean",
+                                  },
+                                },
+                                required: ["type", "value"],
+                              },
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "keyword",
+                                  },
+                                  value: {
+                                    type: "string",
+                                  },
+                                  hidden: {
+                                    type: "boolean",
+                                  },
+                                },
+                                required: ["type", "value"],
+                              },
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "unit",
+                                  },
+                                  unit: {
+                                    type: "string",
+                                  },
+                                  value: {
+                                    type: "number",
+                                  },
+                                  hidden: {
+                                    type: "boolean",
+                                  },
+                                },
+                                required: ["type", "unit", "value"],
+                              },
+                              {
+                                $ref: "#/$defs/__schema1",
+                              },
+                              {
+                                type: "object",
+                                properties: {
+                                  type: {
+                                    type: "string",
+                                    const: "rgb",
+                                  },
+                                  r: {
+                                    type: "number",
+                                  },
+                                  g: {
+                                    type: "number",
+                                  },
+                                  b: {
+                                    type: "number",
+                                  },
+                                  alpha: {
+                                    type: "number",
+                                  },
+                                  hidden: {
+                                    type: "boolean",
+                                  },
+                                },
+                                required: ["type", "r", "g", "b", "alpha"],
+                              },
+                            ],
+                          },
+                          hidden: {
+                            type: "boolean",
+                          },
+                        },
+                        required: ["type", "value"],
+                      },
+                    ],
+                  },
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
+            },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "function",
+                },
+                name: {
+                  type: "string",
+                },
+                args: {
+                  $ref: "#/$defs/__schema0",
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "name", "args"],
+            },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "guaranteedInvalid",
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type"],
+            },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "invalid",
+                },
+                value: {
+                  type: "string",
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
+            },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "unset",
+                },
+                value: {
+                  type: "string",
+                  const: "",
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
+            },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "var",
+                },
+                value: {
+                  type: "string",
+                },
+                fallback: {
+                  anyOf: [
+                    {
+                      type: "object",
+                      properties: {
+                        type: {
+                          type: "string",
+                          const: "unparsed",
+                        },
+                        value: {
+                          type: "string",
+                        },
+                        hidden: {
+                          type: "boolean",
+                        },
+                      },
+                      required: ["type", "value"],
+                    },
+                    {
+                      type: "object",
+                      properties: {
+                        type: {
+                          type: "string",
+                          const: "keyword",
+                        },
+                        value: {
+                          type: "string",
+                        },
+                        hidden: {
+                          type: "boolean",
+                        },
+                      },
+                      required: ["type", "value"],
+                    },
+                    {
+                      type: "object",
+                      properties: {
+                        type: {
+                          type: "string",
+                          const: "unit",
+                        },
+                        unit: {
+                          type: "string",
+                        },
+                        value: {
+                          type: "number",
+                        },
+                        hidden: {
+                          type: "boolean",
+                        },
+                      },
+                      required: ["type", "unit", "value"],
+                    },
+                    {
+                      $ref: "#/$defs/__schema1",
+                    },
+                    {
+                      type: "object",
+                      properties: {
+                        type: {
+                          type: "string",
+                          const: "rgb",
+                        },
+                        r: {
+                          type: "number",
+                        },
+                        g: {
+                          type: "number",
+                        },
+                        b: {
+                          type: "number",
+                        },
+                        alpha: {
+                          type: "number",
+                        },
+                        hidden: {
+                          type: "boolean",
+                        },
+                      },
+                      required: ["type", "r", "g", "b", "alpha"],
+                    },
+                  ],
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
+            },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "shadow",
+                },
+                hidden: {
+                  type: "boolean",
+                },
+                position: {
+                  anyOf: [
+                    {
+                      type: "string",
+                      const: "inset",
+                    },
+                    {
+                      type: "string",
+                      const: "outset",
+                    },
+                  ],
+                },
+                offsetX: {
+                  anyOf: [
+                    {
+                      type: "object",
+                      properties: {
+                        type: {
+                          type: "string",
+                          const: "unit",
+                        },
+                        unit: {
+                          type: "string",
+                        },
+                        value: {
+                          type: "number",
+                        },
+                        hidden: {
+                          type: "boolean",
+                        },
+                      },
+                      required: ["type", "unit", "value"],
+                    },
+                    {
+                      type: "object",
+                      properties: {
+                        type: {
+                          type: "string",
+                          const: "var",
+                        },
+                        value: {
+                          type: "string",
+                        },
+                        fallback: {
+                          anyOf: [
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "unparsed",
+                                },
+                                value: {
+                                  type: "string",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "value"],
+                            },
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "keyword",
+                                },
+                                value: {
+                                  type: "string",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "value"],
+                            },
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "unit",
+                                },
+                                unit: {
+                                  type: "string",
+                                },
+                                value: {
+                                  type: "number",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "unit", "value"],
+                            },
+                            {
+                              $ref: "#/$defs/__schema1",
+                            },
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "rgb",
+                                },
+                                r: {
+                                  type: "number",
+                                },
+                                g: {
+                                  type: "number",
+                                },
+                                b: {
+                                  type: "number",
+                                },
+                                alpha: {
+                                  type: "number",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "r", "g", "b", "alpha"],
+                            },
+                          ],
+                        },
+                        hidden: {
+                          type: "boolean",
+                        },
+                      },
+                      required: ["type", "value"],
+                    },
+                  ],
+                },
+                offsetY: {
+                  anyOf: [
+                    {
+                      type: "object",
+                      properties: {
+                        type: {
+                          type: "string",
+                          const: "unit",
+                        },
+                        unit: {
+                          type: "string",
+                        },
+                        value: {
+                          type: "number",
+                        },
+                        hidden: {
+                          type: "boolean",
+                        },
+                      },
+                      required: ["type", "unit", "value"],
+                    },
+                    {
+                      type: "object",
+                      properties: {
+                        type: {
+                          type: "string",
+                          const: "var",
+                        },
+                        value: {
+                          type: "string",
+                        },
+                        fallback: {
+                          anyOf: [
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "unparsed",
+                                },
+                                value: {
+                                  type: "string",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "value"],
+                            },
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "keyword",
+                                },
+                                value: {
+                                  type: "string",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "value"],
+                            },
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "unit",
+                                },
+                                unit: {
+                                  type: "string",
+                                },
+                                value: {
+                                  type: "number",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "unit", "value"],
+                            },
+                            {
+                              $ref: "#/$defs/__schema1",
+                            },
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "rgb",
+                                },
+                                r: {
+                                  type: "number",
+                                },
+                                g: {
+                                  type: "number",
+                                },
+                                b: {
+                                  type: "number",
+                                },
+                                alpha: {
+                                  type: "number",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "r", "g", "b", "alpha"],
+                            },
+                          ],
+                        },
+                        hidden: {
+                          type: "boolean",
+                        },
+                      },
+                      required: ["type", "value"],
+                    },
+                  ],
+                },
+                blur: {
+                  anyOf: [
+                    {
+                      type: "object",
+                      properties: {
+                        type: {
+                          type: "string",
+                          const: "unit",
+                        },
+                        unit: {
+                          type: "string",
+                        },
+                        value: {
+                          type: "number",
+                        },
+                        hidden: {
+                          type: "boolean",
+                        },
+                      },
+                      required: ["type", "unit", "value"],
+                    },
+                    {
+                      type: "object",
+                      properties: {
+                        type: {
+                          type: "string",
+                          const: "var",
+                        },
+                        value: {
+                          type: "string",
+                        },
+                        fallback: {
+                          anyOf: [
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "unparsed",
+                                },
+                                value: {
+                                  type: "string",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "value"],
+                            },
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "keyword",
+                                },
+                                value: {
+                                  type: "string",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "value"],
+                            },
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "unit",
+                                },
+                                unit: {
+                                  type: "string",
+                                },
+                                value: {
+                                  type: "number",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "unit", "value"],
+                            },
+                            {
+                              $ref: "#/$defs/__schema1",
+                            },
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "rgb",
+                                },
+                                r: {
+                                  type: "number",
+                                },
+                                g: {
+                                  type: "number",
+                                },
+                                b: {
+                                  type: "number",
+                                },
+                                alpha: {
+                                  type: "number",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "r", "g", "b", "alpha"],
+                            },
+                          ],
+                        },
+                        hidden: {
+                          type: "boolean",
+                        },
+                      },
+                      required: ["type", "value"],
+                    },
+                  ],
+                },
+                spread: {
+                  anyOf: [
+                    {
+                      type: "object",
+                      properties: {
+                        type: {
+                          type: "string",
+                          const: "unit",
+                        },
+                        unit: {
+                          type: "string",
+                        },
+                        value: {
+                          type: "number",
+                        },
+                        hidden: {
+                          type: "boolean",
+                        },
+                      },
+                      required: ["type", "unit", "value"],
+                    },
+                    {
+                      type: "object",
+                      properties: {
+                        type: {
+                          type: "string",
+                          const: "var",
+                        },
+                        value: {
+                          type: "string",
+                        },
+                        fallback: {
+                          anyOf: [
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "unparsed",
+                                },
+                                value: {
+                                  type: "string",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "value"],
+                            },
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "keyword",
+                                },
+                                value: {
+                                  type: "string",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "value"],
+                            },
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "unit",
+                                },
+                                unit: {
+                                  type: "string",
+                                },
+                                value: {
+                                  type: "number",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "unit", "value"],
+                            },
+                            {
+                              $ref: "#/$defs/__schema1",
+                            },
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "rgb",
+                                },
+                                r: {
+                                  type: "number",
+                                },
+                                g: {
+                                  type: "number",
+                                },
+                                b: {
+                                  type: "number",
+                                },
+                                alpha: {
+                                  type: "number",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "r", "g", "b", "alpha"],
+                            },
+                          ],
+                        },
+                        hidden: {
+                          type: "boolean",
+                        },
+                      },
+                      required: ["type", "value"],
+                    },
+                  ],
+                },
+                color: {
+                  anyOf: [
+                    {
+                      $ref: "#/$defs/__schema1",
+                    },
+                    {
+                      type: "object",
+                      properties: {
+                        type: {
+                          type: "string",
+                          const: "rgb",
+                        },
+                        r: {
+                          type: "number",
+                        },
+                        g: {
+                          type: "number",
+                        },
+                        b: {
+                          type: "number",
+                        },
+                        alpha: {
+                          type: "number",
+                        },
+                        hidden: {
+                          type: "boolean",
+                        },
+                      },
+                      required: ["type", "r", "g", "b", "alpha"],
+                    },
+                    {
+                      type: "object",
+                      properties: {
+                        type: {
+                          type: "string",
+                          const: "keyword",
+                        },
+                        value: {
+                          type: "string",
+                        },
+                        hidden: {
+                          type: "boolean",
+                        },
+                      },
+                      required: ["type", "value"],
+                    },
+                    {
+                      type: "object",
+                      properties: {
+                        type: {
+                          type: "string",
+                          const: "var",
+                        },
+                        value: {
+                          type: "string",
+                        },
+                        fallback: {
+                          anyOf: [
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "unparsed",
+                                },
+                                value: {
+                                  type: "string",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "value"],
+                            },
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "keyword",
+                                },
+                                value: {
+                                  type: "string",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "value"],
+                            },
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "unit",
+                                },
+                                unit: {
+                                  type: "string",
+                                },
+                                value: {
+                                  type: "number",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "unit", "value"],
+                            },
+                            {
+                              $ref: "#/$defs/__schema1",
+                            },
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "rgb",
+                                },
+                                r: {
+                                  type: "number",
+                                },
+                                g: {
+                                  type: "number",
+                                },
+                                b: {
+                                  type: "number",
+                                },
+                                alpha: {
+                                  type: "number",
+                                },
+                                hidden: {
+                                  type: "boolean",
+                                },
+                              },
+                              required: ["type", "r", "g", "b", "alpha"],
+                            },
+                          ],
+                        },
+                        hidden: {
+                          type: "boolean",
+                        },
+                      },
+                      required: ["type", "value"],
+                    },
+                  ],
+                },
+              },
+              required: ["type", "position", "offsetX", "offsetY"],
+            },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "keyframes",
+                },
+                value: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      offset: {
+                        type: "number",
+                      },
+                      styles: {
+                        type: "object",
+                        propertyNames: {
+                          type: "string",
+                        },
+                        additionalProperties: {
+                          $ref: "#/$defs/__schema0",
+                        },
+                      },
+                    },
+                    required: ["styles"],
+                  },
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
+            },
+          ],
+        },
+        __schema1: {
+          type: "object",
+          properties: {
+            type: {
+              type: "string",
+              const: "color",
+            },
+            colorSpace: {
+              anyOf: [
+                {
+                  type: "string",
+                  const: "hex",
+                },
+                {
+                  type: "string",
+                  const: "srgb",
+                },
+                {
+                  type: "string",
+                  const: "p3",
+                },
+                {
+                  type: "string",
+                  const: "srgb-linear",
+                },
+                {
+                  type: "string",
+                  const: "hsl",
+                },
+                {
+                  type: "string",
+                  const: "hwb",
+                },
+                {
+                  type: "string",
+                  const: "lab",
+                },
+                {
+                  type: "string",
+                  const: "lch",
+                },
+                {
+                  type: "string",
+                  const: "oklab",
+                },
+                {
+                  type: "string",
+                  const: "oklch",
+                },
+                {
+                  type: "string",
+                  const: "a98rgb",
+                },
+                {
+                  type: "string",
+                  const: "prophoto",
+                },
+                {
+                  type: "string",
+                  const: "rec2020",
+                },
+                {
+                  type: "string",
+                  const: "xyz-d65",
+                },
+                {
+                  type: "string",
+                  const: "xyz-d50",
+                },
+              ],
+            },
+            components: {
+              type: "array",
+              prefixItems: [
+                {
+                  type: "number",
+                },
+                {
+                  type: "number",
+                },
+                {
+                  type: "number",
+                },
+              ],
+              minItems: 3,
+              maxItems: 3,
+            },
+            alpha: {
+              anyOf: [
+                {
+                  type: "number",
+                },
+                {
+                  type: "object",
+                  properties: {
+                    type: {
+                      type: "string",
+                      const: "var",
+                    },
+                    value: {
+                      type: "string",
+                    },
+                    fallback: {
+                      anyOf: [
+                        {
+                          type: "object",
+                          properties: {
+                            type: {
+                              type: "string",
+                              const: "unparsed",
+                            },
+                            value: {
+                              type: "string",
+                            },
+                            hidden: {
+                              type: "boolean",
+                            },
+                          },
+                          required: ["type", "value"],
+                        },
+                        {
+                          type: "object",
+                          properties: {
+                            type: {
+                              type: "string",
+                              const: "keyword",
+                            },
+                            value: {
+                              type: "string",
+                            },
+                            hidden: {
+                              type: "boolean",
+                            },
+                          },
+                          required: ["type", "value"],
+                        },
+                        {
+                          type: "object",
+                          properties: {
+                            type: {
+                              type: "string",
+                              const: "unit",
+                            },
+                            unit: {
+                              type: "string",
+                            },
+                            value: {
+                              type: "number",
+                            },
+                            hidden: {
+                              type: "boolean",
+                            },
+                          },
+                          required: ["type", "unit", "value"],
+                        },
+                        {
+                          $ref: "#/$defs/__schema1",
+                        },
+                        {
+                          type: "object",
+                          properties: {
+                            type: {
+                              type: "string",
+                              const: "rgb",
+                            },
+                            r: {
+                              type: "number",
+                            },
+                            g: {
+                              type: "number",
+                            },
+                            b: {
+                              type: "number",
+                            },
+                            alpha: {
+                              type: "number",
+                            },
+                            hidden: {
+                              type: "boolean",
+                            },
+                          },
+                          required: ["type", "r", "g", "b", "alpha"],
+                        },
+                      ],
+                    },
+                    hidden: {
+                      type: "boolean",
+                    },
+                  },
+                  required: ["type", "value"],
+                },
+              ],
+            },
+            hidden: {
+              type: "boolean",
+            },
+          },
+          required: ["type", "colorSpace", "components", "alpha"],
+        },
+      },
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        styleKey: {
+          type: "string",
+        },
+        styleSourceId: {
+          type: "string",
+        },
+        breakpointId: {
+          type: "string",
+        },
+        property: {
+          type: "string",
+        },
+        modes: {
+          type: "array",
+          items: {
+            type: "string",
+          },
+        },
+        type: {
+          anyOf: [
+            {
+              type: "string",
+            },
+            {
+              type: "null",
+            },
+          ],
+        },
+      },
+      required: [
+        "styleKey",
+        "styleSourceId",
+        "breakpointId",
+        "property",
+        "modes",
+        "type",
+      ],
+      additionalProperties: {},
+    },
+    readNamespaces: [
+      "projectSettings",
+      "breakpoints",
+      "styles",
+      "styleSources",
+      "styleSourceSelections",
+    ],
+    writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
+    invalidatesNamespaces: ["styles", "styleSources", "styleSourceSelections"],
+    retryOnConflict: false,
+  },
+  {
+    id: "styleManager.deleteDeclarations",
+    command: "delete-style-manager-declarations",
+    client: "deleteStyleManagerDeclarations",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        declarations: {
+          minItems: 1,
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              styleSourceId: {
+                type: "string",
+                minLength: 1,
+              },
+              property: {
+                type: "string",
+                minLength: 1,
+              },
+              breakpoint: {
+                type: "string",
+              },
+              state: {
+                type: "string",
+              },
+              modeIds: {
+                type: "array",
+                items: {
+                  type: "string",
+                  minLength: 1,
+                },
+              },
+            },
+            required: ["styleSourceId", "property"],
+          },
+        },
+      },
+      required: ["declarations"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        styleKeys: {
+          type: "array",
+          items: {
+            type: "string",
+          },
+        },
+      },
+      required: ["styleKeys"],
+      additionalProperties: {},
+    },
+    readNamespaces: [
+      "projectSettings",
+      "breakpoints",
+      "styles",
+      "styleSources",
+      "styleSourceSelections",
+    ],
+    writeNamespaces: ["styles", "projectSettings"],
+    invalidatesNamespaces: ["styles", "projectSettings"],
+    retryOnConflict: false,
+    requiresConfirm: true,
+  },
+  {
+    id: "styleManager.setVariableType",
+    command: "set-css-variable-type",
+    client: "setCssVariableType",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        styleSourceId: {
+          type: "string",
+          minLength: 1,
+        },
+        property: {
+          type: "string",
+        },
+        breakpoint: {
+          type: "string",
+        },
+        state: {
+          type: "string",
+        },
+        modeIds: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        type: {
+          anyOf: [
+            {
+              type: "string",
+              enum: [
+                "color",
+                "dimension",
+                "fontFamily",
+                "fontWeight",
+                "duration",
+                "cubicBezier",
+                "number",
+                "strokeStyle",
+                "border",
+                "transition",
+                "shadow",
+                "gradient",
+                "typography",
+              ],
+            },
+            {
+              type: "null",
+            },
+          ],
+        },
+      },
+      required: ["styleSourceId", "property", "type"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        styleKey: {
+          type: "string",
+        },
+        type: {
+          anyOf: [
+            {
+              type: "string",
+            },
+            {
+              type: "null",
+            },
+          ],
+        },
+      },
+      required: ["styleKey", "type"],
+      additionalProperties: {},
+    },
+    readNamespaces: [
+      "projectSettings",
+      "breakpoints",
+      "styles",
+      "styleSources",
+      "styleSourceSelections",
+    ],
+    writeNamespaces: ["styles"],
+    invalidatesNamespaces: ["styles"],
+    retryOnConflict: false,
+  },
+  {
+    id: "styleManager.exportDtcg",
+    command: "export-dtcg",
+    client: "exportStyleManagerDtcg",
+    kind: "read",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scope: {
+          default: "project",
+          type: "string",
+          enum: ["project", "collections", "modes"],
+        },
+        collectionIds: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        modeIds: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        format: {
+          default: "auto",
+          type: "string",
+          enum: ["auto", "format", "resolver"],
+        },
+      },
+      required: [],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        format: {
+          type: "string",
+          enum: ["format", "resolver"],
+        },
+        document: {
+          type: "object",
+          propertyNames: {
+            type: "string",
+          },
+          additionalProperties: {},
+        },
+        warnings: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              code: {
+                type: "string",
+                enum: [
+                  "non_portable_expression",
+                  "uncertain_type",
+                  "non_portable_value",
+                ],
+              },
+              property: {
+                type: "string",
+              },
+              styleSource: {
+                type: "string",
+              },
+              message: {
+                type: "string",
+              },
+            },
+            required: ["code", "property", "styleSource", "message"],
+            additionalProperties: {},
+          },
+        },
+        counts: {
+          type: "object",
+          properties: {
+            portableTokens: {
+              type: "integer",
+              minimum: 0,
+              maximum: 9007199254740991,
+            },
+            nonPortableVariables: {
+              type: "integer",
+              minimum: 0,
+              maximum: 9007199254740991,
+            },
+            exportedModes: {
+              type: "integer",
+              minimum: 0,
+              maximum: 9007199254740991,
+            },
+            exportedCollections: {
+              type: "integer",
+              minimum: 0,
+              maximum: 9007199254740991,
+            },
+            exportedWebstudioTokens: {
+              type: "integer",
+              minimum: 0,
+              maximum: 9007199254740991,
+            },
+          },
+          required: [
+            "portableTokens",
+            "nonPortableVariables",
+            "exportedModes",
+            "exportedCollections",
+            "exportedWebstudioTokens",
+          ],
+          additionalProperties: {},
+        },
+      },
+      required: ["format", "document", "warnings", "counts"],
+      additionalProperties: {},
+    },
+    readNamespaces: [
+      "projectSettings",
+      "breakpoints",
+      "styles",
+      "styleSources",
+      "styleSourceSelections",
+    ],
+    writeNamespaces: [],
+    invalidatesNamespaces: [],
+    retryOnConflict: false,
+  },
+  {
+    id: "styleManager.importDtcg",
+    command: "import-dtcg",
+    client: "importStyleManagerDtcg",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document: {},
+        documents: {
+          type: "object",
+          propertyNames: {
+            type: "string",
+          },
+          additionalProperties: {},
+        },
+        contexts: {
+          type: "object",
+          propertyNames: {
+            type: "string",
+          },
+          additionalProperties: {
+            type: "string",
+          },
+        },
+        importModes: {
+          default: true,
+          type: "boolean",
+        },
+        modeModifiers: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        sets: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        collision: {
+          type: "string",
+          enum: ["skip", "overwrite", "rename"],
+        },
+      },
+      required: [],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        kind: {
+          type: "string",
+          enum: ["format", "resolver"],
+        },
+        counts: {
+          type: "object",
+          properties: {
+            importedVariables: {
+              type: "integer",
+              minimum: 0,
+              maximum: 9007199254740991,
+            },
+            importedTokens: {
+              type: "integer",
+              minimum: 0,
+              maximum: 9007199254740991,
+            },
+            createdModes: {
+              type: "integer",
+              minimum: 0,
+              maximum: 9007199254740991,
+            },
+            skipped: {
+              type: "integer",
+              minimum: 0,
+              maximum: 9007199254740991,
+            },
+            conflicts: {
+              type: "integer",
+              minimum: 0,
+              maximum: 9007199254740991,
+            },
+          },
+          required: [
+            "importedVariables",
+            "importedTokens",
+            "createdModes",
+            "skipped",
+            "conflicts",
+          ],
+          additionalProperties: {},
+        },
+      },
+      required: ["kind", "counts"],
+      additionalProperties: {},
+    },
+    readNamespaces: [
+      "projectSettings",
+      "breakpoints",
+      "styles",
+      "styleSources",
+      "styleSourceSelections",
+    ],
+    writeNamespaces: [
+      "projectSettings",
+      "styles",
+      "styleSources",
+      "styleSourceSelections",
+    ],
+    invalidatesNamespaces: [
+      "projectSettings",
+      "styles",
+      "styleSources",
+      "styleSourceSelections",
+    ],
+    retryOnConflict: false,
+  },
+  {
     id: "designTokens.createAttached",
     command: "create-attached-design-token",
     client: "createAttachedDesignTokens",
@@ -76079,9 +80684,24 @@ export const runtimeOperationContractData = [
       required: ["styleSourceIds"],
       additionalProperties: {},
     },
-    readNamespaces: ["styles", "styleSources", "styleSourceSelections"],
-    writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
-    invalidatesNamespaces: ["styles", "styleSources", "styleSourceSelections"],
+    readNamespaces: [
+      "styles",
+      "styleSources",
+      "styleSourceSelections",
+      "projectSettings",
+    ],
+    writeNamespaces: [
+      "styles",
+      "styleSources",
+      "styleSourceSelections",
+      "projectSettings",
+    ],
+    invalidatesNamespaces: [
+      "styles",
+      "styleSources",
+      "styleSourceSelections",
+      "projectSettings",
+    ],
     retryOnConflict: false,
     requiresConfirm: true,
   },
@@ -79187,9 +83807,10 @@ export const runtimeOperationContractData = [
       "styleSources",
       "styleSourceSelections",
       "props",
+      "projectSettings",
     ],
-    writeNamespaces: ["styles"],
-    invalidatesNamespaces: ["styles"],
+    writeNamespaces: ["styles", "projectSettings"],
+    invalidatesNamespaces: ["styles", "projectSettings"],
     retryOnConflict: false,
     requiresConfirm: true,
   },
@@ -79292,9 +83913,10 @@ export const runtimeOperationContractData = [
       "styleSources",
       "styleSourceSelections",
       "props",
+      "projectSettings",
     ],
-    writeNamespaces: ["styles", "props"],
-    invalidatesNamespaces: ["styles", "props"],
+    writeNamespaces: ["styles", "props", "projectSettings"],
+    invalidatesNamespaces: ["styles", "props", "projectSettings"],
     retryOnConflict: false,
   },
   {

@@ -4,6 +4,7 @@ import {
   $selectedBreakpoint,
   $selectedOrLastStyleSourceSelector,
   $selectedStyleSource,
+  $validSelectedModeIds,
 } from "~/shared/nano-states";
 import { $styleSources } from "~/shared/sync/data-stores";
 import { $ephemeralStyles } from "~/canvas/stores";
@@ -99,6 +100,9 @@ export const publishStyleUpdates = (
     };
   };
 
+  const selectedModeIds = $validSelectedModeIds.get();
+  const activeModes = selectedModeIds.length > 0 ? selectedModeIds : undefined;
+
   if (options.isEphemeral) {
     const ephemeralStyles: ReturnType<typeof $ephemeralStyles.get> = [];
     for (const update of updates) {
@@ -108,6 +112,7 @@ export const publishStyleUpdates = (
           breakpointId: breakpoint,
           styleSourceId: styleSourceSelector.styleSourceId,
           state,
+          ...(activeModes !== undefined ? { modes: activeModes } : {}),
           property: camelCaseProperty(update.property),
           value: update.value,
           listed: options.listed,
@@ -147,6 +152,7 @@ export const publishStyleUpdates = (
         ? "styles.deleteDeclarations"
         : "styles.deleteSelectedDeclarations",
       input: {
+        modeIds: activeModes,
         deletions: isImplicitLocalStyleSource
           ? inputDeletions
           : inputDeletions.map((deletion) => ({
@@ -175,6 +181,7 @@ export const publishStyleUpdates = (
         ? "styles.updateDeclarations"
         : "styles.updateSelectedDeclarations",
       input: {
+        modeIds: activeModes,
         updates: isImplicitLocalStyleSource
           ? inputUpdates
           : inputUpdates.map((update) => ({

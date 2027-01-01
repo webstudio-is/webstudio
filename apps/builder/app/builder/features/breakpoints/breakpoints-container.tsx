@@ -11,6 +11,7 @@ import { BreakpointsSelector } from "./breakpoints-selector";
 import { BreakpointsMenu } from "./breakpoints-menu";
 import { BreakpointsEditor } from "./breakpoints-editor";
 import { ConfirmationDialog } from "./confirmation-dialog";
+import { ModesControl } from "./modes-control";
 import { $breakpointsMenuView } from "~/shared/breakpoints";
 import { setCanvasWidth } from "../../shared/calc-canvas-width";
 import type { Breakpoint } from "@webstudio-is/sdk";
@@ -82,6 +83,9 @@ export const BreakpointsContainer = () => {
             onEditClick={() => $breakpointsMenuView.set("editor")}
           />
         )}
+        <Flex align="center" css={hideOnMobile}>
+          <ModesControl showElementScope />
+        </Flex>
       </Flex>
       <BreakpointsEditor
         open={breakpointsMenuView === "editor"}

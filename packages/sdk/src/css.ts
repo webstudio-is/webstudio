@@ -29,6 +29,10 @@ import type { Instance, Instances } from "./schema/instances";
 import type { Props } from "./schema/props";
 import type { Breakpoint, Breakpoints } from "./schema/breakpoints";
 import { getStyleDeclKey, type StyleDecl, type Styles } from "./schema/styles";
+import {
+  resolveModeScopes,
+  type StyleManagerMode,
+} from "./schema/style-manager";
 import type {
   StyleSourceSelection,
   StyleSourceSelections,
@@ -322,6 +326,7 @@ export type CssConfig = {
   styles: Styles;
   styleSources: StyleSources;
   styleSourceSelections: StyleSourceSelections;
+  modes?: readonly StyleManagerMode[];
   componentMetas: Map<string, WsComponentMeta>;
   assetBaseUrl: string;
   atomic: boolean;
@@ -363,6 +368,7 @@ export const generateCss = ({
   styles,
   styleSources,
   styleSourceSelections,
+  modes = [],
   componentMetas,
   assetBaseUrl,
   atomic,
@@ -552,6 +558,10 @@ export const generateCss = ({
       }
       continue;
     }
+    const resolvedModeScope = resolveModeScopes(styleDecl.modes, modes);
+    if (resolvedModeScope === undefined) {
+      continue;
+    }
     const isExplicitReducedMotion = isExplicitReducedMotionStyleDecl(
       styleDecl,
       reducedMotionIndex.pureReducedMotionBreakpointIds
@@ -564,6 +574,12 @@ export const generateCss = ({
     rule.setDeclaration({
       breakpoint: styleDecl.breakpointId,
       selector: styleDecl.state ?? "",
+      ...(resolvedModeScope.scopes.length > 0
+        ? {
+            scopes: resolvedModeScope.scopes,
+            scopeOrder: resolvedModeScope.scopeOrder,
+          }
+        : {}),
       property: styleDecl.property,
       value: styleDecl.value,
     });

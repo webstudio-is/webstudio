@@ -25,8 +25,12 @@ import {
 import {
   type Instance,
   type StyleDecl,
+  type StyleManagerMode,
   type StyleSourceSelections,
   type Styles,
+  canonicalizeModeIds,
+  compareModeConditionPrecedence,
+  getModeConditionKey,
   getStyleDeclKey,
 } from "@webstudio-is/sdk";
 
@@ -70,6 +74,7 @@ export type StyleValueSource = {
   styleSourceId?: StyleDecl["styleSourceId"];
   state?: StyleDecl["state"];
   breakpointId?: StyleDecl["breakpointId"];
+  modes?: string[];
 };
 
 /**
@@ -95,6 +100,12 @@ export type StyleObjectModel = {
    */
   matchingStates: Set<string>;
   matchingStatesByInstanceId?: Map<Instance["id"], Set<string>>;
+  /** Project mode definitions in cascade precedence order (later wins). */
+  modes?: readonly StyleManagerMode[];
+  /** Currently selected global editing mode IDs. */
+  selectedModeIds?: readonly string[];
+  /** Effective active mode IDs per instance (accounting for section overrides). */
+  activeModeIdsByInstanceId?: ReadonlyMap<Instance["id"], readonly string[]>;
 };
 
 export const getPresetStyleDeclKey = ({
@@ -259,28 +270,62 @@ const getCascadedValue = ({
   const tagStyleId = tag ? tagStyleIds.get(tag) : undefined;
   const nestedStyles = tag ? nestedTagStyles.get(tag) : undefined;
   selectedStyleSourceId ??= styleSourceIds.at(-1);
+  const projectModes = model.modes ?? [];
+  const selectedModeKey = getModeConditionKey(model.selectedModeIds);
+  const effectiveActiveModeIds =
+    model.activeModeIdsByInstanceId?.get(instanceId) ??
+    model.selectedModeIds ??
+    [];
+  // Build ordered non-empty subsets of effectiveActiveModeIds (sorted by arity
+  // then defined mode order) so single modes precede combined modes and later
+  // defined modes win ties, matching CSS @scope cascade order.
+  const orderedModeConditions: Array<string[] | undefined> = [undefined];
+  if (effectiveActiveModeIds.length > 0 && projectModes.length > 0) {
+    const active = canonicalizeModeIds(effectiveActiveModeIds);
+    const subsets: string[][] = [];
+    const totalMasks = 1 << Math.min(active.length, 6);
+    for (let mask = 1; mask < totalMasks; mask += 1) {
+      const subset: string[] = [];
+      for (let bit = 0; bit < active.length && bit < 6; bit += 1) {
+        if ((mask & (1 << bit)) !== 0) {
+          subset.push(active[bit]);
+        }
+      }
+      subsets.push(canonicalizeModeIds(subset));
+    }
+    subsets.sort((left, right) =>
+      compareModeConditionPrecedence(left, right, projectModes)
+    );
+    orderedModeConditions.push(...subsets);
+  }
   const addDeclaration = ({
     styleSourceId,
     breakpointId,
     state,
     sourceInstanceId,
+    modes,
   }: {
     styleSourceId: string;
     breakpointId: string;
     state?: string;
     sourceInstanceId: string;
+    modes?: string[];
   }) => {
     const key = getStyleDeclKey({
       styleSourceId,
       breakpointId,
       state,
+      modes,
       property: camelCaseProperty(property),
     });
-    const styleDecl = nestedStyles?.get(key) ?? styles.get(key);
+    const styleDecl =
+      (modes === undefined ? nestedStyles?.get(key) : undefined) ??
+      styles.get(key);
     const isSelected =
       sourceInstanceId === instanceId &&
       styleSourceId === selectedStyleSourceId &&
-      state === selectedState;
+      state === selectedState &&
+      getModeConditionKey(modes) === selectedModeKey;
     if (isSelected) {
       selectedIndex = styleDecl ? declaredValues.length : -1;
     }
@@ -296,6 +341,9 @@ const getCascadedValue = ({
       styleSourceId,
       state: styleDecl.state,
       breakpointId,
+      ...(styleDecl.modes && styleDecl.modes.length > 0
+        ? { modes: styleDecl.modes }
+        : {}),
     };
     if (isSelected && styleSourceId === tagStyleId) {
       selectedTagStyleSource = declarationSource;
@@ -316,53 +364,63 @@ const getCascadedValue = ({
     if (tag) {
       const descendantState = ` ${tag}${state ?? ""}`;
       for (const breakpointId of matchingBreakpoints) {
-        // Global Tag CSS follows breakpoint and source order. Within one
-        // source, the nested rule is emitted before the tag's own rule.
-        for (const [sourceTag, styleSourceId] of tagStyleIds) {
-          const ancestorId = ancestorIds.find(
-            (id) => instanceTags.get(id) === sourceTag
-          );
-          if (ancestorId) {
-            addDeclaration({
-              styleSourceId,
-              breakpointId,
-              state: descendantState,
-              sourceInstanceId: ancestorId,
-            });
-          }
-          if (sourceTag === tag) {
-            addDeclaration({
-              styleSourceId,
-              breakpointId,
-              state,
-              sourceInstanceId: instanceId,
-            });
+        for (const modes of orderedModeConditions) {
+          // Global Tag CSS follows breakpoint and source order. Within one
+          // source, the nested rule is emitted before the tag's own rule.
+          for (const [sourceTag, styleSourceId] of tagStyleIds) {
+            const ancestorId = ancestorIds.find(
+              (id) => instanceTags.get(id) === sourceTag
+            );
+            if (ancestorId) {
+              addDeclaration({
+                styleSourceId,
+                breakpointId,
+                state: descendantState,
+                sourceInstanceId: ancestorId,
+                modes,
+              });
+            }
+            if (sourceTag === tag) {
+              addDeclaration({
+                styleSourceId,
+                breakpointId,
+                state,
+                sourceInstanceId: instanceId,
+                modes,
+              });
+            }
           }
         }
       }
       // Attached Token and Local descendant rules follow the global Tag sheet.
       for (const breakpointId of matchingBreakpoints) {
-        for (const ancestorId of ancestorSelections) {
-          for (const ancestorSourceId of styleSourceSelections.get(ancestorId)
-            ?.values ?? []) {
-            addDeclaration({
-              styleSourceId: ancestorSourceId,
-              breakpointId,
-              state: descendantState,
-              sourceInstanceId: ancestorId,
-            });
+        for (const modes of orderedModeConditions) {
+          for (const ancestorId of ancestorSelections) {
+            for (const ancestorSourceId of styleSourceSelections.get(ancestorId)
+              ?.values ?? []) {
+              addDeclaration({
+                styleSourceId: ancestorSourceId,
+                breakpointId,
+                state: descendantState,
+                sourceInstanceId: ancestorId,
+                modes,
+              });
+            }
           }
         }
       }
     }
     for (const breakpointId of matchingBreakpoints) {
-      for (const styleSourceId of styleSourceIds) {
-        addDeclaration({
-          styleSourceId,
-          breakpointId,
-          state,
-          sourceInstanceId: instanceId,
-        });
+      for (const modes of orderedModeConditions) {
+        for (const styleSourceId of styleSourceIds) {
+          addDeclaration({
+            styleSourceId,
+            breakpointId,
+            state,
+            sourceInstanceId: instanceId,
+            modes,
+          });
+        }
       }
     }
   }

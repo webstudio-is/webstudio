@@ -1,5 +1,6 @@
 export * from "./misc";
 export * from "./breakpoints";
+export * from "./modes";
 export * from "./instances";
 export * from "./props";
 export * from "./canvas";

@@ -43,6 +43,8 @@ import * as runtimeUi from "./runtime-ui";
 import * as projectSearch from "./project-search";
 import * as slot from "./slot";
 import * as designTokenImport from "./design-token-import";
+import * as dtcgTransfer from "./dtcg-transfer";
+import * as styleManager from "./style-manager";
 import * as audit from "./audit";
 import * as styles from "./styles";
 import { keyframesRenameInput } from "./style-utils";
@@ -328,6 +330,20 @@ const mutationContract = (input: {
 const pageNamespaces = ["pages", "instances"] as const;
 const pageExpressionNamespaces = ["pages", "instances", "dataSources"] as const;
 const instanceReadNamespaces = ["pages", "instances", "props"] as const;
+const validateStyleModes = <T extends { modeIds?: string[] }>(
+  state: Pick<BuilderState, "projectSettings">,
+  input: T
+) =>
+  input.modeIds?.length
+    ? {
+        ...input,
+        modeIds: styleManager.validateModeIdsAgainstSettings(
+          input.modeIds,
+          styleManager.getStyleManagerSettings(state).modes
+        ),
+      }
+    : input;
+
 const styleNamespaces = [
   "styles",
   "styleSources",
@@ -1849,43 +1865,76 @@ export const builderRuntimeOperations = [
     "styles.updateDeclarations",
     api("update-styles", "updateStyleDeclarations"),
     mutationContract({
-      readNamespaces: ["instances", ...styleNamespaces, "breakpoints"],
+      readNamespaces: [
+        "instances",
+        ...styleNamespaces,
+        "breakpoints",
+        "projectSettings",
+      ],
       writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
     }),
     styles.styleUpdateDeclarationsInput,
     ({ state, input, context }) =>
-      styles.updateStyleDeclarations(state, input, context)
+      styles.updateStyleDeclarations(
+        state,
+        validateStyleModes(state, input),
+        context
+      )
   ),
   runtimeOperation(
     "styles.deleteDeclarations",
     api("delete-styles", "deleteStyleDeclarations"),
     mutationContract({
-      readNamespaces: ["instances", ...styleNamespaces, "breakpoints"],
+      readNamespaces: [
+        "instances",
+        ...styleNamespaces,
+        "breakpoints",
+        "projectSettings",
+      ],
       writeNamespaces: ["styles"],
       retryOnConflict: true,
     }),
     styles.styleDeleteDeclarationsInput,
-    ({ state, input }) => styles.deleteStyleDeclarations(state, input)
+    ({ state, input }) =>
+      styles.deleteStyleDeclarations(state, validateStyleModes(state, input))
   ),
   runtimeOperation(
     "styles.updateSelectedDeclarations",
     api("update-selected-styles", "updateSelectedStyleDeclarations"),
     mutationContract({
-      readNamespaces: ["instances", ...styleNamespaces, "breakpoints"],
+      readNamespaces: [
+        "instances",
+        ...styleNamespaces,
+        "breakpoints",
+        "projectSettings",
+      ],
       writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
     }),
     styles.selectedStyleUpdateDeclarationsInput,
-    ({ state, input }) => styles.updateSelectedStyleDeclarations(state, input)
+    ({ state, input }) =>
+      styles.updateSelectedStyleDeclarations(
+        state,
+        validateStyleModes(state, input)
+      )
   ),
   runtimeOperation(
     "styles.deleteSelectedDeclarations",
     api("delete-selected-styles", "deleteSelectedStyleDeclarations"),
     mutationContract({
-      readNamespaces: ["instances", ...styleNamespaces, "breakpoints"],
+      readNamespaces: [
+        "instances",
+        ...styleNamespaces,
+        "breakpoints",
+        "projectSettings",
+      ],
       writeNamespaces: ["styles"],
     }),
     styles.selectedStyleDeleteDeclarationsInput,
-    ({ state, input }) => styles.deleteSelectedStyleDeclarations(state, input)
+    ({ state, input }) =>
+      styles.deleteSelectedStyleDeclarations(
+        state,
+        validateStyleModes(state, input)
+      )
   ),
   runtimeOperation(
     "styles.replaceValues",
@@ -1960,6 +2009,171 @@ export const builderRuntimeOperations = [
     designTokenImport.designTokenImportInput,
     ({ state, input, context }) =>
       designTokenImport.importDesignTokens(state, input, context)
+  ),
+  runtimeOperation(
+    "styleManager.get",
+    api("get-style-manager", "getStyleManager"),
+    readContract(["projectSettings", "styles", "styleSources"]),
+    z.object({}).strict(),
+    ({ state }) => styleManager.getStyleManager(state)
+  ),
+  runtimeOperation(
+    "styleManager.createCollection",
+    api("create-style-collection", "createStyleCollection"),
+    mutationContract({
+      readNamespaces: ["projectSettings", "styleSources"],
+      writeNamespaces: ["projectSettings"],
+    }),
+    styleManager.styleCollectionCreateInput,
+    ({ state, input, context }) =>
+      styleManager.createStyleCollection(state, input, context)
+  ),
+  runtimeOperation(
+    "styleManager.updateCollection",
+    api("update-style-collection", "updateStyleCollection"),
+    mutationContract({
+      readNamespaces: ["projectSettings", "styleSources"],
+      writeNamespaces: ["projectSettings"],
+    }),
+    styleManager.styleCollectionUpdateInput,
+    ({ state, input }) => styleManager.updateStyleCollection(state, input)
+  ),
+  runtimeOperation(
+    "styleManager.deleteCollection",
+    api("delete-style-collection", "deleteStyleCollection"),
+    mutationContract({
+      readNamespaces: ["projectSettings"],
+      writeNamespaces: ["projectSettings"],
+    }),
+    styleManager.styleCollectionDeleteInput,
+    ({ state, input }) => styleManager.deleteStyleCollection(state, input)
+  ),
+  runtimeOperation(
+    "styleManager.createVariableGroup",
+    api("create-variable-group", "createVariableGroup"),
+    mutationContract({
+      readNamespaces: ["projectSettings", "styleSources"],
+      writeNamespaces: ["projectSettings"],
+    }),
+    styleManager.variableGroupCreateInput,
+    ({ state, input, context }) =>
+      styleManager.createVariableGroup(state, input, context)
+  ),
+  runtimeOperation(
+    "styleManager.updateVariableGroup",
+    api("update-variable-group", "updateVariableGroup"),
+    mutationContract({
+      readNamespaces: ["projectSettings"],
+      writeNamespaces: ["projectSettings"],
+    }),
+    styleManager.variableGroupUpdateInput,
+    ({ state, input }) => styleManager.updateVariableGroup(state, input)
+  ),
+  runtimeOperation(
+    "styleManager.deleteVariableGroup",
+    api("delete-variable-group", "deleteVariableGroup"),
+    mutationContract({
+      readNamespaces: ["projectSettings"],
+      writeNamespaces: ["projectSettings"],
+    }),
+    styleManager.variableGroupDeleteInput,
+    ({ state, input }) => styleManager.deleteVariableGroup(state, input)
+  ),
+  runtimeOperation(
+    "styleManager.createMode",
+    api("create-style-mode", "createStyleMode"),
+    mutationContract({
+      readNamespaces: ["projectSettings"],
+      writeNamespaces: ["projectSettings"],
+    }),
+    styleManager.styleModeCreateInput,
+    ({ state, input, context }) =>
+      styleManager.createStyleMode(state, input, context)
+  ),
+  runtimeOperation(
+    "styleManager.updateMode",
+    api("update-style-mode", "updateStyleMode"),
+    mutationContract({
+      readNamespaces: ["projectSettings", "props", "dataSources", "styles"],
+      writeNamespaces: ["projectSettings", "props"],
+    }),
+    styleManager.styleModeUpdateInput,
+    ({ state, input }) => styleManager.updateStyleMode(state, input)
+  ),
+  runtimeOperation(
+    "styleManager.deleteMode",
+    api("delete-style-mode", "deleteStyleMode"),
+    mutationContract({
+      readNamespaces: ["projectSettings", "styles", "props"],
+      writeNamespaces: ["projectSettings", "styles", "props"],
+    }),
+    styleManager.styleModeDeleteInput,
+    ({ state, input }) => styleManager.deleteStyleMode(state, input)
+  ),
+  runtimeOperation(
+    "styleManager.setSiteModes",
+    api("set-site-modes", "setSiteModes"),
+    mutationContract({
+      readNamespaces: ["projectSettings"],
+      writeNamespaces: ["projectSettings"],
+    }),
+    styleManager.siteModesSetInput,
+    ({ state, input }) => styleManager.setSiteModes(state, input)
+  ),
+  runtimeOperation(
+    "styleManager.setDeclaration",
+    api("set-style-manager-declaration", "setStyleManagerDeclaration"),
+    mutationContract({
+      readNamespaces: ["projectSettings", "breakpoints", ...styleNamespaces],
+      writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
+    }),
+    styleManager.styleManagerSetDeclarationInput,
+    ({ state, input, context }) =>
+      styleManager.setStyleManagerDeclaration(state, input, context)
+  ),
+  runtimeOperation(
+    "styleManager.deleteDeclarations",
+    api("delete-style-manager-declarations", "deleteStyleManagerDeclarations"),
+    mutationContract({
+      readNamespaces: ["projectSettings", "breakpoints", ...styleNamespaces],
+      writeNamespaces: ["styles", "projectSettings"],
+    }),
+    styleManager.styleManagerDeleteDeclarationsInput,
+    ({ state, input }) =>
+      styleManager.deleteStyleManagerDeclarations(state, input)
+  ),
+  runtimeOperation(
+    "styleManager.setVariableType",
+    api("set-css-variable-type", "setCssVariableType"),
+    mutationContract({
+      readNamespaces: ["projectSettings", "breakpoints", ...styleNamespaces],
+      writeNamespaces: ["styles"],
+    }),
+    styleManager.cssVariableTypeSetInput,
+    ({ state, input }) => styleManager.setCssVariableType(state, input)
+  ),
+  runtimeOperation(
+    "styleManager.exportDtcg",
+    api("export-dtcg", "exportStyleManagerDtcg"),
+    readContract(["projectSettings", "breakpoints", ...styleNamespaces]),
+    dtcgTransfer.dtcgExportInput,
+    ({ state, input }) => dtcgTransfer.exportStyleManagerDtcg(state, input)
+  ),
+  runtimeOperation(
+    "styleManager.importDtcg",
+    api("import-dtcg", "importStyleManagerDtcg"),
+    mutationContract({
+      readNamespaces: ["projectSettings", "breakpoints", ...styleNamespaces],
+      writeNamespaces: [
+        "projectSettings",
+        "styles",
+        "styleSources",
+        "styleSourceSelections",
+      ],
+    }),
+    dtcgTransfer.dtcgImportInput,
+    ({ state, input, context }) =>
+      dtcgTransfer.importStyleManagerDtcg(state, input, context)
   ),
   runtimeOperation(
     "designTokens.createAttached",
@@ -2037,11 +2251,21 @@ export const builderRuntimeOperations = [
     "styleSources.delete",
     api("delete-style-source", "deleteStyleSources"),
     mutationContract({
-      readNamespaces: styleNamespaces,
-      writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
+      readNamespaces: [...styleNamespaces, "projectSettings"],
+      writeNamespaces: [
+        "styles",
+        "styleSources",
+        "styleSourceSelections",
+        "projectSettings",
+      ],
     }),
     styles.styleSourceDeleteInput,
-    ({ state, input }) => styles.deleteStyleSources(state, input)
+    ({ state, input }) =>
+      styleManager.syncStyleManagerMembership(
+        state,
+        styles.deleteStyleSources(state, input),
+        { deletedTokenIds: input.styleSourceIds }
+      )
   ),
   runtimeOperation(
     "styleSources.setLock",
@@ -2121,12 +2345,17 @@ export const builderRuntimeOperations = [
     "cssVariables.delete",
     api("delete-css-variable", "deleteCssVariables"),
     mutationContract({
-      readNamespaces: [...styleNamespaces, "props"],
-      writeNamespaces: ["styles"],
+      readNamespaces: [...styleNamespaces, "props", "projectSettings"],
+      writeNamespaces: ["styles", "projectSettings"],
       requiresConfirm: true,
     }),
     styles.cssVariableDeleteInput,
-    ({ state, input }) => styles.deleteCssVariables(state, input)
+    ({ state, input }) =>
+      styleManager.syncStyleManagerMembership(
+        state,
+        styles.deleteCssVariables(state, input),
+        { deletedVariables: input.names }
+      )
   ),
   runtimeOperation(
     "cssVariables.rewriteRefs",
@@ -2142,11 +2371,16 @@ export const builderRuntimeOperations = [
     "cssVariables.rename",
     api("rename-css-variable", "renameCssVariable"),
     mutationContract({
-      readNamespaces: [...styleNamespaces, "props"],
-      writeNamespaces: ["styles", "props"],
+      readNamespaces: [...styleNamespaces, "props", "projectSettings"],
+      writeNamespaces: ["styles", "props", "projectSettings"],
     }),
     styles.cssVariableRenameInput,
-    ({ state, input }) => styles.renameCssVariable(state, input)
+    ({ state, input }) =>
+      styleManager.syncStyleManagerMembership(
+        state,
+        styles.renameCssVariable(state, input),
+        { renamedVariable: input }
+      )
   ),
   runtimeOperation(
     "keyframes.list",
