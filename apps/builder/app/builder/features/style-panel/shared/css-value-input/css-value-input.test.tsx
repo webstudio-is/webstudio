@@ -1,7 +1,7 @@
 import { createScrubPointer } from "~/shared/test-utils";
 import { act } from "react-dom/test-utils";
 import type { CssProperty, StyleValue, Unit } from "@webstudio-is/css-engine";
-import { describe, test, expect, vi } from "vitest";
+import { describe, test, expect, vi, onTestFinished } from "vitest";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import { createRoot } from "react-dom/client";
 import { CssValueInputContainer } from "./css-value-input-container";
@@ -124,16 +124,16 @@ const renderInput = (property: CssProperty, value: StyleValue) => {
       )
     );
   render(value);
-  return {
-    render,
-    onUpdate,
-    input: container.querySelector("input")!,
-    onChangeComplete,
-    cleanup() {
-      act(() => root.unmount());
-      container.remove();
-    },
-  };
+  const input = container.querySelector("input")!;
+  const capture = vi
+    .spyOn(input, "setPointerCapture")
+    .mockImplementation(() => {});
+  onTestFinished(() => {
+    capture.mockRestore();
+    act(() => root.unmount());
+    container.remove();
+  });
+  return { render, onUpdate, input, onChangeComplete };
 };
 
 test.each<[CssProperty, StyleValue, boolean]>([
@@ -147,15 +147,11 @@ test.each<[CssProperty, StyleValue, boolean]>([
 ])(
   "shows the scrub cursor only for numeric values (%s)",
   (property, value, scrubbable) => {
-    const { input, cleanup } = renderInput(property, value);
-    try {
-      input.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
-      expect(getComputedStyle(input).cursor.includes("ew-resize")).toBe(
-        scrubbable
-      );
-    } finally {
-      cleanup();
-    }
+    const { input } = renderInput(property, value);
+    input.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    expect(getComputedStyle(input).cursor.includes("ew-resize")).toBe(
+      scrubbable
+    );
   }
 );
 
@@ -191,103 +187,82 @@ test.each<[CssProperty, Unit, number, number, EventModifierInit?]>([
   "%s in %s steps from %s to %s by keyboard and drag",
   (property, unit, value, expected, modifiers) => {
     const initial = { type: "unit" as const, unit, value };
-    const { input, onChangeComplete, cleanup, render } = renderInput(
+    const { input, onChangeComplete, render } = renderInput(
       property,
       property === "line-height"
         ? { type: "unit", unit: unit === "px" ? "number" : "px", value: 1 }
         : initial
     );
-    const capture = vi
-      .spyOn(input, "setPointerCapture")
-      .mockImplementation(() => {});
-    try {
-      render(initial);
-      act(() => {
-        input.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            bubbles: true,
-            key: "ArrowUp",
-            ...modifiers,
-          })
-        );
-      });
-      expect(onChangeComplete).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: "delta",
-          value: { type: "unit", unit, value: expected },
+    render(initial);
+    act(() => {
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          bubbles: true,
+          key: "ArrowUp",
+          ...modifiers,
         })
       );
-      const pointer = createScrubPointer(input, modifiers);
-      pointer("pointerdown");
-      pointer("pointermove", 2);
-      pointer("pointermove", 12);
-      pointer("pointerup");
-      expect(onChangeComplete).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: "scrub-end",
-          value: { type: "unit", unit, value: expected },
-        })
-      );
-    } finally {
-      capture.mockRestore();
-      cleanup();
-    }
+    });
+    expect(onChangeComplete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "delta",
+        value: { type: "unit", unit, value: expected },
+      })
+    );
+    const pointer = createScrubPointer(input, modifiers);
+    pointer("pointerdown");
+    pointer("pointermove", 2);
+    pointer("pointermove", 12);
+    pointer("pointerup");
+    expect(onChangeComplete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "scrub-end",
+        value: { type: "unit", unit, value: expected },
+      })
+    );
   }
 );
 
 test("keeps the first drag active when unitless min-width becomes pixels", () => {
-  const { input, onUpdate, render, cleanup } = renderInput("min-width", {
+  const { input, onUpdate, render } = renderInput("min-width", {
     type: "unit",
     unit: "number",
     value: 0,
   });
-  const capture = vi
-    .spyOn(input, "setPointerCapture")
-    .mockImplementation(() => {});
   const pointer = createScrubPointer(input);
-  try {
-    for (const start of [0, 5]) {
-      pointer("pointerdown");
-      pointer("pointermove", 2);
-      pointer("pointermove", 12);
-      expect(input.value).toBe(String(start + 1));
-      pointer("pointermove", 48);
-      expect(input.value).toBe(String(start + 5));
-      pointer("pointerup");
-      const saved = { type: "unit", unit: "px", value: start + 5 } as const;
-      expect(onUpdate).toHaveBeenLastCalledWith(saved, { isEphemeral: false });
-      render(saved);
-    }
-  } finally {
-    capture.mockRestore();
-    cleanup();
+  for (const start of [0, 5]) {
+    pointer("pointerdown");
+    pointer("pointermove", 2);
+    pointer("pointermove", 12);
+    expect(input.value).toBe(String(start + 1));
+    pointer("pointermove", 48);
+    expect(input.value).toBe(String(start + 5));
+    pointer("pointerup");
+    const saved = { type: "unit", unit: "px", value: start + 5 } as const;
+    expect(onUpdate).toHaveBeenLastCalledWith(saved, { isEphemeral: false });
+    render(saved);
   }
 });
 
-test("font size accumulates small moves and reverses in whole steps", () => {
-  const { input, cleanup } = renderInput("font-size", {
+test("font size accumulates small moves, reverses and restores on cancel", async () => {
+  const { input } = renderInput("font-size", {
     type: "unit",
     unit: "px",
     value: 12,
   });
-  const capture = vi
-    .spyOn(input, "setPointerCapture")
-    .mockImplementation(() => {});
   const pointer = createScrubPointer(input);
-  try {
-    pointer("pointerdown");
-    pointer("pointermove", 2);
-    pointer("pointermove", 58);
-    expect(input.value).toBe("16");
-    pointer("pointermove", 2);
-    expect(input.value).toBe("17");
-    pointer("pointermove", -12);
-    expect(input.value).toBe("16");
-  } finally {
-    pointer("pointerup");
-    capture.mockRestore();
-    cleanup();
-  }
+  pointer("pointerdown");
+  pointer("pointermove", 2);
+  pointer("pointermove", 58);
+  expect(input.value).toBe("16");
+  pointer("pointermove", 2);
+  expect(input.value).toBe("17");
+  pointer("pointermove", -12);
+  expect(input.value).toBe("16");
+  pointer("pointercancel");
+  await new Promise(requestAnimationFrame);
+  expect(input.value).toBe("12");
+  expect(document.activeElement).toBe(input);
 });
 
 test.each<[CssProperty, Unit, number, number]>([
@@ -308,38 +283,30 @@ test.each<[CssProperty, Unit, number, number]>([
   "%s stops at %s limit and reverses immediately",
   (property, unit, value, next) => {
     const initial = { type: "unit" as const, unit, value };
-    const { input, onChangeComplete, cleanup } = renderInput(property, initial);
-    const capture = vi
-      .spyOn(input, "setPointerCapture")
-      .mockImplementation(() => {});
+    const { input, onChangeComplete } = renderInput(property, initial);
     const direction = Math.sign(value - next);
-    try {
-      act(() => {
-        input.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            bubbles: true,
-            key: direction > 0 ? "ArrowUp" : "ArrowDown",
-          })
-        );
-      });
-      expect(onChangeComplete).toHaveBeenCalledWith(
-        expect.objectContaining({ type: "delta", value: initial })
-      );
-      const pointer = createScrubPointer(input);
-      pointer("pointerdown");
-      pointer("pointermove", 2);
-      pointer("pointermove", direction * 60);
-      pointer("pointermove", -direction * 12);
-      pointer("pointerup");
-      expect(onChangeComplete).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          type: "scrub-end",
-          value: { ...initial, value: next },
+    act(() => {
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          bubbles: true,
+          key: direction > 0 ? "ArrowUp" : "ArrowDown",
         })
       );
-    } finally {
-      capture.mockRestore();
-      cleanup();
-    }
+    });
+    expect(onChangeComplete).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "delta", value: initial })
+    );
+    const pointer = createScrubPointer(input);
+    pointer("pointerdown");
+    pointer("pointermove", 2);
+    pointer("pointermove", direction * 60);
+    pointer("pointermove", -direction * 12);
+    pointer("pointerup");
+    expect(onChangeComplete).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: "scrub-end",
+        value: { ...initial, value: next },
+      })
+    );
   }
 );

@@ -1,17 +1,13 @@
 import { useState, useEffect, useRef } from "react";
-import type {
-  CssProperty,
-  StyleValue,
-  UnitValue,
-} from "@webstudio-is/css-engine";
-import { toValue } from "@webstudio-is/css-engine";
+import type { CssProperty, StyleValue, Unit } from "@webstudio-is/css-engine";
 import { numericScrubControl } from "@webstudio-is/design-system";
-import { isValidDeclaration } from "@webstudio-is/css-data";
-import { getScrubMinimum, unitSteps } from "../../shared/scrub-utils";
+import {
+  getScrubMinimum,
+  getScrubValue,
+  unitSteps,
+} from "../../shared/scrub-utils";
 import { useModifierKeys } from "../../shared/modifier-keys";
 import type { StyleUpdateOptions } from "../../shared/use-style-data";
-import { parseIntermediateOrInvalidValue } from "../../shared/css-value-input/parse-intermediate-or-invalid-value";
-import type { CssValueInputValue } from "../../shared/css-value-input/css-value-input";
 
 type ScrubStatus<P extends string> = {
   isActive: boolean;
@@ -70,8 +66,6 @@ export const useScrub = <P extends CssProperty>(props: {
   const nonDependencies = useRef({ props, values, properties });
   nonDependencies.current = { props, values, properties };
 
-  const unitRef = useRef<undefined | UnitValue["unit"]>(undefined);
-
   useEffect(() => {
     if (finalTarget === undefined) {
       return;
@@ -83,41 +77,11 @@ export const useScrub = <P extends CssProperty>(props: {
     }
 
     const property = finalTarget.property;
+    let unit: Unit = "px";
 
     const handleChange = (event: { value: number }, isEphemeral: boolean) => {
-      // for TypeScript
-      if (unitRef.current === undefined) {
-        return;
-      }
-
       const { values, properties, props } = nonDependencies.current;
-
-      let value: CssValueInputValue = {
-        type: "unit",
-        value: event.value,
-        unit: unitRef.current,
-      } as const;
-
-      if (isValidDeclaration(property, toValue(value)) === false) {
-        value = parseIntermediateOrInvalidValue(property, {
-          type: "intermediate",
-          value: `${value.value}`,
-          unit: value.unit,
-        });
-
-        // In case of negative values for some properties, we might end up with invalid value.
-        if (value.type === "invalid") {
-          // Try return unitless
-          if (isValidDeclaration(property, "0")) {
-            value = {
-              type: "unit",
-              unit: "number",
-              value: 0,
-            };
-          }
-        }
-      }
-
+      const value = getScrubValue(property, unit, event.value);
       const nextValues = { ...values };
       for (const property of properties) {
         nextValues[property] = value;
@@ -133,7 +97,7 @@ export const useScrub = <P extends CssProperty>(props: {
       nativeHoverCursor: true,
       adaptive: true,
       distanceThreshold: { pixels: 2 },
-      getAcceleration: () => unitSteps.get(unitRef.current ?? "px"),
+      getAcceleration: () => unitSteps.get(unit),
       direction:
         property.toLowerCase().endsWith("left") ||
         property.toLowerCase().endsWith("right")
@@ -142,11 +106,11 @@ export const useScrub = <P extends CssProperty>(props: {
       getInitialValue() {
         const { value } = nonDependencies.current.props;
         if (value?.type === "unit") {
-          unitRef.current = value.unit;
+          unit = value.unit;
           return value.value;
         }
         // In case of Auto value
-        unitRef.current = "px";
+        unit = "px";
         return 0;
       },
       onValueInput(event) {

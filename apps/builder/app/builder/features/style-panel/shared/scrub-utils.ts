@@ -1,4 +1,11 @@
-import type { CssProperty, Unit } from "@webstudio-is/css-engine";
+import { isValidDeclaration } from "@webstudio-is/css-data";
+import { parseIntermediateOrInvalidValue } from "./css-value-input/parse-intermediate-or-invalid-value";
+import {
+  toValue,
+  type CssProperty,
+  type Unit,
+  type UnitValue,
+} from "@webstudio-is/css-engine";
 
 export const unitSteps = new Map<Unit, number>([
   ["rem", 1 / 16],
@@ -35,4 +42,29 @@ export const getScrubMinimum = (property: CssProperty, unit: Unit) => {
     return -Infinity;
   }
   return CSS.supports(property, "0" + suffix) ? 0 : 1;
+};
+
+export const getScrubValue = (
+  property: CssProperty,
+  unit: Unit,
+  value: number
+) => {
+  const next: UnitValue = { type: "unit", unit, value };
+  if (isValidDeclaration(property, toValue(next))) {
+    return next;
+  }
+  const parsed = parseIntermediateOrInvalidValue(property, {
+    type: "intermediate",
+    unit,
+    value: String(value),
+  });
+  if (parsed.type !== "invalid") {
+    return parsed;
+  }
+  if (isValidDeclaration(property, toValue({ ...next, value: 0 }))) {
+    return { ...next, value: 0 };
+  }
+  return isValidDeclaration(property, "0")
+    ? ({ type: "unit", value: 0, unit: "number" } as const)
+    : parsed;
 };
