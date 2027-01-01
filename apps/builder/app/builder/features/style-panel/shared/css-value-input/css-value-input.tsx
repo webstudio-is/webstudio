@@ -111,6 +111,7 @@ const getCssStep = (
  * - Skip scrubbing on unit selectors
  */
 const useScrub = ({
+  minValue,
   value,
   intermediateValue,
   property,
@@ -120,6 +121,7 @@ const useScrub = ({
   onAbort,
   shouldHandleEvent,
 }: {
+  minValue?: number;
   value: UnitValue | undefined;
   intermediateValue: CssValueInputValue | undefined;
   property: CssProperty;
@@ -205,6 +207,7 @@ const useScrub = ({
     };
 
     const cleanup = numericScrubControl(scrubRefCurrent, {
+      minValue,
       adaptive: true,
       distanceThreshold: { pixels: 2 },
       getAcceleration(event) {
@@ -255,7 +258,7 @@ const useScrub = ({
       cleanup();
       scrubRefCurrent.removeAttribute("tabindex");
     };
-  }, [shouldHandleEvent, property, canScrub]);
+  }, [shouldHandleEvent, property, canScrub, minValue]);
 
   return [scrubRef, inputRef];
 };
@@ -330,6 +333,7 @@ type CssValueInputProps = Pick<
   id?: string;
   placeholder?: string;
   minWidth?: string;
+  minValue?: number;
 };
 
 const initialValue: IntermediateStyleValue = {
@@ -698,6 +702,7 @@ export const CssValueInput = ({
 
   const [scrubRef, inputRef] = useScrub({
     value: numericValue,
+    minValue: props.minValue,
     property,
     disabled,
     intermediateValue: props.intermediateValue,
@@ -857,10 +862,13 @@ export const CssValueInput = ({
       const meta = { altKey: event.altKey, shiftKey: event.shiftKey };
       const newValue = {
         ...numericValue,
-        value: handleNumericInputArrowKeys(
-          numericValue.value,
-          event,
-          getCssStep(property, numericValue.unit, event)
+        value: Math.max(
+          props.minValue ?? -Infinity,
+          handleNumericInputArrowKeys(
+            numericValue.value,
+            event,
+            getCssStep(property, numericValue.unit, event)
+          )
         ),
       };
 

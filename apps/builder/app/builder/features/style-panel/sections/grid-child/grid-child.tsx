@@ -424,12 +424,16 @@ const SpanInput = ({
     return 1;
   };
 
-  // Create span StyleValue from number
+  const minSpan = 1;
   const createSpanValue = (num: number): StyleValue => ({
     type: "tuple",
     value: [
       { type: "keyword", value: "span" },
-      { type: "unit", value: num, unit: "number" },
+      {
+        type: "unit",
+        value: Math.max(minSpan, Math.round(num)),
+        unit: "number",
+      },
     ],
   });
 
@@ -442,38 +446,22 @@ const SpanInput = ({
     unit: "number",
   };
 
-  const handleChange = (styleValue: StyleValue | undefined) => {
+  const handleChange = (
+    styleValue: StyleValue | undefined,
+    isEphemeral: boolean
+  ) => {
+    const batch = createBatchUpdate();
     if (styleValue === undefined) {
-      deleteProperty(property, { isEphemeral: true });
-      // Also ensure start is auto for auto placement
-      const batch = createBatchUpdate();
       batch.deleteProperty(startProperty);
-      batch.publish({ isEphemeral: true });
+      batch.deleteProperty(property);
+    } else if (styleValue.type === "unit" && styleValue.unit === "number") {
+      const spanValue = createSpanValue(styleValue.value);
+      batch.setProperty(startProperty)(spanValue);
+      batch.setProperty(property)(spanValue);
+    } else {
       return;
     }
-
-    if (styleValue.type === "unit" && styleValue.unit === "number") {
-      const spanValue = createSpanValue(
-        Math.max(1, Math.round(styleValue.value))
-      );
-      const batch = createBatchUpdate();
-      batch.setProperty(startProperty)(spanValue);
-      batch.setProperty(property)(spanValue);
-      batch.publish({ isEphemeral: true });
-    }
-  };
-
-  const handleChangeComplete = (styleValue: StyleValue) => {
-    setIntermediateValue(undefined);
-    if (styleValue.type === "unit" && styleValue.unit === "number") {
-      const spanValue = createSpanValue(
-        Math.max(1, Math.round(styleValue.value))
-      );
-      const batch = createBatchUpdate();
-      batch.setProperty(startProperty)(spanValue);
-      batch.setProperty(property)(spanValue);
-      batch.publish();
-    }
+    batch.publish({ isEphemeral });
   };
 
   return (
@@ -481,28 +469,26 @@ const SpanInput = ({
       disabled={readonly}
       styleSource={computedStyleDecl.source.name}
       property={property}
+      minValue={minSpan}
       value={displayValue}
       intermediateValue={intermediateValue}
       getOptions={() => []}
       onChange={(styleValue) => {
         setIntermediateValue(styleValue);
-        if (styleValue === undefined) {
-          handleChange(undefined);
-          return;
-        }
-        if (styleValue.type !== "intermediate") {
-          handleChange(styleValue);
+        if (styleValue?.type !== "intermediate") {
+          handleChange(styleValue, true);
         }
       }}
       onHighlight={(styleValue) => {
         if (styleValue !== undefined) {
-          handleChange(styleValue);
+          handleChange(styleValue, true);
         } else {
           deleteProperty(property, { isEphemeral: true });
         }
       }}
       onChangeComplete={({ value }) => {
-        handleChangeComplete(value);
+        setIntermediateValue(undefined);
+        handleChange(value, false);
         resetEphemeralStyles();
       }}
       onAbort={() => {
@@ -510,10 +496,7 @@ const SpanInput = ({
       }}
       onReset={() => {
         setIntermediateValue(undefined);
-        const batch = createBatchUpdate();
-        batch.deleteProperty(startProperty);
-        batch.deleteProperty(property);
-        batch.publish();
+        handleChange(undefined, false);
       }}
     />
   );
