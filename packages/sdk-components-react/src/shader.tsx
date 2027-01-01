@@ -24,6 +24,7 @@ import {
 } from "./shader-options";
 import { selectorIdAttribute } from "@webstudio-is/react-sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
+import { resolveAssetUrl } from "./asset-url";
 import type { ShaderMount } from "./__generated__/paper";
 
 type Props = Omit<ComponentProps<"div">, "children"> & {
@@ -49,10 +50,7 @@ const fileError = "Could not load shader file.";
 const selectFile = "Select a .frag file.";
 
 const loadFragment = async (src: string, signal: AbortSignal) => {
-  const base = new URL(document.baseURI);
-  base.username = "";
-  base.password = "";
-  const url = new URL(src, base);
+  const url = resolveAssetUrl(src);
   // The picker filters uploaded files. Signed URLs may have no extension.
   if (
     !["http:", "https:"].includes(url.protocol) ||
