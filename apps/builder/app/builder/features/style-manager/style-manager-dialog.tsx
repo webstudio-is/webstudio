@@ -24,6 +24,7 @@ import {
   Grid,
   IconButton,
   InputField,
+  InteractiveListArrowFocus,
   PanelContent,
   ResettableLabel,
   SearchField,
@@ -36,6 +37,9 @@ import {
   cssVar,
   theme,
   toast,
+  useAutoScroll,
+  useDrag,
+  useDrop,
 } from "@webstudio-is/design-system";
 import {
   ChevronDownIcon,
@@ -156,6 +160,7 @@ const SidebarTokenRow = ({
 }: TokenRowProps) => {
   return (
     <Flex
+      role="listitem"
       align="center"
       gap="1"
       css={{
@@ -181,6 +186,8 @@ const SidebarTokenRow = ({
       <Button
         type="button"
         color="ghost"
+        data-list-item
+        aria-current={selected}
         onClick={onSelect}
         css={{
           flex: 1,
@@ -354,9 +361,7 @@ const OpenStyleManagerDialog = () => {
   const [collapsedVariableGroupIds, setCollapsedVariableGroupIds] = useState<
     Set<string>
   >(() => new Set());
-  const [draggedDeclaration, setDraggedDeclaration] = useState<
-    string | undefined
-  >();
+  const declarationPane = useRef<HTMLDivElement | null>(null);
 
   // Creation / inline dialogs
   const [creatingToken, setCreatingToken] = useState(false);
@@ -507,7 +512,6 @@ const OpenStyleManagerDialog = () => {
     setSelectedDeclarations(new Set());
     setDraft(undefined);
     setCreatingVarGroup(false);
-    setDraggedDeclaration(undefined);
     setDeclarationQuery("");
   }
   const updateDeclarationSearch = (query: string) => {
@@ -659,6 +663,23 @@ const OpenStyleManagerDialog = () => {
     });
   };
 
+  const revealSection = (variable: boolean, groupId?: string) => {
+    if (searching) {
+      return;
+    }
+    if (groupId !== undefined) {
+      setCollapsedVariableGroupIds((prev) => {
+        const next = new Set(prev);
+        next.delete(groupId);
+        return next;
+      });
+    } else if (variable) {
+      setVariablesSectionOpen(true);
+    } else {
+      setPropertiesSectionOpen(true);
+    }
+  };
+
   const moveDeclarationsToGroup = (
     variables: readonly string[],
     targetGroupId: string | null
@@ -666,6 +687,25 @@ const OpenStyleManagerDialog = () => {
     if (variables.length === 0) {
       return;
     }
+    const first = variables[0];
+    const isVariable = first.startsWith("--");
+    revealSection(isVariable, targetGroupId ?? undefined);
+    if (
+      targetGroupId === null &&
+      variables.some((name) => name.startsWith("--") !== isVariable)
+    ) {
+      revealSection(!isVariable);
+    }
+    // Moving a row unmounts its menu trigger. Focus the replacement after
+    // Radix closes the menu, including when the destination was collapsed.
+    const pane = declarationPane.current;
+    requestAnimationFrame(() => {
+      pane
+        ?.querySelector<HTMLButtonElement>(
+          `[data-declaration-actions="${CSS.escape(first)}"]`
+        )
+        ?.focus();
+    });
     if (targetGroupId !== null) {
       executeRuntimeMutation({
         id: "styleManager.updateVariableGroup",
@@ -691,20 +731,88 @@ const OpenStyleManagerDialog = () => {
     }
   };
 
-  const dropTarget = (groupId: string | null) => ({
-    onDragOver(event: React.DragEvent) {
-      if (draggedDeclaration) {
-        event.preventDefault();
+  // Groups accept membership, not a row position. A single drag surface
+  // lets a declaration move even when its destination is empty or closed.
+  const drag = useRef<{
+    property: string;
+    context: string;
+    source: Element;
+    handle: HTMLElement;
+  }>();
+  const destination = useRef<Element>();
+  const scroll = useAutoScroll();
+  const drop = useDrop<true>({
+    elementToData(element) {
+      const current = drag.current;
+      if (!current || element === current.source) {
+        return false;
       }
+      return (
+        element.hasAttribute("data-group-id") ||
+        element.getAttribute("data-ungrouped") ===
+          (current.property.startsWith("--") ? "variables" : "properties")
+      );
     },
-    onDrop(event: React.DragEvent) {
-      if (draggedDeclaration) {
-        event.preventDefault();
-        moveDeclarationsToGroup([draggedDeclaration], groupId);
-        setDraggedDeclaration(undefined);
+    swapDropTarget: (target) => target,
+    getValidChildren: () => [],
+    childrenOrientation: { type: "vertical", reverse: false },
+    onDropTargetChange(target) {
+      destination.current?.removeAttribute("data-drop-target");
+      destination.current = target?.element;
+      destination.current?.setAttribute("data-drop-target", "");
+    },
+  });
+  const dragHandlers = useDrag({
+    elementToData(element) {
+      const handle = element.closest<HTMLElement>("[data-declaration-handle]");
+      const property = handle?.dataset.declarationHandle;
+      const source = handle?.closest("[data-group-id], [data-ungrouped]");
+      return handle && property && source
+        ? { property, source, handle, context: editContext }
+        : false;
+    },
+    onStart({ data }) {
+      drag.current = data;
+      drop.handleStart();
+      scroll.setEnabled(true);
+    },
+    onMove(point) {
+      scroll.handleMove(point);
+      drop.handleMove(point);
+    },
+    onEnd({ isCanceled }) {
+      const current = drag.current;
+      const target = destination.current;
+      drag.current = undefined;
+      destination.current = undefined;
+      target?.removeAttribute("data-drop-target");
+      scroll.setEnabled(false);
+      drop.handleEnd({ isCanceled });
+      if (
+        !isCanceled &&
+        current?.context === editContext &&
+        current.handle.isConnected &&
+        current.source.contains(current.handle) &&
+        current.handle.dataset.declarationHandle === current.property &&
+        target?.isConnected
+      ) {
+        moveDeclarationsToGroup(
+          [current.property],
+          target.getAttribute("data-group-id")
+        );
       }
     },
   });
+
+  const setDeclarationPane = useCallback(
+    (element: HTMLDivElement | null) => {
+      declarationPane.current = element;
+      dragHandlers.rootRef(element);
+      drop.rootRef(element);
+      scroll.targetRef(element);
+    },
+    [dragHandlers, drop, scroll]
+  );
 
   const handleCreateToken = () => {
     const trimmed = newTokenName.trim();
@@ -759,20 +867,7 @@ const OpenStyleManagerDialog = () => {
 
   const beginDeclaration = (variable: boolean, groupId?: string) => {
     setDraft({ variable, groupId, name: variable ? "--" : "", value: "" });
-    if (searching) {
-      return;
-    }
-    if (groupId !== undefined) {
-      setCollapsedVariableGroupIds((prev) => {
-        const next = new Set(prev);
-        next.delete(groupId);
-        return next;
-      });
-    } else if (variable) {
-      setVariablesSectionOpen(true);
-    } else {
-      setPropertiesSectionOpen(true);
-    }
+    revealSection(variable, groupId);
   };
 
   const candidate = draft && resolveDeclarationDraft(draft, resolvedEntries);
@@ -928,19 +1023,15 @@ const OpenStyleManagerDialog = () => {
     return (
       <Grid
         key={entry.property}
-        draggable
-        onDragStart={(event) => {
-          setDraggedDeclaration(entry.property);
-          event.dataTransfer.setData("text/plain", entry.property);
-          event.dataTransfer.effectAllowed = "move";
-        }}
-        onDragEnd={() => setDraggedDeclaration(undefined)}
+        role="listitem"
         align="center"
         gap="2"
         css={{
           ...rowActions(selectedDeclarations.size > 0),
           gridTemplateColumns:
-            "auto auto minmax(0, 1fr) minmax(120px, 1.4fr) auto",
+            sourceVariableGroups.length > 0
+              ? "auto auto minmax(0, 1fr) minmax(120px, 1.4fr) auto"
+              : "auto minmax(0, 1fr) minmax(120px, 1.4fr) auto",
           paddingBlock: theme.spacing[1],
           paddingInline: theme.spacing[3],
           borderBottom: `1px solid ${cssVar("--border-default")}`,
@@ -961,12 +1052,21 @@ const OpenStyleManagerDialog = () => {
             });
           }}
         />
-        <Box
-          data-row-action
-          css={{ cursor: "grab", color: cssVar("--foreground-secondary") }}
-        >
-          <DragHandleIcon />
-        </Box>
+        {sourceVariableGroups.length > 0 && (
+          <Box
+            data-row-action
+            data-declaration-handle={entry.property}
+            aria-hidden="true"
+            css={{
+              cursor: "grab",
+              touchAction: "none",
+              userSelect: "none",
+              color: cssVar("--foreground-secondary"),
+            }}
+          >
+            <DragHandleIcon />
+          </Box>
+        )}
         <DeclarationEditor
           entry={entry}
           resolvedPreview={resolvedPreview}
@@ -979,6 +1079,7 @@ const OpenStyleManagerDialog = () => {
           <DropdownMenuTrigger asChild>
             <IconButton
               data-row-action
+              data-declaration-actions={entry.property}
               aria-label={`${STYLE_MANAGER_COPY.actions.moreActions} ${entry.property}`}
             >
               <EllipsesIcon />
@@ -1106,6 +1207,17 @@ const OpenStyleManagerDialog = () => {
     />
   );
 
+  const renderTokenList = (label: string, tokens: StyleSourceToken[]) => (
+    <InteractiveListArrowFocus>
+      <Box role="list" aria-label={label}>
+        {tokens.map(renderToken)}
+      </Box>
+    </InteractiveListArrowFocus>
+  );
+  const tokenListLabel = normalizedQuery
+    ? STYLE_MANAGER_COPY.sections.allTokens
+    : STYLE_MANAGER_COPY.sections.ungrouped;
+
   const activeToken = tokenById.get(activeSourceId);
   const hiddenToken = activeToken && !visibleTokenIds.includes(activeSourceId);
 
@@ -1119,6 +1231,10 @@ const OpenStyleManagerDialog = () => {
       >
         <DialogContent
           onEscapeKeyDown={(event) => {
+            if (dragHandlers.cancelCurrentDrag()) {
+              event.preventDefault();
+              return;
+            }
             const form =
               event.target instanceof Element
                 ? event.target.closest<HTMLElement>("[data-create]")?.dataset
@@ -1507,12 +1623,9 @@ const OpenStyleManagerDialog = () => {
                           </IconButton>
                         </Flex>
                         <Collapsible.Content>
-                          <Flex
-                            direction="column"
-                            css={{ paddingLeft: theme.spacing[4] }}
-                          >
-                            {collectionTokens.map(renderToken)}
-                          </Flex>
+                          <Box css={{ paddingLeft: theme.spacing[4] }}>
+                            {renderTokenList(collection.name, collectionTokens)}
+                          </Box>
                         </Collapsible.Content>
                       </Collapsible.Root>
                     );
@@ -1520,14 +1633,12 @@ const OpenStyleManagerDialog = () => {
 
                 <Separator />
 
-                {/* Ungrouped tokens list */}
                 <Text variant="titles" color="subtle">
-                  {normalizedQuery
-                    ? STYLE_MANAGER_COPY.sections.allTokens
-                    : STYLE_MANAGER_COPY.sections.ungrouped}
+                  {tokenListLabel}
                 </Text>
-                {(normalizedQuery ? filteredTokens : ungroupedTokens).map(
-                  renderToken
+                {renderTokenList(
+                  tokenListLabel,
+                  normalizedQuery ? filteredTokens : ungroupedTokens
                 )}
                 {filteredTokens.length === 0 && (
                   <Text color="subtle">
@@ -1697,179 +1808,170 @@ const OpenStyleManagerDialog = () => {
                   </Flex>
                 )}
               </Flex>
-              <Box css={{ flex: 1, overflowY: "auto", minWidth: 0 }}>
-                {/* Variables Section */}
-                <CollapsibleSectionRoot
-                  collapsible={!searching}
-                  fullWidth
-                  isOpen={variablesSectionOpen}
-                  onOpenChange={setVariablesSectionOpen}
-                  trigger={
-                    <SectionTitle
-                      suffix={
-                        <Flex align="center" gap="1">
-                          <SectionTitleButton
-                            aria-label={STYLE_MANAGER_COPY.create.variableGroup}
-                            prefix={<FolderIcon />}
-                            onClick={() => {
-                              if (!searching) {
-                                setVariablesSectionOpen(true);
-                              }
-                              setCreatingVarGroup((v) => !v);
-                            }}
-                          />
-                          <SectionTitleButton
-                            aria-label={STYLE_MANAGER_COPY.create.cssVariable}
-                            prefix={<PlusIcon />}
-                            onClick={() => {
-                              beginDeclaration(true);
-                            }}
-                          />
-                        </Flex>
-                      }
-                    >
-                      <SectionTitleLabel
-                        tag="label"
-                        style={{ pointerEvents: "none" }}
-                      >
-                        {STYLE_MANAGER_COPY.sections.variables}
-                      </SectionTitleLabel>
-                    </SectionTitle>
-                  }
-                >
-                  <Box {...dropTarget(null)}>
-                    {variables.map((entry) =>
-                      renderDeclarationRow(entry, null)
-                    )}
-                  </Box>
-                </CollapsibleSectionRoot>
-
-                {/* Properties Section */}
-                <CollapsibleSectionRoot
-                  collapsible={!searching}
-                  fullWidth
-                  isOpen={propertiesSectionOpen}
-                  onOpenChange={setPropertiesSectionOpen}
-                  trigger={
-                    <SectionTitle
-                      suffix={
-                        <SectionTitleButton
-                          aria-label={STYLE_MANAGER_COPY.create.property}
-                          prefix={<PlusIcon />}
-                          onClick={() => {
-                            beginDeclaration(false);
-                          }}
-                        />
-                      }
-                    >
-                      <SectionTitleLabel
-                        tag="label"
-                        style={{ pointerEvents: "none" }}
-                      >
-                        {STYLE_MANAGER_COPY.sections.properties}
-                      </SectionTitleLabel>
-                    </SectionTitle>
-                  }
-                >
-                  <Box {...dropTarget(null)}>
-                    {properties.map((entry) =>
-                      renderDeclarationRow(entry, null)
-                    )}
-                  </Box>
-                </CollapsibleSectionRoot>
-                <PanelContent as={Flex} direction="column" gap="2">
-                  {/* User-defined variable groups */}
-                  {sections.map(({ group, groupEntries, isGroupOpen }) => {
-                    return (
-                      <Box
-                        key={group.id}
-                        {...dropTarget(group.id)}
-                        css={{
-                          border: `1px solid ${cssVar("--border-default")}`,
-                          borderRadius: theme.borderRadius[4],
-                        }}
-                      >
-                        <Flex
-                          align="center"
-                          justify="between"
-                          css={{
-                            paddingInline: theme.spacing[3],
-                            paddingBlock: theme.spacing[2],
-                            backgroundColor: cssVar("--background-secondary"),
-                          }}
-                        >
-                          {searching ? (
-                            <Text variant="titles">{group.name}</Text>
-                          ) : (
-                            <Button
-                              type="button"
-                              color="ghost"
-                              prefix={
-                                isGroupOpen ? (
-                                  <ChevronDownIcon />
-                                ) : (
-                                  <ChevronRightIcon />
-                                )
-                              }
-                              onClick={() => {
-                                setCollapsedVariableGroupIds((prev) => {
-                                  const next = new Set(prev);
-                                  if (next.has(group.id)) {
-                                    next.delete(group.id);
-                                  } else {
-                                    next.add(group.id);
-                                  }
-                                  return next;
-                                });
-                              }}
-                            >
-                              <Text variant="titles">{group.name}</Text>
-                            </Button>
-                          )}
-                          <Flex align="center" gap="1">
-                            {addDeclarationMenu(group)}
-                            <IconButton
-                              aria-label={group.name}
-                              onClick={() => {
-                                executeRuntimeMutation({
-                                  id: "styleManager.deleteVariableGroup",
-                                  input: { groupId: group.id },
-                                });
-                              }}
-                            >
-                              <TrashIcon />
-                            </IconButton>
-                          </Flex>
-                        </Flex>
-                        {isGroupOpen &&
-                          draft?.groupId === group.id &&
-                          declarationForm}
-                        {isGroupOpen &&
-                          [true, false].map((isVariable) => {
-                            const entries = groupEntries.filter(
-                              (entry) =>
-                                entry.property.startsWith("--") === isVariable
-                            );
-                            if (entries.length === 0) {
-                              return null;
-                            }
-                            return (
-                              <Box key={String(isVariable)}>
-                                <Text color="subtle">
-                                  {isVariable
-                                    ? STYLE_MANAGER_COPY.sections.variables
-                                    : STYLE_MANAGER_COPY.sections.properties}
-                                </Text>
-                                {entries.map((entry) =>
-                                  renderDeclarationRow(entry, group.id)
+              <Box
+                ref={setDeclarationPane}
+                onScroll={drop.handleScroll}
+                css={{
+                  flex: 1,
+                  overflowY: "auto",
+                  minWidth: 0,
+                  "& > [data-drop-target]": {
+                    outline: `2px solid ${cssVar("--border-focus")}`,
+                    outlineOffset: -2,
+                  },
+                }}
+              >
+                {(["variables", "properties"] as const).map((kind) => {
+                  const isVariable = kind === "variables";
+                  const title = STYLE_MANAGER_COPY.sections[kind];
+                  return (
+                    <Box key={kind} data-ungrouped={kind}>
+                      <CollapsibleSectionRoot
+                        collapsible={!searching}
+                        fullWidth
+                        isOpen={
+                          isVariable
+                            ? variablesSectionOpen
+                            : propertiesSectionOpen
+                        }
+                        onOpenChange={
+                          isVariable
+                            ? setVariablesSectionOpen
+                            : setPropertiesSectionOpen
+                        }
+                        trigger={
+                          <SectionTitle
+                            suffix={
+                              <Flex align="center" gap="1">
+                                {isVariable && (
+                                  <SectionTitleButton
+                                    aria-label={
+                                      STYLE_MANAGER_COPY.create.variableGroup
+                                    }
+                                    prefix={<FolderIcon />}
+                                    onClick={() => {
+                                      revealSection(true);
+                                      setCreatingVarGroup((v) => !v);
+                                    }}
+                                  />
                                 )}
-                              </Box>
-                            );
-                          })}
-                      </Box>
-                    );
-                  })}
-                </PanelContent>
+                                <SectionTitleButton
+                                  aria-label={
+                                    isVariable
+                                      ? STYLE_MANAGER_COPY.create.cssVariable
+                                      : STYLE_MANAGER_COPY.create.property
+                                  }
+                                  prefix={<PlusIcon />}
+                                  onClick={() => beginDeclaration(isVariable)}
+                                />
+                              </Flex>
+                            }
+                          >
+                            <SectionTitleLabel
+                              tag="label"
+                              style={{ pointerEvents: "none" }}
+                            >
+                              {title}
+                            </SectionTitleLabel>
+                          </SectionTitle>
+                        }
+                      >
+                        <Box role="list" aria-label={title}>
+                          {(isVariable ? variables : properties).map((entry) =>
+                            renderDeclarationRow(entry, null)
+                          )}
+                        </Box>
+                      </CollapsibleSectionRoot>
+                    </Box>
+                  );
+                })}
+                {sections.map(({ group, groupEntries, isGroupOpen }) => (
+                  <Box
+                    key={group.id}
+                    data-group-id={group.id}
+                    role="group"
+                    aria-label={group.name}
+                  >
+                    <CollapsibleSectionRoot
+                      fullWidth
+                      collapsible={!searching}
+                      isOpen={isGroupOpen}
+                      onOpenChange={(open) => {
+                        setCollapsedVariableGroupIds((prev) => {
+                          const next = new Set(prev);
+                          if (open) {
+                            next.delete(group.id);
+                          } else {
+                            next.add(group.id);
+                          }
+                          return next;
+                        });
+                      }}
+                      trigger={
+                        <SectionTitle
+                          suffixPlaceholder={
+                            <Flex gap="1">
+                              <PlusIcon />
+                              <TrashIcon />
+                            </Flex>
+                          }
+                          suffix={
+                            <Flex align="center" gap="1">
+                              {addDeclarationMenu(group)}
+                              <IconButton
+                                aria-label={STYLE_MANAGER_COPY.actions.delete}
+                                onClick={() => {
+                                  executeRuntimeMutation({
+                                    id: "styleManager.deleteVariableGroup",
+                                    input: { groupId: group.id },
+                                  });
+                                }}
+                              >
+                                <TrashIcon />
+                              </IconButton>
+                            </Flex>
+                          }
+                        >
+                          <SectionTitleLabel
+                            tag="label"
+                            style={{ pointerEvents: "none" }}
+                          >
+                            {group.name}
+                          </SectionTitleLabel>
+                        </SectionTitle>
+                      }
+                    >
+                      {draft?.groupId === group.id && declarationForm}
+                      {[true, false].map((isVariable) => {
+                        const entries = groupEntries.filter(
+                          (entry) =>
+                            entry.property.startsWith("--") === isVariable
+                        );
+                        if (entries.length === 0) {
+                          return null;
+                        }
+                        const title = isVariable
+                          ? STYLE_MANAGER_COPY.sections.variables
+                          : STYLE_MANAGER_COPY.sections.properties;
+                        return (
+                          <Box key={title}>
+                            <Text
+                              color="subtle"
+                              css={{ paddingInline: theme.spacing[3] }}
+                            >
+                              {title}
+                            </Text>
+                            <Box role="list" aria-label={title}>
+                              {entries.map((entry) =>
+                                renderDeclarationRow(entry, group.id)
+                              )}
+                            </Box>
+                          </Box>
+                        );
+                      })}
+                    </CollapsibleSectionRoot>
+                  </Box>
+                ))}
               </Box>
             </Flex>
           </Flex>

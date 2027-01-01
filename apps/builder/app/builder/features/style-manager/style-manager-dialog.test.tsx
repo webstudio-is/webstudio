@@ -307,6 +307,16 @@ test("each list reveals all checkboxes and tracks partial selection", () => {
   }
 });
 
+test("arrow keys move between tokens without changing the editing target", async () => {
+  const token = (name: string) =>
+    page.getByRole("button", { name, exact: true }).element() as HTMLElement;
+  act(() => token("A").click());
+  act(() => token("A").focus());
+  await act(async () => userEvent.keyboard("{ArrowDown}"));
+  expect(document.activeElement).toBe(token("B"));
+  expect(token("A").getAttribute("aria-current")).toBe("true");
+});
+
 test("token search keeps the active token accessible outside search results", async () => {
   const tokenButton = () =>
     Array.from(
@@ -461,7 +471,7 @@ test("collapsed collections exclude hidden tokens from bulk deletion", async () 
   expect(checkbox("Select token A").getAttribute("aria-checked")).toBe("false");
 });
 
-test("canceling a draft in a search result preserves the collapsed group", async () => {
+const setDeclarationGroups = () =>
   act(() => {
     $projectSettings.set({
       meta: {},
@@ -475,18 +485,153 @@ test("canceling a draft in a search result preserves the collapsed group", async
             styleSourceId: ROOT_INSTANCE_ID,
             variables: ["--accent"],
           },
+          {
+            id: "layout",
+            name: "Layout",
+            styleSourceId: ROOT_INSTANCE_ID,
+            variables: [],
+          },
         ],
         modes: [],
         siteModeIds: [],
       },
     });
   });
+
+test("dragging from the grip moves declarations into closed groups and back without editing styles", async () => {
+  setDeclarationGroups();
+  const styles = $styles.get();
+  const title = (name: string, expanded: boolean) =>
+    page.getByRole("button", { name, exact: true, expanded });
+  await act(async () => title("Layout", true).click());
+  const move = async (property: string, name: string, expanded: boolean) => {
+    const row = checkbox(property).closest<HTMLElement>('[role="listitem"]')!;
+    expect(row.draggable).toBe(false);
+    const grip = row.querySelector<HTMLElement>("[data-declaration-handle]")!;
+    await act(async () =>
+      userEvent.dragAndDrop(grip, title(name, expanded).element())
+    );
+  };
+  const members = () =>
+    $projectSettings
+      .get()
+      ?.styleManager?.variableGroups.map((group) => group.variables);
+  await move("--accent", "Layout", false);
+  expect(members()).toEqual([[], ["--accent"]]);
+  expect(title("Layout", true).elements()).toHaveLength(1);
+  await move("display", "Layout", true);
+  expect(members()).toEqual([[], ["--accent", "display"]]);
+  await move("display", "Properties", true);
+  expect(members()).toEqual([[], ["--accent"]]);
+  expect($styles.get()).toBe(styles);
+});
+
+const pressDisplayGrip = () => {
+  const grip = checkbox("display").parentElement!.querySelector<HTMLElement>(
+    "[data-declaration-handle]"
+  )!;
+  const start = grip.getBoundingClientRect();
+  const target = page
+    .getByRole("button", { name: "Layout", exact: true })
+    .element()
+    .getBoundingClientRect();
+  grip.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      pointerId: 1,
+      button: 0,
+      bubbles: true,
+      clientX: start.left + 2,
+      clientY: start.top + 2,
+    })
+  );
+  return (type: "pointermove" | "pointerup") =>
+    window.dispatchEvent(
+      new PointerEvent(type, {
+        pointerId: 1,
+        clientX: target.left + target.width / 2,
+        clientY: target.top + target.height / 2,
+      })
+    );
+};
+
+test("Escape cancels a pressed grip before movement and keeps the dialog open", async () => {
+  setDeclarationGroups();
+  const pointer = pressDisplayGrip();
+  await act(async () => userEvent.keyboard("{Escape}"));
+  await new Promise(requestAnimationFrame);
+  expect($isStyleManagerOpen.get()).toBe(true);
+  pointer("pointermove");
+  pointer("pointerup");
+  expect(
+    $projectSettings.get()?.styleManager?.variableGroups[1].variables
+  ).toEqual([]);
+  await act(async () => userEvent.keyboard("{Escape}"));
+  await expect.poll(() => $isStyleManagerOpen.get()).toBe(false);
+});
+
+test("dropping a removed declaration cannot add stale group membership", () => {
+  setDeclarationGroups();
+  const pointer = pressDisplayGrip();
+  pointer("pointermove");
+  const target = page
+    .getByRole("group", { name: "Layout", exact: true })
+    .element();
+  expect(target.hasAttribute("data-drop-target")).toBe(true);
+  act(() => {
+    $styles.set(
+      new Map(
+        [...$styles.get()].filter(([, decl]) => decl.property !== "display")
+      )
+    );
+  });
+  expect(checkbox("display")).toBeNull();
+  act(() => {
+    pointer("pointerup");
+  });
+  // Complete the pointer sequence so the drag's click guard is released.
+  window.dispatchEvent(new MouseEvent("click"));
+  expect(target.hasAttribute("data-drop-target")).toBe(false);
+  expect(
+    $projectSettings.get()?.styleManager?.variableGroups[1].variables
+  ).toEqual([]);
+});
+
+test("a keyboard move reveals the destination and focuses the moved declaration", async () => {
+  setDeclarationGroups();
+  await act(async () =>
+    page.getByRole("button", { name: "Layout", expanded: true }).click()
+  );
+  const actions = page.getByRole("button", {
+    name: "More actions display",
+    exact: true,
+  });
+  act(() => (actions.element() as HTMLElement).focus());
+  await act(async () => userEvent.keyboard("{Enter}"));
+  const item = page.getByRole("menuitemcheckbox", {
+    name: "Layout",
+    exact: true,
+  });
+  act(() => (item.element() as HTMLElement).focus());
+  await act(async () => userEvent.keyboard("{Enter}"));
+  await expect
+    .poll(() => document.activeElement === actions.element())
+    .toBe(true);
+  expect(
+    page
+      .getByRole("group", { name: "Layout", exact: true })
+      .element()
+      .contains(checkbox("display"))
+  ).toBe(true);
+});
+
+test("canceling a draft in a search result preserves the collapsed group", async () => {
+  setDeclarationGroups();
   const click = (name: string) =>
     act(async () => page.getByRole("button", { name, exact: true }).click());
   const search = document.querySelector<HTMLInputElement>(
     'input[aria-label="Search..."]'
   )!;
-  await act(async () => page.getByText("Brand", { exact: true }).click());
+  await click("Brand");
   expect(checkbox("--accent")).toBeNull();
   await act(async () => userEvent.fill(search, "accent"));
   expect(checkbox("--accent")).not.toBeNull();
@@ -497,6 +642,6 @@ test("canceling a draft in a search result preserves the collapsed group", async
   await click("Cancel");
   await act(async () => userEvent.fill(search, ""));
   expect(checkbox("--accent")).toBeNull();
-  await act(async () => page.getByText("Brand", { exact: true }).click());
+  await click("Brand");
   expect(checkbox("--accent")).not.toBeNull();
 });
