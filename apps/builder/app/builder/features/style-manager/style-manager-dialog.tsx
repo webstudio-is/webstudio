@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useStore } from "@nanostores/react";
@@ -176,6 +177,35 @@ const saveSidebarWidth = (width: number) =>
 const allTokensSection = Symbol("All tokens");
 type TokenSectionId = string | typeof allTokensSection;
 
+const getNameFieldProps = (
+  label: string,
+  onCommit: (name: string, viaEnter: boolean) => void
+): ComponentProps<typeof InputField> => ({
+  autoFocus: true,
+  "aria-label": label,
+  placeholder: label,
+  onBlur(event) {
+    // Preserve the click or Tab destination when removing the draft.
+    if (event.relatedTarget instanceof HTMLElement) {
+      event.relatedTarget.focus();
+    }
+    if (event.target instanceof HTMLInputElement) {
+      onCommit(event.target.value.trim(), false);
+    }
+  },
+  onKeyDown(event) {
+    if (event.key.startsWith("Arrow")) {
+      event.stopPropagation();
+    }
+    if (event.key === "Escape") {
+      onCommit("", false);
+    }
+    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+      onCommit(event.currentTarget.value.trim(), true);
+    }
+  },
+});
+
 const COMMON_STATES = [
   "",
   ":hover",
@@ -203,6 +233,21 @@ const cancelBatchSelection = (
     ?.focus();
   setSelection(new Set());
 };
+
+const ClearStylesItem = ({ sourceIds }: { sourceIds: string[] }) => (
+  <DropdownMenuItem
+    onSelect={() =>
+      executeRuntimeMutationSequence(
+        sourceIds.map((styleSourceId) => ({
+          id: "styleSources.clearStyles" as const,
+          input: { styleSourceId },
+        }))
+      )
+    }
+  >
+    {STYLE_MANAGER_COPY.actions.clearStyles}
+  </DropdownMenuItem>
+);
 
 type TokenRowProps = {
   token: StyleSourceToken;
@@ -327,16 +372,7 @@ const SidebarTokenRow = ({
                   ? STYLE_MANAGER_COPY.actions.unlock
                   : STYLE_MANAGER_COPY.actions.lock}
               </DropdownMenuItem>
-              <DropdownMenuItem
-                onSelect={() => {
-                  executeRuntimeMutation({
-                    id: "styleSources.clearStyles",
-                    input: { styleSourceId: token.id },
-                  });
-                }}
-              >
-                {STYLE_MANAGER_COPY.actions.clearStyles}
-              </DropdownMenuItem>
+              <ClearStylesItem sourceIds={[token.id]} />
               {collections.length > 0 && (
                 <>
                   <DropdownMenuSeparator />
@@ -410,6 +446,7 @@ const DeclarationEditor = memo(function DeclarationEditor({
     <>
       <Flex
         align="center"
+        justify="between"
         gap="1"
         css={{ minWidth: 0, "& > :first-child": { minWidth: 0 } }}
       >
@@ -635,8 +672,9 @@ const OpenStyleManagerDialog = () => {
 
   // Creation / inline dialogs
   const [creatingTokenIn, setCreatingTokenIn] = useState<TokenSectionId>();
-  const [collectionForm, setCollectionForm] = useState<"opening" | "open">();
-  const [newCollectionName, setNewCollectionName] = useState("");
+  const [collectionForm, setCollectionForm] = useState<
+    "opening" | "open" | { id: string }
+  >();
   const draftInput = useRef<HTMLInputElement>(null);
   const draftValueInput = useRef<HTMLInputElement>(null);
   const focusDraftOnMenuClose = useRef(false);
@@ -645,8 +683,7 @@ const OpenStyleManagerDialog = () => {
     groupId?: string;
     name: string;
   }>();
-  const [creatingGroup, setCreatingGroup] = useState(false);
-  const [newGroupName, setNewGroupName] = useState("");
+  const [groupForm, setGroupForm] = useState<"opening" | "open">();
   const [groupError, setGroupError] = useState<string>();
   const groupNameInput = useRef<HTMLInputElement>(null);
 
@@ -918,7 +955,7 @@ const OpenStyleManagerDialog = () => {
     setSelectionContext(editContext);
     setSelectedDeclarations(new Set());
     setDraft(undefined);
-    setCreatingGroup(false);
+    setGroupForm(undefined);
     setDeclarationQuery("");
   }
   const updateDeclarationSearch = (query: string) => {
@@ -1327,8 +1364,7 @@ const OpenStyleManagerDialog = () => {
     sectionId: TokenSectionId,
     focusCreatedToken = false
   ) => {
-    const trimmed = name.trim();
-    if (!trimmed) {
+    if (!name) {
       setCreatingTokenIn(undefined);
       return;
     }
@@ -1336,7 +1372,7 @@ const OpenStyleManagerDialog = () => {
       const mutation = executeDataMutation((data) => {
         const created = createDesignTokens(
           data,
-          { tokens: [{ name: trimmed }] },
+          { tokens: [{ name }] },
           builderRuntimeContext
         );
         if (sectionId === allTokensSection) {
@@ -1369,16 +1405,27 @@ const OpenStyleManagerDialog = () => {
     }
   };
 
-  const handleCreateCollection = () => {
-    const trimmed = newCollectionName.trim();
-    if (!trimmed) {
+  const saveCollectionName = (
+    name: string,
+    collection?: StyleManagerCollection
+  ) => {
+    if (!name || name === collection?.name) {
+      setCollectionForm(undefined);
       return;
     }
     try {
+      if (collection) {
+        executeRuntimeMutation({
+          id: "styleManager.updateCollection",
+          input: { collectionId: collection.id, name },
+        });
+        setCollectionForm(undefined);
+        return;
+      }
       const mutation = executeRuntimeMutation({
         id: "styleManager.createCollection",
         input: {
-          name: trimmed,
+          name,
           tokenIds: Array.from(selectedTokenIds),
         },
       });
@@ -1386,7 +1433,6 @@ const OpenStyleManagerDialog = () => {
         setCollectionOpen(mutation.result.collectionId, true);
       }
       updateSidebarSearch("");
-      setNewCollectionName("");
       setCollectionForm(undefined);
     } catch (error) {
       toast.error(
@@ -1513,7 +1559,10 @@ const OpenStyleManagerDialog = () => {
       <DropdownMenuContent
         align="end"
         onCloseAutoFocus={(event) => {
-          if (focusDraftOnMenuClose.current) {
+          if (!group && groupForm === "opening") {
+            event.preventDefault();
+            setGroupForm("open");
+          } else if (focusDraftOnMenuClose.current) {
             focusDraftOnMenuClose.current = false;
             event.preventDefault();
             draftInput.current?.focus();
@@ -1543,7 +1592,7 @@ const OpenStyleManagerDialog = () => {
             disabled={groupSourceId === undefined}
             onSelect={() => {
               setGroupError(undefined);
-              setCreatingGroup(true);
+              setGroupForm("opening");
             }}
           >
             {STYLE_MANAGER_COPY.add.group}
@@ -1553,9 +1602,9 @@ const OpenStyleManagerDialog = () => {
     </DropdownMenu>
   );
 
-  const handleCreateGroup = () => {
-    const trimmed = newGroupName.trim();
-    if (!trimmed || groupSourceId === undefined) {
+  const handleCreateGroup = (name: string) => {
+    if (!name || groupSourceId === undefined) {
+      setGroupForm(undefined);
       return;
     }
     try {
@@ -1563,12 +1612,11 @@ const OpenStyleManagerDialog = () => {
         id: "styleManager.createVariableGroup",
         input: {
           styleSourceId: groupSourceId,
-          name: trimmed,
+          name,
           variables: Array.from(selectedDeclarations),
         },
       });
-      setNewGroupName("");
-      setCreatingGroup(false);
+      setGroupForm(undefined);
       setSelectedDeclarations(new Set());
     } catch (error) {
       if (error instanceof BuilderRuntimeError && error.code === "CONFLICT") {
@@ -1896,6 +1944,8 @@ const OpenStyleManagerDialog = () => {
   ) => {
     const id = collection?.id ?? allTokensSection;
     const label = collection?.name ?? STYLE_MANAGER_COPY.sections.allTokens;
+    const renaming =
+      typeof collectionForm === "object" && collectionForm.id === id;
     const isOpen = Boolean(normalizedQuery) || openCollectionIds.has(id);
     return (
       <CollapsibleSectionRoot
@@ -1918,62 +1968,95 @@ const OpenStyleManagerDialog = () => {
                 setCollectionOpen(id, expanded);
               }
             }}
+            collapsible={!renaming}
+            suffixPlaceholder={
+              collection && (
+                <Flex>
+                  <SectionTitleButton prefix={<EllipsesIcon />} />
+                  <SectionTitleButton prefix={<PlusIcon />} />
+                </Flex>
+              )
+            }
             suffix={
-              <Flex data-tree-action>
-                <SectionTitleButton
-                  aria-label={STYLE_MANAGER_COPY.create.token}
-                  prefix={<PlusIcon />}
-                  onClick={() => {
-                    setCollectionOpen(id, true);
-                    setCreatingTokenIn((previous) =>
-                      previous === id ? undefined : id
-                    );
-                  }}
-                />
-                {collection && (
+              !renaming && (
+                <Flex data-tree-action>
+                  {collection && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <SectionTitleButton
+                          aria-label={`${STYLE_MANAGER_COPY.actions.moreActions} ${collection.name}`}
+                          prefix={<EllipsesIcon />}
+                        />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem
+                          onSelect={() =>
+                            setCollectionForm({ id: collection.id })
+                          }
+                        >
+                          {STYLE_MANAGER_COPY.actions.rename}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          destructive
+                          onSelect={() =>
+                            executeRuntimeMutation({
+                              id: "styleManager.deleteCollection",
+                              input: { collectionId: collection.id },
+                            })
+                          }
+                        >
+                          {STYLE_MANAGER_COPY.actions.delete}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
                   <SectionTitleButton
-                    aria-label={`Delete collection ${collection.name}`}
-                    prefix={<TrashIcon />}
-                    onClick={() =>
-                      executeRuntimeMutation({
-                        id: "styleManager.deleteCollection",
-                        input: { collectionId: collection.id },
-                      })
-                    }
+                    aria-label={STYLE_MANAGER_COPY.create.token}
+                    prefix={<PlusIcon />}
+                    onClick={() => {
+                      setCollectionOpen(id, true);
+                      setCreatingTokenIn((previous) =>
+                        previous === id ? undefined : id
+                      );
+                    }}
                   />
-                )}
-              </Flex>
+                </Flex>
+              )
             }
           >
-            <SectionTitleLabel tag="label" style={{ pointerEvents: "none" }}>
-              {collection ? `${label} (${tokens.length})` : label}
-            </SectionTitleLabel>
+            {renaming ? (
+              <Box
+                data-create="collection"
+                css={{ flex: 1, pointerEvents: "auto" }}
+              >
+                <InputField
+                  {...getNameFieldProps(
+                    STYLE_MANAGER_COPY.actions.rename,
+                    (name) => saveCollectionName(name, collection)
+                  )}
+                  defaultValue={label}
+                  onFocus={(event) => {
+                    if (event.target instanceof HTMLInputElement) {
+                      event.target.select();
+                    }
+                  }}
+                />
+              </Box>
+            ) : (
+              <SectionTitleLabel tag="label" style={{ pointerEvents: "none" }}>
+                {collection ? `${label} (${tokens.length})` : label}
+              </SectionTitleLabel>
+            )}
           </SectionTitle>
         }
       >
         {creatingTokenIn === id && (
           <Box data-create="token" css={{ px: theme.panel.paddingInline }}>
             <InputField
-              autoFocus
-              aria-label={STYLE_MANAGER_COPY.create.token}
-              placeholder={STYLE_MANAGER_COPY.create.token}
-              onBlur={(event) => {
-                // Preserve the click or Tab destination when removing the draft.
-                if (event.relatedTarget instanceof HTMLElement) {
-                  event.relatedTarget.focus();
-                }
-                if (event.target instanceof HTMLInputElement) {
-                  handleCreateToken(event.target.value, id);
-                }
-              }}
-              onKeyDown={(event) => {
-                if (event.key.startsWith("Arrow")) {
-                  event.stopPropagation();
-                }
-                if (event.key === "Enter") {
-                  handleCreateToken(event.currentTarget.value, id, true);
-                }
-              }}
+              {...getNameFieldProps(
+                STYLE_MANAGER_COPY.create.token,
+                (name, viaEnter) => handleCreateToken(name, id, viaEnter)
+              )}
             />
           </Box>
         )}
@@ -1982,7 +2065,9 @@ const OpenStyleManagerDialog = () => {
         </Box>
         {tokens.length === 0 && (
           <PanelContent>
-            <Text color="subtle">{STYLE_MANAGER_COPY.empty.tokens}</Text>
+            <Text color="subtle" align="center">
+              {STYLE_MANAGER_COPY.empty.tokens}
+            </Text>
           </PanelContent>
         )}
       </CollapsibleSectionRoot>
@@ -2062,7 +2147,21 @@ const OpenStyleManagerDialog = () => {
             onExpand={
               normalizedQuery || expanded === undefined ? undefined : onExpand
             }
-            action={undefined}
+            action={
+              sourceIds.some((id) => styled.has(id)) ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <SmallIconButton
+                      icon={<EllipsesIcon />}
+                      aria-label={`${STYLE_MANAGER_COPY.actions.moreActions} ${name}`}
+                    />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <ClearStylesItem sourceIds={sourceIds} />
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : undefined
+            }
             buttonProps={{
               "aria-expanded": normalizedQuery ? undefined : expanded,
               title: name,
@@ -2148,7 +2247,7 @@ const OpenStyleManagerDialog = () => {
             } else if (form === "collection") {
               setCollectionForm(undefined);
             } else if (form === "group") {
-              setCreatingGroup(false);
+              setGroupForm(undefined);
             } else if (draft) {
               setDraft(undefined);
             } else {
@@ -2390,28 +2489,14 @@ const OpenStyleManagerDialog = () => {
                   )}
                   <Box css={{ px: theme.panel.paddingInline }}>
                     {collectionForm === "open" && (
-                      <Flex data-create="collection" gap="1">
+                      <Box data-create="collection">
                         <InputField
-                          autoFocus
-                          aria-label={STYLE_MANAGER_COPY.create.collection}
-                          placeholder={STYLE_MANAGER_COPY.create.collection}
-                          value={newCollectionName}
-                          onChange={(event) =>
-                            setNewCollectionName(event.target.value)
-                          }
-                          onKeyDown={(event) => {
-                            if (event.key === "Enter") {
-                              handleCreateCollection();
-                            }
-                          }}
+                          {...getNameFieldProps(
+                            STYLE_MANAGER_COPY.create.collection,
+                            (name) => saveCollectionName(name)
+                          )}
                         />
-                        <Button
-                          color="primary"
-                          onClick={handleCreateCollection}
-                          aria-label={STYLE_MANAGER_COPY.actions.create}
-                          prefix={<PlusIcon />}
-                        />
-                      </Flex>
+                      </Box>
                     )}
                   </Box>
                   <TreeRoot>
@@ -2582,47 +2667,25 @@ const OpenStyleManagerDialog = () => {
                   gap="2"
                   css={{ "&:empty": { display: "none" } }}
                 >
-                  {/* Inline create variable group */}
-                  {creatingGroup && (
-                    <Flex data-create="group" gap="2" align="center">
+                  {groupForm === "open" && (
+                    <Box data-create="group">
                       <InputErrorsTooltip
                         side="bottom"
                         errors={groupError ? [groupError] : undefined}
                       >
                         <InputField
+                          {...getNameFieldProps(
+                            STYLE_MANAGER_COPY.create.group,
+                            handleCreateGroup
+                          )}
                           inputRef={groupNameInput}
                           aria-description={groupError}
                           color={groupError ? "error" : undefined}
                           aria-invalid={Boolean(groupError)}
-                          autoFocus
-                          aria-label={STYLE_MANAGER_COPY.create.group}
-                          placeholder={STYLE_MANAGER_COPY.create.group}
-                          value={newGroupName}
-                          onChange={(event) => {
-                            setNewGroupName(event.target.value);
-                            setGroupError(undefined);
-                          }}
-                          onKeyDown={(event) => {
-                            if (event.key === "Enter") {
-                              handleCreateGroup();
-                            }
-                          }}
+                          onChange={() => setGroupError(undefined)}
                         />
                       </InputErrorsTooltip>
-                      <Button
-                        color="primary"
-                        disabled={groupSourceId === undefined}
-                        onClick={handleCreateGroup}
-                        aria-label={STYLE_MANAGER_COPY.actions.create}
-                        prefix={<PlusIcon />}
-                      />
-                      <Button
-                        color="ghost"
-                        onClick={() => setCreatingGroup(false)}
-                      >
-                        {STYLE_MANAGER_COPY.actions.cancel}
-                      </Button>
-                    </Flex>
+                    </Box>
                   )}
 
                   {noResults && !draft && (
@@ -2665,7 +2728,7 @@ const OpenStyleManagerDialog = () => {
                           disabled={groupSourceId === undefined}
                           onClick={() => {
                             setGroupError(undefined);
-                            setCreatingGroup(true);
+                            setGroupForm("open");
                           }}
                         >
                           {STYLE_MANAGER_COPY.bulk.group}

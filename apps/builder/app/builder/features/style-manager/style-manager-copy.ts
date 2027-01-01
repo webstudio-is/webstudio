@@ -6,7 +6,7 @@ export const STYLE_MANAGER_COPY = {
   searchPlaceholder: "Search...",
   sections: {
     collections: "Collections",
-    allTokens: "All tokens",
+    allTokens: "Tokens",
     globalRoot: "Global root",
     localStyles: "Local styles",
     variables: "Variables",

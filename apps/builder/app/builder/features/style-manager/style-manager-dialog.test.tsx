@@ -576,7 +576,8 @@ test("Global root is the first section and selects root declarations from the ke
   });
   const collection = sidebar.getByRole("button", { name: "Brand (1)" });
   const tokens = sidebar.getByRole("button", {
-    name: "All tokens",
+    name: "Tokens",
+    exact: true,
     expanded: true,
   });
   await act(async () =>
@@ -595,6 +596,42 @@ test("Global root is the first section and selects root declarations from the ke
   expect(checkbox("--accent")).not.toBeNull();
   await act(async () => userEvent.keyboard("{Tab}"));
   expect(document.activeElement).toBe(collection.element());
+});
+
+test("Clear styles clears only the local row across shared paths in one undo step", async () => {
+  const { styles, selections } = openSharedLocalStyles();
+  const attached = new Map(selections)
+    .set("slot", { instanceId: "slot", values: ["a", "earlier", "later"] })
+    .set("link", { instanceId: "link", values: ["orphan"] });
+  const hover: StyleDecl = {
+    ...gapDeclarations(1)[0],
+    styleSourceId: "earlier",
+    state: ":hover",
+  };
+  const original = new Map(styles).set(getStyleDeclKey(hover), hover);
+  act(() => {
+    $styleSourceSelections.set(attached);
+    $styles.set(original);
+  });
+  const menu = (name: string) =>
+    page.getByRole("button", { name: `More actions ${name}`, exact: true });
+  expect(menu("Body").elements()).toHaveLength(0);
+  await act(async () => menu("Slot").click());
+  await act(async () =>
+    page.getByRole("menuitem", { name: "Clear styles" }).click()
+  );
+  expect($styles.get()).toEqual(
+    new Map(
+      [...original].filter(
+        ([, decl]) => !["earlier", "later"].includes(decl.styleSourceId)
+      )
+    )
+  );
+  expect($styleSourceSelections.get()).toEqual(attached);
+  expect(menu("Slot").elements()).toHaveLength(0);
+  expect(menu("Link").elements()).toHaveLength(1);
+  act(() => serverSyncStore.undo());
+  expect($styles.get()).toEqual(original);
 });
 
 test("local styles follow the selected element across shared paths without editing tokens or root", async () => {
@@ -662,7 +699,7 @@ test("resetting the final local declaration keeps the next edit on the element",
   expect(checkbox("--accent")).toBeNull();
   expect(
     page
-      .getByRole("button", { name: "Link" })
+      .getByRole("button", { name: "Link", exact: true })
       .element()
       .getAttribute("aria-selected")
   ).toBe("true");
@@ -836,7 +873,9 @@ test("local variable previews use the shared occurrence's attached token and anc
   );
   act(() =>
     (
-      page.getByRole("button", { name: "Link" }).elements()[1] as HTMLElement
+      page
+        .getByRole("button", { name: "Link", exact: true })
+        .elements()[1] as HTMLElement
     ).click()
   );
   expect(showsColor("--preview", "rgb(0, 0, 255)")).toBe(true);
@@ -1087,6 +1126,10 @@ test("declaration menus follow each name and keep short and long values aligned"
   expect(label.getBoundingClientRect().right).toBeLessThanOrEqual(
     button.getBoundingClientRect().left
   );
+  const shortMenu = page.getByRole("button", { name: "More actions --gap-0" });
+  expect(shortMenu.element().getBoundingClientRect().right).toBe(
+    button.getBoundingClientRect().right
+  );
   const x = input.getBoundingClientRect().left;
   expect(x).toBe(short.getBoundingClientRect().left);
   await act(async () => trigger.hover());
@@ -1320,7 +1363,9 @@ test("each list reveals all checkboxes and tracks partial selection", () => {
 });
 
 test("selected token tree row fills the sidebar with its checkbox inside and its menu at the edge", async () => {
-  const list = page.getByRole("list", { name: "All tokens" }).element();
+  const list = page
+    .getByRole("list", { name: "Tokens", exact: true })
+    .element();
   const token = page.getByRole("button", { name: "A", exact: true }).element();
   act(() => (token as HTMLElement).click());
   act(() => setStyleSourceLocked("a", true));
@@ -1375,7 +1420,7 @@ test("scrolling past a selected token with a duplicate name preserves just its t
   act(() => {
     $styleSources.set(sources);
   });
-  const list = page.getByRole("list", { name: "All tokens" });
+  const list = page.getByRole("list", { name: "Tokens", exact: true });
   const [first, second] = list
     .element()
     .querySelectorAll<HTMLButtonElement>("[data-list-item]");
@@ -1386,7 +1431,7 @@ test("scrolling past a selected token with a duplicate name preserves just its t
     .scrollIntoView({ block: "start", behavior: "instant" });
   const box = covered.getBoundingClientRect();
   const header = page
-    .getByRole("button", { name: "All tokens", exact: true })
+    .getByRole("button", { name: "Tokens", exact: true })
     .element();
   expect(
     header.contains(
@@ -1471,7 +1516,7 @@ test("collapsing or searching tokens hides the selected row while preserving its
   const search = sidebar.getByPlaceholder("Search...");
   await act(async () => token.click());
   const toggle = (expanded: boolean) =>
-    sidebar.getByRole("button", { name: "All tokens", expanded });
+    sidebar.getByRole("button", { name: "Tokens", exact: true, expanded });
   await act(async () => toggle(true).click());
   expect(token.elements()).toHaveLength(0);
   expect(checkbox("--only-a")).not.toBeNull();
@@ -1510,7 +1555,7 @@ test("sidebar search preserves collection and instance paths and restores collap
   const row = (name: string) =>
     sidebar.getByRole("button", { name, exact: true });
   const cards = sidebar.getByRole("list", { name: "Cards" });
-  const tokens = sidebar.getByRole("list", { name: "All tokens" });
+  const tokens = sidebar.getByRole("list", { name: "Tokens", exact: true });
   await find("CaRdS");
   expect(
     sidebar.getByRole("button", { name: /^Empty cards/ }).elements()
@@ -1562,9 +1607,19 @@ test("sidebar search preserves collection and instance paths and restores collap
   expect(
     tokens.getByRole("button", { name: "B", exact: true }).elements()
   ).toHaveLength(1);
+  await act(async () =>
+    sidebar.getByRole("button", { name: /^Empty cards/ }).click()
+  );
+  const message = document.createRange();
+  message.selectNodeContents(sidebar.getByText("No tokens yet.").element());
+  const text = message.getBoundingClientRect();
+  const panel = sidebar.element().getBoundingClientRect();
+  expect(
+    Math.abs(text.left + text.right - panel.left - panel.right)
+  ).toBeLessThan(3);
 });
 
-test("named collections use the All tokens header and create tokens in that collection", async () => {
+const setBrandCollection = () =>
   act(() =>
     $projectSettings.set({
       meta: {},
@@ -1577,6 +1632,67 @@ test("named collections use the All tokens header and create tokens in that coll
       },
     })
   );
+
+test("collection actions precede add and rename or delete only the collection", async () => {
+  setBrandCollection();
+  const sidebar = page.getByRole("complementary");
+  const collection = () => $projectSettings.get()?.styleManager?.collections;
+  const openMenu = async (label: string) => {
+    const menu = sidebar.getByRole("button", {
+      name: `More actions ${label}`,
+      exact: true,
+    });
+    const plus = sidebar.getByRole("button", { name: "New token" }).first();
+    expect(menu.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+      plus.element().getBoundingClientRect().left
+    );
+    await act(async () => menu.click());
+    expect(
+      page
+        .getByRole("menuitem")
+        .elements()
+        .map((item) => item.textContent)
+    ).toEqual(["Rename", "Delete"]);
+  };
+  const rename = async () => {
+    await openMenu("Brand");
+    await act(async () =>
+      page.getByRole("menuitem", { name: "Rename" }).click()
+    );
+    const input = sidebar.getByRole("textbox", { name: "Rename", exact: true });
+    await expect
+      .poll(() => document.activeElement === input.element())
+      .toBe(true);
+    expect((input.element() as HTMLInputElement).value).toBe("Brand");
+    await act(async () => input.fill("  Colors  "));
+  };
+  await rename();
+  await act(async () => userEvent.keyboard("{Escape}"));
+  expect(collection()?.[0].name).toBe("Brand");
+  await rename();
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect(collection()).toEqual([
+    { id: "brand", name: "Colors", tokenIds: ["a"] },
+  ]);
+  expect(
+    sidebar
+      .getByRole("button", { name: "Colors (1)", expanded: false })
+      .elements()
+  ).toHaveLength(1);
+  await openMenu("Colors");
+  await act(async () => page.getByRole("menuitem", { name: "Delete" }).click());
+  expect(collection()).toEqual([]);
+  expect($styleSources.get().has("a")).toBe(true);
+  act(() => serverSyncStore.undo());
+  expect(collection()?.[0]).toEqual({
+    id: "brand",
+    name: "Colors",
+    tokenIds: ["a"],
+  });
+});
+
+test("named collections use the Tokens header and create tokens in that collection", async () => {
+  setBrandCollection();
   const sidebar = page.getByRole("complementary");
   const name = sidebar.getByRole("button", {
     name: "Brand (1)",
@@ -1584,7 +1700,8 @@ test("named collections use the All tokens header and create tokens in that coll
     expanded: false,
   });
   const all = sidebar.getByRole("button", {
-    name: "All tokens",
+    name: "Tokens",
+    exact: true,
     expanded: true,
   });
   const a = name.element().getBoundingClientRect();
@@ -1595,7 +1712,7 @@ test("named collections use the All tokens header and create tokens in that coll
   const list = sidebar.getByRole("list", { name: "Brand" });
   const token = list.getByRole("button", { name: "A", exact: true });
   const other = sidebar
-    .getByRole("list", { name: "All tokens" })
+    .getByRole("list", { name: "Tokens", exact: true })
     .getByRole("button", { name: "A", exact: true });
   expect(token.element().getBoundingClientRect().left).toBe(
     other.element().getBoundingClientRect().left
@@ -1633,7 +1750,7 @@ test("named collections use the All tokens header and create tokens in that coll
   );
   expect(
     sidebar
-      .getByRole("list", { name: "All tokens" })
+      .getByRole("list", { name: "Tokens", exact: true })
       .getByRole("button", { name: "Brand color", exact: true })
       .elements()
   ).toHaveLength(1);
@@ -1643,10 +1760,10 @@ test("named collections use the All tokens header and create tokens in that coll
     ["a"]
   );
 });
-test("the All tokens header creates a token even when collapsed", async () => {
+test("the Tokens header creates a token even when collapsed", async () => {
   const sidebar = page.getByRole("complementary");
   await act(async () =>
-    sidebar.getByRole("button", { name: "All tokens", exact: true }).click()
+    sidebar.getByRole("button", { name: "Tokens", exact: true }).click()
   );
   const add = sidebar.getByRole("button", { name: "New token" });
   expect(add.element().textContent).toBe("");
@@ -1750,7 +1867,7 @@ test.each(["light", "dark"])(
     try {
       const dialog = page.getByRole("dialog").element();
       const surface = getComputedStyle(dialog).backgroundColor;
-      for (const name of ["All tokens", "Local styles", "Brand", "Layout"]) {
+      for (const name of ["Tokens", "Local styles", "Brand", "Layout"]) {
         const header = page
           .getByRole("button", { name, exact: true })
           .element().parentElement!;
@@ -2550,7 +2667,7 @@ test("collapsed collections exclude hidden tokens from bulk deletion", async () 
     });
   });
   await act(async () =>
-    page.getByRole("button", { name: "All tokens", exact: true }).click()
+    page.getByRole("button", { name: "Tokens", exact: true }).click()
   );
   const toggle = () =>
     act(async () => page.getByRole("button", { name: /^Cards/ }).click());
@@ -2603,25 +2720,16 @@ test("the keyboard list moves between declarations and into each row's controls"
   expect(document.activeElement).toBe(checkbox("--accent"));
 });
 
-test.each(["Enter", "click"])(
+test.each(["Enter", "blur"])(
   "a duplicate group on %s keeps the name focused and explains the error locally",
   async (submit) => {
     setDeclarationGroups();
     await addDeclaration("Add group");
     const field = page.getByLabelText("New group", { exact: true });
     await act(async () => field.fill("brand"));
-    if (submit === "Enter") {
-      await act(async () => userEvent.keyboard("{Enter}"));
-    } else {
-      await act(async () =>
-        userEvent.click(
-          field
-            .element()
-            .closest("[data-create]")!
-            .querySelector('button[aria-label="Create"]')!
-        )
-      );
-    }
+    await act(async () =>
+      userEvent.keyboard(submit === "Enter" ? "{Enter}" : "{Tab}")
+    );
     expect(field.element().getAttribute("aria-invalid")).toBe("true");
     expect(field.element().getAttribute("aria-description")).toContain(
       "group already exists"
@@ -2630,9 +2738,8 @@ test.each(["Enter", "click"])(
     expect(page.getByRole("tooltip").element().textContent).toContain(
       "group already exists"
     );
-    if (submit === "click") {
-      const cancel = page.getByRole("button", { name: "Cancel", exact: true });
-      await act(async () => cancel.click());
+    if (submit === "blur") {
+      await act(async () => userEvent.keyboard("{Escape}"));
       expect(field.elements()).toHaveLength(0);
       return;
     }
@@ -2642,6 +2749,62 @@ test.each(["Enter", "click"])(
     expect(
       page.getByRole("group", { name: "Brand two" }).elements()
     ).toHaveLength(1);
+  }
+);
+
+test.each(["group", "collection"] as const)(
+  "a new %s uses one full-width name field, cancels and saves on blur",
+  async (kind) => {
+    act(() => $projectSettings.set({ meta: {}, compiler: {} }));
+    const field = page.getByRole("textbox", { name: `New ${kind}` });
+    const open = async () => {
+      if (kind === "group") {
+        await addDeclaration("Add group");
+      } else {
+        await act(async () =>
+          page
+            .getByRole("button", { name: "More actions", exact: true })
+            .click()
+        );
+        await act(async () =>
+          page.getByRole("menuitem", { name: "New collection" }).click()
+        );
+      }
+      await expect
+        .poll(() => document.activeElement === field.element())
+        .toBe(true);
+      expect((field.element() as HTMLInputElement).value).toBe("");
+    };
+    const settings = $projectSettings.get();
+    for (const [value, key] of [
+      ["Draft", "{Escape}"],
+      ["  ", "{Enter}"],
+      ["  ", "{Tab}"],
+    ]) {
+      await open();
+      await act(async () => field.fill(value));
+      await act(async () => userEvent.keyboard(key));
+      expect(field.elements()).toHaveLength(0);
+      expect($projectSettings.get()).toEqual(settings);
+    }
+    await open();
+    const row = field.element().closest("[data-create]")!;
+    expect(row.querySelector("button")).toBeNull();
+    expect(field.element().parentElement!.getBoundingClientRect().width).toBe(
+      row.getBoundingClientRect().width
+    );
+    await act(async () => field.fill("  Example  "));
+    const search = page
+      .getByRole("complementary")
+      .getByPlaceholder("Search...");
+    await act(async () => search.click());
+    expect(document.activeElement).toBe(search.element());
+    expect(field.elements()).toHaveLength(0);
+    const manager = $projectSettings.get()?.styleManager;
+    const entries = kind === "group" ? manager?.groups : manager?.collections;
+    expect(entries?.filter((entry) => entry.name === "Example")).toHaveLength(
+      1
+    );
   }
 );
 
