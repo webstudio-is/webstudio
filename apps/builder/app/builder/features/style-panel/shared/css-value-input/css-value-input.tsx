@@ -152,7 +152,8 @@ const useScrub = ({
 
   const onChangeRef = useRef(onChange);
   const onChangeCompleteRef = useRef(onChangeComplete);
-  const unit = value?.unit;
+  const canScrub = !disabled && value !== undefined;
+  const getUnit = useEffectEvent(() => value?.unit ?? "number");
   const getInitialValue = useEffectEvent(() => value?.value ?? 0);
 
   const intermediateValueRef = useRef(intermediateValue);
@@ -166,22 +167,18 @@ const useScrub = ({
 
   const onAbortStable = useEffectEvent(onAbort);
 
-  // Since scrub is going to call onChange and onChangeComplete callbacks, it will result in a new value and potentially new callback refs.
-  // We need this effect to ONLY run when type or unit changes, but not when callbacks or value.value changes.
+  // A unitless zero can become a length during the first drag. Read the
+  // current unit without detaching the active pointer listeners.
   useEffect(() => {
     const inputRefCurrent = inputRef.current;
     const scrubRefCurrent = scrubRef.current;
 
-    if (
-      disabled ||
-      unit === undefined ||
-      inputRefCurrent === null ||
-      scrubRefCurrent === null
-    ) {
+    if (!canScrub || inputRefCurrent === null || scrubRefCurrent === null) {
       return;
     }
 
     const validateValue = (numericValue: number) => {
+      const unit = getUnit();
       let value: CssValueInputValue = {
         type: "unit",
         unit,
@@ -225,7 +222,7 @@ const useScrub = ({
     const cleanup = numericScrubControl(scrubRefCurrent, {
       distanceThreshold: { pixels: 2 },
       getAcceleration(event) {
-        return getCssStep(property, unit, event);
+        return getCssStep(property, getUnit(), event);
       },
       getInitialValue,
       onStart: updateIntermediateValue,
@@ -272,7 +269,7 @@ const useScrub = ({
       cleanup();
       scrubRefCurrent.removeAttribute("tabindex");
     };
-  }, [shouldHandleEvent, property, unit, disabled]);
+  }, [shouldHandleEvent, property, canScrub]);
 
   return [scrubRef, inputRef];
 };

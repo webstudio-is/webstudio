@@ -3,7 +3,8 @@ import type { CssProperty, StyleValue, Unit } from "@webstudio-is/css-engine";
 import { describe, test, expect, vi } from "vitest";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import { createRoot } from "react-dom/client";
-import { CssValueInput, __testing__ } from "./css-value-input";
+import { CssValueInputContainer } from "./css-value-input-container";
+import { __testing__ } from "./css-value-input";
 const { getItemColor } = __testing__;
 
 describe("getItemColor", () => {
@@ -101,24 +102,35 @@ describe("getItemColor", () => {
   });
 });
 
+const createPointer =
+  (input: HTMLInputElement, modifiers?: PointerEventInit) =>
+  (type: string, movementX = 0) => {
+    input.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        pressure: 0.5,
+        movementX,
+        ...modifiers,
+      })
+    );
+  };
+
 const renderInput = (property: CssProperty, value: StyleValue) => {
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   const onChangeComplete = vi.fn();
+  const onUpdate = vi.fn();
   const render = (value: StyleValue) =>
     act(() =>
       root.render(
         <TooltipProvider>
-          <CssValueInput
+          <CssValueInputContainer
             property={property}
             styleSource="default"
             value={value}
-            intermediateValue={undefined}
-            onChange={vi.fn()}
+            onUpdate={onUpdate}
+            onDelete={vi.fn()}
             onChangeComplete={onChangeComplete}
-            onHighlight={vi.fn()}
-            onAbort={vi.fn()}
-            onReset={vi.fn()}
           />
         </TooltipProvider>
       )
@@ -126,6 +138,7 @@ const renderInput = (property: CssProperty, value: StyleValue) => {
   render(value);
   return {
     render,
+    onUpdate,
     input: container.querySelector("input")!,
     onChangeComplete,
     cleanup() {
@@ -158,7 +171,7 @@ test.each<[CssProperty, StyleValue, boolean]>([
   }
 );
 
-test.each<[CssProperty, Unit, number, number, KeyboardEventInit?]>([
+test.each<[CssProperty, Unit, number, number, EventModifierInit?]>([
   ["line-height", "number", 1.5, 1.6],
   ["line-height", "number", 1.5, 1.51, { altKey: true }],
   ["line-height", "number", 1.5, 2.5, { shiftKey: true }],
@@ -204,15 +217,7 @@ test.each<[CssProperty, Unit, number, number, KeyboardEventInit?]>([
           value: { type: "unit", unit, value: expected },
         })
       );
-      const pointer = (type: string, movementX = 0) =>
-        input.dispatchEvent(
-          new PointerEvent(type, {
-            bubbles: true,
-            pressure: 0.5,
-            movementX,
-            ...modifiers,
-          })
-        );
+      const pointer = createPointer(input, modifiers);
       act(() => {
         pointer("pointerdown");
         pointer("pointermove", 2);
@@ -231,3 +236,34 @@ test.each<[CssProperty, Unit, number, number, KeyboardEventInit?]>([
     }
   }
 );
+
+test("keeps the first drag active when unitless min-width becomes pixels", () => {
+  const { input, onUpdate, render, cleanup } = renderInput("min-width", {
+    type: "unit",
+    unit: "number",
+    value: 0,
+  });
+  const capture = vi
+    .spyOn(input, "setPointerCapture")
+    .mockImplementation(() => {});
+  const pointer = createPointer(input);
+  try {
+    for (const start of [0, 5]) {
+      act(() => {
+        pointer("pointerdown");
+        pointer("pointermove", 2);
+      });
+      act(() => pointer("pointermove", 1));
+      expect(input.value).toBe(String(start + 1));
+      act(() => pointer("pointermove", 4));
+      expect(input.value).toBe(String(start + 5));
+      act(() => pointer("pointerup"));
+      const saved = { type: "unit", unit: "px", value: start + 5 } as const;
+      expect(onUpdate).toHaveBeenLastCalledWith(saved, { isEphemeral: false });
+      render(saved);
+    }
+  } finally {
+    capture.mockRestore();
+    cleanup();
+  }
+});
