@@ -203,11 +203,9 @@ test.each<[CssProperty, Unit, number, number, EventModifierInit?]>([
         })
       );
     });
+    const next = { ...initial, value: expected };
     expect(onChangeComplete).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: "delta",
-        value: { type: "unit", unit, value: expected },
-      })
+      expect.objectContaining({ type: "delta", value: next })
     );
     const pointer = createScrubPointer(input, modifiers);
     pointer("pointerdown");
@@ -215,10 +213,7 @@ test.each<[CssProperty, Unit, number, number, EventModifierInit?]>([
     pointer("pointermove", 12);
     pointer("pointerup");
     expect(onChangeComplete).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: "scrub-end",
-        value: { type: "unit", unit, value: expected },
-      })
+      expect.objectContaining({ type: "scrub-end", value: next })
     );
   }
 );

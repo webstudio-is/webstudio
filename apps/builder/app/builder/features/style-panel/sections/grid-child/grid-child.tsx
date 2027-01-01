@@ -82,39 +82,26 @@ const derivePositionMode = (
     return "manual";
   }
 
-  // Check if all values are "auto" or span tuples (auto mode)
-  const isAutoOrSpan = (value: StyleValue): boolean => {
-    if (value.type === "keyword" && value.value === "auto") {
-      return true;
-    }
-    // Span values like "span 2" are tuples
-    if (value.type === "tuple" && value.value.length === 2) {
-      const [first] = value.value;
-      if (first.type === "keyword" && first.value === "span") {
-        return true;
-      }
-    }
-    return false;
-  };
-
-  const allAutoOrSpan = values.every(isAutoOrSpan);
-
-  if (allAutoOrSpan) {
-    return "auto";
-  }
-
   // If we have non-auto keyword values, it's likely a named area
   const hasNamedArea = values.some(
     (value) => value.type === "keyword" && value.value !== "auto"
   );
 
-  if (hasNamedArea) {
-    return "area";
-  }
-
-  // Default to auto
-  return "auto";
+  return hasNamedArea ? "area" : "auto";
 };
+
+const minSpan = 1;
+const createSpanValue = (value: number): StyleValue => ({
+  type: "tuple",
+  value: [
+    { type: "keyword", value: "span" },
+    {
+      type: "unit",
+      value: Math.max(minSpan, Math.round(value)),
+      unit: "number",
+    },
+  ],
+});
 
 /**
  * Shows grid guides on the canvas while this component is mounted.
@@ -169,13 +156,7 @@ export const GridChildSection = () => {
 
     if (newMode === "auto") {
       // Reset to span 1 on all axes for auto placement
-      const span1: StyleValue = {
-        type: "tuple",
-        value: [
-          { type: "keyword", value: "span" },
-          { type: "unit", value: 1, unit: "number" },
-        ],
-      };
+      const span1 = createSpanValue(minSpan);
       batch.setProperty("grid-column-start")(span1);
       batch.setProperty("grid-column-end")(span1);
       batch.setProperty("grid-row-start")(span1);
@@ -362,16 +343,13 @@ const GridChildPositionAuto = () => {
       <div />
       <Grid css={{ gridTemplateColumns: "1fr 1fr", gap: theme.spacing[5] }}>
         <Grid css={{ gap: theme.spacing[3] }}>
-          <SpanInput
-            property="grid-column-end"
-            startProperty="grid-column-start"
-          />
+          <SpanInput axis="column" />
           <Text variant="small" color="subtle">
             Column span
           </Text>
         </Grid>
         <Grid css={{ gap: theme.spacing[3] }}>
-          <SpanInput property="grid-row-end" startProperty="grid-row-start" />
+          <SpanInput axis="row" />
           <Text variant="small" color="subtle">
             Row span
           </Text>
@@ -381,18 +359,9 @@ const GridChildPositionAuto = () => {
   );
 };
 
-/**
- * A specialized input for grid span values.
- * Handles conversion between span values and the number displayed.
- * When span is 1, grid uses "auto". For span > 1, uses "span N".
- */
-const SpanInput = ({
-  property,
-  startProperty,
-}: {
-  property: "grid-column-end" | "grid-row-end";
-  startProperty: "grid-column-start" | "grid-row-start";
-}) => {
+const SpanInput = ({ axis }: { axis: "column" | "row" }) => {
+  const property = `grid-${axis}-end` as const;
+  const startProperty = `grid-${axis}-start` as const;
   const readonly = useReadonly();
   const computedStyleDecl = useComputedStyleDecl(property);
   const value = computedStyleDecl.cascadedValue;
@@ -400,51 +369,18 @@ const SpanInput = ({
     StyleValue | IntermediateStyleValue
   >();
 
-  // Extract span number from value
-  // "auto" = 1, "span 2" = 2, etc.
-  const getSpanNumber = (styleValue: StyleValue): number => {
-    if (styleValue.type === "keyword" && styleValue.value === "auto") {
-      return 1;
-    }
-    if (styleValue.type === "tuple" && styleValue.value.length === 2) {
-      const spanKeyword = styleValue.value[0];
-      const spanNumber = styleValue.value[1];
-      if (
-        spanKeyword.type === "keyword" &&
-        spanKeyword.value === "span" &&
-        spanNumber.type === "unit" &&
-        spanNumber.unit === "number"
-      ) {
-        return spanNumber.value;
-      }
-    }
-    if (styleValue.type === "unit" && styleValue.unit === "number") {
-      return styleValue.value;
-    }
-    return 1;
-  };
-
-  const minSpan = 1;
-  const createSpanValue = (num: number): StyleValue => ({
-    type: "tuple",
-    value: [
-      { type: "keyword", value: "span" },
-      {
-        type: "unit",
-        value: Math.max(minSpan, Math.round(num)),
-        unit: "number",
-      },
-    ],
-  });
-
-  const currentSpan = getSpanNumber(value);
-
-  // Display the span number as a simple unit value for the input
-  const displayValue: StyleValue = {
-    type: "unit",
-    value: currentSpan,
-    unit: "number",
-  };
+  // Show the number in "span N", a bare number, or 1 for auto.
+  const span =
+    value.type === "tuple" &&
+    value.value.length === 2 &&
+    value.value[0].type === "keyword" &&
+    value.value[0].value === "span"
+      ? value.value[1]
+      : value;
+  const displayValue: StyleValue =
+    span.type === "unit" && span.unit === "number"
+      ? span
+      : { type: "unit", value: minSpan, unit: "number" };
 
   const handleChange = (
     styleValue: StyleValue | undefined,
@@ -491,9 +427,7 @@ const SpanInput = ({
         handleChange(value, false);
         resetEphemeralStyles();
       }}
-      onAbort={() => {
-        resetEphemeralStyles();
-      }}
+      onAbort={resetEphemeralStyles}
       onReset={() => {
         setIntermediateValue(undefined);
         handleChange(undefined, false);
