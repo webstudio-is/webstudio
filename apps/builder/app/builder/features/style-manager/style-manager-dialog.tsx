@@ -200,8 +200,18 @@ const SidebarTokenRow = ({
   onToggleCollection,
 }: TokenRowProps) => {
   return (
-    <Flex role="listitem" align="center" gap="1" css={rowActions(selecting)}>
+    <Box
+      role="listitem"
+      css={{ position: "relative", ...rowActions(selecting) }}
+    >
       <Checkbox
+        css={{
+          position: "absolute",
+          zIndex: 1,
+          top: "50%",
+          left: `${(level - 1) * 16 + 4}px`,
+          transform: "translateY(-50%)",
+        }}
         aria-label={`Select token ${label}`}
         checked={checked}
         onCheckedChange={(next) => onToggleChecked(next === true)}
@@ -210,7 +220,6 @@ const SidebarTokenRow = ({
         level={level}
         tabbable={tabbable}
         isSelected={selected}
-        nodeProps={{ style: { flex: 1, minWidth: 0 } }}
         buttonProps={{
           "data-list-item": "",
           title: label,
@@ -278,7 +287,7 @@ const SidebarTokenRow = ({
         <TreeNodeLabel>{label}</TreeNodeLabel>
         {token.locked && <LockIcon aria-label="Locked" />}
       </TreeNode>
-    </Flex>
+    </Box>
   );
 };
 
@@ -1953,7 +1962,7 @@ const OpenStyleManagerDialog = () => {
                   )}
                 </Box>
                 <TreeRoot>
-                  <Box css={{ px: theme.panel.paddingInline }}>
+                  <Box>
                     {!normalizedQuery &&
                       settings.collections.map((collection, index) => {
                         const isExpanded = openCollectionIds.has(collection.id);
@@ -2025,18 +2034,20 @@ const OpenStyleManagerDialog = () => {
                   {!normalizedQuery &&
                     settings.collections.length > 0 &&
                     ungroupedTokens.length > 0 && <Separator />}
-                  <PanelContent>
+                  <Box>
                     {!noTokenResults &&
                       renderTokenList(
                         STYLE_MANAGER_COPY.sections.allTokens,
                         normalizedQuery ? filteredTokens : ungroupedTokens
                       )}
                     {!normalizedQuery && filteredTokens.length === 0 && (
-                      <Text color="subtle">
-                        {STYLE_MANAGER_COPY.empty.tokens}
-                      </Text>
+                      <PanelContent>
+                        <Text color="subtle">
+                          {STYLE_MANAGER_COPY.empty.tokens}
+                        </Text>
+                      </PanelContent>
                     )}
-                  </PanelContent>
+                  </Box>
                 </TreeRoot>
                 {!normalizedQuery && (
                   <>

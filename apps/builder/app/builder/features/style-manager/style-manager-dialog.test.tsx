@@ -946,6 +946,25 @@ test("each list reveals all checkboxes and tracks partial selection", () => {
   }
 });
 
+test("selected token tree row fills the sidebar with its checkbox inside", () => {
+  const list = page.getByRole("list", { name: "All tokens" }).element();
+  const token = page.getByRole("button", { name: "A", exact: true }).element();
+  act(() => (token as HTMLElement).click());
+  const row = token.getBoundingClientRect();
+  const bounds = list.getBoundingClientRect();
+  const localRoot = page
+    .getByRole("button", { name: ":root", exact: true })
+    .element()
+    .getBoundingClientRect();
+  const select = checkbox("Select token A").getBoundingClientRect();
+  expect(row.left).toBe(bounds.left);
+  expect(row.right).toBe(bounds.right);
+  expect(row.left).toBe(localRoot.left);
+  expect(row.right).toBe(localRoot.right);
+  expect(select.left).toBeGreaterThanOrEqual(row.left);
+  expect(select.right).toBeLessThanOrEqual(row.right);
+});
+
 test("arrow keys move between tokens without changing the editing target", async () => {
   const token = (name: string) =>
     page.getByRole("button", { name, exact: true }).element() as HTMLElement;
