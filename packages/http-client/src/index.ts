@@ -2179,12 +2179,14 @@ type StyleDeclarationDeleteInput = {
 
 export const updateStyleDeclarations = projectMutationInput<
   AuthProjectParams & {
+    modeIds?: string[];
     updates: StyleDeclarationUpdateInput[];
   }
 >("update-styles");
 
 export const deleteStyleDeclarations = projectMutationInput<
   AuthProjectParams & {
+    modeIds?: string[];
     deletions: StyleDeclarationDeleteInput[];
   }
 >("delete-styles");
@@ -2288,6 +2290,58 @@ export const createDesignTokens = projectMutationInput<
 export const importDesignTokens = runtimeProjectMutation(
   "import-design-tokens"
 );
+
+export const getStyleManager =
+  projectQueryInput<AuthProjectParams>("get-style-manager");
+
+export const createStyleCollection = runtimeProjectMutation(
+  "create-style-collection"
+);
+
+export const updateStyleCollection = runtimeProjectMutation(
+  "update-style-collection"
+);
+
+export const deleteStyleCollection = runtimeProjectMutation(
+  "delete-style-collection"
+);
+
+export const createVariableGroup = runtimeProjectMutation(
+  "create-variable-group"
+);
+
+export const updateVariableGroup = runtimeProjectMutation(
+  "update-variable-group"
+);
+
+export const deleteVariableGroup = runtimeProjectMutation(
+  "delete-variable-group"
+);
+
+export const createStyleMode = runtimeProjectMutation("create-style-mode");
+
+export const updateStyleMode = runtimeProjectMutation("update-style-mode");
+
+export const deleteStyleMode = runtimeProjectMutation("delete-style-mode");
+
+export const setSiteModes = runtimeProjectMutation("set-site-modes");
+
+export const setStyleManagerDeclaration = runtimeProjectMutation(
+  "set-style-manager-declaration"
+);
+
+export const deleteStyleManagerDeclarations = runtimeProjectMutation(
+  "delete-style-manager-declarations"
+);
+
+export const setCssVariableType = runtimeProjectMutation(
+  "set-css-variable-type"
+);
+
+export const exportStyleManagerDtcg =
+  projectQueryInput<RuntimeOperationParams>("export-dtcg");
+
+export const importStyleManagerDtcg = runtimeProjectMutation("import-dtcg");
 
 export const updateDesignTokenStyles = projectMutationInput<
   AuthProjectParams & {
