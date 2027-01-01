@@ -1430,11 +1430,26 @@ test.each([
     const list = page.getByRole("list", { name: section }).element();
     expect(list.lastElementChild?.contains(input)).toBe(true);
     expect(document.activeElement === input).toBe(true);
+    const row = list.lastElementChild!;
+    expect(row.querySelector('[aria-label="Create"]')).toBeNull();
+    expect(
+      page.getByRole("button", { name: "Cancel", exact: true }).elements()
+    ).toHaveLength(0);
+    const columns = (element: Element) =>
+      getComputedStyle(element).gridTemplateColumns;
+    expect(columns(row)).toBe(columns(list.firstElementChild!));
     expect(add.element().textContent).toBe("");
   }
 );
 
-test.each(["click", "tab", "select", "cancel"])(
+test.each([
+  "click",
+  "highlight then click outside",
+  "tab",
+  "select",
+  "select with Tab",
+  "cancel",
+])(
   "a matching variable suggestion keeps the chosen CSS value on %s",
   async (action) => {
     const variable: StyleDecl = {
@@ -1450,33 +1465,39 @@ test.each(["click", "tab", "select", "cancel"])(
     await act(async () =>
       page.getByRole("button", { name: "Add property", exact: true }).click()
     );
-    const create = page
-      .getByRole("list", { name: "Properties" })
-      .getByRole("button", { name: "Create", exact: true })
-      .element();
     await act(async () => userEvent.keyboard("color{Tab}red"));
     const option = page.getByRole("option", { name: "--red" });
     expect(option.elements()).toHaveLength(1);
     if (action === "cancel") {
-      await act(async () =>
-        page.getByRole("button", { name: "Cancel", exact: true }).click()
-      );
+      await act(async () => userEvent.keyboard("{Escape}"));
+      if (page.getByLabelText("New property name").elements().length) {
+        await act(async () => userEvent.keyboard("{Escape}"));
+      }
       expect(page.getByLabelText("New property name").elements()).toHaveLength(
         0
       );
       expect(checkbox("color")).toBeNull();
+      expect($isStyleManagerOpen.get()).toBe(true);
       return;
     }
     if (action === "select") {
       await act(async () => option.click());
+    } else if (action === "select with Tab") {
+      await act(async () => userEvent.keyboard("{ArrowDown}{Tab}"));
     } else if (action === "tab") {
       await act(async () => userEvent.keyboard("{Tab}"));
+    } else {
+      if (action === "highlight then click outside") {
+        await act(async () => userEvent.keyboard("{ArrowDown}"));
+      }
+      await act(async () =>
+        page.getByLabelText("Search...", { exact: true }).click()
+      );
     }
-    await act(async () => userEvent.click(create));
     const value = [...$styles.get().values()].find(
       (item) => item.property === "color"
     )?.value;
-    if (action === "select") {
+    if (action === "select" || action === "select with Tab") {
       expect(value).toEqual({ type: "var", value: "red" });
     } else {
       expect(value).toEqual({ type: "keyword", value: "red" });
@@ -1507,12 +1528,7 @@ test.each([
     expect(
       page.getByRole("option", { name: variable.property }).elements()
     ).toHaveLength(1);
-    await act(async () =>
-      page
-        .getByRole("list", { name: "Properties" })
-        .getByRole("button", { name: "Create", exact: true })
-        .click()
-    );
+    await act(async () => userEvent.keyboard("{Tab}"));
     const value = [...$styles.get().values()].find(
       (item) => item.property === property
     )?.value;
@@ -1538,6 +1554,80 @@ test("the new property value uses the CSS editor and Enter resolves a length", a
   expect(
     [...$styles.get().values()].find((item) => item.property === "width")?.value
   ).toEqual({ type: "unit", value: 20, unit: "px" });
+});
+
+test.each([
+  ["border-color", "red green", "tuple"],
+  ["stroke", "url(#paint)", "image"],
+  ["fill", "url(#paint) red", "tuple"],
+])(
+  "a new %s declaration accepts its full CSS value",
+  async (property, value, type) => {
+    await act(async () =>
+      page.getByRole("button", { name: "Add property", exact: true }).click()
+    );
+    await act(async () =>
+      page.getByLabelText("New property name").fill(property)
+    );
+    await act(async () =>
+      page.getByRole("textbox", { name: "New property value" }).fill(value)
+    );
+    await act(async () => userEvent.keyboard("{Enter}"));
+    expect(checkbox(property)).not.toBeNull();
+    expect(
+      [...$styles.get().values()].some((decl) => decl.value.type === type)
+    ).toBe(true);
+  }
+);
+
+test("an empty normalized CSS variable value leaves the draft editable", async () => {
+  await act(async () =>
+    page.getByRole("button", { name: "New CSS variable", exact: true }).click()
+  );
+  await act(async () =>
+    page.getByLabelText("New CSS variable name").fill("--new")
+  );
+  const value = page.getByRole("textbox", { name: "New CSS variable value" });
+  for (const empty of [" ", ";"]) {
+    await act(async () => value.fill(empty));
+    await act(async () => userEvent.keyboard("{Enter}"));
+    expect(checkbox("--new")).toBeNull();
+    expect(value.elements()).toHaveLength(1);
+  }
+  await act(async () => value.fill("red"));
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect(checkbox("--new")).not.toBeNull();
+});
+
+test("starting the next declaration clears the previous invalid value", async () => {
+  const add = page.getByRole("button", { name: "Add property", exact: true });
+  await act(async () => add.click());
+  const name = page.getByLabelText("New property name");
+  await act(async () => name.fill("width"));
+  const value = page.getByRole("textbox", { name: "New property value" });
+  await act(async () => value.fill("invalid-width"));
+  await act(async () => userEvent.keyboard("{Enter}"));
+  await act(async () => add.click());
+  expect((name.element() as HTMLInputElement).value).toBe("");
+  expect((value.element() as HTMLInputElement).value).toBe("");
+});
+
+test("leaving an unnamed draft discards it and an invalid value is never saved", async () => {
+  const add = page.getByRole("button", { name: "Add property", exact: true });
+  const name = page.getByLabelText("New property name");
+  await act(async () => add.click());
+  await act(async () =>
+    page.getByLabelText("Search...", { exact: true }).click()
+  );
+  expect(name.elements()).toHaveLength(0);
+  await act(async () => add.click());
+  await act(async () => userEvent.keyboard("width{Enter}invalid-width{Enter}"));
+  expect(checkbox("width")).toBeNull();
+  const value = page.getByRole("textbox", { name: "New property value" });
+  expect(document.activeElement).toBe(value.element());
+  await act(async () => value.fill("28px"));
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect(checkbox("width")).not.toBeNull();
 });
 
 test("the add menu focuses the new declaration and Escape cancels only the draft", async () => {
@@ -1639,9 +1729,7 @@ test("collapsed sections and search remove hidden declarations from bulk actions
   await act(async () =>
     page.getByRole("button", { name: "New CSS variable", exact: true }).click()
   );
-  await act(async () =>
-    page.getByRole("button", { name: "Cancel", exact: true }).click()
-  );
+  await act(async () => userEvent.keyboard("{Escape}"));
   await act(async () => userEvent.fill(search, ""));
   expect(checkbox("--accent")).toBeNull();
   expect(checkbox("display").getAttribute("aria-checked")).toBe("false");
@@ -1802,9 +1890,7 @@ test("the plus after a group's last row adds a focused variable to that group", 
       "1rem / 1.5 system-ui"
     )
   );
-  await act(async () =>
-    group.getByRole("button", { name: "Create", exact: true }).click()
-  );
+  await act(async () => userEvent.keyboard("{Enter}"));
   expect(group.element().contains(checkbox("--font"))).toBe(true);
 });
 
@@ -2036,9 +2122,12 @@ test("canceling a draft in a search result preserves the collapsed group", async
   await act(async () =>
     page.getByRole("menuitem", { name: "Add property" }).click()
   );
+  await act(async () =>
+    page.getByLabelText("New property name").fill("height")
+  );
   await act(async () => userEvent.fill(search, ""));
   expect(page.getByLabelText("New property name").elements()).toHaveLength(1);
-  await click("Cancel");
+  await act(async () => userEvent.keyboard("{Escape}"));
   expect(checkbox("--accent")).toBeNull();
   await click("Brand");
   expect(checkbox("--accent")).not.toBeNull();

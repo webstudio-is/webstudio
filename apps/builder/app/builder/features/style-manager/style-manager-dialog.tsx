@@ -134,11 +134,6 @@ import {
   resolveVariablePreviewValue,
   type ResolvedStyleManagerEntry,
 } from "./style-manager-state";
-import {
-  CssValueInput,
-  type CssValueInputValue,
-} from "~/builder/features/style-panel/shared/css-value-input/css-value-input";
-import { parseIntermediateOrInvalidValue } from "~/builder/features/style-panel/shared/css-value-input/parse-intermediate-or-invalid-value";
 import { StyleManagerValueControl } from "./style-value-control-map";
 import {
   getApplicableBreakpointIds,
@@ -461,12 +456,12 @@ const OpenStyleManagerDialog = () => {
   const [creatingCollection, setCreatingCollection] = useState(false);
   const [newCollectionName, setNewCollectionName] = useState("");
   const draftInput = useRef<HTMLInputElement>(null);
+  const draftValueInput = useRef<HTMLInputElement>(null);
   const focusDraftOnMenuClose = useRef(false);
   const [draft, setDraft] = useState<{
     variable: boolean;
     groupId?: string;
     name: string;
-    value?: CssValueInputValue;
   }>();
   const [creatingVarGroup, setCreatingVarGroup] = useState(false);
   const [newVarGroupName, setNewVarGroupName] = useState("");
@@ -1152,48 +1147,39 @@ const OpenStyleManagerDialog = () => {
   };
 
   const candidate = draft && resolveDeclarationDraft(draft, resolvedEntries);
-  const createDeclaration = (input = draft?.value) => {
-    if (!draft || !candidate || candidate.duplicate) {
-      return;
-    }
-    const { property } = candidate;
-    const parsed =
-      input?.type === "intermediate"
-        ? parseIntermediateOrInvalidValue(property as CssProperty, input)
-        : input;
-    if (!parsed || parsed.type === "invalid") {
-      return;
-    }
-    const value = toValue(parsed).trim();
-    if (
-      !value ||
-      !property ||
-      property === "--" ||
-      (!draft.variable && property.startsWith("--"))
-    ) {
-      return;
-    }
-    if (updateDeclaration({ property, value, groupId: draft.groupId })) {
-      setDraft(undefined);
-      updateDeclarationSearch("");
-    }
+  const property = candidate?.property;
+  const canCreate = Boolean(
+    property &&
+    property !== "--" &&
+    (draft?.variable || !property.startsWith("--")) &&
+    !candidate?.duplicate
+  );
+  const declarationRowStyle = {
+    gridTemplateColumns: `${theme.spacing[8]} ${sourceVariableGroups.length ? theme.spacing[9] : ""} [name] minmax(0, 1fr) minmax(0, 1fr) ${theme.sizes.controlHeight}`,
+    paddingBlock: theme.spacing[2],
+    paddingInline: theme.panel.paddingInline,
   };
-
-  const declarationForm = draft && (
+  const draftRow = draft && (
     <Grid
       role="listitem"
       gap="2"
       align="center"
-      css={{
-        gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) auto auto",
-        paddingInline: theme.panel.paddingInline,
-        paddingBlock: theme.spacing[2],
-      }}
+      css={declarationRowStyle}
       key={draft.variable ? "variable" : "property"}
       data-create="declaration"
+      onBlur={(event) => {
+        if (
+          (!property || property === "--") &&
+          !event.currentTarget.contains(event.relatedTarget)
+        ) {
+          setDraft(undefined);
+        }
+      }}
     >
       <InputField
         autoFocus
+        variant="chromeless"
+        css={{ gridColumn: "name" }}
         inputRef={draftInput}
         aria-invalid={candidate?.duplicate || undefined}
         color={candidate?.duplicate ? "error" : undefined}
@@ -1203,44 +1189,49 @@ const OpenStyleManagerDialog = () => {
         placeholder={draft.variable ? "--token-name" : "color"}
         value={draft.name}
         onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+        onKeyDown={(event) => {
+          if (
+            canCreate &&
+            (event.key === "Enter" || (event.key === "Tab" && !event.shiftKey))
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            draftValueInput.current?.focus();
+          }
+        }}
       />
-      <CssValueInput
-        styleSource="default"
-        property={(candidate?.property || "--value") as CssProperty}
+      <StyleManagerValueControl
+        key={property}
+        property={(property || "--value") as CssProperty}
+        disabled={!canCreate}
+        value={undefined}
+        inputProps={{
+          inputRef: draftValueInput,
+          modal: false,
+          commitUnselectedOnBlur: true,
+        }}
         getOptions={() => availableVariableOptions}
         aria-label={
           draft.variable ? "New CSS variable value" : "New property value"
         }
         placeholder={draft.variable ? "#000000" : "value"}
-        value={undefined}
-        intermediateValue={draft.value}
-        modal={false}
-        onChange={(value) => {
-          // Closing suggestions clears the combobox preview, not the draft.
-          if (value !== undefined) {
-            setDraft({ ...draft, value });
+        onChangeComplete={(value) => {
+          const css = toValue(value).trim();
+          if (
+            canCreate &&
+            property &&
+            css &&
+            updateDeclaration({
+              property,
+              value: css,
+              groupId: draft.groupId,
+            })
+          ) {
+            setDraft(undefined);
+            updateDeclarationSearch("");
           }
         }}
-        onChangeComplete={({ value, type }) => {
-          setDraft({ ...draft, value });
-          if (type === "enter") {
-            createDeclaration(value);
-          }
-        }}
-        onReset={() => setDraft({ ...draft, value: undefined })}
-        onHighlight={() => {}}
-        onAbort={() => {}}
       />
-      <Button
-        color="primary"
-        disabled={candidate?.duplicate}
-        onClick={() => createDeclaration()}
-        aria-label={STYLE_MANAGER_COPY.actions.create}
-        prefix={<PlusIcon />}
-      />
-      <Button color="ghost" onClick={() => setDraft(undefined)}>
-        {STYLE_MANAGER_COPY.actions.cancel}
-      </Button>
     </Grid>
   );
 
@@ -1347,12 +1338,7 @@ const OpenStyleManagerDialog = () => {
         gap="2"
         css={{
           ...rowActions(selectedDeclarations.size > 0),
-          gridTemplateColumns:
-            sourceVariableGroups.length > 0
-              ? "auto auto minmax(0, 1fr) minmax(0, 1fr) auto"
-              : "auto minmax(0, 1fr) minmax(0, 1fr) auto",
-          paddingBlock: theme.spacing[2],
-          paddingInline: theme.panel.paddingInline,
+          ...declarationRowStyle,
         }}
       >
         <Checkbox
@@ -1510,7 +1496,7 @@ const OpenStyleManagerDialog = () => {
     return (
       <Box role="list" aria-label={STYLE_MANAGER_COPY.sections[kind]}>
         {entries.map((entry) => renderDeclarationRow(entry, groupId ?? null))}
-        {adding && declarationForm}
+        {adding && draftRow}
       </Box>
     );
   };

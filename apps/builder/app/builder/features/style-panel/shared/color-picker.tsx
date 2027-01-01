@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import {
   toValue,
   type StyleValue,
@@ -6,11 +6,16 @@ import {
   type VarValue,
   type CssProperty,
 } from "@webstudio-is/css-engine";
+import { isValidDeclaration } from "@webstudio-is/css-data";
 import { Box, ColorPicker } from "@webstudio-is/design-system";
 import { CssValueInput } from "./css-value-input";
 import type { IntermediateStyleValue } from "./css-value-input/css-value-input";
 
 type ColorPickerProps = {
+  inputProps?: Pick<
+    ComponentProps<typeof CssValueInput>,
+    "inputRef" | "modal" | "commitUnselectedOnBlur"
+  >;
   variant?: "chromeless";
   "aria-label"?: string;
   onChange: (value: StyleValue) => void;
@@ -26,6 +31,7 @@ type ColorPickerProps = {
 };
 
 export const ColorPickerControl = ({
+  inputProps,
   variant,
   "aria-label": ariaLabel,
   value,
@@ -47,6 +53,7 @@ export const ColorPickerControl = ({
 
   return (
     <CssValueInput
+      {...inputProps}
       variant={variant}
       aria-label={ariaLabel}
       disabled={isDisabled}
@@ -124,7 +131,9 @@ export const ColorPickerControl = ({
           value.type === "color" ||
           value.type === "keyword" ||
           value.type === "var" ||
-          value.type === "unparsed"
+          value.type === "unparsed" ||
+          (!property.startsWith("--") &&
+            isValidDeclaration(property, toValue(value)))
         ) {
           setIntermediateValue(undefined);
           onChangeComplete(value);

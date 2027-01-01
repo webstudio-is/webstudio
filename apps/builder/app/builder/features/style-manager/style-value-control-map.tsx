@@ -1,4 +1,9 @@
-import { useMemo, useState, type ComponentType } from "react";
+import {
+  useMemo,
+  useState,
+  type ComponentProps,
+  type ComponentType,
+} from "react";
 import { matchSorter } from "match-sorter";
 import {
   toValue,
@@ -36,6 +41,7 @@ import {
  * Stable, instance-independent control contract for Style Manager value editors.
  */
 type StyleValueControlProps = {
+  inputProps?: ComponentProps<typeof ColorPickerControl>["inputProps"];
   property?: CssProperty;
   value: StyleValue | undefined;
   computedValue?: StyleValue;
@@ -135,6 +141,7 @@ const resolveCurrentColor = (
 };
 
 const GenericStyleValueControl = ({
+  inputProps,
   property,
   defaultProperty = "--value",
   colorPreview,
@@ -157,6 +164,7 @@ const GenericStyleValueControl = ({
   const effectiveProperty = property ?? defaultProperty;
   return (
     <CssValueInputContainer
+      {...inputProps}
       variant="chromeless"
       prefix={colorPreview && <ColorThumb color={colorPreview} />}
       id={id}
@@ -187,6 +195,7 @@ const GenericStyleValueControl = ({
 };
 
 const ColorValueControl = ({
+  inputProps,
   property = "color",
   value,
   computedValue,
@@ -201,6 +210,7 @@ const ColorValueControl = ({
   const currentColor = resolveCurrentColor(value, computedValue);
   return (
     <ColorPickerControl
+      inputProps={inputProps}
       variant="chromeless"
       aria-label={ariaLabel}
       disabled={disabled}
