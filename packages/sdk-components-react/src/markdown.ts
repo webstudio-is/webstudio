@@ -13,7 +13,7 @@ import {
   getGithubAlertType,
   transformGithubAlerts,
 } from "@webstudio-is/content-engine/remark-github-alerts";
-import { getSdkImageProps, type SdkImageProps } from "./image-utils";
+import { getSdkImageProps, type SdkImageProps } from "./shared/image-utils";
 
 const parseMarkdown = (markdown: string) => {
   const tree = fromMarkdown(markdown, {

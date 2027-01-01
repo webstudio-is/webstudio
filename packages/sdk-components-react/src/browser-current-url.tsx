@@ -1,5 +1,5 @@
 import { type ReactNode, useSyncExternalStore } from "react";
-import { LinkCurrentUrlContext } from "./link-current-url";
+import { LinkCurrentUrlContext } from "./shared/link-current-url";
 
 const subscribeToUrl = (listener: () => void) => {
   window.addEventListener("hashchange", listener);

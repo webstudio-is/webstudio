@@ -1,4 +1,4 @@
-import { playerProgress, playerSource } from "./player-meta";
+import { playerProgress, playerSource } from "./shared/player-meta";
 import { VideoIcon } from "@webstudio-is/icons/svg";
 import type { WsComponentMeta } from "@webstudio-is/sdk";
 

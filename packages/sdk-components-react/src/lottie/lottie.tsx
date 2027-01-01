@@ -11,6 +11,7 @@ import {
 import type { Data, DotLottie, Fit } from "@lottiefiles/dotlottie-web";
 import { selectorIdAttribute } from "@webstudio-is/react-sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
+import { resolveAssetUrl } from "../shared/asset-url";
 import {
   decodeLottieData,
   describeLottieCompatibility,
@@ -100,7 +101,7 @@ const Player = ({
     const { signal } = controller;
     let instance: FullPlayer | LightweightPlayer | undefined;
     const fetchSource = async () => {
-      const response = await fetch(src, { signal });
+      const response = await fetch(resolveAssetUrl(src).href, { signal });
       if (!response.ok) {
         throw new Error();
       }

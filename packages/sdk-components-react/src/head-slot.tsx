@@ -1,6 +1,6 @@
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import { forwardRef, type ElementRef, useContext, type ReactNode } from "react";
-import { HeadSlotContext } from "./head-slot-context";
+import { HeadSlotContext } from "./shared/head-slot-context";
 import { XmlNode } from "./xml-node";
 
 export const defaultTag = "head";

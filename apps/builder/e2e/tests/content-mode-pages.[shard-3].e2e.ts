@@ -66,7 +66,7 @@ test("Editor can create a styled page, edit allowed settings, and reload it in c
     });
     await waitForCanvasText({
       page,
-      text: "2026",
+      text: String(new Date().getUTCFullYear()),
     });
   };
 

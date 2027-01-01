@@ -12,7 +12,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { HeadSlotContext } from "./head-slot-context";
+import { HeadSlotContext } from "./shared/head-slot-context";
 import { XmlNode } from "./xml-node";
 
 export const defaultTag = "script";

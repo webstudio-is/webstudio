@@ -16,6 +16,7 @@ import type {
 } from "@rive-app/canvas";
 import { selectorIdAttribute } from "@webstudio-is/react-sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
+import { resolveAssetUrl } from "../shared/asset-url";
 import { applyRiveProperty, type PropertyState } from "./rive-progress";
 import {
   riveInputTypes,
@@ -323,7 +324,7 @@ const SourcePlayer = ({
               (runtime) => runtime.loadFullRiveFile
             )
           : import("./rive-player").then((runtime) => runtime.loadRiveFile),
-        fetch(src, { signal }),
+        fetch(resolveAssetUrl(src).href, { signal }),
       ]);
       if (!response.ok) {
         throw new Error();
