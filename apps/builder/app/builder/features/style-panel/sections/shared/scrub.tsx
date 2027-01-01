@@ -1,27 +1,35 @@
 import { useState, useEffect, useRef } from "react";
 import type { CssProperty, StyleValue, Unit } from "@webstudio-is/css-engine";
-import { numericScrubControl } from "@webstudio-is/design-system";
+import {
+  numericScrubControl,
+  type NumericScrubEvent,
+} from "@webstudio-is/design-system";
 import {
   getScrubMinimum,
   getScrubValue,
   unitSteps,
 } from "../../shared/scrub-utils";
 import { useModifierKeys } from "../../shared/modifier-keys";
-import type { StyleUpdateOptions } from "../../shared/use-style-data";
+import { useReadonly } from "../../shared/readonly";
+import {
+  createBatchUpdate,
+  type StyleUpdateOptions,
+} from "../../shared/use-style-data";
 
-type ScrubStatus<P extends string> = {
-  isActive: boolean;
+type ScrubValues<P extends CssProperty> = Partial<Record<P, StyleValue>>;
 
-  // Properties that should be affected on the next pointer move.
-  // We keep track of these properties even when scrub is not active.
-  properties: ReadonlyArray<P>;
-
-  // When scrub is active, this contains ephemeral values for all properties
-  // that have been affected during current scrub.
-  //
-  // Note that Object.keys(values) != properties above,
-  // because user can press and release modifier keys multiple times during scrub.
-  values: Partial<Record<P, StyleValue>>;
+export const publishScrubValues = <P extends CssProperty>(
+  values: ScrubValues<P>,
+  options: StyleUpdateOptions
+) => {
+  const batch = createBatchUpdate();
+  for (const property in values) {
+    const value = values[property];
+    if (value !== undefined) {
+      batch.setProperty(property)(value);
+    }
+  }
+  batch.publish(options);
 };
 
 type HoverTarget<P> = {
@@ -29,14 +37,6 @@ type HoverTarget<P> = {
   element: HTMLElement | SVGElement;
 };
 
-/**
- * Scrub hook for visual spacing diagram (box model UI)
- * - Works on any HTML/SVG element via hover target
- * - Supports multi-property editing with modifier keys (Shift/Alt)
- * - Has direction awareness (horizontal/vertical based on property)
- * - Returns status object with isActive, properties, and values
- * - Used in space.tsx for drag-to-adjust on the visual box model
- */
 export const useScrub = <P extends CssProperty>(props: {
   value?: StyleValue;
   target: HoverTarget<P> | undefined;
@@ -44,14 +44,12 @@ export const useScrub = <P extends CssProperty>(props: {
     property: P,
     modifiers: { shiftKey: boolean; altKey: boolean }
   ) => ReadonlyArray<P>;
-  onChange: (
-    values: Partial<Record<P, StyleValue>>,
-    options: StyleUpdateOptions
-  ) => void;
-}): ScrubStatus<P> => {
+  onChange: (values: ScrubValues<P>, options: StyleUpdateOptions) => void;
+}) => {
+  const readonly = useReadonly();
   // we want to hold on to the target while scrub is active even if hover changes
   const [activeTarget, setActiveTarget] = useState<HoverTarget<P>>();
-  const finalTarget = activeTarget ?? props.target;
+  const finalTarget = readonly ? undefined : (activeTarget ?? props.target);
 
   const modifiers = useModifierKeys();
 
@@ -60,26 +58,23 @@ export const useScrub = <P extends CssProperty>(props: {
       ? []
       : props.getModifiersGroup(finalTarget.property, modifiers);
 
-  const [values, setValues] = useState<Partial<Record<P, StyleValue>>>({});
+  // Keep all sides touched during this drag if modifier keys change.
+  const [values, setValues] = useState<ScrubValues<P>>({});
 
   // we need these in useEffect, but don't want as dependencies
   const nonDependencies = useRef({ props, values, properties });
   nonDependencies.current = { props, values, properties };
 
   useEffect(() => {
-    if (finalTarget === undefined) {
-      return;
-    }
-
-    // Don't activate scrub for keyword values
-    if (props.value?.type === "keyword") {
+    if (!finalTarget || props.value?.type === "keyword") {
       return;
     }
 
     const property = finalTarget.property;
     let unit: Unit = "px";
 
-    const handleChange = (event: { value: number }, isEphemeral: boolean) => {
+    const handleChange = (event: NumericScrubEvent) => {
+      const isEphemeral = event.type === "scrubbing";
       const { values, properties, props } = nonDependencies.current;
       const value = getScrubValue(property, unit, event.value);
       const nextValues = { ...values };
@@ -113,18 +108,10 @@ export const useScrub = <P extends CssProperty>(props: {
         unit = "px";
         return 0;
       },
-      onValueInput(event) {
-        handleChange(event, true);
-      },
-      onValueChange(event) {
-        handleChange(event, false);
-      },
+      onValueInput: handleChange,
+      onValueChange: handleChange,
       onStatusChange(status) {
-        setActiveTarget(
-          status === "scrubbing"
-            ? nonDependencies.current.props.target
-            : undefined
-        );
+        setActiveTarget(status === "scrubbing" ? finalTarget : undefined);
       },
     });
   }, [finalTarget, props.value?.type]);

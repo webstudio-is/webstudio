@@ -2,8 +2,8 @@ import { useRef, useState } from "react";
 import { cssVar, Grid, theme } from "@webstudio-is/design-system";
 import type { CssProperty, StyleValue } from "@webstudio-is/css-engine";
 import { useKeyboardNavigation } from "../shared/keyboard";
-import { createBatchUpdate, deleteProperty } from "../../shared/use-style-data";
-import { useScrub } from "../shared/scrub";
+import { deleteProperty } from "../../shared/use-style-data";
+import { publishScrubValues, useScrub } from "../shared/scrub";
 import { ValueText } from "../shared/value-text";
 import { useComputedStyleDecl, useComputedStyles } from "../../shared/model";
 import { useModifierKeys, type Modifiers } from "../../shared/modifier-keys";
@@ -78,24 +78,9 @@ export const InsetControl = () => {
 
   const scrubStatus = useScrub({
     value: styleValue?.usedValue,
-    target:
-      readonly || styleValue?.cascadedValue.type !== "unit"
-        ? undefined
-        : hoverTarget,
+    target: styleValue?.cascadedValue.type === "unit" ? hoverTarget : undefined,
     getModifiersGroup: getInsetModifiersGroup,
-    onChange: (values, options) => {
-      if (readonly) {
-        return;
-      }
-      const batch = createBatchUpdate();
-      for (const property of ["top", "right", "bottom", "left"] as const) {
-        const value = values[property];
-        if (value !== undefined) {
-          batch.setProperty(property)(value);
-        }
-      }
-      batch.publish(options);
-    },
+    onChange: publishScrubValues,
   });
 
   const [openProperty, setOpenProperty] = useState<InsetProperty>();
@@ -166,9 +151,7 @@ export const InsetControl = () => {
           ? undefined
           : (event) => {
               const property = hoverTarget?.property;
-              const styleValueSource = styles.find(
-                (styleDecl) => styleDecl.property === property
-              )?.source.name;
+              const styleValueSource = styleValue?.source.name;
               if (
                 event.altKey &&
                 property &&

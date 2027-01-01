@@ -2,6 +2,7 @@ import { createScrubPointer } from "~/shared/test-utils";
 import { createRoot } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { expect, test, vi } from "vitest";
+import { ReadonlyProvider } from "../../shared/readonly";
 import { useScrub } from "./scrub";
 
 test.each([
@@ -32,6 +33,18 @@ test.each([
       ? pointer("pointermove", 0, -distance)
       : pointer("pointermove", distance);
   try {
+    act(() =>
+      root.render(
+        <ReadonlyProvider value={true}>
+          <Harness />
+        </ReadonlyProvider>
+      )
+    );
+    pointer("pointerdown");
+    move(2);
+    move(12);
+    pointer("pointerup");
+    expect(onChange).not.toHaveBeenCalled();
     act(() => root.render(<Harness />));
     pointer("pointerdown");
     move(2);

@@ -3,7 +3,7 @@ import { useState, useRef } from "react";
 import type { CssProperty } from "@webstudio-is/css-engine";
 import { SpaceLayout } from "./layout";
 import { ValueText } from "../shared/value-text";
-import { useScrub } from "../shared/scrub";
+import { publishScrubValues, useScrub } from "../shared/scrub";
 import {
   spaceProperties,
   type HoverTarget,
@@ -164,24 +164,9 @@ export const Section = () => {
   );
   const scrubStatus = useScrub({
     value: styleValue?.usedValue,
-    target:
-      readonly || styleValue?.cascadedValue.type !== "unit"
-        ? undefined
-        : hoverTarget,
+    target: styleValue?.cascadedValue.type === "unit" ? hoverTarget : undefined,
     getModifiersGroup: getSpaceModifiersGroup,
-    onChange: (values, options) => {
-      if (readonly) {
-        return;
-      }
-      const batch = createBatchUpdate();
-      for (const property of spaceProperties) {
-        const value = values[property];
-        if (value !== undefined) {
-          batch.setProperty(property)(value);
-        }
-      }
-      batch.publish(options);
-    },
+    onChange: publishScrubValues,
   });
 
   const [openProperty, setOpenProperty] = useState<CssProperty>();
@@ -236,9 +221,7 @@ export const Section = () => {
           ref={layoutRef}
           onClick={(event) => {
             const property = hoverTarget?.property;
-            const styleValueSource = styles.find(
-              (styleDecl) => styleDecl.property === property
-            )?.source.name;
+            const styleValueSource = styleValue?.source.name;
 
             if (
               readonly === false &&
