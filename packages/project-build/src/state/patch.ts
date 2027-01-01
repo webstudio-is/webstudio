@@ -1,4 +1,10 @@
 import { applyPatches, produce, type Patch } from "immer";
+import type { ProjectSettings } from "../shared/project-settings";
+import {
+  fromProjectSettingsPatchState,
+  toProjectSettingsPatchState,
+  styleManagerPatchKey,
+} from "./style-manager-patches";
 import { enableImmerPatchPlugins } from "./immer";
 import type {
   BuilderPatch,
@@ -93,7 +99,7 @@ const setPathValue = (
     return;
   }
   if (Array.isArray(target)) {
-    const index = Number(segment);
+    const index = segment === "-" ? target.length : Number(segment);
     if (operation === "add") {
       target.splice(index, 0, value);
       return;
@@ -183,8 +189,18 @@ const assertReplacePatchTargetsExistingPath = (
 
 export const applyBuilderNamespacePatches = <State>(
   state: State,
-  patches: readonly Patch[]
+  patches: readonly Patch[],
+  namespace?: string
 ): State => {
+  if (
+    namespace === "projectSettings" &&
+    patches.some((patch) => patch.path[0] === styleManagerPatchKey)
+  ) {
+    const view = toProjectSettingsPatchState(state as ProjectSettings);
+    return fromProjectSettingsPatchState(
+      applyBuilderNamespacePatches(view, patches)
+    ) as State;
+  }
   return produce({ state }, (draft) => {
     for (const patch of patches) {
       assertReplacePatchTargetsExistingPath(draft.state, patch);
@@ -199,6 +215,21 @@ export const applyBuilderPatchPayloadMutable = (
 ) => {
   for (const change of payload) {
     const namespaceData = getNamespaceData(change.namespace);
+    if (
+      change.namespace === "projectSettings" &&
+      typeof namespaceData === "object" &&
+      namespaceData !== null &&
+      !Object.hasOwn(namespaceData, styleManagerPatchKey) &&
+      change.patches.some((patch) => patch.path[0] === styleManagerPatchKey)
+    ) {
+      const next = applyBuilderNamespacePatches(
+        namespaceData,
+        change.patches,
+        change.namespace
+      );
+      replaceTargetMutable(namespaceData, next);
+      continue;
+    }
     for (const patch of change.patches) {
       if (patch.path.length === 0) {
         if (patch.op === "remove") {
@@ -246,7 +277,11 @@ export const applyBuilderPatchTransactions = (
         throw new MissingBuilderStateNamespaceError(change.namespace);
       }
       (nextState as Record<string, unknown>)[change.namespace] =
-        applyBuilderNamespacePatches(namespaceState, change.patches);
+        applyBuilderNamespacePatches(
+          namespaceState,
+          change.patches,
+          change.namespace
+        );
       changedNamespaces.add(change.namespace);
     }
   }

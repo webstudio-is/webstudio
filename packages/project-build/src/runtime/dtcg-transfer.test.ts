@@ -146,7 +146,7 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
     });
   });
 
-  test("exports and reimports Resolver 2025.10 with independent modes, collections, variable groups, calc(), var() fallbacks, ordinary token CSS, and third-party extensions without loss", async () => {
+  test("exports and reimports Resolver 2025.10 with independent modes, collections, mixed property groups, calc(), var() fallbacks, ordinary token CSS, and third-party extensions without loss", async () => {
     const context = createTestContext();
     let state = createStyleManagerTestState();
 
@@ -267,7 +267,17 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
       })
     ).state;
 
-    // Overlapping collections + variable group
+    state = applyMutation(
+      state,
+      await executeBuilderRuntimeOperation({
+        id: "styleManager.setDeclaration",
+        state,
+        input: { styleSourceId: "token-btn", property: "--gap", value: "4px" },
+        context,
+      })
+    ).state;
+
+    // Overlapping collections and source-specific groups
     state = applyMutation(
       state,
       await executeBuilderRuntimeOperation({
@@ -300,6 +310,21 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
       })
     ).state;
 
+    const buttonProperties = ["padding-top", "--gap", "display"];
+    state = applyMutation(
+      state,
+      await executeBuilderRuntimeOperation({
+        id: "styleManager.createVariableGroup",
+        state,
+        input: {
+          styleSourceId: "token-btn",
+          name: "Layout",
+          variables: buttonProperties,
+        },
+        context,
+      })
+    ).state;
+
     // Export
     const exported = (await executeBuilderRuntimeOperation({
       id: "styleManager.exportDtcg",
@@ -326,6 +351,14 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
       WEBSTUDIO_DTCG_EXTENSION_KEY
     ] as Record<string, unknown>;
     expect(ext.version).toBe(WEBSTUDIO_DTCG_EXTENSION_VERSION);
+    expect(ext.variableGroups).toEqual([
+      {
+        styleSource: ROOT_INSTANCE_ID,
+        name: "Palette",
+        variables: ["--brand", "--accent"],
+      },
+      { styleSource: "button", name: "Layout", variables: buttonProperties },
+    ]);
 
     // Standard base set contains valid portable --brand & --accent (alias without fallback)
     const sets = doc.sets as {
@@ -387,11 +420,6 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
     );
     expect
       .soft(
-        nextState.projectSettings?.styleManager?.variableGroups[0].variables
-      )
-      .toEqual(["--brand", "--accent"]);
-    expect
-      .soft(
         nextState.styles?.has(
           getStyleDeclKey({
             styleSourceId: nextRootId,
@@ -428,9 +456,30 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
     expect(
       nextState.projectSettings?.styleManager?.collections.map((c) => c.name)
     ).toEqual(["Actions", "Core"]);
+    const button = Array.from(nextState.styleSources!.values()).find(
+      (source) => source.type === "token" && source.name === "button"
+    );
     expect(
-      nextState.projectSettings?.styleManager?.variableGroups.map((g) => g.name)
-    ).toEqual(["Palette"]);
+      Array.from(nextState.styles!.values())
+        .filter((decl) => decl.styleSourceId === button!.id)
+        .map((decl) => [decl.property, toValue(decl.value)])
+    ).toEqual([
+      ["display", "flex"],
+      ["paddingTop", "4px"],
+      ["--gap", "4px"],
+    ]);
+    expect(nextState.projectSettings?.styleManager?.groups).toMatchObject([
+      {
+        name: "Palette",
+        styleSourceId: ROOT_INSTANCE_ID,
+        properties: ["--brand", "--accent"],
+      },
+      {
+        name: "Layout",
+        styleSourceId: button!.id,
+        properties: buttonProperties,
+      },
+    ]);
     expect(
       nextState.projectSettings?.styleManager?.modes.map(
         (m) => `${m.name}=${m.value}`
@@ -550,6 +599,25 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
     const incoming = {
       accent: { $value: "{brand}" },
       brand: { $type: "color", $value: "#222222" },
+      $extensions: {
+        [WEBSTUDIO_DTCG_EXTENSION_KEY]: {
+          version: WEBSTUDIO_DTCG_EXTENSION_VERSION,
+          tokens: [
+            {
+              name: "badge",
+              declarations: [{ property: "--brand", cssValue: "red" }],
+            },
+          ],
+          variableGroups: [
+            {
+              name: "Palette",
+              styleSource: ROOT_INSTANCE_ID,
+              variables: ["--brand"],
+            },
+            { name: "Palette", styleSource: "badge", variables: ["--brand"] },
+          ],
+        },
+      },
     };
 
     expect(() =>
@@ -602,5 +670,10 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
       })
     );
     expect(toValue(accent!.value)).toBe("var(--brand-1)");
+    expect(
+      renamed.state.projectSettings?.styleManager?.groups.map(
+        (group) => group.properties
+      )
+    ).toEqual([["--brand-1"], ["--brand"]]);
   });
 });

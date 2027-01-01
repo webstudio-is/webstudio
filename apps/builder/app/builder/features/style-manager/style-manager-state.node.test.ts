@@ -270,7 +270,7 @@ describe("Style Manager condition cascade and source cues", () => {
       compiler: {},
       styleManager: {
         collections: [],
-        variableGroups: [],
+        groups: [],
         modes,
         siteModeIds: [],
       },
@@ -408,7 +408,7 @@ test("select all follows expanded sections, mixed groups and search results", ()
           id: "g",
           name: "Brand",
           styleSourceId: "card",
-          variables: ["--brand", "color"],
+          properties: ["--brand", "color"],
         },
       ],
       collapsedGroups: new Set(groupOpen ? [] : ["g"]),

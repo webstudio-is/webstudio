@@ -169,12 +169,12 @@ export const Sidebar = ({
         compiler: {},
         styleManager: {
           collections: [{ id: "brand", name: "Brand", tokenIds: ["ink"] }],
-          variableGroups: [
+          groups: [
             {
               id: "shape",
               name: "Shape",
               styleSourceId: ROOT_INSTANCE_ID,
-              variables: ["border-bottom-right-radius", "--corner"],
+              properties: ["border-bottom-right-radius", "--corner"],
             },
           ],
           modes: [],

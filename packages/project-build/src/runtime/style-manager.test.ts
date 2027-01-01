@@ -6,6 +6,7 @@ import {
 } from "@webstudio-is/sdk";
 import { applyBuilderPatchTransactions } from "../state/patch";
 import type { BuilderState } from "../state/builder-state";
+import { getStyleManager } from "./style-manager";
 import { executeBuilderRuntimeOperation } from "./registry";
 import { createStyleManagerTestState } from "./style-manager.test-helpers";
 
@@ -83,7 +84,7 @@ describe("styleManager runtime operations and MCP parity", () => {
       state.projectSettings!.styleManager = {
         modes: [{ id: "dark", name: "theme", value: "dark" }],
         collections: [],
-        variableGroups: [],
+        groups: [],
         siteModeIds: [],
       };
       const update = {
@@ -250,6 +251,11 @@ describe("styleManager runtime operations and MCP parity", () => {
       })
     );
     state = grp1.state;
+    expect(grp1.result.group).toMatchObject({
+      variables: ["--bg", "--fg", "background-color"],
+    });
+    expect(grp1.result.group).not.toHaveProperty("properties");
+    expect(getStyleManager(state).variableGroups).toEqual([grp1.result.group]);
 
     // Creating a second group listing --fg moves --fg out of Surface automatically
     const grp2 = applyMutation(
@@ -267,13 +273,13 @@ describe("styleManager runtime operations and MCP parity", () => {
     );
     state = grp2.state;
 
-    const groups = state.projectSettings?.styleManager?.variableGroups ?? [];
-    expect(groups.find((g) => g.id === grp1.result.groupId)?.variables).toEqual(
-      ["--bg"]
-    );
-    expect(groups.find((g) => g.id === grp2.result.groupId)?.variables).toEqual(
-      ["--fg", "background-color"]
-    );
+    const groups = state.projectSettings?.styleManager?.groups ?? [];
+    expect(
+      groups.find((g) => g.id === grp1.result.groupId)?.properties
+    ).toEqual(["--bg"]);
+    expect(
+      groups.find((g) => g.id === grp2.result.groupId)?.properties
+    ).toEqual(["--fg", "background-color"]);
 
     // Deleting group leaves variables ungrouped without deleting style declarations
     const removed = applyMutation(
@@ -286,7 +292,7 @@ describe("styleManager runtime operations and MCP parity", () => {
       })
     );
     state = removed.state;
-    expect(state.projectSettings?.styleManager?.variableGroups).toHaveLength(1);
+    expect(state.projectSettings?.styleManager?.groups).toHaveLength(1);
   });
 
   test("keeps groups and collections in sync with ordinary Builder operations", async () => {
@@ -298,12 +304,12 @@ describe("styleManager runtime operations and MCP parity", () => {
         collections: [
           { id: "c", name: "Cards", tokenIds: ["token-card", "token-btn"] },
         ],
-        variableGroups: [
+        groups: [
           {
             id: "g",
             name: "Card",
             styleSourceId: "token-card",
-            variables: ["--size", "height"],
+            properties: ["--size", "height"],
           },
         ],
         modes: [],
@@ -333,7 +339,7 @@ describe("styleManager runtime operations and MCP parity", () => {
       })
     ).state;
     expect
-      .soft(state.projectSettings?.styleManager?.variableGroups[0].variables)
+      .soft(state.projectSettings?.styleManager?.groups[0].properties)
       .toEqual(["--card-size", "height"]);
     state = applyMutation(
       state,
@@ -345,7 +351,7 @@ describe("styleManager runtime operations and MCP parity", () => {
       })
     ).state;
     expect
-      .soft(state.projectSettings?.styleManager?.variableGroups[0].variables)
+      .soft(state.projectSettings?.styleManager?.groups[0].properties)
       .toEqual(["height"]);
     state = applyMutation(
       state,
@@ -356,9 +362,7 @@ describe("styleManager runtime operations and MCP parity", () => {
         input: { styleSourceIds: ["token-card"] },
       })
     ).state;
-    expect
-      .soft(state.projectSettings?.styleManager?.variableGroups)
-      .toEqual([]);
+    expect.soft(state.projectSettings?.styleManager?.groups).toEqual([]);
     expect(
       state.projectSettings?.styleManager?.collections[0].tokenIds
     ).toEqual(["token-btn"]);

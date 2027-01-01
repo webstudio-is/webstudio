@@ -16,7 +16,7 @@ export const STYLE_MANAGER_COPY = {
     token: "New token",
     collection: "New collection",
     cssVariable: "New CSS variable",
-    variableGroup: "New group",
+    group: "New group",
     mode: "New mode",
   },
   add: {

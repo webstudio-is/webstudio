@@ -5,7 +5,7 @@ import {
 } from "../mode-runtime";
 
 export const styleManagerCollectionId = z.string().min(1);
-export const styleManagerVariableGroupId = z.string().min(1);
+export const styleManagerGroupId = z.string().min(1);
 export const styleManagerModeId = z.string().min(1);
 
 export const styleManagerCollection = z.object({
@@ -16,12 +16,12 @@ export const styleManagerCollection = z.object({
 
 export type StyleManagerCollection = z.infer<typeof styleManagerCollection>;
 
-export const styleManagerVariableGroup = z.object({
-  id: styleManagerVariableGroupId,
+export const styleManagerGroup = z.object({
+  id: styleManagerGroupId,
   name: z.string().trim().min(1),
   styleSourceId: z.string().min(1),
   // Group members use CSS spelling for both ordinary and custom properties.
-  variables: z.array(
+  properties: z.array(
     z
       .string()
       .trim()
@@ -30,9 +30,7 @@ export const styleManagerVariableGroup = z.object({
   ),
 });
 
-export type StyleManagerVariableGroup = z.infer<
-  typeof styleManagerVariableGroup
->;
+export type StyleManagerGroup = z.infer<typeof styleManagerGroup>;
 
 export const styleManagerMode = z.object({
   id: styleManagerModeId,
@@ -45,7 +43,7 @@ export type StyleManagerMode = z.infer<typeof styleManagerMode>;
 export const styleManagerSettings = z
   .object({
     collections: z.array(styleManagerCollection).default([]),
-    variableGroups: z.array(styleManagerVariableGroup).default([]),
+    groups: z.array(styleManagerGroup).default([]),
     modes: z.array(styleManagerMode).default([]),
     siteModeIds: z.array(styleManagerModeId).default([]),
   })
@@ -74,12 +72,12 @@ export const styleManagerSettings = z
 
     const groupIds = new Set<string>();
     const groupNamesBySource = new Map<string, Set<string>>();
-    const variablesBySource = new Map<string, Set<string>>();
-    for (const [index, group] of data.variableGroups.entries()) {
+    const propertiesBySource = new Map<string, Set<string>>();
+    for (const [index, group] of data.groups.entries()) {
       if (groupIds.has(group.id)) {
         context.addIssue({
           code: "custom",
-          path: ["variableGroups", index, "id"],
+          path: ["groups", index, "id"],
           message: "Duplicate variable group id",
         });
       }
@@ -93,22 +91,22 @@ export const styleManagerSettings = z
       if (sourceNames.has(normalizedName)) {
         context.addIssue({
           code: "custom",
-          path: ["variableGroups", index, "name"],
+          path: ["groups", index, "name"],
           message: "Duplicate variable group name in style source",
         });
       }
       sourceNames.add(normalizedName);
 
-      let sourceVars = variablesBySource.get(group.styleSourceId);
+      let sourceVars = propertiesBySource.get(group.styleSourceId);
       if (sourceVars === undefined) {
         sourceVars = new Set();
-        variablesBySource.set(group.styleSourceId, sourceVars);
+        propertiesBySource.set(group.styleSourceId, sourceVars);
       }
-      for (const [varIndex, variable] of group.variables.entries()) {
+      for (const [varIndex, variable] of group.properties.entries()) {
         if (sourceVars.has(variable)) {
           context.addIssue({
             code: "custom",
-            path: ["variableGroups", index, "variables", varIndex],
+            path: ["groups", index, "properties", varIndex],
             message: `Variable ${variable} is assigned to multiple groups in the same style source`,
           });
         }
@@ -187,7 +185,7 @@ export type StyleManagerSettings = z.infer<typeof styleManagerSettings>;
 
 export const createEmptyStyleManagerSettings = (): StyleManagerSettings => ({
   collections: [],
-  variableGroups: [],
+  groups: [],
   modes: [],
   siteModeIds: [],
 });

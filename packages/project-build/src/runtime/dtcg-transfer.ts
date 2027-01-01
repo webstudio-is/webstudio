@@ -1110,9 +1110,9 @@ export const exportStyleManagerDtcg = (
           })),
         }
       : {}),
-    ...(settings.variableGroups.length > 0
+    ...(settings.groups.length > 0
       ? {
-          variableGroups: settings.variableGroups
+          variableGroups: settings.groups
             .filter(
               (group) =>
                 group.styleSourceId === ROOT_INSTANCE_ID ||
@@ -1125,7 +1125,7 @@ export const exportStyleManagerDtcg = (
                   : (tokensById.get(group.styleSourceId)?.name ??
                     group.styleSourceId),
               name: group.name,
-              variables: group.variables,
+              variables: group.properties,
             })),
         }
       : {}),
@@ -2208,14 +2208,13 @@ export const importStyleManagerDtcg = (
   let importedVariables = 0;
   let skippedCount = 0;
 
+  const getRenamedProperty = (styleSourceId: string, property: string) =>
+    styleSourceId === ROOT_INSTANCE_ID ? varNameMap.get(property) : undefined;
   const writeDeclaration = (
     styleSourceId: string,
     decl: WebstudioExtensionDeclaration
   ) => {
-    const renamed =
-      styleSourceId === ROOT_INSTANCE_ID
-        ? varNameMap.get(decl.property)
-        : undefined;
+    const renamed = getRenamedProperty(styleSourceId, decl.property);
     accumulator.stage(
       setStyleManagerDeclaration(
         accumulator.state,
@@ -2351,9 +2350,11 @@ export const importStyleManagerDtcg = (
     if (targetSourceId === undefined) {
       continue;
     }
-    const mappedVars = extGroup.variables.map((v) => varNameMap.get(v) ?? v);
+    const properties = extGroup.variables.map(
+      (property) => getRenamedProperty(targetSourceId, property) ?? property
+    );
     const currentSettings = getStyleManagerSettings(accumulator.state);
-    const existingGroup = currentSettings.variableGroups.find(
+    const existingGroup = currentSettings.groups.find(
       (g) =>
         g.styleSourceId === targetSourceId &&
         g.name.toLowerCase() === extGroup.name.toLowerCase()
@@ -2362,7 +2363,7 @@ export const importStyleManagerDtcg = (
       accumulator.stage(
         updateVariableGroup(accumulator.state, {
           groupId: existingGroup.id,
-          addVariables: mappedVars,
+          addVariables: properties,
         })
       );
     } else {
@@ -2372,7 +2373,7 @@ export const importStyleManagerDtcg = (
           {
             styleSourceId: targetSourceId,
             name: extGroup.name,
-            variables: mappedVars,
+            variables: properties,
           },
           context
         )

@@ -136,10 +136,44 @@ export const createSyncChangesFromBuilderPatchPayload = ({
     namespace: change.namespace,
     patches: change.patches.map(cloneBuilderPatch),
   }));
-  const [, , revisePatches] = produceWithPatches(data, (draft) => {
+  const patchData = data.projectSettings
+    ? {
+        ...data,
+        projectSettings: builderStatePatch.toProjectSettingsPatchState(
+          data.projectSettings
+        ),
+      }
+    : data;
+  const [nextData, , revisePatches] = produceWithPatches(patchData, (draft) => {
     applyBuilderPatchPayloadMutable(draft, payloadForReversePatches);
   });
-  return createSyncChangesFromBuilderPatches({ payload, revisePatches });
+  const changes = createSyncChangesFromBuilderPatches({
+    payload,
+    revisePatches,
+  });
+  const settingsChange = changes.find(
+    (change) => change.namespace === "projectSettings"
+  );
+  if (
+    settingsChange &&
+    nextData.projectSettings &&
+    settingsChange.patches.some(
+      (patch) => patch.path[0] === builderStatePatch.styleManagerPatchKey
+    )
+  ) {
+    const reverse: BuilderPatch[] = [];
+    builderStatePatch.fromProjectSettingsPatchState(
+      nextData.projectSettings,
+      reverse
+    );
+    settingsChange.revisePatches = [
+      ...settingsChange.revisePatches.filter(
+        (patch) => patch.path[0] !== builderStatePatch.styleManagerPatchKey
+      ),
+      ...reverse,
+    ];
+  }
+  return changes;
 };
 
 export const createTransactionFromBuilderPatchPayload = ({

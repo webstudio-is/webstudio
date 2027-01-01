@@ -30,20 +30,21 @@ import {
   isSafeModeAttributeValue,
   parseStyleManagerSettings,
   styleDeclDtcgMeta,
-  styleManagerVariableGroup,
+  styleManagerGroup,
   type CssVariableType,
   type StyleDecl,
   type StyleDeclDtcgMeta,
   type StyleManagerCollection,
   type StyleManagerMode,
   type StyleManagerSettings,
-  type StyleManagerVariableGroup,
+  type StyleManagerGroup,
 } from "@webstudio-is/sdk";
 import {
   compactBuilderPatchPayload,
   type BuilderPatch,
   type BuilderPatchChange,
 } from "../contracts/patch";
+import { createStyleManagerPatches } from "../state/style-manager-patches";
 import type { BuilderState } from "../state/builder-state";
 import type { BuilderRuntimeContext } from "./context";
 import { throwBuilderRuntimeError } from "./errors";
@@ -231,6 +232,12 @@ export const inferCssVariableTypeFromValue = ({
   }
 };
 
+// The public command response keeps its original membership field.
+const toRuntimeGroup = ({ properties, ...group }: StyleManagerGroup) => ({
+  ...group,
+  variables: properties,
+});
+
 export const getStyleManagerSettings = (
   state: Pick<BuilderState, "projectSettings">
 ): StyleManagerSettings => {
@@ -244,22 +251,17 @@ export const getStyleManagerSettings = (
 };
 
 const createStyleManagerSettingsPatch = (
-  state: Pick<BuilderState, "projectSettings">,
-  next: StyleManagerSettings
-): BuilderPatchChange => {
-  const validated = parseStyleManagerSettings(next);
-  const hadExisting = state.projectSettings?.styleManager !== undefined;
-  return {
-    namespace: "projectSettings",
-    patches: [
-      {
-        op: hadExisting ? "replace" : "add",
-        path: ["styleManager"],
-        value: validated,
-      },
-    ],
-  };
-};
+  previous: StyleManagerSettings,
+  next: StyleManagerSettings,
+  movedGroupId?: string
+): BuilderPatchChange => ({
+  namespace: "projectSettings",
+  patches: createStyleManagerPatches(
+    previous,
+    parseStyleManagerSettings(next),
+    movedGroupId
+  ),
+});
 
 const dedupeStrings = (values: readonly string[]): string[] =>
   Array.from(new Set(values));
@@ -464,7 +466,7 @@ export const getStyleManager = (
       ...collection,
       tokenIds: collection.tokenIds.filter((id) => existingTokenIds.has(id)),
     })),
-    variableGroups: settings.variableGroups,
+    variableGroups: settings.groups.map(toRuntimeGroup),
     modes: settings.modes.map((mode, order) => ({
       ...mode,
       attribute: deriveModeAttributeName(mode.name) ?? `data-${mode.name}`,
@@ -516,7 +518,7 @@ export const createStyleCollection = (
     collections: [...settings.collections, collection],
   };
   return createRuntimeMutation({
-    payload: [createStyleManagerSettingsPatch(state, next)],
+    payload: [createStyleManagerSettingsPatch(settings, next)],
     result: { collectionId: collection.id, collection },
     invalidatesNamespaces: ["projectSettings"],
   });
@@ -579,7 +581,7 @@ export const updateStyleCollection = (
   collections[index] = updated;
   return createRuntimeMutation({
     payload: [
-      createStyleManagerSettingsPatch(state, { ...settings, collections }),
+      createStyleManagerSettingsPatch(settings, { ...settings, collections }),
     ],
     result: { collectionId: updated.id, collection: updated },
     invalidatesNamespaces: ["projectSettings"],
@@ -609,7 +611,7 @@ export const deleteStyleCollection = (
   );
   return createRuntimeMutation({
     payload: [
-      createStyleManagerSettingsPatch(state, { ...settings, collections }),
+      createStyleManagerSettingsPatch(settings, { ...settings, collections }),
     ],
     result: { collectionId: input.collectionId },
     invalidatesNamespaces: ["projectSettings"],
@@ -629,7 +631,7 @@ const customPropertyNameSchema = z
 export const variableGroupCreateInput = z.object({
   styleSourceId: z.string().min(1),
   name: z.string().trim().min(1),
-  variables: styleManagerVariableGroup.shape.variables.default([]),
+  variables: styleManagerGroup.shape.properties.default([]),
 });
 
 export const createVariableGroup = (
@@ -642,7 +644,7 @@ export const createVariableGroup = (
   const name = input.name.trim();
   const normalized = name.toLowerCase();
   if (
-    settings.variableGroups.some(
+    settings.groups.some(
       (group) =>
         group.styleSourceId === input.styleSourceId &&
         group.name.trim().toLowerCase() === normalized
@@ -656,30 +658,30 @@ export const createVariableGroup = (
   const variables = dedupeStrings(input.variables);
   const assignedSet = new Set(variables);
   // Move listed variables out of any previous group in the same style source
-  const cleanedGroups = settings.variableGroups.map((group) =>
+  const cleanedGroups = settings.groups.map((group) =>
     group.styleSourceId === input.styleSourceId
       ? {
           ...group,
-          variables: group.variables.filter(
+          properties: group.properties.filter(
             (v) => assignedSet.has(v) === false
           ),
         }
       : group
   );
-  const group: StyleManagerVariableGroup = {
+  const group: StyleManagerGroup = {
     id: context.createId(),
     styleSourceId: input.styleSourceId,
     name,
-    variables,
+    properties: variables,
   };
   return createRuntimeMutation({
     payload: [
-      createStyleManagerSettingsPatch(state, {
+      createStyleManagerSettingsPatch(settings, {
         ...settings,
-        variableGroups: [...cleanedGroups, group],
+        groups: [...cleanedGroups, group],
       }),
     ],
-    result: { groupId: group.id, group },
+    result: { groupId: group.id, group: toRuntimeGroup(group) },
     invalidatesNamespaces: ["projectSettings"],
   });
 };
@@ -687,9 +689,9 @@ export const createVariableGroup = (
 export const variableGroupUpdateInput = z.object({
   groupId: z.string().min(1),
   name: z.string().trim().min(1).optional(),
-  variables: styleManagerVariableGroup.shape.variables.optional(),
-  addVariables: styleManagerVariableGroup.shape.variables.optional(),
-  removeVariables: styleManagerVariableGroup.shape.variables.optional(),
+  variables: styleManagerGroup.shape.properties.optional(),
+  addVariables: styleManagerGroup.shape.properties.optional(),
+  removeVariables: styleManagerGroup.shape.properties.optional(),
   index: z.number().int().min(0).optional(),
 });
 
@@ -698,7 +700,7 @@ export const updateVariableGroup = (
   input: z.infer<typeof variableGroupUpdateInput>
 ) => {
   const settings = getStyleManagerSettings(state);
-  const currentIndex = settings.variableGroups.findIndex(
+  const currentIndex = settings.groups.findIndex(
     (item) => item.id === input.groupId
   );
   if (currentIndex === -1) {
@@ -707,11 +709,11 @@ export const updateVariableGroup = (
       `Variable group "${input.groupId}" not found`
     );
   }
-  const current = settings.variableGroups[currentIndex];
+  const current = settings.groups[currentIndex];
   const nextName = input.name?.trim() ?? current.name;
   const normalized = nextName.toLowerCase();
   if (
-    settings.variableGroups.some(
+    settings.groups.some(
       (item, idx) =>
         idx !== currentIndex &&
         item.styleSourceId === current.styleSourceId &&
@@ -726,7 +728,7 @@ export const updateVariableGroup = (
   let nextVariables =
     input.variables !== undefined
       ? dedupeStrings(input.variables)
-      : [...current.variables];
+      : [...current.properties];
   if (input.addVariables !== undefined && input.addVariables.length > 0) {
     nextVariables = dedupeStrings([...nextVariables, ...input.addVariables]);
   }
@@ -735,19 +737,21 @@ export const updateVariableGroup = (
     nextVariables = nextVariables.filter((v) => removed.has(v) === false);
   }
   const assignedSet = new Set(nextVariables);
-  const updatedGroup: StyleManagerVariableGroup = {
+  const updatedGroup: StyleManagerGroup = {
     ...current,
     name: nextName,
-    variables: nextVariables,
+    properties: nextVariables,
   };
-  let nextGroups = settings.variableGroups.map((group, idx) => {
+  let nextGroups = settings.groups.map((group, idx) => {
     if (idx === currentIndex) {
       return updatedGroup;
     }
     if (group.styleSourceId === current.styleSourceId) {
       return {
         ...group,
-        variables: group.variables.filter((v) => assignedSet.has(v) === false),
+        properties: group.properties.filter(
+          (v) => assignedSet.has(v) === false
+        ),
       };
     }
     return group;
@@ -766,12 +770,16 @@ export const updateVariableGroup = (
   }
   return createRuntimeMutation({
     payload: [
-      createStyleManagerSettingsPatch(state, {
-        ...settings,
-        variableGroups: nextGroups,
-      }),
+      createStyleManagerSettingsPatch(
+        settings,
+        {
+          ...settings,
+          groups: nextGroups,
+        },
+        input.index === undefined ? undefined : input.groupId
+      ),
     ],
-    result: { groupId: updatedGroup.id, group: updatedGroup },
+    result: { groupId: updatedGroup.id, group: toRuntimeGroup(updatedGroup) },
     invalidatesNamespaces: ["projectSettings"],
   });
 };
@@ -785,21 +793,17 @@ export const deleteVariableGroup = (
   input: z.infer<typeof variableGroupDeleteInput>
 ) => {
   const settings = getStyleManagerSettings(state);
-  const exists = settings.variableGroups.some(
-    (item) => item.id === input.groupId
-  );
+  const exists = settings.groups.some((item) => item.id === input.groupId);
   if (exists === false) {
     return throwBuilderRuntimeError(
       "NOT_FOUND",
       `Variable group "${input.groupId}" not found`
     );
   }
-  const variableGroups = settings.variableGroups.filter(
-    (item) => item.id !== input.groupId
-  );
+  const groups = settings.groups.filter((item) => item.id !== input.groupId);
   return createRuntimeMutation({
     payload: [
-      createStyleManagerSettingsPatch(state, { ...settings, variableGroups }),
+      createStyleManagerSettingsPatch(settings, { ...settings, groups }),
     ],
     result: { groupId: input.groupId },
     invalidatesNamespaces: ["projectSettings"],
@@ -861,7 +865,9 @@ export const createStyleMode = (
     modes.push(mode);
   }
   return createRuntimeMutation({
-    payload: [createStyleManagerSettingsPatch(state, { ...settings, modes })],
+    payload: [
+      createStyleManagerSettingsPatch(settings, { ...settings, modes }),
+    ],
     result: { modeId: mode.id, mode, attribute },
     invalidatesNamespaces: ["projectSettings"],
   });
@@ -1054,7 +1060,7 @@ export const updateStyleMode = (
   }
 
   const payload = compactBuilderPatchPayload([
-    createStyleManagerSettingsPatch(state, {
+    createStyleManagerSettingsPatch(settings, {
       ...settings,
       modes: nextModes,
     }),
@@ -1127,7 +1133,7 @@ export const deleteStyleMode = (
     siteModeIds: settings.siteModeIds.filter((id) => id !== input.modeId),
   };
   const payload = compactBuilderPatchPayload([
-    createStyleManagerSettingsPatch(state, nextSettings),
+    createStyleManagerSettingsPatch(settings, nextSettings),
     { namespace: "styles", patches: stylePatches },
     { namespace: "props", patches: propPatches },
   ]);
@@ -1159,7 +1165,7 @@ export const setSiteModes = (
   const nextSiteModeIds = validated ?? [];
   return createRuntimeMutation({
     payload: [
-      createStyleManagerSettingsPatch(state, {
+      createStyleManagerSettingsPatch(settings, {
         ...settings,
         siteModeIds: nextSiteModeIds,
       }),
@@ -1471,12 +1477,12 @@ export const deleteStyleManagerDeclarations = (
     active.add(hyphenateProperty(decl.property as string));
   }
   let groupsChanged = false;
-  const nextVariableGroups = settings.variableGroups.map((group) => {
+  const nextVariableGroups = settings.groups.map((group) => {
     const active = activeBySource.get(group.styleSourceId);
-    const filtered = group.variables.filter((v) => active?.has(v) === true);
-    if (filtered.length !== group.variables.length) {
+    const filtered = group.properties.filter((v) => active?.has(v) === true);
+    if (filtered.length !== group.properties.length) {
       groupsChanged = true;
-      return { ...group, variables: filtered };
+      return { ...group, properties: filtered };
     }
     return group;
   });
@@ -1485,9 +1491,9 @@ export const deleteStyleManagerDeclarations = (
     { namespace: "styles", patches: stylePatches },
     ...(groupsChanged
       ? [
-          createStyleManagerSettingsPatch(state, {
+          createStyleManagerSettingsPatch(settings, {
             ...settings,
-            variableGroups: nextVariableGroups,
+            groups: nextVariableGroups,
           }),
         ]
       : []),
@@ -1588,10 +1594,10 @@ export const syncStyleManagerMembership = <
     renamedVariable?: { oldName: string; newName: string };
   }
 ) => {
-  const current = state.projectSettings?.styleManager;
-  if (current === undefined || mutation.noop) {
+  if (state.projectSettings?.styleManager === undefined || mutation.noop) {
     return mutation;
   }
+  const current = getStyleManagerSettings(state);
   const deletedTokenSet = new Set(deletedTokenIds);
   const deletedVarSet = new Set(deletedVariables);
   let changed = false;
@@ -1607,7 +1613,7 @@ export const syncStyleManagerMembership = <
     return collection;
   });
 
-  const variableGroups = current.variableGroups
+  const groups = current.groups
     .filter((group) => {
       if (deletedTokenSet.has(group.styleSourceId)) {
         changed = true;
@@ -1616,7 +1622,7 @@ export const syncStyleManagerMembership = <
       return true;
     })
     .map((group) => {
-      let vars = group.variables.filter((v) => deletedVarSet.has(v) === false);
+      let vars = group.properties.filter((v) => deletedVarSet.has(v) === false);
       if (renamedVariable !== undefined) {
         vars = vars.map((v) =>
           v === renamedVariable.oldName ? renamedVariable.newName : v
@@ -1624,11 +1630,11 @@ export const syncStyleManagerMembership = <
       }
       vars = dedupeStrings(vars);
       if (
-        vars.length !== group.variables.length ||
-        vars.some((v, idx) => v !== group.variables[idx])
+        vars.length !== group.properties.length ||
+        vars.some((v, idx) => v !== group.properties[idx])
       ) {
         changed = true;
-        return { ...group, variables: vars };
+        return { ...group, properties: vars };
       }
       return group;
     });
@@ -1639,10 +1645,10 @@ export const syncStyleManagerMembership = <
   return createRuntimeMutation({
     payload: [
       ...mutation.payload,
-      createStyleManagerSettingsPatch(state, {
+      createStyleManagerSettingsPatch(current, {
         ...current,
         collections,
-        variableGroups,
+        groups,
       }),
     ],
     result: mutation.result,

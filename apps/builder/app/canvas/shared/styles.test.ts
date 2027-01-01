@@ -143,7 +143,7 @@ describe("renderStateStyles", () => {
         styleManager: {
           modes: [{ id: "dark", name: "theme", value: "dark" }],
           collections: [],
-          variableGroups: [],
+          groups: [],
           siteModeIds: [],
         },
       });

@@ -1,3 +1,7 @@
+import {
+  fromProjectSettingsPatchState,
+  toProjectSettingsPatchState,
+} from "@webstudio-is/project-build/state";
 import { pageCopyGuards } from "./page-copy-guards";
 import { Store, type Change } from "immerhin";
 import { enableMapSet, setAutoFreeze } from "immer";
@@ -115,6 +119,16 @@ export const subscribeServerSyncReverts = (
   return () => serverSyncRevertListeners.delete(listener);
 };
 
+const projectSettingsSyncContainer = {
+  get(): ReturnType<typeof $projectSettings.get> {
+    const settings = $projectSettings.get();
+    return settings && toProjectSettingsPatchState(settings);
+  },
+  set(value: ReturnType<typeof $projectSettings.get>) {
+    $projectSettings.set(value && fromProjectSettingsPatchState(value));
+  },
+};
+
 const serverSyncStores = {
   pages: $pages,
   breakpoints: $breakpoints,
@@ -127,7 +141,7 @@ const serverSyncStores = {
   resources: $resources,
   assets: $assets,
   assetFolders: $assetFolders,
-  projectSettings: $projectSettings,
+  projectSettings: projectSettingsSyncContainer,
   marketplaceProduct: $marketplaceProduct,
 } as const;
 

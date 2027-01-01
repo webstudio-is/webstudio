@@ -109,7 +109,7 @@ const applyBuildNamespacePatches = <State>(
   patches: Parameters<typeof applyBuilderNamespacePatches>[1]
 ) => {
   try {
-    return applyBuilderNamespacePatches(state, patches);
+    return applyBuilderNamespacePatches(state, patches, namespace);
   } catch (error) {
     throw new Error(
       `Cannot apply "${namespace}" patches: ${

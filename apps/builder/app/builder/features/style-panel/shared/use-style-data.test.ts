@@ -194,7 +194,7 @@ describe("use-style-data", () => {
       styleManager: {
         modes: [{ id: "dark", name: "theme", value: "dark" }],
         collections: [],
-        variableGroups: [],
+        groups: [],
         siteModeIds: [],
       },
     });

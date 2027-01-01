@@ -19,7 +19,7 @@ import {
   type Pages,
   type StyleDecl,
   type StyleManagerMode,
-  type StyleManagerVariableGroup,
+  type StyleManagerGroup,
   type StyleSourceSelections,
   type StyleSources,
   type Styles,
@@ -452,7 +452,7 @@ export const getDeclarationSections = ({
   collapsedGroups,
 }: {
   entries: ReturnType<typeof resolveStyleSourceEntries>;
-  groups: readonly StyleManagerVariableGroup[];
+  groups: readonly StyleManagerGroup[];
   draftGroupId?: string;
   query: string;
   collapsedGroups: ReadonlySet<string>;
@@ -472,7 +472,7 @@ export const getDeclarationSections = ({
   const sections = groups
     .map((group) => {
       const groupEntries: ResolvedStyleManagerEntry[] = [];
-      for (const property of group.variables) {
+      for (const property of group.properties) {
         const entry = ungrouped.get(property);
         if (entry) {
           groupEntries.push(entry);

@@ -1,4 +1,9 @@
 import { describe, expect, test } from "vitest";
+import {
+  ROOT_INSTANCE_ID,
+  createEmptyStyleManagerSettings,
+} from "@webstudio-is/sdk";
+import type { ProjectSettings } from "@webstudio-is/project-build";
 import type { Asset, Prop, Instance, StyleDecl } from "@webstudio-is/sdk";
 import { migrateCodeTextContentMutable } from "@webstudio-is/project-migrations";
 import type { Database } from "@webstudio-is/postgrest/index.server";
@@ -16,7 +21,14 @@ import {
   parsePages,
   parseData,
 } from "@webstudio-is/project-build/persistence";
-import { updateSelectedStyleDeclarations } from "@webstudio-is/project-build/runtime";
+import {
+  createRuntimeMutationAccumulator,
+  createStyleCollection,
+  createVariableGroup,
+  deleteVariableGroup,
+  updateVariableGroup,
+  updateSelectedStyleDeclarations,
+} from "@webstudio-is/project-build/runtime";
 import {
   patchBuild,
   patchLoadedBuild,
@@ -1438,6 +1450,140 @@ describe("patchBuild", () => {
         },
       ]);
     }
+  });
+
+  test("saves independent Style Manager edits from the same snapshot", async () => {
+    const initial: ProjectSettings = {
+      meta: { siteName: "Site" },
+      compiler: {},
+    };
+    const persist = async (
+      settings: ProjectSettings,
+      mutations: { payload: BuildPatchTransaction["payload"] }[]
+    ) => {
+      const result = await createBuildPatchUpdate({
+        loadAssets: async () => ({ assets: [], changedAssetIds: new Set() }),
+        build: { ...buildRow, projectSettings: JSON.stringify(settings) },
+        clientVersion: buildRow.version,
+        transactions: mutations.map(({ payload }, index) =>
+          transaction({ id: String(index), payload })
+        ),
+      });
+      if (result.status !== "ok" || !result.update?.projectSettings) {
+        throw Error("Expected settings to be saved");
+      }
+      return JSON.parse(result.update.projectSettings) as ProjectSettings;
+    };
+    const state = { projectSettings: initial, styleSources: new Map() };
+    const group = (name: string) =>
+      createVariableGroup(
+        state,
+        {
+          name,
+          styleSourceId: ROOT_INSTANCE_ID,
+          variables: [],
+        },
+        { createId: () => name }
+      );
+    const first = group("__proto__");
+    const collection = createStyleCollection(
+      state,
+      { name: "Brand", tokenIds: [] },
+      { createId: () => "0" }
+    );
+    for (const mutations of [
+      [first, collection],
+      [collection, first],
+    ]) {
+      const saved = await persist(initial, mutations);
+      expect(saved).toEqual({
+        ...initial,
+        styleManager: {
+          ...createEmptyStyleManagerSettings(),
+          collections: [{ id: "0", name: "Brand", tokenIds: [] }],
+          groups: [
+            {
+              id: "__proto__",
+              name: "__proto__",
+              styleSourceId: ROOT_INSTANCE_ID,
+              properties: [],
+            },
+          ],
+        },
+      });
+    }
+    const original = await persist(initial, [
+      first,
+      group("2"),
+      group("3"),
+      collection,
+    ]);
+    const snapshot = { projectSettings: original };
+    const rename = updateVariableGroup(snapshot, {
+      groupId: "2",
+      name: "Typography",
+    });
+    const assign = updateVariableGroup(snapshot, {
+      groupId: "3",
+      variables: ["--color", "background-color"],
+    });
+    const reorder = updateVariableGroup(snapshot, { groupId: "3", index: 0 });
+    const remove = deleteVariableGroup(snapshot, { groupId: "__proto__" });
+    for (const mutations of [
+      [reorder, remove, rename, assign],
+      [assign, rename, reorder, remove],
+    ]) {
+      const saved = await persist(original, mutations);
+      expect(saved.styleManager?.groups).toEqual([
+        {
+          id: "3",
+          name: "3",
+          properties: ["--color", "background-color"],
+          styleSourceId: ROOT_INSTANCE_ID,
+        },
+        {
+          id: "2",
+          name: "Typography",
+          properties: [],
+          styleSourceId: ROOT_INSTANCE_ID,
+        },
+      ]);
+      expect(saved.styleManager?.collections).toEqual(
+        original.styleManager?.collections
+      );
+      expect(saved.meta).toEqual(initial.meta);
+    }
+    const movedBeforeB = updateVariableGroup(snapshot, {
+      groupId: "3",
+      index: 1,
+    });
+    for (const mutations of [
+      [remove, movedBeforeB],
+      [movedBeforeB, remove],
+    ]) {
+      const saved = await persist(original, mutations);
+      expect(saved.styleManager?.groups.map((item) => item.id)).toEqual([
+        "3",
+        "2",
+      ]);
+    }
+    const staged = createRuntimeMutationAccumulator(snapshot);
+    staged.stage(updateVariableGroup(staged.state, { groupId: "3", index: 1 }));
+    staged.stage(
+      updateVariableGroup(staged.state, { groupId: "__proto__", index: 2 })
+    );
+    const saved = await persist(original, [staged.complete({})]);
+    expect(saved).toEqual(staged.state.projectSettings);
+    expect(saved.styleManager?.groups.map((item) => item.id)).toEqual([
+      "3",
+      "2",
+      "__proto__",
+    ]);
+    const conflicting = updateVariableGroup(snapshot, {
+      groupId: "3",
+      name: "Typography",
+    });
+    await expect(persist(original, [rename, conflicting])).rejects.toThrow();
   });
 
   test("persists project settings without modifying pages storage", async () => {

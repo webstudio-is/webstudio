@@ -628,9 +628,9 @@ const OpenStyleManagerDialog = () => {
   const [checkedDeclarations, setSelectedDeclarations] = useState<Set<string>>(
     () => new Set()
   );
-  const [collapsedVariableGroupIds, setCollapsedVariableGroupIds] = useState<
-    Set<string>
-  >(() => new Set());
+  const [collapsedGroupIds, setCollapsedGroupIds] = useState<Set<string>>(
+    () => new Set()
+  );
   const declarationPane = useRef<HTMLDivElement | null>(null);
 
   // Creation / inline dialogs
@@ -645,8 +645,8 @@ const OpenStyleManagerDialog = () => {
     groupId?: string;
     name: string;
   }>();
-  const [creatingVarGroup, setCreatingVarGroup] = useState(false);
-  const [newVarGroupName, setNewVarGroupName] = useState("");
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [newGroupName, setNewGroupName] = useState("");
   const [groupError, setGroupError] = useState<string>();
   const groupNameInput = useRef<HTMLInputElement>(null);
 
@@ -885,9 +885,9 @@ const OpenStyleManagerDialog = () => {
     return (property: string) => sources.get(property) ?? activeSourceId;
   }, [resolvedEntries, activeLocal, activeSourceId]);
 
-  const sourceVariableGroups = useMemo(
+  const sourceGroups = useMemo(
     () =>
-      settings.variableGroups
+      settings.groups
         .filter((group) =>
           activeLocal
             ? activeLocal.sourceIds.includes(group.styleSourceId)
@@ -895,14 +895,14 @@ const OpenStyleManagerDialog = () => {
         )
         .map((group) => ({
           ...group,
-          variables: group.variables.filter(
+          properties: group.properties.filter(
             (property) => getDeclarationSource(property) === group.styleSourceId
           ),
         })),
-    [settings.variableGroups, activeSourceId, activeLocal, getDeclarationSource]
+    [settings.groups, activeSourceId, activeLocal, getDeclarationSource]
   );
   const groupsBySource = mapGroupBy(
-    sourceVariableGroups,
+    sourceGroups,
     (group) => group.styleSourceId
   );
 
@@ -918,7 +918,7 @@ const OpenStyleManagerDialog = () => {
     setSelectionContext(editContext);
     setSelectedDeclarations(new Set());
     setDraft(undefined);
-    setCreatingVarGroup(false);
+    setCreatingGroup(false);
     setDeclarationQuery("");
   }
   const updateDeclarationSearch = (query: string) => {
@@ -945,10 +945,10 @@ const OpenStyleManagerDialog = () => {
   const { ungroupedEntries, sections, visibleEntries, searching, noResults } =
     getDeclarationSections({
       entries: resolvedEntries,
-      groups: sourceVariableGroups,
+      groups: sourceGroups,
       draftGroupId: draft?.groupId,
       query: declarationQuery,
-      collapsedGroups: collapsedVariableGroupIds,
+      collapsedGroups: collapsedGroupIds,
     });
   if (
     draft?.groupId !== undefined &&
@@ -1008,8 +1008,8 @@ const OpenStyleManagerDialog = () => {
   const groupDestinations = groupSourceId
     ? (groupsBySource.get(groupSourceId) ?? [])
     : [];
-  const canUngroup = sourceVariableGroups.some((group) =>
-    group.variables.some((name) => selectedDeclarations.has(name))
+  const canUngroup = sourceGroups.some((group) =>
+    group.properties.some((name) => selectedDeclarations.has(name))
   );
 
   const updateDeclaration = useCallback(
@@ -1028,8 +1028,7 @@ const OpenStyleManagerDialog = () => {
         const source =
           groupId === undefined
             ? getDeclarationSource(property)
-            : sourceVariableGroups.find((group) => group.id === groupId)
-                ?.styleSourceId;
+            : sourceGroups.find((group) => group.id === groupId)?.styleSourceId;
         if (source === undefined) {
           return;
         }
@@ -1063,7 +1062,7 @@ const OpenStyleManagerDialog = () => {
       }
     },
     [
-      sourceVariableGroups,
+      sourceGroups,
       getDeclarationSource,
       selectedBreakpoint?.id,
       selectedState,
@@ -1127,8 +1126,8 @@ const OpenStyleManagerDialog = () => {
   };
 
   const revealGroup = (groupId?: string) => {
-    if (groupId && !searching && collapsedVariableGroupIds.has(groupId)) {
-      setCollapsedVariableGroupIds((prev) => {
+    if (groupId && !searching && collapsedGroupIds.has(groupId)) {
+      setCollapsedGroupIds((prev) => {
         const next = new Set(prev);
         next.delete(groupId);
         return next;
@@ -1137,14 +1136,14 @@ const OpenStyleManagerDialog = () => {
   };
 
   const moveDeclarationsToGroup = (
-    variables: readonly string[],
+    properties: readonly string[],
     targetGroupId: string | null,
     before?: string | null
   ) => {
-    if (variables.length === 0 || (before && variables.includes(before))) {
+    if (properties.length === 0 || (before && properties.includes(before))) {
       return;
     }
-    const first = variables[0];
+    const first = properties[0];
     revealGroup(targetGroupId ?? undefined);
     // Moving a row unmounts its menu trigger. Focus the replacement after
     // Radix closes the menu, including when the destination was collapsed.
@@ -1157,33 +1156,33 @@ const OpenStyleManagerDialog = () => {
         ?.focus();
     });
     if (targetGroupId !== null) {
-      const target = settings.variableGroups.find(
-        ({ id }) => id === targetGroupId
-      );
+      const target = settings.groups.find(({ id }) => id === targetGroupId);
       if (!target) {
         return;
       }
       if (before === undefined) {
         executeRuntimeMutation({
           id: "styleManager.updateVariableGroup",
-          input: { groupId: targetGroupId, addVariables: [...variables] },
+          input: { groupId: targetGroupId, addVariables: [...properties] },
         });
         return;
       }
-      const members = target.variables.filter(
-        (name) => !variables.includes(name)
+      const members = target.properties.filter(
+        (name) => !properties.includes(name)
       );
       const index = before === null ? -1 : members.indexOf(before);
-      members.splice(index === -1 ? members.length : index, 0, ...variables);
+      members.splice(index === -1 ? members.length : index, 0, ...properties);
       executeRuntimeMutation({
         id: "styleManager.updateVariableGroup",
         input: { groupId: targetGroupId, variables: members },
       });
       return;
     }
-    // Ungroup: remove from whichever group currently holds each variable
-    for (const group of sourceVariableGroups) {
-      const toRemove = variables.filter((v) => group.variables.includes(v));
+    // Ungroup: remove from whichever group currently holds each property
+    for (const group of sourceGroups) {
+      const toRemove = properties.filter((property) =>
+        group.properties.includes(property)
+      );
       if (toRemove.length > 0) {
         executeRuntimeMutation({
           id: "styleManager.updateVariableGroup",
@@ -1412,13 +1411,13 @@ const OpenStyleManagerDialog = () => {
   );
   const declarationRowStyle = {
     gridTemplateColumns: `${
-      sourceVariableGroups.length ? theme.spacing[8] : ""
+      sourceGroups.length ? theme.spacing[8] : ""
     } ${theme.spacing[8]} [name] minmax(0, ${theme.spacing[26]}) minmax(0, ${
       theme.spacing[27]
     })`,
     paddingBlock: theme.spacing[2],
     paddingInline: theme.panel.paddingInline,
-    ...(sourceVariableGroups.length > 0 && {
+    ...(sourceGroups.length > 0 && {
       paddingInlineStart: theme.spacing[5],
     }),
   };
@@ -1544,7 +1543,7 @@ const OpenStyleManagerDialog = () => {
             disabled={groupSourceId === undefined}
             onSelect={() => {
               setGroupError(undefined);
-              setCreatingVarGroup(true);
+              setCreatingGroup(true);
             }}
           >
             {STYLE_MANAGER_COPY.add.group}
@@ -1554,8 +1553,8 @@ const OpenStyleManagerDialog = () => {
     </DropdownMenu>
   );
 
-  const handleCreateVariableGroup = () => {
-    const trimmed = newVarGroupName.trim();
+  const handleCreateGroup = () => {
+    const trimmed = newGroupName.trim();
     if (!trimmed || groupSourceId === undefined) {
       return;
     }
@@ -1568,8 +1567,8 @@ const OpenStyleManagerDialog = () => {
           variables: Array.from(selectedDeclarations),
         },
       });
-      setNewVarGroupName("");
-      setCreatingVarGroup(false);
+      setNewGroupName("");
+      setCreatingGroup(false);
       setSelectedDeclarations(new Set());
     } catch (error) {
       if (error instanceof BuilderRuntimeError && error.code === "CONFLICT") {
@@ -1616,7 +1615,7 @@ const OpenStyleManagerDialog = () => {
             ...declarationRowStyle,
           }}
         >
-          {sourceVariableGroups.length > 0 &&
+          {sourceGroups.length > 0 &&
             (destinations.length > 0 ? (
               <Flex
                 align="center"
@@ -2149,7 +2148,7 @@ const OpenStyleManagerDialog = () => {
             } else if (form === "collection") {
               setCollectionForm(undefined);
             } else if (form === "group") {
-              setCreatingVarGroup(false);
+              setCreatingGroup(false);
             } else if (draft) {
               setDraft(undefined);
             } else {
@@ -2584,7 +2583,7 @@ const OpenStyleManagerDialog = () => {
                   css={{ "&:empty": { display: "none" } }}
                 >
                   {/* Inline create variable group */}
-                  {creatingVarGroup && (
+                  {creatingGroup && (
                     <Flex data-create="group" gap="2" align="center">
                       <InputErrorsTooltip
                         side="bottom"
@@ -2596,16 +2595,16 @@ const OpenStyleManagerDialog = () => {
                           color={groupError ? "error" : undefined}
                           aria-invalid={Boolean(groupError)}
                           autoFocus
-                          aria-label={STYLE_MANAGER_COPY.create.variableGroup}
-                          placeholder={STYLE_MANAGER_COPY.create.variableGroup}
-                          value={newVarGroupName}
+                          aria-label={STYLE_MANAGER_COPY.create.group}
+                          placeholder={STYLE_MANAGER_COPY.create.group}
+                          value={newGroupName}
                           onChange={(event) => {
-                            setNewVarGroupName(event.target.value);
+                            setNewGroupName(event.target.value);
                             setGroupError(undefined);
                           }}
                           onKeyDown={(event) => {
                             if (event.key === "Enter") {
-                              handleCreateVariableGroup();
+                              handleCreateGroup();
                             }
                           }}
                         />
@@ -2613,13 +2612,13 @@ const OpenStyleManagerDialog = () => {
                       <Button
                         color="primary"
                         disabled={groupSourceId === undefined}
-                        onClick={handleCreateVariableGroup}
+                        onClick={handleCreateGroup}
                         aria-label={STYLE_MANAGER_COPY.actions.create}
                         prefix={<PlusIcon />}
                       />
                       <Button
                         color="ghost"
-                        onClick={() => setCreatingVarGroup(false)}
+                        onClick={() => setCreatingGroup(false)}
                       >
                         {STYLE_MANAGER_COPY.actions.cancel}
                       </Button>
@@ -2666,7 +2665,7 @@ const OpenStyleManagerDialog = () => {
                           disabled={groupSourceId === undefined}
                           onClick={() => {
                             setGroupError(undefined);
-                            setCreatingVarGroup(true);
+                            setCreatingGroup(true);
                           }}
                         >
                           {STYLE_MANAGER_COPY.bulk.group}
@@ -2786,7 +2785,7 @@ const OpenStyleManagerDialog = () => {
                         collapsible={!searching && draft?.groupId !== group.id}
                         isOpen={isGroupOpen}
                         onOpenChange={(open) => {
-                          setCollapsedVariableGroupIds((prev) => {
+                          setCollapsedGroupIds((prev) => {
                             const next = new Set(prev);
                             if (open) {
                               next.delete(group.id);
