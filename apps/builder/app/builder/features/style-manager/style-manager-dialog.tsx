@@ -2211,6 +2211,7 @@ const OpenStyleManagerDialog = () => {
     <>
       <Dialog
         open
+        modal={false}
         draggable
         resize="both"
         onOpenChange={(nextOpen) => {
@@ -2218,6 +2219,7 @@ const OpenStyleManagerDialog = () => {
         }}
       >
         <DialogContent
+          onInteractOutside={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => {
             if (canvasTarget.current) {
               event.preventDefault();

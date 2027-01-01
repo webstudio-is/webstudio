@@ -237,6 +237,18 @@ const openSharedLocalStyles = (expand = true) => {
   return { styles, selections, sources };
 };
 
+test("the canvas stays interactive while Style Manager is open", async () => {
+  const canvas = document.querySelector<HTMLElement>("[data-dialog-boundary]")!;
+  expect(document.elementFromPoint(10, 100)).toBe(canvas);
+  canvas.tabIndex = -1;
+  await act(async () => {
+    await userEvent.click(canvas, { position: { x: 10, y: 60 } });
+    await new Promise(requestAnimationFrame);
+  });
+  expect(document.activeElement).toBe(canvas);
+  expect($isStyleManagerOpen.get()).toBe(true);
+});
+
 test("Show instance opens the chosen shared token occurrence on its own page", async () => {
   openSharedLocalStyles();
   await act(async () =>
