@@ -11,7 +11,7 @@ import {
 import type { Data, DotLottie, Fit } from "@lottiefiles/dotlottie-web";
 import { selectorIdAttribute } from "@webstudio-is/react-sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
-import { resolveAssetUrl } from "../asset-url";
+import { resolveAssetUrl } from "../shared/asset-url";
 import {
   decodeLottieData,
   describeLottieCompatibility,

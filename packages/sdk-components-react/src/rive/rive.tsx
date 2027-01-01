@@ -16,7 +16,7 @@ import type {
 } from "@rive-app/canvas";
 import { selectorIdAttribute } from "@webstudio-is/react-sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
-import { resolveAssetUrl } from "../asset-url";
+import { resolveAssetUrl } from "../shared/asset-url";
 import { applyRiveProperty, type PropertyState } from "./rive-progress";
 import {
   riveInputTypes,

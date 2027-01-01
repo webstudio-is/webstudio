@@ -24,7 +24,7 @@ import {
 } from "./shader-options";
 import { selectorIdAttribute } from "@webstudio-is/react-sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
-import { resolveAssetUrl } from "./asset-url";
+import { resolveAssetUrl } from "./shared/asset-url";
 import type { ShaderMount } from "./__generated__/paper";
 
 type Props = Omit<ComponentProps<"div">, "children"> & {
