@@ -223,6 +223,10 @@ const openSharedLocalStyles = () => {
     $styleSourceSelections.set(selections);
   });
   act(() => $isStyleManagerOpen.set(true));
+  const localStyles = page
+    .getByRole("button", { name: "Local styles", exact: true })
+    .element() as HTMLButtonElement;
+  act(() => localStyles.click());
   return { styles, selections, sources };
 };
 
@@ -325,6 +329,33 @@ test("a hidden Builder boundary falls back to the viewport", async () => {
   } finally {
     await act(async () => page.viewport(1200, 700));
   }
+});
+
+test("Local styles starts collapsed and restores its manual state after search", async () => {
+  const sidebar = page.getByRole("complementary");
+  const section = sidebar.getByRole("button", {
+    name: "Local styles",
+    exact: true,
+  });
+  const globalRoot = sidebar.getByRole("button", {
+    name: "Global root",
+    exact: true,
+  });
+  const search = sidebar.getByPlaceholder("Search...");
+  expect(section.element().getAttribute("aria-expanded")).toBe("false");
+  expect(globalRoot.elements()).toHaveLength(0);
+  await act(async () => search.fill("global"));
+  expect(globalRoot.elements()).toHaveLength(1);
+  await act(async () => search.fill(""));
+  expect(globalRoot.elements()).toHaveLength(0);
+  await act(async () => section.click());
+  expect(globalRoot.elements()).toHaveLength(1);
+  await act(async () => search.fill("not a style"));
+  expect(globalRoot.elements()).toHaveLength(0);
+  await act(async () => search.fill(""));
+  expect(section.element().getAttribute("aria-expanded")).toBe("true");
+  await act(async () => globalRoot.click());
+  expect(globalRoot.element().getAttribute("aria-selected")).toBe("true");
 });
 
 test("global root and pages share keyboard navigation in Local styles", async () => {
@@ -952,6 +983,9 @@ test("selected token tree row fills the sidebar with its checkbox inside and its
   act(() => (token as HTMLElement).click());
   const row = token.getBoundingClientRect();
   const bounds = list.getBoundingClientRect();
+  await act(async () =>
+    page.getByRole("button", { name: "Local styles", exact: true }).click()
+  );
   const localRoot = page
     .getByRole("button", { name: "Global root", exact: true })
     .element()

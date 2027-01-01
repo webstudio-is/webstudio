@@ -508,7 +508,7 @@ const OpenStyleManagerDialog = () => {
     () => new Set()
   );
   const [allTokensOpen, setAllTokensOpen] = useState(true);
-  const [localStylesOpen, setLocalStylesOpen] = useState(true);
+  const [localStylesOpen, setLocalStylesOpen] = useState(false);
   const [checkedTokens, setSelectedTokenIds] = useState<Set<string>>(
     () => new Set()
   );
@@ -2195,7 +2195,16 @@ const OpenStyleManagerDialog = () => {
                 )}
                 {localNodes.length > 0 && (
                   <CollapsibleSectionRoot
-                    label={STYLE_MANAGER_COPY.sections.localStyles}
+                    trigger={
+                      <SectionTitle>
+                        <SectionTitleLabel
+                          tag="label"
+                          style={{ pointerEvents: "none" }}
+                        >
+                          {STYLE_MANAGER_COPY.sections.localStyles}
+                        </SectionTitleLabel>
+                      </SectionTitle>
+                    }
                     fullWidth
                     showSeparator={false}
                     collapsible={!normalizedQuery}
