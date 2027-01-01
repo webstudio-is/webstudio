@@ -242,38 +242,53 @@ test.each([
 );
 
 test("collapsed sections and search remove hidden declarations from bulk actions", async () => {
-  const section = (name: string) =>
-    act(async () => page.getByRole("button", { name, exact: true }).click());
+  const toggleSection = async (name: string, expanded: boolean) => {
+    expect(
+      page.getByRole("button", { name, exact: true }).elements()
+    ).toHaveLength(1);
+    await act(async () =>
+      page.getByRole("button", { name, exact: true, expanded }).click()
+    );
+    expect(
+      page
+        .getByRole("button", { name, exact: true, expanded: !expanded })
+        .elements()
+    ).toHaveLength(1);
+  };
   const all = () => checkbox("Select all");
   act(() => all().click());
-  await section("Variables");
+  await toggleSection("Variables", true);
   expect(all().getAttribute("aria-checked")).toBe("true");
   expect(checkbox("display").getAttribute("aria-checked")).toBe("true");
   expect(page.getByText("1 selected", { exact: true }).elements()).toHaveLength(
     1
   );
-  await section("Properties");
+  await toggleSection("Properties", true);
   expect(all()).toBeNull();
   expect(
     page.getByRole("button", { name: "Reset value" }).elements()
   ).toHaveLength(0);
-  await section("Properties");
+  await toggleSection("Properties", false);
   expect(all().getAttribute("aria-checked")).toBe("false");
   act(() => all().click());
-  await section("Variables");
+  await toggleSection("Variables", false);
   expect(checkbox("--accent").getAttribute("aria-checked")).toBe("false");
   expect(all().getAttribute("aria-checked")).toBe("mixed");
   const search = document.querySelector<HTMLInputElement>(
     'input[aria-label="Search..."]'
   )!;
-  await section("Variables");
+  await toggleSection("Variables", true);
   expect(checkbox("--accent")).toBeNull();
   await act(async () => userEvent.fill(search, "accent"));
   expect(all().getAttribute("aria-checked")).toBe("false");
   act(() => all().click());
   expect(checkbox("--accent").getAttribute("aria-checked")).toBe("true");
-  await section("New CSS variable");
-  await section("Cancel");
+  await act(async () =>
+    page.getByRole("button", { name: "New CSS variable", exact: true }).click()
+  );
+  await act(async () =>
+    page.getByRole("button", { name: "Cancel", exact: true }).click()
+  );
   await act(async () => userEvent.fill(search, ""));
   expect(checkbox("--accent")).toBeNull();
   expect(checkbox("display").getAttribute("aria-checked")).toBe("false");

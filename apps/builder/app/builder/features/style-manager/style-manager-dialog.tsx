@@ -1689,7 +1689,10 @@ const OpenStyleManagerDialog = () => {
                         </Flex>
                       }
                     >
-                      <SectionTitleLabel>
+                      <SectionTitleLabel
+                        tag="label"
+                        style={{ pointerEvents: "none" }}
+                      >
                         {STYLE_MANAGER_COPY.sections.variables}
                       </SectionTitleLabel>
                     </SectionTitle>
@@ -1720,7 +1723,10 @@ const OpenStyleManagerDialog = () => {
                         />
                       }
                     >
-                      <SectionTitleLabel>
+                      <SectionTitleLabel
+                        tag="label"
+                        style={{ pointerEvents: "none" }}
+                      >
                         {STYLE_MANAGER_COPY.sections.properties}
                       </SectionTitleLabel>
                     </SectionTitle>
