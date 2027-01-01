@@ -1,7 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { page, userEvent } from "@vitest/browser/context";
-import { beforeEach, expect, test } from "vitest";
+import { beforeAll, beforeEach, expect, test } from "vitest";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import "@webstudio-is/design-system/global.css";
 import {
@@ -23,6 +23,20 @@ import {
 } from "~/shared/sync/data-stores";
 import { StyleManagerDialog } from "./style-manager-dialog";
 
+const gapDeclarations = (length: number): StyleDecl[] =>
+  Array.from({ length }, (_, index) => ({
+    styleSourceId: "local",
+    breakpointId: "base",
+    property: `--gap-${index}` as const,
+    value: { type: "unit", unit: "px", value: index },
+    type: "dimension",
+  }));
+
+beforeAll(async () => {
+  // Vitest's 414px default leaves only 86px beside the Builder sidebar.
+  await page.viewport(1200, 820);
+});
+
 beforeEach(async () => {
   const breakpointId = $selectedBreakpointId.get();
   $selectedBreakpointId.set("base");
@@ -34,13 +48,7 @@ beforeEach(async () => {
   const selections = $styleSourceSelections.get();
   const styles = $styles.get();
   const settings = $projectSettings.get();
-  const declarations: StyleDecl[] = Array.from({ length: 40 }, (_, index) => ({
-    styleSourceId: "local",
-    breakpointId: "base",
-    property: `--gap-${index}` as const,
-    value: { type: "unit", unit: "px", value: index },
-    type: "dimension",
-  }));
+  const declarations = gapDeclarations(1);
   declarations.push({
     styleSourceId: "local",
     breakpointId: "base",
@@ -101,6 +109,13 @@ const checkbox = (label: string) =>
   )!;
 
 test("long sections stay in order and each list reveals all checkboxes during selection", async () => {
+  act(() => {
+    const styles = new Map($styles.get());
+    for (const declaration of gapDeclarations(40)) {
+      styles.set(getStyleDeclKey(declaration), declaration);
+    }
+    $styles.set(styles);
+  });
   const variables = document.querySelectorAll<HTMLButtonElement>(
     '[role="dialog"] [role="checkbox"][aria-label^="--gap-"]'
   );
@@ -112,8 +127,31 @@ test("long sections stay in order and each list reveals all checkboxes during se
       last.getBoundingClientRect().bottom
     );
   verifyLayout();
-  property.scrollIntoView({ block: "end" });
+  const row = property.parentElement!;
+  let scroller = row.parentElement;
+  while (
+    scroller &&
+    !["auto", "scroll"].includes(getComputedStyle(scroller).overflowY)
+  ) {
+    scroller = scroller.parentElement;
+  }
+  expect(scroller).not.toBeNull();
+  const bounds = scroller!.getBoundingClientRect();
+  expect(row.getBoundingClientRect().top).toBeGreaterThan(bounds.bottom);
+  row.scrollIntoView({ block: "center", behavior: "instant" });
   verifyLayout();
+  expect(scroller!.scrollTop).toBeGreaterThan(0);
+  const rect = row.getBoundingClientRect();
+  expect(rect.top).toBeGreaterThanOrEqual(bounds.top);
+  expect(rect.bottom).toBeLessThanOrEqual(bounds.bottom);
+  expect(
+    row.contains(
+      document.elementFromPoint(
+        rect.left + rect.width / 2,
+        rect.top + rect.height / 2
+      )
+    )
+  ).toBe(true);
   const accentRow = checkbox("--accent").parentElement!;
   expect(
     Array.from(accentRow.querySelectorAll("span")).some(
