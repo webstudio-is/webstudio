@@ -197,6 +197,7 @@ export const SidebarLeft = ({ publish }: SidebarLeftProps) => {
   const { Panel } = panels.find((item) => item.name === activePanel) ?? none;
   const isPreviewMode = useStore($isPreviewMode);
   const isContentMode = useStore($isContentMode);
+  const isStyleManagerOpen = useStore($isStyleManagerOpen);
   const selectedPage = useStore($selectedPage);
   const isTextPage = selectedPage?.meta.documentType === "text";
   const tabsWrapperRef = useRef<HTMLDivElement>(null);
@@ -292,6 +293,8 @@ export const SidebarLeft = ({ publish }: SidebarLeftProps) => {
                           aria-selected={undefined}
                           label={STYLE_MANAGER_COPY.panelTitle}
                           aria-haspopup="dialog"
+                          aria-expanded={isStyleManagerOpen}
+                          data-state={isStyleManagerOpen ? "open" : "closed"}
                           onClick={() => $isStyleManagerOpen.set(true)}
                         >
                           <PaintBrushIcon size={rawTheme.spacing[10]} />

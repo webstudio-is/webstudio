@@ -5,6 +5,7 @@ import { beforeAll, expect, test } from "vitest";
 import "@webstudio-is/design-system/global.css";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import { $builderMode, $isStyleManagerOpen } from "~/shared/nano-states";
+import { Menu } from "./features/menu/menu";
 import { Sidebar } from "./panels.stories";
 
 beforeAll(() => {
@@ -27,11 +28,15 @@ test("the paintbrush opens Style manager after Navigator and preserves the activ
       root.render(
         <TooltipProvider>
           <Sidebar />
+          <Menu />
         </TooltipProvider>
       )
     );
     const navigator = page.getByRole("tab", { name: "Navigator" });
     const brush = page.getByRole("button", { name: "Style manager" });
+    const brushButton = brush.element();
+    const closedColor = getComputedStyle(brushButton).backgroundColor;
+    expect(brushButton.getAttribute("aria-expanded")).toBe("false");
     expect(brush.element().getAttribute("aria-haspopup")).toBe("dialog");
     expect(brush.element().hasAttribute("aria-controls")).toBe(false);
     expect(brush.element().hasAttribute("aria-selected")).toBe(false);
@@ -52,6 +57,8 @@ test("the paintbrush opens Style manager after Navigator and preserves the activ
     expect(
       page.getByRole("dialog", { name: "Style manager" }).elements()
     ).toHaveLength(1);
+    expect(brushButton.getAttribute("aria-expanded")).toBe("true");
+    expect(getComputedStyle(brushButton).backgroundColor).not.toBe(closedColor);
     await act(async () => userEvent.keyboard("{Escape}"));
     await expect.poll(() => $isStyleManagerOpen.get()).toBe(false);
     await expect
@@ -70,6 +77,17 @@ test("the paintbrush opens Style manager after Navigator and preserves the activ
     expect(document.activeElement).toBe(brush.element());
     await act(async () => userEvent.keyboard("{Shift>}{Tab}{/Shift}"));
     expect(document.activeElement).toBe(previous);
+    await act(async () => page.getByRole("button", { name: "Menu" }).click());
+    await act(async () =>
+      page.getByRole("menuitem", { name: "Style manager" }).click()
+    );
+    expect(brushButton.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => userEvent.keyboard("{Escape}"));
+    await expect
+      .poll(() => brushButton.getAttribute("aria-expanded"))
+      .toBe("false");
+    expect(getComputedStyle(brushButton).backgroundColor).toBe(closedColor);
+    expect(assets.element().getAttribute("aria-selected")).toBe("true");
     act(() => $builderMode.set("content"));
     expect(brush.elements()).toHaveLength(0);
     act(() => $builderMode.set("preview"));

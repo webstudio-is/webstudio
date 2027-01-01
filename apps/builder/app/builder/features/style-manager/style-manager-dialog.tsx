@@ -30,7 +30,6 @@ import {
   InputErrorsTooltip,
   List,
   ListItem,
-  InsetListItem,
   PanelContent,
   Popover,
   PopoverContent,
@@ -46,6 +45,7 @@ import {
   TreeNode,
   TreeNodeLabel,
   TreeRoot,
+  getTreeExpansionFromKey,
   cssVar,
   theme,
   toast,
@@ -1358,7 +1358,9 @@ const OpenStyleManagerDialog = () => {
             beginDeclaration(true, group?.id);
           }}
         >
-          {STYLE_MANAGER_COPY.create.cssVariable}
+          {group
+            ? STYLE_MANAGER_COPY.create.cssVariable
+            : STYLE_MANAGER_COPY.add.variable}
         </DropdownMenuItem>
         <DropdownMenuItem
           onSelect={() => {
@@ -1366,7 +1368,7 @@ const OpenStyleManagerDialog = () => {
             beginDeclaration(false, group?.id);
           }}
         >
-          {STYLE_MANAGER_COPY.create.property}
+          {STYLE_MANAGER_COPY.add.property}
         </DropdownMenuItem>
         {!group && (
           <DropdownMenuItem
@@ -1376,7 +1378,7 @@ const OpenStyleManagerDialog = () => {
               setCreatingVarGroup(true);
             }}
           >
-            {STYLE_MANAGER_COPY.create.variableGroup}
+            {STYLE_MANAGER_COPY.add.group}
           </DropdownMenuItem>
         )}
       </DropdownMenuContent>
@@ -1692,41 +1694,6 @@ const OpenStyleManagerDialog = () => {
   );
 
   const tokenPane = useRef<HTMLDivElement>(null);
-  const activeLabel = tokenLabels.get(activeSourceId);
-  const [offscreenTokenId, setOffscreenTokenId] = useState<string>();
-  useEffect(() => {
-    const root = tokenPane.current;
-    if (!activeLabel || !root) {
-      return;
-    }
-    // A token may occur in multiple expanded collections.
-    const rows = root.querySelectorAll(
-      '[data-list-item][aria-selected="true"]'
-    );
-    const visible = new Set<Element>();
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            visible.add(entry.target);
-          } else {
-            visible.delete(entry.target);
-          }
-        }
-        setOffscreenTokenId(visible.size === 0 ? activeSourceId : undefined);
-      },
-      { root }
-    );
-    rows.forEach((row) => observer.observe(row));
-    return () => observer.disconnect();
-  }, [
-    activeSourceId,
-    activeLabel,
-    allTokensOpen,
-    openCollectionIds,
-    normalizedQuery,
-    settings.collections,
-  ]);
   const [collapsedNodes, setCollapsedNodes] = useState(() => {
     const rootId =
       $selectedInstanceSelector.get()?.at(-1) ??
@@ -1743,7 +1710,6 @@ const OpenStyleManagerDialog = () => {
   });
   const localNodes = useMemo(() => {
     const roots: typeof localTree.roots = [
-      ...localTree.roots,
       {
         key: ROOT_INSTANCE_ID,
         name: STYLE_MANAGER_COPY.sections.globalRoot,
@@ -1751,6 +1717,7 @@ const OpenStyleManagerDialog = () => {
         sourceIds: [ROOT_INSTANCE_ID],
         children: [],
       },
+      ...localTree.roots,
     ];
     const filter = (nodes: typeof roots): typeof roots =>
       nodes.flatMap((node) => {
@@ -1762,24 +1729,42 @@ const OpenStyleManagerDialog = () => {
       });
     return normalizedQuery ? filter(roots) : roots;
   }, [localTree, virtualInstances, normalizedQuery]);
+  const setLocalNodesExpanded = (
+    nodes: typeof localTree.roots,
+    expanded: boolean,
+    all: boolean
+  ) => {
+    setCollapsedNodes((previous) => {
+      const next = new Set(previous);
+      const visit = (node: (typeof nodes)[number]) => {
+        if (node.children.length === 0) {
+          return;
+        }
+        if (expanded) {
+          next.delete(node.key);
+        } else {
+          next.add(node.key);
+        }
+        if (all) {
+          node.children.forEach(visit);
+        }
+      };
+      nodes.forEach(visit);
+      return next;
+    });
+  };
+
   const renderLocalNodes = (
     nodes: typeof localTree.roots,
     level = 1
   ): React.ReactNode =>
-    nodes.map(({ key, instance, name, children, sourceIds }) => {
+    nodes.map((node) => {
+      const { key, instance, name, children, sourceIds } = node;
       const expanded = children.length
         ? Boolean(normalizedQuery) || !collapsedNodes.has(key)
         : undefined;
-      const toggle = () =>
-        setCollapsedNodes((prev) => {
-          const next = new Set(prev);
-          if (expanded) {
-            next.add(key);
-          } else {
-            next.delete(key);
-          }
-          return next;
-        });
+      const onExpand = (open: boolean, all: boolean) =>
+        setLocalNodesExpanded([node], open, all);
       return (
         <Box key={key}>
           <TreeNode
@@ -1794,7 +1779,9 @@ const OpenStyleManagerDialog = () => {
               key !== ROOT_INSTANCE_ID && !normalizedQuery
             }
             isExpanded={normalizedQuery ? undefined : expanded}
-            onExpand={normalizedQuery ? undefined : toggle}
+            onExpand={
+              normalizedQuery || expanded === undefined ? undefined : onExpand
+            }
             action={undefined}
             buttonProps={{
               "aria-expanded": normalizedQuery ? undefined : expanded,
@@ -1803,7 +1790,7 @@ const OpenStyleManagerDialog = () => {
                 ? () => setSelectedSourceId(key)
                 : normalizedQuery
                   ? undefined
-                  : toggle,
+                  : (event) => onExpand(!expanded, event.altKey),
             }}
           >
             <TreeNodeLabel
@@ -2020,22 +2007,6 @@ const OpenStyleManagerDialog = () => {
                     </Flex>
                   </Flex>
                 )}
-                {activeLabel &&
-                  (offscreenTokenId === activeSourceId ||
-                    !visibleTokenIds.includes(activeSourceId)) && (
-                    <InsetListItem
-                      aria-current
-                      onClick={() => {
-                        updateSidebarSearch("");
-                        setAllTokensOpen(true);
-                        focusSelectedToken();
-                      }}
-                    >
-                      <Text variant="titles" truncate>
-                        {activeLabel}
-                      </Text>
-                    </InsetListItem>
-                  )}
               </PanelContent>
               <Separator />
 
@@ -2196,7 +2167,40 @@ const OpenStyleManagerDialog = () => {
                 {localNodes.length > 0 && (
                   <CollapsibleSectionRoot
                     trigger={
-                      <SectionTitle>
+                      <SectionTitle
+                        onClick={(event) => {
+                          if (event.altKey && !normalizedQuery) {
+                            setLocalNodesExpanded(
+                              localTree.roots,
+                              !localStylesOpen,
+                              true
+                            );
+                          }
+                        }}
+                        onKeyDown={(event) => {
+                          if (
+                            !event.altKey ||
+                            event.metaKey ||
+                            event.ctrlKey ||
+                            normalizedQuery
+                          ) {
+                            return;
+                          }
+                          const expanded = getTreeExpansionFromKey(
+                            event.key,
+                            localStylesOpen
+                          );
+                          if (expanded !== undefined) {
+                            event.preventDefault();
+                            setLocalStylesOpen(expanded);
+                            setLocalNodesExpanded(
+                              localTree.roots,
+                              expanded,
+                              true
+                            );
+                          }
+                        }}
+                      >
                         <SectionTitleLabel
                           tag="label"
                           style={{ pointerEvents: "none" }}
@@ -2467,6 +2471,10 @@ const OpenStyleManagerDialog = () => {
                   flex: 1,
                   overflowY: "auto",
                   minWidth: 0,
+                  "& [data-property]:not([data-drop-target])": {
+                    contentVisibility: "auto",
+                    containIntrinsicSize: `auto ${theme.sizes.controlHeight}`,
+                  },
                   '& [data-drop-target="before"]': {
                     boxShadow: `inset 0 2px ${cssVar("--border-focus")}`,
                   },

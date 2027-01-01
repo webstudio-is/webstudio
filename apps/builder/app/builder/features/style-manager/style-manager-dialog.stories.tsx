@@ -36,7 +36,11 @@ const setForStory = <T,>(store: WritableAtom<T>, value: T) => {
   return () => store.set(initial);
 };
 
-export const Sidebar = () => {
+export const Sidebar = ({
+  extraVariables = 0,
+}: {
+  extraVariables?: number;
+}) => {
   useEffect(() => {
     registerContainers();
     const declarations: StyleDecl[] = [
@@ -71,6 +75,14 @@ export const Sidebar = () => {
         value: { type: "keyword", value: "grid" },
       },
     ];
+    for (let index = 0; index < extraVariables; index += 1) {
+      declarations.push({
+        styleSourceId: "root-style",
+        breakpointId: "base",
+        property: `--space-${index}`,
+        value: { type: "unit", value: index, unit: "px" },
+      });
+    }
     const restore = [
       setForStory(
         $pages,
@@ -163,7 +175,7 @@ export const Sidebar = () => {
       setForStory($isStyleManagerOpen, true),
     ];
     return () => restore.reverse().forEach((reset) => reset());
-  }, []);
+  }, [extraVariables]);
   return (
     <TooltipProvider>
       <StyleManagerDialog />
@@ -174,4 +186,8 @@ export const Sidebar = () => {
 export const SidebarDark: StoryObj = {
   render: Sidebar,
   globals: { colorScheme: "dark" },
+};
+
+export const LongDeclarations: StoryObj = {
+  render: () => <Sidebar extraVariables={350} />,
 };

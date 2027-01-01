@@ -498,6 +498,18 @@ const moveDirectionByKey: Record<string, TreeMoveDirection | undefined> =
     treeMoveShortcuts.map(({ key, direction }) => [key, direction])
   );
 
+export const getTreeExpansionFromKey = (key: string, expanded?: boolean) => {
+  if (key === "ArrowLeft" && expanded) {
+    return false;
+  }
+  if (key === "ArrowRight" && expanded === false) {
+    return true;
+  }
+  if (key === " ") {
+    return expanded === false;
+  }
+};
+
 export const TreeNode = ({
   level,
   tabbable,
@@ -576,23 +588,16 @@ export const TreeNode = ({
       }
       return;
     }
-    if (event.key === "ArrowLeft" && isExpanded === true) {
-      onExpand?.(false, event.altKey);
-      // allow to collapse and then navigate to previous node
-      event.preventDefault();
-    }
-    if (event.key === "ArrowRight" && isExpanded === false) {
-      onExpand?.(true, event.altKey);
-      // allow to expand and then navigate to next node
-      event.preventDefault();
-    }
     if (
       event.key === " " &&
-      (event.target instanceof Element === false ||
-        event.target.closest("[data-tree-action]") === null)
+      event.target instanceof Element &&
+      event.target.closest("[data-tree-action]") !== null
     ) {
-      onExpand?.(isExpanded === false, event.altKey);
-      // prevent scrolling
+      return;
+    }
+    const expanded = getTreeExpansionFromKey(event.key, isExpanded);
+    if (expanded !== undefined) {
+      onExpand?.(expanded, event.altKey);
       event.preventDefault();
     }
   };

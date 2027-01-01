@@ -17,8 +17,12 @@ export const STYLE_MANAGER_COPY = {
     collection: "New collection",
     cssVariable: "New CSS variable",
     variableGroup: "New group",
-    property: "Add property",
     mode: "New mode",
+  },
+  add: {
+    variable: "Add variable",
+    property: "Add property",
+    group: "Add group",
   },
   modes: {
     label: "Modes",

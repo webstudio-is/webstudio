@@ -358,20 +358,97 @@ test("Local styles starts collapsed and restores its manual state after search",
   expect(globalRoot.element().getAttribute("aria-selected")).toBe("true");
 });
 
+test("Option-click, Option+arrows and Option+Space expand local branches recursively", async () => {
+  openSharedLocalStyles();
+  const sidebar = page.getByRole("complementary");
+  const row = (name: string) =>
+    sidebar.getByRole("button", { name, exact: true });
+  const home = row("Home");
+  const about = row("About");
+  const disclosure = (state: "Expand" | "Collapse") =>
+    home
+      .element()
+      .parentElement!.querySelector<HTMLButtonElement>(
+        `button[aria-label="${state}"]`
+      )!;
+  await act(async () =>
+    userEvent.click(disclosure("Collapse"), { modifiers: ["Alt"] })
+  );
+  await act(async () => home.click());
+  expect(row("Body").element().getAttribute("aria-expanded")).toBe("false");
+  expect(row("Link").elements()).toHaveLength(0);
+  await act(async () => home.click());
+  await act(async () =>
+    userEvent.click(disclosure("Expand"), { modifiers: ["Alt"] })
+  );
+  expect(row("Link").elements()).toHaveLength(1);
+  expect(about.element().getAttribute("aria-expanded")).toBe("false");
+  act(() => (home.element() as HTMLElement).focus());
+  await act(async () => userEvent.keyboard("{Alt>}{ArrowLeft}{/Alt}"));
+  expect(document.activeElement).toBe(home.element());
+  await act(async () => userEvent.keyboard("{ArrowRight}"));
+  expect(row("Body").element().getAttribute("aria-expanded")).toBe("false");
+  await act(async () => userEvent.keyboard("{Alt>} {/Alt}"));
+  await act(async () => userEvent.keyboard("{Alt>}{ArrowRight}{/Alt}"));
+  expect(row("Link").elements()).toHaveLength(1);
+  expect(document.activeElement).toBe(home.element());
+  const search = sidebar.getByPlaceholder("Search...");
+  await act(async () => userEvent.keyboard("{Alt>} {/Alt}"));
+  await act(async () => search.fill("link"));
+  expect(row("Link").elements()).toHaveLength(3);
+  await act(async () => search.fill(""));
+  expect(row("Link").elements()).toHaveLength(0);
+});
+
+test("the Local styles header expands or collapses every page only with Option", async () => {
+  openSharedLocalStyles();
+  const sidebar = page.getByRole("complementary");
+  const section = sidebar.getByRole("button", {
+    name: "Local styles",
+    exact: true,
+  });
+  const pages = () =>
+    ["Home", "About", "Article"].map((name) =>
+      sidebar
+        .getByRole("button", { name, exact: true })
+        .element()
+        .getAttribute("aria-expanded")
+    );
+  const links = () =>
+    sidebar.getByRole("button", { name: "Link", exact: true }).elements();
+  await act(async () => section.click({ modifiers: ["Alt"] }));
+  expect(section.element().getAttribute("aria-expanded")).toBe("false");
+  await act(async () => section.click());
+  expect(pages()).toEqual(["false", "false", "false"]);
+  await act(async () => section.click());
+  await act(async () => section.click({ modifiers: ["Alt"] }));
+  expect(pages()).toEqual(["true", "true", "true"]);
+  expect(links()).toHaveLength(3);
+  act(() => (section.element() as HTMLElement).focus());
+  await act(async () => userEvent.keyboard("{Alt>}{ArrowLeft}{/Alt}"));
+  expect(links()).toHaveLength(0);
+  await act(async () => userEvent.keyboard("{Alt>}{ArrowRight}{/Alt}"));
+  expect(links()).toHaveLength(3);
+  await act(async () => userEvent.keyboard("{Alt>} {/Alt}"));
+  expect(section.element().getAttribute("aria-expanded")).toBe("false");
+  await act(async () => section.click());
+  expect(pages()).toEqual(["false", "false", "false"]);
+});
+
 test("global root and pages share keyboard navigation in Local styles", async () => {
   openSharedLocalStyles();
-  const lastPage = page
-    .getByRole("button", { name: "Article" })
+  const firstPage = page.getByRole("button", { name: "Home" }).element();
+  const root = page
+    .getByRole("button", { name: "Global root" })
     .element() as HTMLElement;
-  act(() => lastPage.focus());
+  act(() => root.focus());
   await act(async () => userEvent.keyboard("{ArrowDown}"));
-  const root = page.getByRole("button", { name: "Global root" }).element();
+  expect(document.activeElement).toBe(firstPage);
+  await act(async () => userEvent.keyboard("{ArrowUp}"));
   expect(document.activeElement).toBe(root);
   await act(async () => userEvent.keyboard("{Enter}"));
   expect(root.getAttribute("aria-selected")).toBe("true");
   expect(checkbox("--accent")).not.toBeNull();
-  await act(async () => userEvent.keyboard("{ArrowUp}"));
-  expect(document.activeElement).toBe(lastPage);
 });
 
 test("local styles follow the selected element across shared paths without editing tokens or root", async () => {
@@ -756,6 +833,35 @@ test("bulk tools appear only during selection and empty declaration categories s
   ).toHaveLength(0);
 });
 
+test("offscreen declaration rows reserve their height and render when keyboard focus reaches them", async () => {
+  const declarations = gapDeclarations(350);
+  act(() =>
+    $styles.set(
+      new Map(declarations.map((decl) => [getStyleDeclKey(decl), decl]))
+    )
+  );
+  const rows = document.querySelectorAll<HTMLElement>("[data-property]");
+  const first = rows[0];
+  const last = rows[349];
+  const lastControl = checkbox("--gap-349");
+  const isRendered = () =>
+    lastControl.checkVisibility({ contentVisibilityAuto: true });
+  const pane = last.closest("[data-ungrouped]")!.parentElement!;
+  const height = first.getBoundingClientRect().height;
+  const scrollHeight = pane.scrollHeight;
+  expect(rows).toHaveLength(350);
+  expect(getComputedStyle(last).contentVisibility).toBe("auto");
+  await expect.poll(isRendered).toBe(false);
+  expect(last.getBoundingClientRect().height).toBe(height);
+  act(() => rows[348].focus());
+  await act(async () => userEvent.keyboard("{ArrowDown}"));
+  expect(document.activeElement).toBe(last);
+  await expect.poll(isRendered).toBe(true);
+  expect(last.getBoundingClientRect().height).toBe(height);
+  expect(pane.scrollHeight).toBe(scrollHeight);
+  expect(pane.scrollTop).toBeGreaterThan(0);
+});
+
 test("scrolling past a long Variables section reveals the Properties rows", () => {
   act(() => {
     const styles = new Map($styles.get());
@@ -1018,7 +1124,7 @@ test("arrow keys move between tokens without changing the editing target", async
   expect(token("A").getAttribute("aria-selected")).toBe("true");
 });
 
-test("the selected token stays visible just once when scrolling past duplicate names", async () => {
+test("scrolling past a selected token with a duplicate name preserves just its tree row", async () => {
   const sources = new Map($styleSources.get());
   sources.set("other", { type: "token", id: "other", name: "A" });
   for (let index = 0; index < 40; index++) {
@@ -1049,7 +1155,8 @@ test("the selected token stays visible just once when scrolling past duplicate n
   };
   expect(isVisible(second)).toBe(false);
   const label = page.getByText(second.textContent!, { exact: true });
-  await expect.poll(() => label.elements().some(isVisible)).toBe(true);
+  expect(label.elements()).toHaveLength(1);
+  expect(label.elements().some(isVisible)).toBe(false);
   expect($styleSources.get()).toBe(sources);
 });
 
@@ -1092,21 +1199,36 @@ test("opening a long sidebar and selecting a token in a collection preserves the
   expect(row.element().getAttribute("aria-selected")).toBe("true");
 });
 
-test("token search keeps the active token accessible outside search results", async () => {
-  const tokenButton = () =>
-    Array.from(
-      document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')
-    ).find((button) => button.textContent === "A")!;
-  act(() => tokenButton().click());
-  const search = document.querySelector<HTMLInputElement>(
-    'aside input[placeholder="Search..."]'
-  )!;
-  await act(async () => userEvent.fill(search, "B"));
-  expect(checkbox("Select token A")).toBeNull();
-  expect(tokenButton()).toBeDefined();
-  act(() => tokenButton().click());
-  expect(search.value).toBe("");
-  expect(checkbox("Select token A")).not.toBeNull();
+test("collapsing or searching tokens hides the selected row while preserving its declarations", async () => {
+  const declaration = {
+    ...gapDeclarations(1)[0],
+    styleSourceId: "a",
+    property: "--only-a" as const,
+  };
+  act(() =>
+    $styles.set(
+      new Map($styles.get()).set(getStyleDeclKey(declaration), declaration)
+    )
+  );
+  const sidebar = page.getByRole("complementary");
+  const token = sidebar.getByRole("button", { name: "A", exact: true });
+  const search = sidebar.getByPlaceholder("Search...");
+  await act(async () => token.click());
+  const toggle = (expanded: boolean) =>
+    sidebar.getByRole("button", { name: "All tokens", expanded });
+  await act(async () => toggle(true).click());
+  expect(token.elements()).toHaveLength(0);
+  expect(checkbox("--only-a")).not.toBeNull();
+  await act(async () => search.fill("B"));
+  expect(token.elements()).toHaveLength(0);
+  expect(
+    sidebar.getByRole("button", { name: "B", exact: true }).elements()
+  ).toHaveLength(1);
+  expect(checkbox("--only-a")).not.toBeNull();
+  await act(async () => search.fill(""));
+  expect(token.elements()).toHaveLength(0);
+  await act(async () => toggle(false).click());
+  expect(token.element().getAttribute("aria-selected")).toBe("true");
 });
 
 test("sidebar search preserves collection and instance paths and restores collapsed branches", async () => {
@@ -1575,6 +1697,18 @@ test("the canvas menu keeps element modes separate from Style Manager and the br
   }
 });
 
+test("the declaration toolbar lists variable, property, and group actions in order", async () => {
+  await act(async () =>
+    page.getByRole("button", { name: "Create", exact: true }).click()
+  );
+  expect(
+    page
+      .getByRole("menuitem")
+      .elements()
+      .map((item) => item.textContent)
+  ).toEqual(["Add variable", "Add property", "Add group"]);
+});
+
 const addDeclaration = async (action: string) => {
   await act(async () =>
     page.getByRole("button", { name: "Create", exact: true }).click()
@@ -1585,7 +1719,7 @@ const addDeclaration = async (action: string) => {
 };
 
 test.each([
-  ["New CSS variable", "New CSS variable name"],
+  ["Add variable", "New CSS variable name"],
   ["Add property", "New property name"],
 ])(
   "adding with %s appends a focused draft in the same list",
@@ -1738,7 +1872,7 @@ test.each([
 );
 
 test("an empty normalized CSS variable value leaves the draft editable", async () => {
-  await addDeclaration("New CSS variable");
+  await addDeclaration("Add variable");
   await act(async () =>
     page.getByLabelText("New CSS variable name").fill("--new")
   );
@@ -1960,7 +2094,7 @@ test.each(["Enter", "click"])(
   "a duplicate group on %s keeps the name focused and explains the error locally",
   async (submit) => {
     setDeclarationGroups();
-    await addDeclaration("New group");
+    await addDeclaration("Add group");
     const field = page.getByLabelText("New group", { exact: true });
     await act(async () => field.fill("brand"));
     if (submit === "Enter") {
