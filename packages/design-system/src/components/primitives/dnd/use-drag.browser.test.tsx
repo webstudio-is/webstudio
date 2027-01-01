@@ -1,7 +1,16 @@
 import { createRoot } from "react-dom/client";
 import { act } from "react-dom/test-utils";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, beforeAll, expect, test } from "vitest";
 import { useDrag } from "./use-drag";
+
+beforeAll(() => {
+  const reactEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const originalActEnvironment = reactEnvironment.IS_REACT_ACT_ENVIRONMENT;
+  reactEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
+  return () => {
+    reactEnvironment.IS_REACT_ACT_ENVIRONMENT = originalActEnvironment;
+  };
+});
 
 afterEach(() => {
   // Synthetic pointer events don't fire the click consumed after a drag.
