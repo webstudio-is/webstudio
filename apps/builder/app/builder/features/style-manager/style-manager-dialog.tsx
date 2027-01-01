@@ -1217,6 +1217,8 @@ const OpenStyleManagerDialog = () => {
   const tokenListLabel = normalizedQuery
     ? STYLE_MANAGER_COPY.sections.allTokens
     : STYLE_MANAGER_COPY.sections.ungrouped;
+  const noTokenResults =
+    normalizedQuery.length > 0 && filteredTokens.length === 0;
 
   const activeToken = tokenById.get(activeSourceId);
   const hiddenToken = activeToken && !visibleTokenIds.includes(activeSourceId);
@@ -1527,11 +1529,18 @@ const OpenStyleManagerDialog = () => {
 
                 <Separator />
 
-                {/* Collections header + New collection button */}
                 <Flex align="center" justify="between">
-                  <Text variant="titles" color="subtle">
-                    {STYLE_MANAGER_COPY.sections.collections}
-                  </Text>
+                  {noTokenResults ? (
+                    <Text color="subtle">
+                      {STYLE_MANAGER_COPY.empty.noResults}
+                    </Text>
+                  ) : (
+                    <Text variant="titles" color="subtle">
+                      {normalizedQuery
+                        ? tokenListLabel
+                        : STYLE_MANAGER_COPY.sections.collections}
+                    </Text>
+                  )}
                   <IconButton
                     aria-label={STYLE_MANAGER_COPY.create.collection}
                     onClick={() => setCreatingCollection((v) => !v)}
@@ -1631,21 +1640,21 @@ const OpenStyleManagerDialog = () => {
                     );
                   })}
 
-                <Separator />
-
-                <Text variant="titles" color="subtle">
-                  {tokenListLabel}
-                </Text>
-                {renderTokenList(
-                  tokenListLabel,
-                  normalizedQuery ? filteredTokens : ungroupedTokens
+                {!normalizedQuery && (
+                  <>
+                    <Separator />
+                    <Text variant="titles" color="subtle">
+                      {tokenListLabel}
+                    </Text>
+                  </>
                 )}
-                {filteredTokens.length === 0 && (
-                  <Text color="subtle">
-                    {normalizedQuery
-                      ? STYLE_MANAGER_COPY.empty.noResults
-                      : STYLE_MANAGER_COPY.empty.tokens}
-                  </Text>
+                {!noTokenResults &&
+                  renderTokenList(
+                    tokenListLabel,
+                    normalizedQuery ? filteredTokens : ungroupedTokens
+                  )}
+                {!normalizedQuery && filteredTokens.length === 0 && (
+                  <Text color="subtle">{STYLE_MANAGER_COPY.empty.tokens}</Text>
                 )}
               </Flex>
             </Flex>
@@ -1823,6 +1832,10 @@ const OpenStyleManagerDialog = () => {
               >
                 {(["variables", "properties"] as const).map((kind) => {
                   const isVariable = kind === "variables";
+                  const entries = isVariable ? variables : properties;
+                  if (searching && entries.length === 0) {
+                    return null;
+                  }
                   const title = STYLE_MANAGER_COPY.sections[kind];
                   return (
                     <Box key={kind} data-ungrouped={kind}>
@@ -1877,7 +1890,7 @@ const OpenStyleManagerDialog = () => {
                         }
                       >
                         <Box role="list" aria-label={title}>
-                          {(isVariable ? variables : properties).map((entry) =>
+                          {entries.map((entry) =>
                             renderDeclarationRow(entry, null)
                           )}
                         </Box>

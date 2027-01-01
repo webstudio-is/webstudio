@@ -339,6 +339,23 @@ test("token search keeps the active token accessible outside search results", as
   expect(search.value).toBe("");
   expect(checkbox("Select token A")).not.toBeNull();
 });
+
+test("token search hides empty categories and restores them on clearing", async () => {
+  const search = document.querySelector<HTMLInputElement>(
+    'input[aria-label="All tokens"]'
+  )!;
+  const collections = page.getByText("Collections", { exact: true });
+  const results = page.getByRole("list", { name: "All tokens" });
+  await act(async () => userEvent.fill(search, "A"));
+  expect(collections.elements()).toHaveLength(0);
+  expect(results.element().contains(checkbox("Select token A"))).toBe(true);
+  await act(async () => userEvent.fill(search, "missing"));
+  expect(results.elements()).toHaveLength(0);
+  await act(async () => userEvent.fill(search, ""));
+  expect(collections.elements()).toHaveLength(1);
+  expect(checkbox("Select token B")).not.toBeNull();
+});
+
 test("the add menu focuses the new declaration and Escape cancels only the draft", async () => {
   await act(async () =>
     page.getByRole("button", { name: "Create", exact: true }).click()
@@ -503,6 +520,27 @@ const setDeclarationGroups = () =>
       },
     });
   });
+
+test("declaration search shows only categories with matching rows", async () => {
+  setDeclarationGroups();
+  const search = document.querySelector<HTMLInputElement>(
+    'input[aria-label="Search..."]'
+  )!;
+  const variables = page.getByRole("list", { name: "Variables" });
+  const properties = page.getByRole("list", { name: "Properties" });
+  const brand = page.getByRole("group", { name: "Brand" });
+  await act(async () => userEvent.fill(search, "accent"));
+  expect(variables.elements()).toHaveLength(1);
+  expect(brand.element().contains(variables.element())).toBe(true);
+  expect(properties.elements()).toHaveLength(0);
+  await act(async () => userEvent.fill(search, "grid"));
+  expect(variables.elements()).toHaveLength(0);
+  expect(brand.elements()).toHaveLength(0);
+  expect(properties.element().contains(checkbox("display"))).toBe(true);
+  await act(async () => userEvent.fill(search, " "));
+  expect(variables.elements()).toHaveLength(2);
+  expect(properties.elements()).toHaveLength(1);
+});
 
 test("dragging from the grip moves declarations into closed groups and back without editing styles", async () => {
   setDeclarationGroups();
