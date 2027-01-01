@@ -30,6 +30,7 @@ import {
   $styleSources,
 } from "~/shared/sync/data-stores";
 import { registerContainers } from "~/shared/sync/sync-stores";
+import { BreakpointsContainer } from "../breakpoints/breakpoints-container";
 import { StyleManagerDialog } from "./style-manager-dialog";
 
 const gapDeclarations = (length: number): StyleDecl[] =>
@@ -43,8 +44,8 @@ const gapDeclarations = (length: number): StyleDecl[] =>
 
 beforeAll(async () => {
   registerContainers();
-  // Vitest's 414px default leaves only 86px beside the Builder sidebar.
-  await page.viewport(1200, 820);
+  // Fit the dialog and its native resize handle within Chromium’s 720px viewport.
+  await page.viewport(1200, 700);
   const reactEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const originalActEnvironment = reactEnvironment.IS_REACT_ACT_ENVIRONMENT;
   reactEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
@@ -58,6 +59,8 @@ beforeEach(async () => {
   const modeIds = $selectedModeIds.get();
   $selectedBreakpointId.set("base");
   const container = document.createElement("div");
+  container.dataset.dialogBoundary = "";
+  Object.assign(container.style, { position: "fixed", inset: "40px 0 32px" });
   document.body.appendChild(container);
   const root = createRoot(container);
   const breakpoints = $breakpoints.get();
@@ -223,6 +226,123 @@ const openSharedLocalStyles = () => {
   return { styles, selections, sources };
 };
 
+test("the dialog can be moved and maximized without losing its editing target", async () => {
+  const dialog = page.getByRole("dialog").element();
+  const bounds = dialog.getBoundingClientRect();
+  const title = page.getByText("Style manager", { exact: true });
+  await act(async () =>
+    userEvent.dragAndDrop(title.element(), dialog, {
+      targetPosition: { x: 80, y: 35 },
+    })
+  );
+  expect(dialog.getBoundingClientRect().top).toBeGreaterThan(bounds.top);
+  await act(async () => page.getByRole("button", { name: "Expand" }).click());
+  expect(dialog.getBoundingClientRect().width).toBeGreaterThan(bounds.width);
+  expect(dialog.getBoundingClientRect().height).toBeGreaterThan(bounds.height);
+  await act(async () => title.dblClick());
+  expect(dialog.getBoundingClientRect().width).toBe(bounds.width);
+  expect(dialog.getBoundingClientRect().height).toBe(bounds.height);
+  expect(checkbox("--accent")).not.toBeNull();
+});
+
+test("restoring after moving and resizing keeps the new dimensions and position", async () => {
+  const dialog = page.getByRole("dialog").element();
+  const title = page.getByText("Style manager", { exact: true });
+  await act(async () =>
+    userEvent.dragAndDrop(title.element(), dialog, {
+      targetPosition: { x: 80, y: 35 },
+    })
+  );
+  const initial = dialog.getBoundingClientRect();
+  await act(async () =>
+    userEvent.dragAndDrop(dialog, dialog, {
+      sourcePosition: { x: initial.width - 6, y: initial.height - 6 },
+      targetPosition: { x: initial.width - 100, y: initial.height - 100 },
+    })
+  );
+  expect(dialog.getBoundingClientRect().width).toBeLessThan(initial.width);
+  expect(dialog.getBoundingClientRect().height).toBeLessThan(initial.height);
+  const resized = dialog.getBoundingClientRect();
+  await act(async () => title.dblClick());
+  await act(async () => title.dblClick());
+  expect(dialog.getBoundingClientRect().width).toBe(resized.width);
+  expect(dialog.getBoundingClientRect().height).toBe(resized.height);
+  expect(dialog.getBoundingClientRect().left).toBe(resized.left);
+  expect(dialog.getBoundingClientRect().top).toBe(resized.top);
+});
+
+test("restoring a native resize near the boundary preserves its size", async () => {
+  const dialog = page.getByRole("dialog").element();
+  const bounds = dialog.getBoundingClientRect();
+  // The browser's corner handle writes inline dimensions.
+  Object.assign((dialog as HTMLElement).style, {
+    width: "1170px",
+    height: "600px",
+  });
+  const resized = dialog.getBoundingClientRect();
+  expect(resized.height).toBeGreaterThan(bounds.height);
+  const title = page.getByText("Style manager", { exact: true });
+  await act(async () => title.dblClick());
+  const expanded = dialog.getBoundingClientRect();
+  const boundary = document
+    .querySelector("[data-dialog-boundary]")!
+    .getBoundingClientRect();
+  expect(expanded.height).toBeGreaterThan(resized.height);
+  expect(expanded.width).toBeGreaterThan(resized.width);
+  expect(expanded.height).toBeLessThan(boundary.height);
+  expect(expanded.width).toBeLessThan(boundary.width);
+  await act(async () => title.dblClick());
+  expect(dialog.getBoundingClientRect().width).toBe(resized.width);
+  expect(dialog.getBoundingClientRect().height).toBe(resized.height);
+});
+
+test("a hidden Builder boundary falls back to the viewport", async () => {
+  act(() => $isStyleManagerOpen.set(false));
+  document.querySelector<HTMLElement>("[data-dialog-boundary]")!.hidden = true;
+  await act(async () => $isStyleManagerOpen.set(true));
+  const dialog = page.getByRole("dialog").element();
+  const bounds = dialog.getBoundingClientRect();
+  expect(bounds.height).toBeGreaterThan(0);
+  await act(async () => page.getByRole("button", { name: "Expand" }).click());
+  expect(dialog.getBoundingClientRect().height).toBeGreaterThan(bounds.height);
+  try {
+    await act(async () => page.viewport(760, 520));
+    await expect
+      .poll(() => dialog.getBoundingClientRect().right)
+      .toBeLessThanOrEqual(window.innerWidth);
+    expect(dialog.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      window.innerHeight
+    );
+    await act(async () =>
+      page.getByText("Style manager", { exact: true }).dblClick()
+    );
+    expect(dialog.getBoundingClientRect().right).toBeLessThanOrEqual(
+      window.innerWidth
+    );
+    expect(dialog.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      window.innerHeight
+    );
+  } finally {
+    await act(async () => page.viewport(1200, 700));
+  }
+});
+
+test("global root and pages share keyboard navigation in Local styles", async () => {
+  openSharedLocalStyles();
+  const home = page
+    .getByRole("button", { name: "Home" })
+    .element() as HTMLElement;
+  act(() => home.focus());
+  await act(async () => userEvent.keyboard("{ArrowUp}"));
+  const root = page.getByRole("button", { name: ":root" }).element();
+  expect(document.activeElement === root).toBe(true);
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect(root.getAttribute("aria-selected")).toBe("true");
+  expect(checkbox("--accent")).not.toBeNull();
+  await act(async () => userEvent.keyboard("{ArrowDown}"));
+  expect(document.activeElement === home).toBe(true);
+});
+
 test("local styles follow the selected element across shared paths without editing tokens or root", async () => {
   const { styles, selections, sources } = openSharedLocalStyles();
   const buttons = (name: string) =>
@@ -303,7 +423,10 @@ test("resetting the final local declaration keeps the next edit on the element",
     )
   );
   await act(async () =>
-    userEvent.fill(page.getByLabelText("New property value").element(), "block")
+    userEvent.fill(
+      page.getByRole("textbox", { name: "New property value" }).element(),
+      "block"
+    )
   );
   await act(async () => userEvent.keyboard("{Enter}"));
   const edited = [...$styles.get().values()].filter(
@@ -385,7 +508,7 @@ test("local groups only accept moves and new declarations on their source", asyn
       .map((item) => item.textContent)
   ).toEqual(["Ungroup"]);
   await act(async () => userEvent.keyboard("{Escape}"));
-  await act(async () => button("Create Spacing").click());
+  await act(async () => button("Create Spacing").first().click());
   await act(async () =>
     page.getByRole("menuitem", { name: "Add property" }).click()
   );
@@ -396,7 +519,10 @@ test("local groups only accept moves and new declarations on their source", asyn
     )
   );
   await act(async () =>
-    userEvent.fill(page.getByLabelText("New property value").element(), "grid")
+    userEvent.fill(
+      page.getByRole("textbox", { name: "New property value" }).element(),
+      "grid"
+    )
   );
   await act(async () => userEvent.keyboard("{Enter}"));
   expect(
@@ -913,6 +1039,364 @@ test("token search hides empty categories and restores them on clearing", async 
   );
 });
 
+const setConditions = (theme = "Theme") => {
+  act(() => {
+    $breakpoints.set(
+      new Map($breakpoints.get())
+        .set("reduce", {
+          id: "reduce",
+          label: "Motion",
+          condition: "prefers-reduced-motion:reduce",
+        })
+        .set("tablet", { id: "tablet", label: "Tablet", maxWidth: 991 })
+        .set("landscape", {
+          id: "landscape",
+          label: "Landscape",
+          maxWidth: 767,
+        })
+    );
+    $projectSettings.set({
+      meta: {},
+      compiler: {},
+      styleManager: {
+        collections: [],
+        variableGroups: [],
+        modes: [{ id: "dark", name: theme, value: "dark" }],
+        siteModeIds: [],
+      },
+    });
+    $selectedModeIds.set(["dark"]);
+  });
+};
+
+const conditionsMenu = () =>
+  page.getByRole("button", { name: "Breakpoints with custom conditions" });
+
+test("declaration search, viewport widths, conditions, state and creation share one row in that order", () => {
+  setConditions();
+  const state = page
+    .getByRole("textbox", { name: "State" })
+    .element()
+    .getBoundingClientRect();
+  let right = 0;
+  for (const control of [
+    page.getByLabelText("Search..."),
+    page.getByLabelText("Breakpoints", { exact: true }),
+    conditionsMenu(),
+    page.getByRole("textbox", { name: "State" }),
+    page.getByRole("button", { name: "Create", exact: true }),
+  ]) {
+    const rect = control.element().getBoundingClientRect();
+    expect(rect.left).toBeGreaterThanOrEqual(right);
+    right = rect.right;
+    expect(rect.bottom).toBeGreaterThan(state.top);
+    expect(rect.top).toBeLessThan(state.bottom);
+  }
+});
+
+test("the closed menu identifies the active breakpoint when the viewport shrinks", async () => {
+  const dialog = page.getByRole("dialog").element();
+  try {
+    await act(async () => page.viewport(414, 700));
+    await expect
+      .poll(() => dialog.getBoundingClientRect().right)
+      .toBeLessThanOrEqual(window.innerWidth);
+    await act(async () => conditionsMenu().click());
+    await act(async () =>
+      page.getByRole("menuitemcheckbox", { name: "Mobile" }).click()
+    );
+    const trigger = conditionsMenu().element();
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger.getAttribute("aria-description")).toBe("Mobile");
+    expect((trigger as HTMLElement).innerText).toBe("Mobile");
+    expect(
+      page.getByRole("textbox", { name: "State" }).elements()
+    ).toHaveLength(1);
+    const search = page
+      .getByLabelText("Search...")
+      .element()
+      .getBoundingClientRect();
+    const create = page
+      .getByRole("button", { name: "Create", exact: true })
+      .element()
+      .getBoundingClientRect();
+    expect(create.top).toBeLessThan(search.bottom);
+    expect(create.right).toBeLessThanOrEqual(
+      dialog.getBoundingClientRect().right
+    );
+  } finally {
+    await act(async () => page.viewport(1200, 700));
+  }
+});
+
+test.each([642, 800, 920])(
+  "the narrow toolbar at %i keeps search, active conditions, state and Create on one line",
+  async (width) => {
+    setConditions("Very long color scheme");
+    const dialog = page.getByRole("dialog").element();
+    const bounds = dialog.getBoundingClientRect();
+    const create = page.getByRole("button", { name: "Create", exact: true });
+    const buttonWidth = create.element().getBoundingClientRect().width;
+    await act(async () =>
+      userEvent.dragAndDrop(dialog, dialog, {
+        sourcePosition: { x: bounds.width - 6, y: bounds.height - 6 },
+        targetPosition: { x: width, y: bounds.height - 6 },
+      })
+    );
+    expect(dialog.getBoundingClientRect().width).toBeLessThan(width + 10);
+    expect(conditionsMenu().element().getAttribute("aria-description")).toBe(
+      "Base + Very long color scheme:dark"
+    );
+    expect((conditionsMenu().element() as HTMLElement).innerText).toBe(
+      "Base + dark"
+    );
+    const search = page
+      .getByLabelText("Search...")
+      .element()
+      .getBoundingClientRect();
+    expect(create.element().getBoundingClientRect().width).toBe(buttonWidth);
+    const right = dialog.getBoundingClientRect().right;
+    for (const control of [
+      conditionsMenu(),
+      page.getByRole("textbox", { name: "State" }),
+      page.getByRole("button", { name: "Create", exact: true }),
+    ]) {
+      const rect = control.element().getBoundingClientRect();
+      expect(rect.right).toBeLessThanOrEqual(right);
+      expect(rect.bottom).toBeGreaterThan(search.top);
+      expect(rect.top).toBeLessThan(search.bottom);
+    }
+    await act(async () => conditionsMenu().click());
+    expect(
+      page.getByRole("menuitemcheckbox", { name: "Mobile" }).elements()
+    ).toHaveLength(1);
+    expect(
+      page
+        .getByRole("menuitemcheckbox", { name: "dark" })
+        .element()
+        .getAttribute("aria-checked")
+    ).toBe("true");
+  }
+);
+
+test("the breakpoint menu separates viewport widths, custom conditions and independent modes", async () => {
+  setConditions();
+  await act(async () => conditionsMenu().click());
+  const menu = page.getByRole("menu");
+  const check = (name: string) => menu.getByRole("menuitemcheckbox", { name });
+  const items = menu
+    .element()
+    .querySelectorAll('[role="menuitemcheckbox"],[role="separator"]');
+  const index = (name: string) =>
+    Array.from(items).indexOf(check(name).element());
+  for (const name of ["Motion", "dark"]) {
+    expect(items[index(name) - 1].getAttribute("role")).toBe("separator");
+  }
+  expect(index("Motion")).toBeGreaterThan(index("Mobile"));
+  expect(index("dark")).toBeGreaterThan(index("Motion"));
+  await act(async () => check("Motion").click());
+  expect($selectedBreakpointId.get()).toBe("reduce");
+  expect($selectedModeIds.get()).toEqual(["dark"]);
+  await act(async () => conditionsMenu().click());
+  await act(async () => check("dark").click());
+  expect($selectedModeIds.get()).toEqual([]);
+  expect($selectedBreakpointId.get()).toBe("reduce");
+  await act(async () =>
+    menu.getByRole("menuitem", { name: "Manage modes" }).click()
+  );
+  await act(async () => page.getByLabelText("New mode name").fill("Density"));
+  await act(async () => page.getByLabelText("New mode value").fill("Compact"));
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect(
+    $projectSettings.get()?.styleManager?.modes.map((mode) => mode.name)
+  ).toEqual(["Theme", "Density"]);
+  await act(async () => userEvent.keyboard("{Escape}"));
+  expect($isStyleManagerOpen.get()).toBe(true);
+});
+
+test("the canvas menu keeps element modes separate from Style Manager and the breakpoint editor opens once", async () => {
+  openSharedLocalStyles();
+  setConditions();
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <BreakpointsContainer />
+        </TooltipProvider>
+      )
+    );
+    await act(async () =>
+      page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Breakpoints with custom conditions" })
+        .click()
+    );
+    expect(document.querySelectorAll("[role=menu]")).toHaveLength(1);
+    expect(page.getByText("Element mode").elements()).toHaveLength(0);
+    await act(async () => userEvent.keyboard("{End}"));
+    expect(document.activeElement?.textContent).toBe("Edit breakpoints");
+    await act(async () => userEvent.keyboard("{Enter}"));
+    expect(
+      page.getByRole("button", { name: "Add breakpoint" }).elements()
+    ).toHaveLength(1);
+    await act(async () => userEvent.keyboard("{Escape}"));
+    await expect
+      .poll(
+        () =>
+          document.activeElement ===
+          page
+            .getByRole("dialog")
+            .getByRole("button", { name: "Breakpoints with custom conditions" })
+            .element()
+      )
+      .toBe(true);
+    act(() => $isStyleManagerOpen.set(false));
+    await act(async () => conditionsMenu().click());
+    expect(page.getByText("Element mode").elements()).toHaveLength(1);
+    const condition = page.getByText("prefers-reduced-motion:reduce").element();
+    expect(condition.scrollWidth).toBeLessThanOrEqual(condition.clientWidth);
+    await act(async () => userEvent.keyboard("{End}{Enter}"));
+    expect(
+      page.getByRole("button", { name: "Add breakpoint" }).elements()
+    ).toHaveLength(1);
+    await act(async () => userEvent.keyboard("{Escape}"));
+    await expect
+      .poll(() => document.activeElement === conditionsMenu().element())
+      .toBe(true);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+test.each([
+  ["Variables", "New CSS variable", "New CSS variable name"],
+  ["Properties", "Add property", "New property name"],
+])(
+  "adding to collapsed %s appends a focused draft",
+  async (section, action, field) => {
+    await act(async () =>
+      page.getByRole("button", { name: section, exact: true }).click()
+    );
+    const add = page.getByRole("button", { name: action, exact: true });
+    await act(async () => add.click());
+    const input = page.getByLabelText(field).element();
+    const list = page.getByRole("list", { name: section }).element();
+    expect(list.lastElementChild?.contains(input)).toBe(true);
+    expect(document.activeElement === input).toBe(true);
+    expect(add.element().textContent).toBe("");
+  }
+);
+
+test.each(["click", "tab", "select", "cancel"])(
+  "a matching variable suggestion keeps the chosen CSS value on %s",
+  async (action) => {
+    const variable: StyleDecl = {
+      ...gapDeclarations(1)[0],
+      property: "--red",
+      value: { type: "unparsed", value: "#f00" },
+    };
+    act(() =>
+      $styles.set(
+        new Map($styles.get()).set(getStyleDeclKey(variable), variable)
+      )
+    );
+    await act(async () =>
+      page.getByRole("button", { name: "Add property", exact: true }).click()
+    );
+    const create = page
+      .getByRole("list", { name: "Properties" })
+      .getByRole("button", { name: "Create", exact: true })
+      .element();
+    await act(async () => userEvent.keyboard("color{Tab}red"));
+    const option = page.getByRole("option", { name: "--red" });
+    expect(option.elements()).toHaveLength(1);
+    if (action === "cancel") {
+      await act(async () =>
+        page.getByRole("button", { name: "Cancel", exact: true }).click()
+      );
+      expect(page.getByLabelText("New property name").elements()).toHaveLength(
+        0
+      );
+      expect(checkbox("color")).toBeNull();
+      return;
+    }
+    if (action === "select") {
+      await act(async () => option.click());
+    } else if (action === "tab") {
+      await act(async () => userEvent.keyboard("{Tab}"));
+    }
+    await act(async () => userEvent.click(create));
+    const value = [...$styles.get().values()].find(
+      (item) => item.property === "color"
+    )?.value;
+    if (action === "select") {
+      expect(value).toEqual({ type: "var", value: "red" });
+    } else {
+      expect(value).toEqual({ type: "keyword", value: "red" });
+    }
+  }
+);
+
+test.each([
+  ["width", "20"],
+  ["color", "abc"],
+])(
+  "CSS normalization with a matching suggestion for %s",
+  async (property, raw) => {
+    const variable: StyleDecl = {
+      ...gapDeclarations(1)[0],
+      property: `--space-${raw}`,
+      value: { type: "unparsed", value: "1px" },
+    };
+    act(() =>
+      $styles.set(
+        new Map($styles.get()).set(getStyleDeclKey(variable), variable)
+      )
+    );
+    await act(async () =>
+      page.getByRole("button", { name: "Add property", exact: true }).click()
+    );
+    await act(async () => userEvent.keyboard(`${property}{Tab}${raw}`));
+    expect(
+      page.getByRole("option", { name: variable.property }).elements()
+    ).toHaveLength(1);
+    await act(async () =>
+      page
+        .getByRole("list", { name: "Properties" })
+        .getByRole("button", { name: "Create", exact: true })
+        .click()
+    );
+    const value = [...$styles.get().values()].find(
+      (item) => item.property === property
+    )?.value;
+    if (property === "width") {
+      expect(value).toEqual({ type: "unit", value: 20, unit: "px" });
+    } else {
+      expect(value?.type).toBe("color");
+    }
+  }
+);
+
+test("the new property value uses the CSS editor and Enter resolves a length", async () => {
+  await act(async () =>
+    page.getByRole("button", { name: "Add property", exact: true }).click()
+  );
+  await act(async () => userEvent.keyboard("width{Tab}"));
+  const input = page
+    .getByRole("textbox", { name: "New property value" })
+    .element();
+  expect(document.activeElement === input).toBe(true);
+  await act(async () => userEvent.fill(input, "20"));
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect(
+    [...$styles.get().values()].find((item) => item.property === "width")?.value
+  ).toEqual({ type: "unit", value: 20, unit: "px" });
+});
+
 test("the add menu focuses the new declaration and Escape cancels only the draft", async () => {
   await act(async () =>
     page.getByRole("button", { name: "Create", exact: true }).click()
@@ -1103,6 +1587,78 @@ const setDeclarationGroups = () =>
       },
     });
   });
+
+test("a group draft stays visible through search and clears if the group disappears", async () => {
+  setDeclarationGroups();
+  await act(async () =>
+    page.getByRole("button", { name: "Create Brand" }).first().click()
+  );
+  await act(async () =>
+    page.getByRole("menuitem", { name: "Add property" }).click()
+  );
+  const name = page.getByLabelText("New property name");
+  await act(async () => name.fill("width"));
+  await act(async () =>
+    page.getByLabelText("Search...").fill("does-not-exist")
+  );
+  expect((name.element() as HTMLInputElement).value).toBe("width");
+  const group = page.getByRole("group", { name: "Brand" });
+  await act(async () =>
+    group.getByRole("button", { name: "Delete", exact: true }).click()
+  );
+  expect(name.elements()).toHaveLength(0);
+  expect(page.getByText("No results", { exact: true }).elements()).toHaveLength(
+    1
+  );
+  await act(async () => userEvent.keyboard("{Escape}"));
+  await expect.poll(() => $isStyleManagerOpen.get()).toBe(false);
+});
+
+test("only the hovered or focused group reveals its delete action", async () => {
+  setDeclarationGroups();
+  const group = page.getByRole("group", { name: "Brand" });
+  const button = group.getByRole("button", { name: "Delete", exact: true });
+  const title = group.getByRole("button", { name: "Brand", exact: true });
+  const other = page.getByRole("button", { name: "Layout", exact: true });
+  await other.hover();
+  expect(getComputedStyle(button.element()).opacity).toBe("0");
+  await title.hover();
+  expect(getComputedStyle(button.element()).opacity).toBe("1");
+  await other.hover();
+  act(() => (title.element() as HTMLElement).focus());
+  expect(getComputedStyle(button.element()).opacity).toBe("1");
+  expect(
+    group.getByRole("button", { name: "Create Brand" }).elements()
+  ).toHaveLength(2);
+});
+
+test("the plus after a group's last row adds a focused variable to that group", async () => {
+  setDeclarationGroups();
+  const group = page.getByRole("group", { name: "Brand" });
+  const add = group.getByRole("button", { name: "Create Brand" }).last();
+  expect(add.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    checkbox("--accent").getBoundingClientRect().bottom
+  );
+  await act(async () => add.click());
+  await act(async () =>
+    page.getByRole("menuitem", { name: "New CSS variable" }).click()
+  );
+  const name = page.getByLabelText("New CSS variable name").element();
+  await expect.poll(() => document.activeElement === name).toBe(true);
+  const list = group.getByRole("list", { name: "Variables" }).element();
+  expect(list.lastElementChild?.contains(name)).toBe(true);
+  await act(async () => userEvent.fill(name, "font"));
+  await act(async () =>
+    userEvent.fill(
+      page.getByRole("textbox", { name: "New CSS variable value" }).element(),
+      "1rem / 1.5 system-ui"
+    )
+  );
+  await act(async () =>
+    group.getByRole("button", { name: "Create", exact: true }).click()
+  );
+  expect(group.element().contains(checkbox("--font"))).toBe(true);
+});
 
 test("an inherited property offers actions only when it can move into a group", async () => {
   const actions = page.getByRole("button", { name: "More actions display" });
@@ -1326,12 +1882,15 @@ test("canceling a draft in a search result preserves the collapsed group", async
   expect(checkbox("--accent")).toBeNull();
   await act(async () => userEvent.fill(search, "accent"));
   expect(checkbox("--accent")).not.toBeNull();
-  await click("Create Brand");
+  await act(async () =>
+    page.getByRole("button", { name: "Create Brand" }).first().click()
+  );
   await act(async () =>
     page.getByRole("menuitem", { name: "Add property" }).click()
   );
-  await click("Cancel");
   await act(async () => userEvent.fill(search, ""));
+  expect(page.getByLabelText("New property name").elements()).toHaveLength(1);
+  await click("Cancel");
   expect(checkbox("--accent")).toBeNull();
   await click("Brand");
   expect(checkbox("--accent")).not.toBeNull();

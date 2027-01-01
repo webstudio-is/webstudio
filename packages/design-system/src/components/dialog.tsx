@@ -10,7 +10,6 @@ import {
   useState,
   useEffect,
   useCallback,
-  useMemo,
   type RefObject,
 } from "react";
 import * as Primitive from "@radix-ui/react-dialog";
@@ -175,6 +174,7 @@ const calculateDialogStyle = (
   bounds: Rect,
   options: {
     isMaximized: boolean;
+    expandFrom?: Size;
     width?: number;
     height?: number;
     minWidth?: number;
@@ -194,11 +194,17 @@ const calculateDialogStyle = (
   } = options;
 
   if (isMaximized) {
-    const horizontalMargin = Math.min(
-      DIALOG_MAXIMIZED_MARGIN,
-      bounds.width / 2
-    );
-    const verticalMargin = Math.min(DIALOG_MAXIMIZED_MARGIN, bounds.height / 2);
+    // When the user already fills most of the boundary, expand into half
+    // of the remaining space and use the rest as the two outer margins.
+    const margin = (available: number, current?: number) =>
+      Math.min(
+        DIALOG_MAXIMIZED_MARGIN,
+        current === undefined
+          ? available / 2
+          : Math.max(0, available - current) / 4
+      );
+    const horizontalMargin = margin(bounds.width, options.expandFrom?.width);
+    const verticalMargin = margin(bounds.height, options.expandFrom?.height);
     const maximizedWidth = bounds.width - horizontalMargin * 2;
     const maximizedHeight = bounds.height - verticalMargin * 2;
     return {
@@ -279,53 +285,39 @@ const applyBoundaries = (
   };
 };
 
+const getViewportRect = (): Rect => ({
+  x: 0,
+  y: 0,
+  width: window.innerWidth,
+  height: window.innerHeight,
+});
+
 const useBoundary = () => {
-  const [boundaryRect, setBoundaryRect] = useState<Rect | undefined>(undefined);
+  const [boundaryRect, setBoundaryRect] = useState(getViewportRect);
 
   useEffect(() => {
-    const boundaryElement = document.querySelector(
-      "[data-dialog-boundary]"
-    ) as HTMLElement | null;
-
-    if (!boundaryElement) {
-      setBoundaryRect(undefined);
-      return;
-    }
-
+    const boundary = document.querySelector("[data-dialog-boundary]");
     const updateBoundary = () => {
-      const rect = boundaryElement.getBoundingClientRect();
-      setBoundaryRect({
-        x: rect.x,
-        y: rect.y,
-        width: rect.width,
-        height: rect.height,
-      });
+      const rect = boundary?.getBoundingClientRect();
+      setBoundaryRect(rect?.width && rect.height ? rect : getViewportRect());
     };
-
-    // Initial measurement
     updateBoundary();
-
-    const resizeObserver = new ResizeObserver(updateBoundary);
-    resizeObserver.observe(boundaryElement);
-
+    const observer = new ResizeObserver(updateBoundary);
+    if (boundary) {
+      observer.observe(boundary);
+    }
+    window.addEventListener("resize", updateBoundary);
     return () => {
-      resizeObserver.disconnect();
+      observer.disconnect();
+      window.removeEventListener("resize", updateBoundary);
     };
   }, []);
-
-  return useMemo(
-    () =>
-      boundaryRect ?? {
-        x: 0,
-        y: 0,
-        width: window.innerWidth,
-        height: window.innerHeight,
-      },
-    [boundaryRect]
-  );
+  return boundaryRect;
 };
 
 type UseDraggableProps = {
+  // Uncontrolled dimensions for natively resizable dialogs.
+  defaultSize?: Size & { margin: number };
   isMaximized: boolean;
   minWidth?: number;
   minHeight?: number;
@@ -333,8 +325,7 @@ type UseDraggableProps = {
 } & Partial<Rect>;
 
 const useDraggable = ({
-  width,
-  height,
+  defaultSize,
   minHeight,
   minWidth,
   isMaximized,
@@ -344,6 +335,15 @@ const useDraggable = ({
   const [x, setX] = useState(props.x);
   const [y, setY] = useState(props.y);
   const bounds = useBoundary();
+  const [restoredSize, setRestoredSize] = useState<Size>();
+  const margin = restoredSize ? 0 : (defaultSize?.margin ?? 0);
+  const size = restoredSize ?? defaultSize;
+  const width = size
+    ? Math.min(size.width, Math.max(1, bounds.width - margin * 2))
+    : props.width;
+  const height = size
+    ? Math.min(size.height, Math.max(1, bounds.height - margin * 2))
+    : props.height;
 
   const lastDragDataRef = useRef<
     | undefined
@@ -358,6 +358,7 @@ const useDraggable = ({
   const calcStyle = useCallback(() => {
     const style = calculateDialogStyle(bounds, {
       isMaximized,
+      expandFrom: restoredSize,
       width,
       height,
       minWidth,
@@ -451,8 +452,9 @@ const useDraggable = ({
         }
         style.bottom = "auto";
         style.margin = 0;
-      } else {
-        // Only apply max constraints when not positioned
+      }
+      if (restoredSize || (x === undefined && y === undefined)) {
+        // Restoring a native resize can exceed the default viewport margins.
         style.maxWidth = bounds.width;
         style.maxHeight = bounds.height;
       }
@@ -464,6 +466,7 @@ const useDraggable = ({
     y,
     width,
     height,
+    restoredSize,
     isMaximized,
     minWidth,
     minHeight,
@@ -472,6 +475,17 @@ const useDraggable = ({
   ]);
 
   const [style, setStyle] = useState(calcStyle());
+
+  // Capture native corner resizing before the maximized style replaces it.
+  const uncontrolled = defaultSize !== undefined;
+  useEffect(() => {
+    if (isMaximized && uncontrolled && ref.current) {
+      const { x, y, width, height } = ref.current.getBoundingClientRect();
+      setX(x);
+      setY(y);
+      setRestoredSize({ width, height });
+    }
+  }, [isMaximized, uncontrolled]);
 
   useEffect(() => {
     setStyle(calcStyle());
@@ -594,6 +608,7 @@ const ContentContainer = forwardRef(
       children,
       className,
       css,
+      defaultSize,
       width,
       height,
       x,
@@ -610,6 +625,7 @@ const ContentContainer = forwardRef(
   ) => {
     const { resize, isMaximized } = useContext(DialogContext);
     const { ref, ...draggableProps } = useDraggable({
+      defaultSize,
       width,
       height,
       x,

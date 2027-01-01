@@ -234,6 +234,7 @@ const BreakpointEditorItem = ({
 };
 
 type BreakpointsEditorProps = {
+  onCloseAutoFocus?: (event: Event) => void;
   onDelete: (breakpoint: Breakpoint) => void;
   children: React.ReactNode;
   open?: boolean;
@@ -245,11 +246,12 @@ export const BreakpointsEditor = ({
   children,
   open,
   onOpenChange,
+  onCloseAutoFocus,
 }: BreakpointsEditorProps) => {
   return (
     <Popover open={open} onOpenChange={onOpenChange} modal>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent>
+      <PopoverContent onCloseAutoFocus={onCloseAutoFocus}>
         <EditorContent onDelete={onDelete} />
       </PopoverContent>
     </Popover>

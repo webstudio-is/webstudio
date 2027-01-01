@@ -420,6 +420,7 @@ export const resolveDeclarationDraft = (
 export const getDeclarationSections = ({
   entries,
   groups,
+  draftGroupId,
   query,
   variablesOpen,
   propertiesOpen,
@@ -427,6 +428,7 @@ export const getDeclarationSections = ({
 }: {
   entries: ReturnType<typeof resolveStyleSourceEntries>;
   groups: readonly StyleManagerVariableGroup[];
+  draftGroupId?: string;
   query: string;
   variablesOpen: boolean;
   propertiesOpen: boolean;
@@ -457,10 +459,18 @@ export const getDeclarationSections = ({
       return {
         group,
         groupEntries,
-        isGroupOpen: searching || !collapsedGroups.has(group.id),
+        isGroupOpen:
+          searching ||
+          group.id === draftGroupId ||
+          !collapsedGroups.has(group.id),
       };
     })
-    .filter((section) => !searching || section.groupEntries.length > 0);
+    .filter(
+      (section) =>
+        !searching ||
+        section.group.id === draftGroupId ||
+        section.groupEntries.length > 0
+    );
   const variables = entries.variables.filter((entry) =>
     ungrouped.has(entry.property)
   );

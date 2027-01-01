@@ -8,12 +8,10 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  DropdownMenu,
   DropdownMenuCheckboxItem,
-  DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
   Flex,
   IconButton,
   InputField,
@@ -285,19 +283,6 @@ export const ModesControl = ({
     [modes]
   );
 
-  const activeSummary = useMemo(() => {
-    if (selectedModeIds.length === 0) {
-      return STYLE_MANAGER_COPY.modes.label;
-    }
-    return selectedModeIds
-      .map((id) => {
-        const mode = selectedModeById.get(id);
-        return mode ? `${mode.name}:${mode.value}` : undefined;
-      })
-      .filter((label): label is string => label !== undefined)
-      .join(" + ");
-  }, [selectedModeIds, selectedModeById]);
-
   const elementModeProps = useMemo(() => {
     const map = new Map<string, string>();
     if (
@@ -416,98 +401,79 @@ export const ModesControl = ({
   };
 
   return (
-    <Flex align="center" gap="1">
-      {modes.length > 0 && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              color="ghost"
-              state={selectedModeIds.length > 0 ? "pressed" : "auto"}
-              aria-label={STYLE_MANAGER_COPY.modes.label}
+    <>
+      {groupedModes.map((group, groupIndex) => (
+        <Fragment key={group.attribute}>
+          {groupIndex > 0 && <DropdownMenuSeparator />}
+          <DropdownMenuLabel>
+            {group.label} ({group.attribute})
+          </DropdownMenuLabel>
+          {group.modes.map((mode) => (
+            <DropdownMenuCheckboxItem
+              key={mode.id}
+              checked={selectedModeIds.includes(mode.id)}
+              onSelect={(event) => {
+                event.preventDefault();
+                toggleSelectedMode(mode.id);
+              }}
             >
-              {activeSummary}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent css={{ width: theme.spacing[30] }}>
-            {groupedModes.map((group, groupIndex) => (
-              <Fragment key={group.attribute}>
-                {groupIndex > 0 && <DropdownMenuSeparator />}
-                <DropdownMenuLabel>
-                  {group.label} ({group.attribute})
-                </DropdownMenuLabel>
-                {group.modes.map((mode) => (
+              <Flex justify="between" grow gap="2">
+                <Text truncate>{mode.value}</Text>
+                {settings.siteModeIds.includes(mode.id) && (
+                  <Text color="subtle">
+                    {STYLE_MANAGER_COPY.modes.siteDefault}
+                  </Text>
+                )}
+              </Flex>
+            </DropdownMenuCheckboxItem>
+          ))}
+        </Fragment>
+      ))}
+      {showElementScope &&
+        selectedInstance &&
+        selectedInstance.id !== ROOT_INSTANCE_ID &&
+        groupedModes.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel>
+              {STYLE_MANAGER_COPY.modes.elementScope}
+            </DropdownMenuLabel>
+            {groupedModes.map((group) => {
+              const currentVal = elementModeProps.get(group.attribute);
+              return (
+                <Fragment key={`element:${group.attribute}`}>
                   <DropdownMenuCheckboxItem
-                    key={mode.id}
-                    checked={selectedModeIds.includes(mode.id)}
-                    onSelect={(event) => {
-                      event.preventDefault();
-                      toggleSelectedMode(mode.id);
-                    }}
+                    checked={currentVal === undefined}
+                    onSelect={() =>
+                      handleSetElementMode(group.attribute, undefined)
+                    }
                   >
-                    <Flex justify="between" grow gap="2">
-                      <Text truncate>{mode.value}</Text>
-                      {settings.siteModeIds.includes(mode.id) && (
-                        <Text color="subtle">
-                          {STYLE_MANAGER_COPY.modes.siteDefault}
-                        </Text>
-                      )}
-                    </Flex>
+                    {group.label}: {STYLE_MANAGER_COPY.modes.inherit}
                   </DropdownMenuCheckboxItem>
-                ))}
-              </Fragment>
-            ))}
-            {showElementScope &&
-              selectedInstance &&
-              selectedInstance.id !== ROOT_INSTANCE_ID &&
-              groupedModes.length > 0 && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuLabel>
-                    {STYLE_MANAGER_COPY.modes.elementScope}
-                  </DropdownMenuLabel>
-                  {groupedModes.map((group) => {
-                    const currentVal = elementModeProps.get(group.attribute);
-                    return (
-                      <Fragment key={`element:${group.attribute}`}>
-                        <DropdownMenuCheckboxItem
-                          checked={currentVal === undefined}
-                          onSelect={() =>
-                            handleSetElementMode(group.attribute, undefined)
-                          }
-                        >
-                          {group.label}: {STYLE_MANAGER_COPY.modes.inherit}
-                        </DropdownMenuCheckboxItem>
-                        {group.modes.map((mode) => (
-                          <DropdownMenuCheckboxItem
-                            key={`element:${mode.id}`}
-                            checked={currentVal === mode.value}
-                            onSelect={() =>
-                              handleSetElementMode(group.attribute, mode.value)
-                            }
-                          >
-                            {group.label}: {mode.value}
-                          </DropdownMenuCheckboxItem>
-                        ))}
-                      </Fragment>
-                    );
-                  })}
-                </>
-              )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
-
+                  {group.modes.map((mode) => (
+                    <DropdownMenuCheckboxItem
+                      key={`element:${mode.id}`}
+                      checked={currentVal === mode.value}
+                      onSelect={() =>
+                        handleSetElementMode(group.attribute, mode.value)
+                      }
+                    >
+                      {group.label}: {mode.value}
+                    </DropdownMenuCheckboxItem>
+                  ))}
+                </Fragment>
+              );
+            })}
+          </>
+        )}
       <Popover open={manageOpen} onOpenChange={setManageOpen} modal>
         <PopoverTrigger asChild>
-          <Button
-            type="button"
-            color="ghost"
-            aria-label={STYLE_MANAGER_COPY.modes.manage}
-            prefix={<SettingsIcon />}
+          <DropdownMenuItem
+            icon={<SettingsIcon />}
+            onSelect={(event) => event.preventDefault()}
           >
             {STYLE_MANAGER_COPY.modes.manage}
-          </Button>
+          </DropdownMenuItem>
         </PopoverTrigger>
         <PopoverContent css={{ width: theme.spacing[33] }}>
           <Flex direction="column">
@@ -581,6 +547,6 @@ export const ModesControl = ({
         onCancel={() => setDeleteImpact(undefined)}
         onConfirm={handleConfirmDelete}
       />
-    </Flex>
+    </>
   );
 };

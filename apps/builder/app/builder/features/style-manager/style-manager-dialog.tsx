@@ -11,6 +11,7 @@ import {
   DialogActions,
   DialogClose,
   DialogContent,
+  DialogMaximize,
   DialogTitle,
   DialogTitleActions,
   DropdownMenu,
@@ -64,6 +65,7 @@ import {
 import {
   hyphenateProperty,
   toValue,
+  type CssProperty,
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import {
@@ -117,8 +119,7 @@ import {
   CollapsibleProvider,
   CollapsibleSectionRoot,
 } from "~/builder/shared/collapsible-section";
-import { BreakpointsSelector } from "~/builder/features/breakpoints/breakpoints-selector";
-import { ModesControl } from "~/builder/features/breakpoints/modes-control";
+import { BreakpointsContainer } from "~/builder/features/breakpoints/breakpoints-container";
 import {
   CSS_VARIABLE_TYPE_LABELS,
   STYLE_MANAGER_COPY,
@@ -134,6 +135,11 @@ import {
   resolveVariablePreviewValue,
   type ResolvedStyleManagerEntry,
 } from "./style-manager-state";
+import {
+  CssValueInput,
+  type CssValueInputValue,
+} from "~/builder/features/style-panel/shared/css-value-input/css-value-input";
+import { parseIntermediateOrInvalidValue } from "~/builder/features/style-panel/shared/css-value-input/parse-intermediate-or-invalid-value";
 import { StyleManagerValueControl } from "./style-value-control-map";
 import {
   getApplicableBreakpointIds,
@@ -449,7 +455,7 @@ const OpenStyleManagerDialog = () => {
     variable: boolean;
     groupId?: string;
     name: string;
-    value: string;
+    value?: CssValueInputValue;
   }>();
   const [creatingVarGroup, setCreatingVarGroup] = useState(false);
   const [newVarGroupName, setNewVarGroupName] = useState("");
@@ -726,6 +732,7 @@ const OpenStyleManagerDialog = () => {
     setDeclarationQuery(query);
     setSelectedDeclarations(new Set());
   };
+  const ungroupedDraft = draft?.groupId === undefined ? draft : undefined;
   const {
     variables,
     properties,
@@ -736,11 +743,18 @@ const OpenStyleManagerDialog = () => {
   } = getDeclarationSections({
     entries: resolvedEntries,
     groups: sourceVariableGroups,
+    draftGroupId: draft?.groupId,
     query: declarationQuery,
-    variablesOpen: variablesSectionOpen,
-    propertiesOpen: propertiesSectionOpen,
+    variablesOpen: variablesSectionOpen || ungroupedDraft?.variable === true,
+    propertiesOpen: propertiesSectionOpen || ungroupedDraft?.variable === false,
     collapsedGroups: collapsedVariableGroupIds,
   });
+  if (
+    draft?.groupId !== undefined &&
+    !sections.some(({ group }) => group.id === draft.groupId)
+  ) {
+    setDraft(undefined);
+  }
   const expandedTokens = new Set(
     settings.collections.flatMap((collection) =>
       openCollectionIds.has(collection.id) ? collection.tokenIds : []
@@ -1120,17 +1134,25 @@ const OpenStyleManagerDialog = () => {
   };
 
   const beginDeclaration = (variable: boolean, groupId?: string) => {
-    setDraft({ variable, groupId, name: variable ? "--" : "", value: "" });
+    setDraft({ variable, groupId, name: variable ? "--" : "" });
+    draftInput.current?.focus();
     revealSection(variable, groupId);
   };
 
   const candidate = draft && resolveDeclarationDraft(draft, resolvedEntries);
-  const createDeclaration = () => {
+  const createDeclaration = (input = draft?.value) => {
     if (!draft || !candidate || candidate.duplicate) {
       return;
     }
     const { property } = candidate;
-    const value = draft.value.trim();
+    const parsed =
+      input?.type === "intermediate"
+        ? parseIntermediateOrInvalidValue(property as CssProperty, input)
+        : input;
+    if (!parsed || parsed.type === "invalid") {
+      return;
+    }
+    const value = toValue(parsed).trim();
     if (
       !value ||
       !property ||
@@ -1146,9 +1168,15 @@ const OpenStyleManagerDialog = () => {
   };
 
   const declarationForm = draft && (
-    <Flex
+    <Grid
+      role="listitem"
       gap="2"
       align="center"
+      css={{
+        gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) auto auto",
+        paddingInline: theme.panel.paddingInline,
+        paddingBlock: theme.spacing[2],
+      }}
       key={draft.variable ? "variable" : "property"}
       data-create="declaration"
     >
@@ -1164,30 +1192,44 @@ const OpenStyleManagerDialog = () => {
         value={draft.name}
         onChange={(event) => setDraft({ ...draft, name: event.target.value })}
       />
-      <InputField
+      <CssValueInput
+        styleSource="default"
+        property={(candidate?.property || "--value") as CssProperty}
+        getOptions={() => availableVariableOptions}
         aria-label={
           draft.variable ? "New CSS variable value" : "New property value"
         }
         placeholder={draft.variable ? "#000000" : "value"}
-        value={draft.value}
-        onChange={(event) => setDraft({ ...draft, value: event.target.value })}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            createDeclaration();
+        value={undefined}
+        intermediateValue={draft.value}
+        modal={false}
+        onChange={(value) => {
+          // Closing suggestions clears the combobox preview, not the draft.
+          if (value !== undefined) {
+            setDraft({ ...draft, value });
           }
         }}
+        onChangeComplete={({ value, type }) => {
+          setDraft({ ...draft, value });
+          if (type === "enter") {
+            createDeclaration(value);
+          }
+        }}
+        onReset={() => setDraft({ ...draft, value: undefined })}
+        onHighlight={() => {}}
+        onAbort={() => {}}
       />
       <Button
         color="primary"
         disabled={candidate?.duplicate}
-        onClick={createDeclaration}
+        onClick={() => createDeclaration()}
       >
         {STYLE_MANAGER_COPY.actions.create}
       </Button>
       <Button color="ghost" onClick={() => setDraft(undefined)}>
         {STYLE_MANAGER_COPY.actions.cancel}
       </Button>
-    </Flex>
+    </Grid>
   );
 
   const addDeclarationMenu = (group?: { id: string; name: string }) => (
@@ -1202,7 +1244,13 @@ const OpenStyleManagerDialog = () => {
               : STYLE_MANAGER_COPY.actions.create
           }
         >
-          {STYLE_MANAGER_COPY.actions.create}
+          {!group && (
+            <Text
+              css={{ "@container (max-width: 340px)": { display: "none" } }}
+            >
+              {STYLE_MANAGER_COPY.actions.create}
+            </Text>
+          )}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -1445,6 +1493,24 @@ const OpenStyleManagerDialog = () => {
     );
   };
 
+  const renderDeclarationList = (
+    kind: "variables" | "properties",
+    entries: ResolvedStyleManagerEntry[],
+    groupId?: string
+  ) => {
+    const adding =
+      draft?.variable === (kind === "variables") && draft.groupId === groupId;
+    if (entries.length === 0 && !adding) {
+      return null;
+    }
+    return (
+      <Box role="list" aria-label={STYLE_MANAGER_COPY.sections[kind]}>
+        {entries.map((entry) => renderDeclarationRow(entry, groupId ?? null))}
+        {adding && declarationForm}
+      </Box>
+    );
+  };
+
   const renderToken = (
     token: StyleSourceToken,
     level: number,
@@ -1624,6 +1690,8 @@ const OpenStyleManagerDialog = () => {
     <>
       <Dialog
         open
+        draggable
+        resize="both"
         onOpenChange={(nextOpen) => {
           $isStyleManagerOpen.set(nextOpen);
         }}
@@ -1652,14 +1720,11 @@ const OpenStyleManagerDialog = () => {
             }
             event.preventDefault();
           }}
-          css={{
-            width: "min(912px, calc(100vw - 48px))",
-            maxWidth: "none",
-            height: "min(760px, calc(100vh - 48px))",
-            overflow: "hidden",
-          }}
+          defaultSize={{ width: 1024, height: 760, margin: 24 }}
+          css={{ minWidth: "min(640px, calc(100vw - 48px))" }}
         >
           <DialogTitle
+            maximizable
             suffix={
               <DialogTitleActions>
                 <DropdownMenu>
@@ -1679,6 +1744,7 @@ const OpenStyleManagerDialog = () => {
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
+                <DialogMaximize />
                 <DialogClose />
               </DialogTitleActions>
             }
@@ -1840,21 +1906,6 @@ const OpenStyleManagerDialog = () => {
               <Separator />
 
               <Box ref={tokenPane} css={{ flex: 1, overflowY: "auto" }}>
-                {!normalizedQuery && (
-                  <>
-                    <PanelContent as={Flex} direction="column">
-                      <InsetListItem
-                        aria-current={activeSourceId === ROOT_INSTANCE_ID}
-                        onClick={() => setSelectedSourceId(ROOT_INSTANCE_ID)}
-                      >
-                        <Text variant="mono">
-                          {STYLE_MANAGER_COPY.sections.globalRoot}
-                        </Text>
-                      </InsetListItem>
-                    </PanelContent>
-                    <Separator />
-                  </>
-                )}
                 <PanelTitle
                   suffix={
                     !normalizedQuery && (
@@ -1987,7 +2038,7 @@ const OpenStyleManagerDialog = () => {
                     )}
                   </PanelContent>
                 </TreeRoot>
-                {!normalizedQuery && localTree.roots.length > 0 && (
+                {!normalizedQuery && (
                   <>
                     <Separator />
                     <CollapsibleSectionRoot
@@ -1997,6 +2048,19 @@ const OpenStyleManagerDialog = () => {
                     >
                       <TreeRoot>
                         <Box css={{ minWidth: "max-content" }}>
+                          <TreeNode
+                            level={0}
+                            isSelected={activeSourceId === ROOT_INSTANCE_ID}
+                            action={undefined}
+                            buttonProps={{
+                              onClick: () =>
+                                setSelectedSourceId(ROOT_INSTANCE_ID),
+                            }}
+                          >
+                            <TreeNodeLabel>
+                              {STYLE_MANAGER_COPY.sections.globalRoot}
+                            </TreeNodeLabel>
+                          </TreeNode>
                           {renderLocalNodes(localTree.roots)}
                         </Box>
                       </TreeRoot>
@@ -2010,22 +2074,41 @@ const OpenStyleManagerDialog = () => {
             <Flex direction="column" css={{ flex: 1, minWidth: 0 }}>
               <Flex
                 align="center"
-                justify="between"
-                gap="3"
-                wrap="wrap"
+                gap="2"
                 css={{
                   paddingInline: theme.spacing[5],
-                  paddingBlock: theme.spacing[2],
+                  minHeight: theme.spacing[15],
+                  containerType: "inline-size",
+                  overflowX: "auto",
+                  "@media (max-width: 600px)": {
+                    gap: theme.spacing[3],
+                    paddingInline: theme.spacing[3],
+                  },
                 }}
               >
-                <Flex align="center" gap="3" wrap="wrap">
-                  <BreakpointsSelector />
-                  <Separator orientation="vertical" />
-                  <ModesControl />
-                </Flex>
+                <Box
+                  css={{
+                    flex: 1,
+                    minWidth: theme.spacing[21],
+                    "@container (max-width: 440px)": {
+                      minWidth: theme.spacing[15],
+                    },
+                  }}
+                >
+                  <SearchField
+                    value={declarationQuery}
+                    aria-label={STYLE_MANAGER_COPY.searchPlaceholder}
+                    placeholder={STYLE_MANAGER_COPY.searchPlaceholder}
+                    onChange={(event) =>
+                      updateDeclarationSearch(event.target.value)
+                    }
+                    onAbort={() => updateDeclarationSearch("")}
+                  />
+                </Box>
+                <BreakpointsContainer showCanvasControls={false} />
                 <Flex
                   align="center"
-                  gap="3"
+                  gap="2"
                   onKeyDown={(event) => {
                     if (
                       event.key === "Enter" &&
@@ -2040,11 +2123,24 @@ const OpenStyleManagerDialog = () => {
                     as="label"
                     id="style-manager-state-label"
                     htmlFor="style-manager-state"
+                    css={{
+                      "@container (max-width: 440px)": { display: "none" },
+                    }}
                     color="subtle"
                   >
                     {STYLE_MANAGER_COPY.state.label}
                   </Text>
-                  <Box css={{ width: theme.spacing[24] }}>
+                  <Box
+                    css={{
+                      width: theme.spacing[22],
+                      "@container (max-width: 440px)": {
+                        width: theme.spacing[20],
+                      },
+                      "@container (max-width: 340px)": {
+                        width: theme.spacing[19],
+                      },
+                    }}
+                  >
                     <Combobox<string>
                       labelId="style-manager-state-label"
                       inputId="style-manager-state"
@@ -2066,25 +2162,15 @@ const OpenStyleManagerDialog = () => {
                     />
                   </Box>
                 </Flex>
+                {addDeclarationMenu()}
               </Flex>
               <Separator />
-
-              <PanelContent as={Flex} direction="column" gap="2">
-                <Flex gap="3" align="center" justify="between">
-                  <Box css={{ width: theme.spacing[27], minWidth: 0 }}>
-                    <SearchField
-                      value={declarationQuery}
-                      aria-label={STYLE_MANAGER_COPY.searchPlaceholder}
-                      placeholder={STYLE_MANAGER_COPY.searchPlaceholder}
-                      onChange={(event) =>
-                        updateDeclarationSearch(event.target.value)
-                      }
-                      onAbort={() => updateDeclarationSearch("")}
-                    />
-                  </Box>
-                  {addDeclarationMenu()}
-                </Flex>
-                {draft?.groupId === undefined && declarationForm}
+              <PanelContent
+                as={Flex}
+                direction="column"
+                gap="2"
+                css={{ "&:empty": { display: "none" } }}
+              >
                 {/* Inline create variable group */}
                 {creatingVarGroup && (
                   <Flex data-create="group" gap="2" align="center">
@@ -2118,7 +2204,7 @@ const OpenStyleManagerDialog = () => {
                   </Flex>
                 )}
 
-                {noResults && (
+                {noResults && !draft && (
                   <Text color="subtle">
                     {STYLE_MANAGER_COPY.empty.noResults}
                   </Text>
@@ -2217,7 +2303,6 @@ const OpenStyleManagerDialog = () => {
                   </Flex>
                 )}
               </PanelContent>
-              <Separator />
               <Box
                 ref={setDeclarationPane}
                 onScroll={drop.handleScroll}
@@ -2234,14 +2319,17 @@ const OpenStyleManagerDialog = () => {
                 {(["variables", "properties"] as const).map((kind) => {
                   const isVariable = kind === "variables";
                   const entries = isVariable ? variables : properties;
-                  if (entries.length === 0) {
+                  const list = renderDeclarationList(kind, entries);
+                  if (!list) {
                     return null;
                   }
                   const title = STYLE_MANAGER_COPY.sections[kind];
                   return (
                     <Box key={kind} data-ungrouped={kind}>
                       <CollapsibleSectionRoot
-                        collapsible={!searching}
+                        collapsible={
+                          !searching && ungroupedDraft?.variable !== isVariable
+                        }
                         fullWidth
                         isOpen={
                           isVariable
@@ -2256,15 +2344,15 @@ const OpenStyleManagerDialog = () => {
                         trigger={
                           <SectionTitle
                             suffix={
-                              <Flex align="center" gap="1">
-                                <SectionTitleButton
-                                  onClick={() => beginDeclaration(isVariable)}
-                                >
-                                  {isVariable
+                              <SectionTitleButton
+                                prefix={<PlusIcon />}
+                                aria-label={
+                                  isVariable
                                     ? STYLE_MANAGER_COPY.create.cssVariable
-                                    : STYLE_MANAGER_COPY.create.property}
-                                </SectionTitleButton>
-                              </Flex>
+                                    : STYLE_MANAGER_COPY.create.property
+                                }
+                                onClick={() => beginDeclaration(isVariable)}
+                              />
                             }
                           >
                             <SectionTitleLabel
@@ -2276,11 +2364,7 @@ const OpenStyleManagerDialog = () => {
                           </SectionTitle>
                         }
                       >
-                        <Box role="list" aria-label={title}>
-                          {entries.map((entry) =>
-                            renderDeclarationRow(entry, null)
-                          )}
-                        </Box>
+                        {list}
                       </CollapsibleSectionRoot>
                     </Box>
                   );
@@ -2291,10 +2375,18 @@ const OpenStyleManagerDialog = () => {
                     data-group-id={group.id}
                     role="group"
                     aria-label={group.name}
+                    css={{
+                      "@media (hover: hover)": {
+                        "&:not(:hover):not(:focus-within) [data-group-delete]":
+                          {
+                            opacity: 0,
+                          },
+                      },
+                    }}
                   >
                     <CollapsibleSectionRoot
                       fullWidth
-                      collapsible={!searching}
+                      collapsible={!searching && draft?.groupId !== group.id}
                       isOpen={isGroupOpen}
                       onOpenChange={(open) => {
                         setCollapsedVariableGroupIds((prev) => {
@@ -2319,6 +2411,7 @@ const OpenStyleManagerDialog = () => {
                             <Flex align="center" gap="1">
                               {addDeclarationMenu(group)}
                               <IconButton
+                                data-group-delete
                                 aria-label={STYLE_MANAGER_COPY.actions.delete}
                                 onClick={() => {
                                   executeRuntimeMutation({
@@ -2341,34 +2434,36 @@ const OpenStyleManagerDialog = () => {
                         </SectionTitle>
                       }
                     >
-                      {draft?.groupId === group.id && declarationForm}
-                      {[true, false].map((isVariable) => {
+                      {(["variables", "properties"] as const).map((kind) => {
                         const entries = groupEntries.filter(
                           (entry) =>
-                            entry.property.startsWith("--") === isVariable
+                            entry.property.startsWith("--") ===
+                            (kind === "variables")
                         );
-                        if (entries.length === 0) {
-                          return null;
-                        }
-                        const title = isVariable
-                          ? STYLE_MANAGER_COPY.sections.variables
-                          : STYLE_MANAGER_COPY.sections.properties;
+                        const list = renderDeclarationList(
+                          kind,
+                          entries,
+                          group.id
+                        );
                         return (
-                          <Box key={title}>
-                            <Text
-                              color="subtle"
-                              css={{ paddingInline: theme.panel.paddingInline }}
-                            >
-                              {title}
-                            </Text>
-                            <Box role="list" aria-label={title}>
-                              {entries.map((entry) =>
-                                renderDeclarationRow(entry, group.id)
-                              )}
+                          list && (
+                            <Box key={kind}>
+                              <Text
+                                color="subtle"
+                                css={{
+                                  paddingInline: theme.panel.paddingInline,
+                                }}
+                              >
+                                {STYLE_MANAGER_COPY.sections[kind]}
+                              </Text>
+                              {list}
                             </Box>
-                          </Box>
+                          )
                         );
                       })}
+                      <Box css={{ paddingInline: theme.panel.paddingInline }}>
+                        {addDeclarationMenu(group)}
+                      </Box>
                     </CollapsibleSectionRoot>
                   </Box>
                 ))}

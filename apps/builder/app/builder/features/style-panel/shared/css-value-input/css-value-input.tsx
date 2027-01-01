@@ -164,6 +164,7 @@ type CssValueInputProps = Pick<
   onReset: (reason?: ChangeCompleteEvent["type"]) => void;
   icon?: ReactNode;
   showSuffix?: boolean;
+  modal?: boolean;
   unitOptions?: UnitOption[];
   defaultUnit?: Unit;
   id?: string;
@@ -264,6 +265,7 @@ export const CssValueInput = ({
   icon,
   prefix,
   showSuffix = true,
+  modal = true,
   styleSource,
   property,
   getOptions = () => [],
@@ -780,7 +782,7 @@ export const CssValueInput = ({
           return;
         }
 
-        focusTime = Date.now();
+        focusTime = inputRef.current.value === "" ? 0 : Date.now();
       },
       options
     );
@@ -835,7 +837,7 @@ export const CssValueInput = ({
     valueEditorButtonElement;
 
   return (
-    <ComboboxRoot open={!disabled && isOpen}>
+    <ComboboxRoot open={!disabled && isOpen} modal={modal}>
       <Box {...getComboboxProps()}>
         <ComboboxAnchor asChild>
           <InputField
