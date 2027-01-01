@@ -168,7 +168,8 @@ test("the add menu focuses the new declaration and Escape cancels only the draft
   expect(name.isConnected).toBe(false);
   expect($isStyleManagerOpen.get()).toBe(true);
   await act(async () => userEvent.keyboard("{Escape}"));
-  expect($isStyleManagerOpen.get()).toBe(false);
+  // Dialog defers onOpenChange to the next animation frame. Wait before remounting.
+  await expect.poll(() => $isStyleManagerOpen.get()).toBe(false);
 });
 test.each([
   ["--accent", "None"],

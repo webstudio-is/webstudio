@@ -1741,6 +1741,19 @@ describe("project session mcp adapter", () => {
     });
   });
 
+  test("keeps operation-specific schema guidance without repeating generic input notes", () => {
+    const operation = publicMcpOperations[0]!;
+    const [tool] = listProjectSessionMcpTools([operation]);
+    expect(tool?.inputSchema.description).toBeUndefined();
+    const [documented] = listProjectSessionMcpTools([
+      {
+        ...operation,
+        inputSchema: { ...operation.inputSchema, description: "Page filters" },
+      },
+    ]);
+    expect(documented?.inputSchema.description).toBe("Page filters");
+  });
+
   test("does not expose CLI-only required options as MCP tool schemas", () => {
     const operationWithCliOptions = {
       ...publicMcpOperations[0]!,
@@ -1753,8 +1766,6 @@ describe("project session mcp adapter", () => {
           name: "list-pages",
           inputSchema: {
             type: "object",
-            description:
-              "Pass this MCP tool's JSON arguments. Use meta.get-more-tools for examples and required fields. For authored content with styles, prefer insert-fragment so the CLI converts JSX into Webstudio data.",
             additionalProperties: false,
             required: [],
             properties: {
