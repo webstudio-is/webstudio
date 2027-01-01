@@ -1,6 +1,6 @@
 import { type ElementRef, forwardRef, useContext } from "react";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
-import { getSdkImageProps, type SdkImageProps } from "./image-utils";
+import { getSdkImageProps, type SdkImageProps } from "./shared/image-utils";
 
 export const defaultTag = "img";
 

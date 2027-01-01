@@ -1,4 +1,4 @@
-import { parsePlayerColor } from "../player-range";
+import { parsePlayerColor } from "../shared/player-range";
 import type { Rive, StateMachineInput } from "@rive-app/canvas";
 
 export type PropertyState = {

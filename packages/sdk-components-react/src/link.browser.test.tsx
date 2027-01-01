@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import { Link } from "./link";
-import { LinkCurrentUrlContext } from "./link-current-url";
+import { LinkCurrentUrlContext } from "./shared/link-current-url";
 
 const sdkContext = {
   assetBaseUrl: "/assets/",
