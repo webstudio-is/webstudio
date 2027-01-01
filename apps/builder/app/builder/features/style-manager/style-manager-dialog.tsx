@@ -1,4 +1,5 @@
 import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useStore } from "@nanostores/react";
 import {
   Box,
@@ -740,6 +741,9 @@ const OpenStyleManagerDialog = () => {
     handle: HTMLElement;
   }>();
   const destination = useRef<Element>();
+  const [searchDragKind, setSearchDragKind] = useState<
+    "variables" | "properties"
+  >();
   const scroll = useAutoScroll();
   const drop = useDrop<true>({
     elementToData(element) {
@@ -773,6 +777,14 @@ const OpenStyleManagerDialog = () => {
     },
     onStart({ data }) {
       drag.current = data;
+      if (searching) {
+        // useDrag checks the first pointer position immediately after onStart.
+        flushSync(() =>
+          setSearchDragKind(
+            data.property.startsWith("--") ? "variables" : "properties"
+          )
+        );
+      }
       drop.handleStart();
       scroll.setEnabled(true);
     },
@@ -784,6 +796,7 @@ const OpenStyleManagerDialog = () => {
       const current = drag.current;
       const target = destination.current;
       drag.current = undefined;
+      setSearchDragKind(undefined);
       destination.current = undefined;
       target?.removeAttribute("data-drop-target");
       scroll.setEnabled(false);
@@ -1222,6 +1235,23 @@ const OpenStyleManagerDialog = () => {
 
   const activeToken = tokenById.get(activeSourceId);
   const hiddenToken = activeToken && !visibleTokenIds.includes(activeSourceId);
+
+  // Append missing destinations so the results stay under the pointer.
+  const searchDropTargets: { name: string; groupId?: string }[] = [];
+  if (searching && searchDragKind) {
+    const entries = searchDragKind === "variables" ? variables : properties;
+    if (entries.length === 0) {
+      searchDropTargets.push({
+        name: STYLE_MANAGER_COPY.sections[searchDragKind],
+      });
+    }
+    const visibleGroups = new Set(sections.map(({ group }) => group.id));
+    for (const group of sourceVariableGroups) {
+      if (!visibleGroups.has(group.id)) {
+        searchDropTargets.push({ name: group.name, groupId: group.id });
+      }
+    }
+  }
 
   return (
     <>
@@ -1983,6 +2013,21 @@ const OpenStyleManagerDialog = () => {
                         );
                       })}
                     </CollapsibleSectionRoot>
+                  </Box>
+                ))}
+                {searchDropTargets.map(({ name, groupId }) => (
+                  <Box
+                    key={groupId ?? searchDragKind}
+                    role="group"
+                    aria-label={name}
+                    data-group-id={groupId}
+                    data-ungrouped={
+                      groupId === undefined ? searchDragKind : undefined
+                    }
+                  >
+                    <SectionTitle collapsible={false}>
+                      <SectionTitleLabel tag="label">{name}</SectionTitleLabel>
+                    </SectionTitle>
                   </Box>
                 ))}
               </Box>

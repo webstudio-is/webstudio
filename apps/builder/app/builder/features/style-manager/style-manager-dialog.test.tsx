@@ -570,6 +570,39 @@ test("dragging from the grip moves declarations into closed groups and back with
   expect($styles.get()).toBe(styles);
 });
 
+test("dragging a search result reveals missing destinations only during the drag", async () => {
+  setDeclarationGroups();
+  const search = document.querySelector<HTMLInputElement>(
+    'input[aria-label="Search..."]'
+  )!;
+  await act(async () => userEvent.fill(search, "display"));
+  const brand = page.getByRole("group", { name: "Brand" });
+  const properties = page.getByRole("list", { name: "Properties" });
+  expect(brand.elements()).toHaveLength(0);
+  const dropBelowResult = async () => {
+    const grip = checkbox("display").parentElement!.querySelector<HTMLElement>(
+      "[data-declaration-handle]"
+    )!;
+    const section = grip.closest("[data-ungrouped], [role=group]")!;
+    // The first missing destination appears just below the only result.
+    await act(async () =>
+      userEvent.dragAndDrop(grip, section.parentElement!, {
+        targetPosition: {
+          x: 40,
+          y: section.getBoundingClientRect().height + 10,
+        },
+      })
+    );
+  };
+  await dropBelowResult();
+  expect(brand.element().contains(checkbox("display"))).toBe(true);
+  expect(checkbox("--accent")).toBeNull();
+  await dropBelowResult();
+  expect(brand.elements()).toHaveLength(0);
+  expect(properties.element().contains(checkbox("display"))).toBe(true);
+  expect(search.value).toBe("display");
+});
+
 const pressDisplayGrip = () => {
   const grip = checkbox("display").parentElement!.querySelector<HTMLElement>(
     "[data-declaration-handle]"
