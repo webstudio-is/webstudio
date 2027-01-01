@@ -1252,6 +1252,56 @@ test("untyped colors display a swatch without a persistent suggestion", () => {
   expect(accentRow.textContent).not.toContain("Suggested:");
 });
 
+test.each(["tokens", "declarations"] as const)(
+  "Cancel leaves only the %s batch, keeping filters, the active token, and project data",
+  async (kind) => {
+    const declaration = { ...gapDeclarations(1)[0], styleSourceId: "a" };
+    act(() =>
+      $styles.set(
+        new Map($styles.get()).set(getStyleDeclKey(declaration), declaration)
+      )
+    );
+    const styles = $styles.get();
+    const sources = $styleSources.get();
+    const token = page.getByRole("button", { name: "A", exact: true });
+    const sidebar = page.getByRole("complementary");
+    const leftSearch = sidebar.getByPlaceholder("Search...");
+    const rightSearch = page.getByRole("textbox", {
+      name: "Search...",
+      exact: true,
+    });
+    await act(async () => token.click());
+    await act(async () => leftSearch.fill("A"));
+    await act(async () => rightSearch.fill("--gap"));
+    act(() => checkbox("Select token A").click());
+    act(() => checkbox("--gap-0").click());
+    const isToken = kind === "tokens";
+    const masterName = isToken ? "Select all tokens" : "Select all";
+    const header = checkbox(masterName).closest("label")!.parentElement!;
+    const cancel = page
+      .elementLocator(header)
+      .getByRole("button", { name: "Cancel", exact: true })
+      .element();
+    expect(Array.from(header.querySelectorAll("button")).at(-1)).toBe(cancel);
+    act(() => (cancel as HTMLElement).focus());
+    await act(async () => userEvent.keyboard("{Enter}"));
+    expect(checkbox(masterName)).toBeNull();
+    const deselected = checkbox(isToken ? "Select token A" : "--gap-0");
+    expect(deselected.getAttribute("aria-checked")).toBe("false");
+    expect(document.activeElement).toBe(deselected);
+    expect(
+      checkbox(isToken ? "--gap-0" : "Select token A").getAttribute(
+        "aria-checked"
+      )
+    ).toBe("true");
+    expect(token.element().getAttribute("aria-selected")).toBe("true");
+    expect((leftSearch.element() as HTMLInputElement).value).toBe("A");
+    expect((rightSearch.element() as HTMLInputElement).value).toBe("--gap");
+    expect($styles.get()).toBe(styles);
+    expect($styleSources.get()).toBe(sources);
+  }
+);
+
 test("each list reveals all checkboxes and tracks partial selection", () => {
   for (const [first, other, master] of [
     ["Select token A", "Select token B", "Select all tokens"],
@@ -1515,6 +1565,85 @@ test("sidebar search preserves collection and instance paths and restores collap
   ).toHaveLength(1);
 });
 
+test("named collections use the All tokens header and create tokens in that collection", async () => {
+  act(() =>
+    $projectSettings.set({
+      meta: {},
+      compiler: {},
+      styleManager: {
+        collections: [{ id: "brand", name: "Brand", tokenIds: ["a"] }],
+        variableGroups: [],
+        modes: [],
+        siteModeIds: [],
+      },
+    })
+  );
+  const sidebar = page.getByRole("complementary");
+  const name = sidebar.getByRole("button", {
+    name: "Brand (1)",
+    exact: true,
+    expanded: false,
+  });
+  const all = sidebar.getByRole("button", {
+    name: "All tokens",
+    expanded: true,
+  });
+  const a = name.element().getBoundingClientRect();
+  const b = all.element().getBoundingClientRect();
+  expect(a.height).toBe(b.height);
+  expect(a.left).toBe(b.left);
+  await act(async () => name.click({ modifiers: ["Alt"] }));
+  const list = sidebar.getByRole("list", { name: "Brand" });
+  const token = list.getByRole("button", { name: "A", exact: true });
+  const other = sidebar
+    .getByRole("list", { name: "All tokens" })
+    .getByRole("button", { name: "A", exact: true });
+  expect(token.element().getBoundingClientRect().left).toBe(
+    other.element().getBoundingClientRect().left
+  );
+  const title = sidebar.getByRole("button", {
+    name: "Brand (1)",
+    expanded: true,
+  });
+  const header = title.element().parentElement!;
+  const add = page
+    .elementLocator(header)
+    .getByRole("button", { name: "New token" });
+  await act(async () => add.click());
+  const input = sidebar.getByRole("textbox", { name: "New token" });
+  await act(async () => input.fill("Brand color"));
+  await act(async () => userEvent.keyboard("{ArrowLeft}"));
+  expect(document.activeElement).toBe(input.element());
+  expect((input.element() as HTMLInputElement).selectionStart).toBe(
+    "Brand color".length - 1
+  );
+  await act(async () => userEvent.keyboard("{Enter}"));
+  const newToken = list.getByRole("button", {
+    name: "Brand color",
+    exact: true,
+  });
+  await expect
+    .poll(() => document.activeElement === newToken.element())
+    .toBe(true);
+  const created = [...$styleSources.get().values()].find(
+    (token) => token.type === "token" && token.name === "Brand color"
+  );
+  expect(created).toBeDefined();
+  expect($projectSettings.get()?.styleManager?.collections[0].tokenIds).toEqual(
+    ["a", created!.id]
+  );
+  expect(
+    sidebar
+      .getByRole("list", { name: "All tokens" })
+      .getByRole("button", { name: "Brand color", exact: true })
+      .elements()
+  ).toHaveLength(1);
+  act(() => serverSyncStore.undo());
+  expect($styleSources.get().has(created!.id)).toBe(false);
+  expect($projectSettings.get()?.styleManager?.collections[0].tokenIds).toEqual(
+    ["a"]
+  );
+});
 test("the All tokens header creates a token even when collapsed", async () => {
   const sidebar = page.getByRole("complementary");
   await act(async () =>
@@ -2278,6 +2407,10 @@ test("tree keyboard navigation moves from collections through tokens", async () 
       .element()
       .contains(document.activeElement)
   ).toBe(true);
+  await act(async () => userEvent.keyboard("{ArrowUp}"));
+  expect(document.activeElement).toBe(collection);
+  await act(async () => userEvent.keyboard("{Alt>}{ArrowLeft}{/Alt}"));
+  expect(collection.getAttribute("aria-expanded")).toBe("false");
 });
 
 test("the sidebar divider saves its width and clamps it when the dialog narrows", async () => {

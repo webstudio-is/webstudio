@@ -59,7 +59,6 @@ import {
 import {
   DragHandleIcon,
   EllipsesIcon,
-  FolderIcon,
   LockIcon,
   PlusIcon,
   SearchIcon,
@@ -68,6 +67,7 @@ import {
 import {
   ROOT_INSTANCE_ID,
   cssVariableTypes,
+  type StyleManagerCollection,
   collectionComponent,
   type CssVariableType,
   type StyleSourceToken,
@@ -163,11 +163,18 @@ import {
   inferCssVariableTypeFromValue,
   stripHiddenFromStyleValue,
   updateStyleManagerTokens,
+  createDesignTokens,
+  updateStyleCollection,
+  createRuntimeMutationAccumulator,
+  builderRuntimeContext,
 } from "@webstudio-is/project-build/runtime";
 import { DtcgExportDialog, DtcgImportDialog } from "./dtcg-transfer-dialogs";
 
 const saveSidebarWidth = (width: number) =>
   setSetting("styleManagerSidebarWidth", width);
+
+const allTokensSection = Symbol("All tokens");
+type TokenSectionId = string | typeof allTokensSection;
 
 const COMMON_STATES = [
   "",
@@ -186,6 +193,16 @@ const rowActions = (selecting: boolean) => ({
     },
   },
 });
+
+const cancelBatchSelection = (
+  pane: HTMLElement | null,
+  setSelection: (selection: Set<string>) => void
+) => {
+  pane
+    ?.querySelector<HTMLButtonElement>('[role="checkbox"][aria-checked="true"]')
+    ?.focus();
+  setSelection(new Set());
+};
 
 type TokenRowProps = {
   token: StyleSourceToken;
@@ -590,10 +607,20 @@ const OpenStyleManagerDialog = () => {
     );
     setCustomStateInput(undefined);
   };
-  const [openCollectionIds, setOpenCollectionIds] = useState<Set<string>>(
-    () => new Set()
-  );
-  const [allTokensOpen, setAllTokensOpen] = useState(true);
+  const [openCollectionIds, setOpenCollectionIds] = useState<
+    Set<TokenSectionId>
+  >(() => new Set([allTokensSection]));
+  const setCollectionOpen = (id: TokenSectionId, open: boolean) => {
+    setOpenCollectionIds((previous) => {
+      const next = new Set(previous);
+      if (open) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+      return next;
+    });
+  };
   const [localStylesOpen, setLocalStylesOpen] = useState(false);
   const [checkedTokens, setSelectedTokenIds] = useState<Set<string>>(
     () => new Set()
@@ -607,7 +634,7 @@ const OpenStyleManagerDialog = () => {
   const declarationPane = useRef<HTMLDivElement | null>(null);
 
   // Creation / inline dialogs
-  const [creatingToken, setCreatingToken] = useState(false);
+  const [creatingTokenIn, setCreatingTokenIn] = useState<TokenSectionId>();
   const [collectionForm, setCollectionForm] = useState<"opening" | "open">();
   const [newCollectionName, setNewCollectionName] = useState("");
   const draftInput = useRef<HTMLInputElement>(null);
@@ -717,7 +744,8 @@ const OpenStyleManagerDialog = () => {
     .toLowerCase()
     .includes(normalizedQuery);
   const showAllTokens = !normalizedQuery || filteredTokens.length > 0;
-  const expandAllTokens = allTokensOpen || Boolean(normalizedQuery);
+  const expandAllTokens =
+    openCollectionIds.has(allTokensSection) || Boolean(normalizedQuery);
 
   const activeSourceId =
     activeLocal?.sourceIds.at(-1) ??
@@ -1295,27 +1323,46 @@ const OpenStyleManagerDialog = () => {
         ?.focus()
     );
 
-  const handleCreateToken = (name: string, focusCreatedToken = false) => {
+  const handleCreateToken = (
+    name: string,
+    sectionId: TokenSectionId,
+    focusCreatedToken = false
+  ) => {
     const trimmed = name.trim();
     if (!trimmed) {
-      setCreatingToken(false);
+      setCreatingTokenIn(undefined);
       return;
     }
     try {
-      const mutation = executeRuntimeMutation({
-        id: "designTokens.create",
-        input: { tokens: [{ name: trimmed }] },
+      const mutation = executeDataMutation((data) => {
+        const created = createDesignTokens(
+          data,
+          { tokens: [{ name: trimmed }] },
+          builderRuntimeContext
+        );
+        if (sectionId === allTokensSection) {
+          return created;
+        }
+        const changes = createRuntimeMutationAccumulator(data);
+        const result = changes.stage(created);
+        changes.stage(
+          updateStyleCollection(changes.state, {
+            collectionId: sectionId,
+            addTokenIds: result.tokenIds,
+          })
+        );
+        return changes.complete(result);
       });
-      const createdId = mutation?.result.tokenIds?.[0];
-      if (typeof createdId === "string") {
+      const tokenId = mutation?.result.tokenIds[0];
+      if (tokenId) {
         updateSidebarSearch("");
-        setAllTokensOpen(true);
-        setSelectedSourceId(createdId);
+        setCollectionOpen(sectionId, true);
+        setSelectedSourceId(tokenId);
         if (focusCreatedToken) {
           focusSelectedToken();
         }
       }
-      setCreatingToken(false);
+      setCreatingTokenIn(undefined);
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : "Could not create token."
@@ -1337,9 +1384,7 @@ const OpenStyleManagerDialog = () => {
         },
       });
       if (mutation?.result.collectionId) {
-        setOpenCollectionIds((prev) =>
-          new Set(prev).add(mutation.result.collectionId)
-        );
+        setCollectionOpen(mutation.result.collectionId, true);
       }
       updateSidebarSearch("");
       setNewCollectionName("");
@@ -1846,16 +1891,104 @@ const OpenStyleManagerDialog = () => {
     />
   );
 
-  const renderTokenList = (
-    label: string,
+  const renderTokenSection = (
     tokens: StyleSourceToken[],
-    level = 1
-  ) => (
-    <Box role="list" aria-label={label} css={{ isolation: "isolate" }}>
-      {tokens.map((token, index) => renderToken(token, level, index === 0))}
-    </Box>
-  );
-
+    collection?: StyleManagerCollection
+  ) => {
+    const id = collection?.id ?? allTokensSection;
+    const label = collection?.name ?? STYLE_MANAGER_COPY.sections.allTokens;
+    const isOpen = Boolean(normalizedQuery) || openCollectionIds.has(id);
+    return (
+      <CollapsibleSectionRoot
+        key={collection ? `collection-${collection.id}` : "all"}
+        fullWidth
+        collapsible={!normalizedQuery}
+        isOpen={isOpen}
+        onOpenChange={(open) => setCollectionOpen(id, open)}
+        trigger={
+          <SectionTitle
+            arrowFocus={false}
+            data-tree-button
+            onKeyDown={(event) => {
+              if (event.ctrlKey || event.metaKey || normalizedQuery) {
+                return;
+              }
+              const expanded = getTreeExpansionFromKey(event.key, isOpen);
+              if (expanded !== undefined) {
+                event.preventDefault();
+                setCollectionOpen(id, expanded);
+              }
+            }}
+            suffix={
+              <Flex data-tree-action>
+                <SectionTitleButton
+                  aria-label={STYLE_MANAGER_COPY.create.token}
+                  prefix={<PlusIcon />}
+                  onClick={() => {
+                    setCollectionOpen(id, true);
+                    setCreatingTokenIn((previous) =>
+                      previous === id ? undefined : id
+                    );
+                  }}
+                />
+                {collection && (
+                  <SectionTitleButton
+                    aria-label={`Delete collection ${collection.name}`}
+                    prefix={<TrashIcon />}
+                    onClick={() =>
+                      executeRuntimeMutation({
+                        id: "styleManager.deleteCollection",
+                        input: { collectionId: collection.id },
+                      })
+                    }
+                  />
+                )}
+              </Flex>
+            }
+          >
+            <SectionTitleLabel tag="label" style={{ pointerEvents: "none" }}>
+              {collection ? `${label} (${tokens.length})` : label}
+            </SectionTitleLabel>
+          </SectionTitle>
+        }
+      >
+        {creatingTokenIn === id && (
+          <Box data-create="token" css={{ px: theme.panel.paddingInline }}>
+            <InputField
+              autoFocus
+              aria-label={STYLE_MANAGER_COPY.create.token}
+              placeholder={STYLE_MANAGER_COPY.create.token}
+              onBlur={(event) => {
+                // Preserve the click or Tab destination when removing the draft.
+                if (event.relatedTarget instanceof HTMLElement) {
+                  event.relatedTarget.focus();
+                }
+                if (event.target instanceof HTMLInputElement) {
+                  handleCreateToken(event.target.value, id);
+                }
+              }}
+              onKeyDown={(event) => {
+                if (event.key.startsWith("Arrow")) {
+                  event.stopPropagation();
+                }
+                if (event.key === "Enter") {
+                  handleCreateToken(event.currentTarget.value, id, true);
+                }
+              }}
+            />
+          </Box>
+        )}
+        <Box role="list" aria-label={label} css={{ isolation: "isolate" }}>
+          {tokens.map((token, index) => renderToken(token, 1, index === 0))}
+        </Box>
+        {tokens.length === 0 && (
+          <PanelContent>
+            <Text color="subtle">{STYLE_MANAGER_COPY.empty.tokens}</Text>
+          </PanelContent>
+        )}
+      </CollapsibleSectionRoot>
+    );
+  };
   const tokenPane = useRef<HTMLDivElement>(null);
   const [collapsedNodes, setCollapsedNodes] = useState(() => {
     const rootId =
@@ -2012,7 +2145,7 @@ const OpenStyleManagerDialog = () => {
                     .create
                 : undefined;
             if (form === "token") {
-              setCreatingToken(false);
+              setCreatingTokenIn(undefined);
             } else if (form === "collection") {
               setCollectionForm(undefined);
             } else if (form === "group") {
@@ -2214,6 +2347,17 @@ const OpenStyleManagerDialog = () => {
                       >
                         <TrashIcon />
                       </IconButton>
+                      <Button
+                        color="ghost"
+                        onClick={() =>
+                          cancelBatchSelection(
+                            tokenPane.current,
+                            setSelectedTokenIds
+                          )
+                        }
+                      >
+                        {STYLE_MANAGER_COPY.actions.cancel}
+                      </Button>
                     </Flex>
                   )}
                 </PanelContent>
@@ -2273,131 +2417,12 @@ const OpenStyleManagerDialog = () => {
                   </Box>
                   <TreeRoot>
                     <Box>
-                      {collections.map(({ collection, tokens }, index) => {
-                        const isExpanded =
-                          Boolean(normalizedQuery) ||
-                          openCollectionIds.has(collection.id);
-                        const toggle = () => {
-                          setOpenCollectionIds((prev) => {
-                            const next = new Set(prev);
-                            if (isExpanded) {
-                              next.delete(collection.id);
-                            } else {
-                              next.add(collection.id);
-                            }
-                            return next;
-                          });
-                        };
-                        return (
-                          <Box key={collection.id}>
-                            <TreeNode
-                              level={1}
-                              tabbable={index === 0}
-                              isSelected={false}
-                              isExpanded={
-                                normalizedQuery ? undefined : isExpanded
-                              }
-                              onExpand={normalizedQuery ? undefined : toggle}
-                              buttonProps={{
-                                onClick: normalizedQuery ? undefined : toggle,
-                              }}
-                              action={
-                                <IconButton
-                                  aria-label={`Delete collection ${collection.name}`}
-                                  onClick={() => {
-                                    executeRuntimeMutation({
-                                      id: "styleManager.deleteCollection",
-                                      input: { collectionId: collection.id },
-                                    });
-                                  }}
-                                >
-                                  <TrashIcon />
-                                </IconButton>
-                              }
-                            >
-                              <TreeNodeLabel prefix={<FolderIcon />}>
-                                {collection.name} ({tokens.length})
-                              </TreeNodeLabel>
-                            </TreeNode>
-                            {isExpanded &&
-                              tokens.length > 0 &&
-                              renderTokenList(collection.name, tokens, 2)}
-                          </Box>
-                        );
-                      })}
+                      {collections.map(({ collection, tokens }) =>
+                        renderTokenSection(tokens, collection)
+                      )}
+                      {showAllTokens && renderTokenSection(filteredTokens)}
                     </Box>
                   </TreeRoot>
-                  {showAllTokens && (
-                    <CollapsibleSectionRoot
-                      fullWidth
-                      collapsible={!normalizedQuery}
-                      isOpen={expandAllTokens}
-                      onOpenChange={setAllTokensOpen}
-                      trigger={
-                        <SectionTitle
-                          suffixPlaceholder={<PlusIcon />}
-                          suffix={
-                            <SectionTitleButton
-                              aria-label={STYLE_MANAGER_COPY.create.token}
-                              prefix={<PlusIcon />}
-                              onClick={() => {
-                                setAllTokensOpen(true);
-                                setCreatingToken((value) => !value);
-                              }}
-                            />
-                          }
-                        >
-                          <SectionTitleLabel>
-                            {STYLE_MANAGER_COPY.sections.allTokens}
-                          </SectionTitleLabel>
-                        </SectionTitle>
-                      }
-                    >
-                      {creatingToken && (
-                        <Box
-                          data-create="token"
-                          css={{ px: theme.panel.paddingInline }}
-                        >
-                          <InputField
-                            autoFocus
-                            aria-label={STYLE_MANAGER_COPY.create.token}
-                            placeholder={STYLE_MANAGER_COPY.create.token}
-                            onBlur={(event) => {
-                              // Move focus before removing the field so the dialog
-                              // keeps the user's click or Tab destination.
-                              if (event.relatedTarget instanceof HTMLElement) {
-                                event.relatedTarget.focus();
-                              }
-                              if (event.target instanceof HTMLInputElement) {
-                                handleCreateToken(event.target.value);
-                              }
-                            }}
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter") {
-                                handleCreateToken(
-                                  event.currentTarget.value,
-                                  true
-                                );
-                              }
-                            }}
-                          />
-                        </Box>
-                      )}
-                      <TreeRoot>
-                        {renderTokenList(
-                          STYLE_MANAGER_COPY.sections.allTokens,
-                          filteredTokens
-                        )}
-                      </TreeRoot>
-                      {filteredTokens.length === 0 && (
-                        <PanelContent>
-                          <Text color="subtle">
-                            {STYLE_MANAGER_COPY.empty.tokens}
-                          </Text>
-                        </PanelContent>
-                      )}
-                    </CollapsibleSectionRoot>
-                  )}
                   {localNodes.length > 0 && (
                     <CollapsibleSectionRoot
                       trigger={
@@ -2608,7 +2633,7 @@ const OpenStyleManagerDialog = () => {
                   )}
                   {/* Bulk declaration selection bar */}
                   {selectedDeclarations.size > 0 && (
-                    <Flex align="center" justify="between" gap="2">
+                    <Flex align="center" justify="between" gap="2" wrap="wrap">
                       <Flex
                         as="label"
                         align="center"
@@ -2635,7 +2660,7 @@ const OpenStyleManagerDialog = () => {
                           )}
                         </Text>
                       </Flex>
-                      <Flex gap="1" align="center">
+                      <Flex gap="1" align="center" wrap="wrap">
                         <Button
                           color="ghost"
                           disabled={groupSourceId === undefined}
@@ -2698,6 +2723,17 @@ const OpenStyleManagerDialog = () => {
                           }}
                         >
                           {STYLE_MANAGER_COPY.actions.reset}
+                        </Button>
+                        <Button
+                          color="ghost"
+                          onClick={() =>
+                            cancelBatchSelection(
+                              declarationPane.current,
+                              setSelectedDeclarations
+                            )
+                          }
+                        >
+                          {STYLE_MANAGER_COPY.actions.cancel}
                         </Button>
                       </Flex>
                     </Flex>
