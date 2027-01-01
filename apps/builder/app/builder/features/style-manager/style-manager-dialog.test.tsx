@@ -40,6 +40,12 @@ beforeAll(async () => {
   registerContainers();
   // Vitest's 414px default leaves only 86px beside the Builder sidebar.
   await page.viewport(1200, 820);
+  const reactEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const originalActEnvironment = reactEnvironment.IS_REACT_ACT_ENVIRONMENT;
+  reactEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
+  return () => {
+    reactEnvironment.IS_REACT_ACT_ENVIRONMENT = originalActEnvironment;
+  };
 });
 
 beforeEach(async () => {
