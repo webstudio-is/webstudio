@@ -827,7 +827,7 @@ test("arrow keys move between tokens without changing the editing target", async
   act(() => token("A").focus());
   await act(async () => userEvent.keyboard("{ArrowDown}"));
   expect(document.activeElement).toBe(token("B"));
-  expect(token("A").getAttribute("aria-current")).toBe("true");
+  expect(token("A").getAttribute("aria-selected")).toBe("true");
 });
 
 test("the selected token stays visible just once when scrolling past duplicate names", async () => {
@@ -843,10 +843,10 @@ test("the selected token stays visible just once when scrolling past duplicate n
   const list = page.getByRole("list", { name: "All tokens" });
   const [first, second] = list
     .element()
-    .querySelectorAll<HTMLButtonElement>("[aria-current]");
+    .querySelectorAll<HTMLButtonElement>("[data-list-item]");
   expect.soft(first.textContent).not.toBe(second.textContent);
   act(() => second.click());
-  expect(second.getAttribute("aria-current")).toBe("true");
+  expect(second.getAttribute("aria-selected")).toBe("true");
   expect(
     page.getByText(second.textContent!, { exact: true }).elements()
   ).toHaveLength(1);
@@ -1023,6 +1023,31 @@ test("collapsed sections and search remove hidden declarations from bulk actions
   expect(page.getByText("No results", { exact: true }).elements()).toHaveLength(
     1
   );
+});
+
+test("tree keyboard navigation moves from collections through tokens", async () => {
+  act(() => {
+    $projectSettings.set({
+      meta: {},
+      compiler: {},
+      styleManager: {
+        collections: [{ id: "one", name: "Cards", tokenIds: ["a"] }],
+        variableGroups: [],
+        modes: [],
+        siteModeIds: [],
+      },
+    });
+  });
+  const collection = page
+    .getByRole("button", { name: /^Cards/ })
+    .element() as HTMLElement;
+  act(() => collection.focus());
+  await act(async () => userEvent.keyboard("{ArrowRight}"));
+  expect(checkbox("Select token A")).not.toBeNull();
+  await act(async () => userEvent.keyboard("{ArrowDown}"));
+  expect(document.activeElement?.textContent).toBe("A");
+  await act(async () => userEvent.keyboard("{ArrowDown}"));
+  expect(document.activeElement?.textContent).toBe("B");
 });
 
 test("collapsed collections exclude hidden tokens from bulk deletion", async () => {

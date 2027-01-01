@@ -7,7 +7,6 @@ import {
   Button,
   Checkbox,
   Combobox,
-  Collapsible,
   Dialog,
   DialogActions,
   DialogClose,
@@ -28,7 +27,6 @@ import {
   IconButton,
   InputField,
   InsetListItem,
-  InteractiveListArrowFocus,
   PanelContent,
   PanelTitle,
   ResettableLabel,
@@ -44,13 +42,12 @@ import {
   cssVar,
   theme,
   toast,
+  treeActionBoundary,
   useAutoScroll,
   useDrag,
   useDrop,
 } from "@webstudio-is/design-system";
 import {
-  ChevronDownIcon,
-  ChevronRightIcon,
   DragHandleIcon,
   EllipsesIcon,
   FolderIcon,
@@ -171,6 +168,8 @@ type TokenRowProps = {
   selected: boolean;
   checked: boolean;
   selecting: boolean;
+  level: number;
+  tabbable: boolean;
   collections: ReadonlyArray<{ id: string; name: string; tokenIds: string[] }>;
   onSelect: () => void;
   onToggleChecked: (checked: boolean) => void;
@@ -185,6 +184,8 @@ const SidebarTokenRow = ({
   selected,
   checked,
   selecting,
+  level,
+  tabbable,
   collections,
   onSelect,
   onToggleChecked,
@@ -199,74 +200,78 @@ const SidebarTokenRow = ({
         checked={checked}
         onCheckedChange={(next) => onToggleChecked(next === true)}
       />
-      <InsetListItem
-        type="button"
-        data-list-item
-        aria-current={selected}
-        onClick={onSelect}
-        css={{ flex: 1 }}
-      >
-        <Text truncate variant={selected ? "titles" : "regular"} title={label}>
-          {label}
-        </Text>
-      </InsetListItem>
-      {token.locked && <LockIcon aria-label="Locked" />}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <IconButton
-            data-row-action
-            aria-label={`${STYLE_MANAGER_COPY.actions.settings} ${label}`}
-          >
-            <EllipsesIcon />
-          </IconButton>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={onRename}>
-            {STYLE_MANAGER_COPY.actions.rename}
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onSelect={() => setStyleSourceLocked(token.id, !token.locked)}
-          >
-            {token.locked
-              ? STYLE_MANAGER_COPY.actions.unlock
-              : STYLE_MANAGER_COPY.actions.lock}
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onSelect={() => {
-              executeRuntimeMutation({
-                id: "styleSources.clearStyles",
-                input: { styleSourceId: token.id },
-              });
-            }}
-          >
-            {STYLE_MANAGER_COPY.actions.clearStyles}
-          </DropdownMenuItem>
-          {collections.length > 0 && (
-            <>
+      <TreeNode
+        level={level}
+        tabbable={tabbable}
+        isSelected={selected}
+        nodeProps={{ style: { flex: 1, minWidth: 0 } }}
+        buttonProps={{
+          "data-list-item": "",
+          title: label,
+          onClick: onSelect,
+        }}
+        action={
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton
+                data-row-action
+                aria-label={`${STYLE_MANAGER_COPY.actions.settings} ${label}`}
+              >
+                <EllipsesIcon />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={onRename}>
+                {STYLE_MANAGER_COPY.actions.rename}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => setStyleSourceLocked(token.id, !token.locked)}
+              >
+                {token.locked
+                  ? STYLE_MANAGER_COPY.actions.unlock
+                  : STYLE_MANAGER_COPY.actions.lock}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
+                  executeRuntimeMutation({
+                    id: "styleSources.clearStyles",
+                    input: { styleSourceId: token.id },
+                  });
+                }}
+              >
+                {STYLE_MANAGER_COPY.actions.clearStyles}
+              </DropdownMenuItem>
+              {collections.length > 0 && (
+                <>
+                  <DropdownMenuSeparator />
+                  {collections.map((collection) => {
+                    const isMember = collection.tokenIds.includes(token.id);
+                    return (
+                      <DropdownMenuCheckboxItem
+                        key={collection.id}
+                        checked={isMember}
+                        onSelect={(event) => {
+                          event.preventDefault();
+                          onToggleCollection(collection.id, !isMember);
+                        }}
+                      >
+                        {collection.name}
+                      </DropdownMenuCheckboxItem>
+                    );
+                  })}
+                </>
+              )}
               <DropdownMenuSeparator />
-              {collections.map((collection) => {
-                const isMember = collection.tokenIds.includes(token.id);
-                return (
-                  <DropdownMenuCheckboxItem
-                    key={collection.id}
-                    checked={isMember}
-                    onSelect={(event) => {
-                      event.preventDefault();
-                      onToggleCollection(collection.id, !isMember);
-                    }}
-                  >
-                    {collection.name}
-                  </DropdownMenuCheckboxItem>
-                );
-              })}
-            </>
-          )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem destructive onSelect={onDelete}>
-            {STYLE_MANAGER_COPY.actions.delete}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+              <DropdownMenuItem destructive onSelect={onDelete}>
+                {STYLE_MANAGER_COPY.actions.delete}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        }
+      >
+        <TreeNodeLabel>{label}</TreeNodeLabel>
+        {token.locked && <LockIcon aria-label="Locked" />}
+      </TreeNode>
     </Flex>
   );
 };
@@ -1440,7 +1445,11 @@ const OpenStyleManagerDialog = () => {
     );
   };
 
-  const renderToken = (token: StyleSourceToken) => (
+  const renderToken = (
+    token: StyleSourceToken,
+    level: number,
+    tabbable: boolean
+  ) => (
     <SidebarTokenRow
       key={token.id}
       token={token}
@@ -1448,6 +1457,8 @@ const OpenStyleManagerDialog = () => {
       selected={activeSourceId === token.id}
       checked={selectedTokenIds.has(token.id)}
       selecting={selectedTokenIds.size > 0}
+      level={level}
+      tabbable={tabbable}
       collections={settings.collections}
       onSelect={() => {
         setSelectedSourceId(token.id);
@@ -1479,12 +1490,14 @@ const OpenStyleManagerDialog = () => {
     />
   );
 
-  const renderTokenList = (label: string, tokens: StyleSourceToken[]) => (
-    <InteractiveListArrowFocus>
-      <Box role="list" aria-label={label}>
-        {tokens.map(renderToken)}
-      </Box>
-    </InteractiveListArrowFocus>
+  const renderTokenList = (
+    label: string,
+    tokens: StyleSourceToken[],
+    level = 1
+  ) => (
+    <Box role="list" aria-label={label}>
+      {tokens.map((token, index) => renderToken(token, level, index === 0))}
+    </Box>
   );
   const noTokenResults =
     normalizedQuery.length > 0 && filteredTokens.length === 0;
@@ -1498,7 +1511,9 @@ const OpenStyleManagerDialog = () => {
       return;
     }
     // A token may occur in multiple expanded collections.
-    const rows = root.querySelectorAll('[data-list-item][aria-current="true"]');
+    const rows = root.querySelectorAll(
+      '[data-list-item][aria-selected="true"]'
+    );
     const visible = new Set<Element>();
     const observer = new IntersectionObserver(
       (entries) => {
@@ -1681,6 +1696,7 @@ const OpenStyleManagerDialog = () => {
                 maxWidth: "38%",
                 flexShrink: 0,
                 minHeight: 0,
+                [treeActionBoundary]: "100%",
               }}
             >
               <PanelContent as={Flex} direction="column" gap="2">
@@ -1884,104 +1900,93 @@ const OpenStyleManagerDialog = () => {
                       </Button>
                     </Flex>
                   )}
-
-                  {!normalizedQuery &&
-                    settings.collections.map((collection) => {
-                      const isExpanded = openCollectionIds.has(collection.id);
-                      const collectionTokens = collection.tokenIds
-                        .map((id) => tokenById.get(id))
-                        .filter(
-                          (token): token is StyleSourceToken =>
-                            token !== undefined
-                        );
-                      return (
-                        <Collapsible.Root
-                          key={collection.id}
-                          open={isExpanded}
-                          onOpenChange={(nextOpen) => {
-                            setOpenCollectionIds((prev) => {
-                              const next = new Set(prev);
-                              if (nextOpen) {
-                                next.add(collection.id);
-                              } else {
-                                next.delete(collection.id);
-                              }
-                              return next;
-                            });
-                          }}
-                        >
-                          <Flex
-                            align="center"
-                            justify="between"
-                            gap="1"
-                            css={rowActions(false)}
-                          >
-                            <Collapsible.Trigger asChild>
-                              <Button
-                                type="button"
-                                color="ghost"
-                                prefix={
-                                  isExpanded ? (
-                                    <ChevronDownIcon />
-                                  ) : (
-                                    <ChevronRightIcon />
-                                  )
-                                }
-                                css={{
-                                  flex: 1,
-                                  justifyContent: "flex-start",
-                                  gridTemplateColumns: "auto minmax(0,1fr)",
-                                }}
-                              >
-                                <Flex align="center" gap="1">
-                                  <FolderIcon />
-                                  <Text truncate>{collection.name}</Text>
-                                  <Text color="subtle">
-                                    ({collectionTokens.length})
-                                  </Text>
-                                </Flex>
-                              </Button>
-                            </Collapsible.Trigger>
-                            <IconButton
-                              data-row-action
-                              aria-label={`Delete collection ${collection.name}`}
-                              onClick={() => {
-                                executeRuntimeMutation({
-                                  id: "styleManager.deleteCollection",
-                                  input: { collectionId: collection.id },
+                </Box>
+                <TreeRoot>
+                  <Box css={{ px: theme.panel.paddingInline }}>
+                    {!normalizedQuery &&
+                      settings.collections.map((collection, index) => {
+                        const isExpanded = openCollectionIds.has(collection.id);
+                        const collectionTokens = collection.tokenIds
+                          .map((id) => tokenById.get(id))
+                          .filter(
+                            (token): token is StyleSourceToken =>
+                              token !== undefined
+                          );
+                        return (
+                          <Box key={collection.id}>
+                            <TreeNode
+                              level={1}
+                              tabbable={index === 0}
+                              isSelected={false}
+                              isExpanded={isExpanded}
+                              onExpand={(nextOpen) => {
+                                setOpenCollectionIds((prev) => {
+                                  const next = new Set(prev);
+                                  if (nextOpen) {
+                                    next.add(collection.id);
+                                  } else {
+                                    next.delete(collection.id);
+                                  }
+                                  return next;
                                 });
                               }}
+                              buttonProps={{
+                                onClick: () => {
+                                  setOpenCollectionIds((prev) => {
+                                    const next = new Set(prev);
+                                    if (isExpanded) {
+                                      next.delete(collection.id);
+                                    } else {
+                                      next.add(collection.id);
+                                    }
+                                    return next;
+                                  });
+                                },
+                              }}
+                              action={
+                                <IconButton
+                                  aria-label={`Delete collection ${collection.name}`}
+                                  onClick={() => {
+                                    executeRuntimeMutation({
+                                      id: "styleManager.deleteCollection",
+                                      input: { collectionId: collection.id },
+                                    });
+                                  }}
+                                >
+                                  <TrashIcon />
+                                </IconButton>
+                              }
                             >
-                              <TrashIcon />
-                            </IconButton>
-                          </Flex>
-                          <Collapsible.Content>
-                            <Box css={{ paddingLeft: theme.spacing[4] }}>
-                              {renderTokenList(
+                              <TreeNodeLabel prefix={<FolderIcon />}>
+                                {collection.name} ({collectionTokens.length})
+                              </TreeNodeLabel>
+                            </TreeNode>
+                            {isExpanded &&
+                              renderTokenList(
                                 collection.name,
-                                collectionTokens
+                                collectionTokens,
+                                2
                               )}
-                            </Box>
-                          </Collapsible.Content>
-                        </Collapsible.Root>
-                      );
-                    })}
-                </Box>
-                {!normalizedQuery &&
-                  settings.collections.length > 0 &&
-                  ungroupedTokens.length > 0 && <Separator />}
-                <PanelContent>
-                  {!noTokenResults &&
-                    renderTokenList(
-                      STYLE_MANAGER_COPY.sections.allTokens,
-                      normalizedQuery ? filteredTokens : ungroupedTokens
+                          </Box>
+                        );
+                      })}
+                  </Box>
+                  {!normalizedQuery &&
+                    settings.collections.length > 0 &&
+                    ungroupedTokens.length > 0 && <Separator />}
+                  <PanelContent>
+                    {!noTokenResults &&
+                      renderTokenList(
+                        STYLE_MANAGER_COPY.sections.allTokens,
+                        normalizedQuery ? filteredTokens : ungroupedTokens
+                      )}
+                    {!normalizedQuery && filteredTokens.length === 0 && (
+                      <Text color="subtle">
+                        {STYLE_MANAGER_COPY.empty.tokens}
+                      </Text>
                     )}
-                  {!normalizedQuery && filteredTokens.length === 0 && (
-                    <Text color="subtle">
-                      {STYLE_MANAGER_COPY.empty.tokens}
-                    </Text>
-                  )}
-                </PanelContent>
+                  </PanelContent>
+                </TreeRoot>
                 {!normalizedQuery && localTree.roots.length > 0 && (
                   <>
                     <Separator />
