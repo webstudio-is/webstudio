@@ -665,8 +665,11 @@ const OpenStyleManagerDialog = () => {
   const [checkedDeclarations, setSelectedDeclarations] = useState<Set<string>>(
     () => new Set()
   );
-  const [collapsedGroupIds, setCollapsedGroupIds] = useState<Set<string>>(
-    () => new Set()
+  const [collapsedGroups, setCollapsedGroups] = useState(
+    () => new Set<string>()
+  );
+  const [collapsedSearchGroups, setCollapsedSearchGroups] = useState(
+    () => new Set<string>()
   );
   const declarationPane = useRef<HTMLDivElement | null>(null);
 
@@ -960,6 +963,7 @@ const OpenStyleManagerDialog = () => {
   }
   const updateDeclarationSearch = (query: string) => {
     setDeclarationQuery(query);
+    setCollapsedSearchGroups(new Set());
     setSelectedDeclarations(new Set());
   };
   const handleSearchEscape = (event: KeyboardEvent) => {
@@ -985,8 +989,13 @@ const OpenStyleManagerDialog = () => {
       groups: sourceGroups,
       draftGroupId: draft?.groupId,
       query: declarationQuery,
-      collapsedGroups: collapsedGroupIds,
+      collapsedGroups,
+      collapsedSearchGroups,
     });
+  const collapsedGroupIds = searching ? collapsedSearchGroups : collapsedGroups;
+  const setCollapsedGroupIds = searching
+    ? setCollapsedSearchGroups
+    : setCollapsedGroups;
   if (
     draft?.groupId !== undefined &&
     !sections.some(({ group }) => group.id === draft.groupId)
@@ -1162,13 +1171,21 @@ const OpenStyleManagerDialog = () => {
     });
   };
 
-  const revealGroup = (groupId?: string) => {
-    if (groupId && !searching && collapsedGroupIds.has(groupId)) {
-      setCollapsedGroupIds((prev) => {
-        const next = new Set(prev);
+  const setGroupOpen = (groupId: string, open: boolean) => {
+    setCollapsedGroupIds((prev) => {
+      const next = new Set(prev);
+      if (open) {
         next.delete(groupId);
-        return next;
-      });
+      } else {
+        next.add(groupId);
+      }
+      return next;
+    });
+  };
+
+  const revealGroup = (groupId?: string) => {
+    if (groupId && collapsedGroupIds.has(groupId)) {
+      setGroupOpen(groupId, true);
     }
   };
 
@@ -1232,9 +1249,29 @@ const OpenStyleManagerDialog = () => {
     }
   };
 
-  // One drag surface supports ordered rows, closed groups and filtered destinations.
+  const moveGroup = (groupId: string, targetId: string) => {
+    const index = settings.groups.findIndex((group) => group.id === targetId);
+    if (index >= 0 && groupId !== targetId) {
+      executeRuntimeMutation({
+        id: "styleManager.updateVariableGroup",
+        input: { groupId, index },
+      });
+    }
+  };
+
+  const orderedRows = (element: Element) => {
+    if (element === declarationPane.current) {
+      return element.querySelectorAll<HTMLElement>(":scope > [data-group-id]");
+    }
+    if (element.hasAttribute("data-order-group")) {
+      return element.querySelectorAll<HTMLElement>("[data-property]");
+    }
+  };
+
+  // Share scrolling, drop markers and cancellation across groups and declarations.
   const drag = useRef<{
-    property: string;
+    property?: string;
+    groupId?: string;
     context: string;
     source: Element;
     handle: HTMLElement;
@@ -1252,6 +1289,9 @@ const OpenStyleManagerDialog = () => {
       if (!current) {
         return false;
       }
+      if (current.property === undefined) {
+        return element === declarationPane.current;
+      }
       const groupId =
         element.getAttribute("data-group-id") ??
         element.getAttribute("data-order-group");
@@ -1267,10 +1307,7 @@ const OpenStyleManagerDialog = () => {
       );
     },
     swapDropTarget: (target) => target,
-    getValidChildren: (element) =>
-      element.hasAttribute("data-order-group")
-        ? Array.from(element.querySelectorAll("[data-property]"))
-        : [],
+    getValidChildren: (element) => Array.from(orderedRows(element) ?? []),
     childrenOrientation: { type: "vertical", reverse: false },
     onDropTargetChange(target) {
       destination.current?.marker.removeAttribute("data-drop-target");
@@ -1279,9 +1316,7 @@ const OpenStyleManagerDialog = () => {
         return;
       }
       const { element } = target;
-      const rows = element.hasAttribute("data-order-group")
-        ? element.querySelectorAll<HTMLElement>("[data-property]")
-        : undefined;
+      const rows = orderedRows(element);
       const next = rows?.[target.indexWithinChildren];
       const marker = next ?? rows?.[rows.length - 1] ?? element;
       marker.setAttribute(
@@ -1291,17 +1326,22 @@ const OpenStyleManagerDialog = () => {
       destination.current = {
         element,
         marker,
-        before: rows ? (next?.dataset.property ?? null) : undefined,
+        before: rows
+          ? (next?.dataset.property ?? next?.dataset.groupId ?? null)
+          : undefined,
       };
     },
   });
   const dragHandlers = useDrag({
     elementToData(element) {
-      const handle = element.closest<HTMLElement>("[data-declaration-handle]");
+      const handle = element.closest<HTMLElement>(
+        "[data-declaration-handle], [data-group-handle]"
+      );
       const property = handle?.dataset.declarationHandle;
       const source = handle?.closest("[data-group-id], [data-ungrouped]");
-      return handle && property && source
-        ? { property, source, handle, context: editContext }
+      const groupId = handle?.dataset.groupHandle;
+      return handle && (property || groupId) && source
+        ? { property, groupId, source, handle, context: editContext }
         : false;
     },
     onStart({ data }) {
@@ -1330,8 +1370,22 @@ const OpenStyleManagerDialog = () => {
         current.handle.isConnected &&
         current.source.contains(current.handle) &&
         current.handle.dataset.declarationHandle === current.property &&
+        current.handle.dataset.groupHandle === current.groupId &&
         target?.element.isConnected
       ) {
+        if (current.groupId !== undefined) {
+          const ids = sections.map(({ group }) => group.id);
+          const from = ids.indexOf(current.groupId);
+          const to =
+            target.before == null ? ids.length : ids.indexOf(target.before);
+          if (from >= 0 && to >= 0) {
+            moveGroup(ids[from], ids[to > from ? to - 1 : to]);
+          }
+          return;
+        }
+        if (!current.property) {
+          return;
+        }
         moveDeclarationsToGroup(
           [current.property],
           target.element.getAttribute("data-order-group") ??
@@ -2191,7 +2245,7 @@ const OpenStyleManagerDialog = () => {
 
   // Append missing destinations so the results stay under the pointer.
   const searchDropTargets: { name: string; groupId?: string }[] = [];
-  if (dragging && drag.current) {
+  if (dragging && drag.current?.property) {
     if (ungroupedEntries.length === 0) {
       searchDropTargets.push({
         name: STYLE_MANAGER_COPY.bulk.ungroup,
@@ -2830,82 +2884,106 @@ const OpenStyleManagerDialog = () => {
                   <Box data-ungrouped>
                     {renderDeclarationList(ungroupedEntries)}
                   </Box>
-                  {sections.map(({ group, groupEntries, isGroupOpen }) => (
-                    <Box
-                      key={group.id}
-                      data-group-id={group.id}
-                      role="group"
-                      aria-label={group.name}
-                      css={{
-                        "@media (hover: hover)": {
-                          "&:not(:hover):not(:focus-within):not(:has([data-state=open][aria-haspopup])) [data-group-action]":
-                            {
-                              opacity: 0,
-                            },
-                        },
-                      }}
-                    >
-                      <CollapsibleSectionRoot
-                        fullWidth
-                        collapsible={!searching && draft?.groupId !== group.id}
-                        isOpen={isGroupOpen}
-                        onOpenChange={(open) => {
-                          setCollapsedGroupIds((prev) => {
-                            const next = new Set(prev);
-                            if (open) {
-                              next.delete(group.id);
-                            } else {
-                              next.add(group.id);
-                            }
-                            return next;
-                          });
+                  {sections.map(
+                    ({ group, groupEntries, isGroupOpen }, index) => (
+                      <Box
+                        key={group.id}
+                        data-group-id={group.id}
+                        role="group"
+                        aria-label={group.name}
+                        css={{
+                          "@media (hover: hover)": {
+                            "&:not(:hover):not(:focus-within):not(:has([data-state=open][aria-haspopup])) [data-group-action]":
+                              {
+                                opacity: 0,
+                              },
+                          },
                         }}
-                        trigger={
-                          <SectionTitle
-                            suffixPlaceholder={
-                              <Flex gap="1">
-                                <PlusIcon />
-                                <TrashIcon />
-                              </Flex>
-                            }
-                            suffix={
-                              <Flex align="center" gap="1" data-group-action>
-                                {addDeclarationMenu(group)}
+                      >
+                        <CollapsibleSectionRoot
+                          fullWidth
+                          collapsible={draft?.groupId !== group.id}
+                          isOpen={isGroupOpen}
+                          onOpenChange={(open) => setGroupOpen(group.id, open)}
+                          trigger={
+                            <SectionTitle
+                              suffixPlaceholder={
+                                <Flex gap="1">
+                                  <PlusIcon />
+                                  <TrashIcon />
+                                </Flex>
+                              }
+                              suffix={
+                                <Flex align="center" gap="1" data-group-action>
+                                  {addDeclarationMenu(group)}
+                                  <IconButton
+                                    aria-label={
+                                      STYLE_MANAGER_COPY.actions.delete
+                                    }
+                                    onClick={() => {
+                                      executeRuntimeMutation({
+                                        id: "styleManager.deleteVariableGroup",
+                                        input: { groupId: group.id },
+                                      });
+                                    }}
+                                  >
+                                    <TrashIcon />
+                                  </IconButton>
+                                </Flex>
+                              }
+                            >
+                              {sections.length > 1 && (
                                 <IconButton
-                                  aria-label={STYLE_MANAGER_COPY.actions.delete}
-                                  onClick={() => {
-                                    executeRuntimeMutation({
-                                      id: "styleManager.deleteVariableGroup",
-                                      input: { groupId: group.id },
-                                    });
+                                  data-group-action
+                                  data-group-handle={group.id}
+                                  aria-label={`${STYLE_MANAGER_COPY.bulk.move} ${group.name}`}
+                                  css={{
+                                    pointerEvents: "auto",
+                                    cursor: "grab",
+                                    touchAction: "none",
+                                  }}
+                                  onKeyDown={(event) => {
+                                    if (
+                                      event.key === "ArrowUp" ||
+                                      event.key === "ArrowDown"
+                                    ) {
+                                      event.preventDefault();
+                                      const target =
+                                        sections[
+                                          index +
+                                            (event.key === "ArrowUp" ? -1 : 1)
+                                        ];
+                                      if (target) {
+                                        moveGroup(group.id, target.group.id);
+                                      }
+                                    }
                                   }}
                                 >
-                                  <TrashIcon />
+                                  <DragHandleIcon />
                                 </IconButton>
-                              </Flex>
-                            }
-                          >
-                            <SectionTitleLabel
-                              tag="label"
-                              style={{ pointerEvents: "none" }}
+                              )}
+                              <SectionTitleLabel
+                                tag="label"
+                                style={{ pointerEvents: "none" }}
+                              >
+                                {group.name}
+                              </SectionTitleLabel>
+                            </SectionTitle>
+                          }
+                        >
+                          {renderDeclarationList(groupEntries, group)}
+                          {groupEntries.length > 0 && (
+                            <Box
+                              data-group-action
+                              css={{ paddingInline: theme.panel.paddingInline }}
                             >
-                              {group.name}
-                            </SectionTitleLabel>
-                          </SectionTitle>
-                        }
-                      >
-                        {renderDeclarationList(groupEntries, group)}
-                        {groupEntries.length > 0 && (
-                          <Box
-                            data-group-action
-                            css={{ paddingInline: theme.panel.paddingInline }}
-                          >
-                            {addDeclarationMenu(group)}
-                          </Box>
-                        )}
-                      </CollapsibleSectionRoot>
-                    </Box>
-                  ))}
+                              {addDeclarationMenu(group)}
+                            </Box>
+                          )}
+                        </CollapsibleSectionRoot>
+                      </Box>
+                    )
+                  )}
                   {searchDropTargets.map(({ name, groupId }) => (
                     <Box
                       key={groupId ?? "ungroup"}

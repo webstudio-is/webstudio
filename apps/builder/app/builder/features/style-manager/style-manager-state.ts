@@ -450,12 +450,14 @@ export const getDeclarationSections = ({
   draftGroupId,
   query,
   collapsedGroups,
+  collapsedSearchGroups,
 }: {
   entries: ReturnType<typeof resolveStyleSourceEntries>;
   groups: readonly StyleManagerGroup[];
   draftGroupId?: string;
   query: string;
   collapsedGroups: ReadonlySet<string>;
+  collapsedSearchGroups?: ReadonlySet<string>;
 }) => {
   const filter = query.trim().toLowerCase();
   const searching = filter.length > 0;
@@ -483,9 +485,8 @@ export const getDeclarationSections = ({
         group,
         groupEntries,
         isGroupOpen:
-          searching ||
           group.id === draftGroupId ||
-          !collapsedGroups.has(group.id),
+          !(searching ? collapsedSearchGroups : collapsedGroups)?.has(group.id),
       };
     })
     .filter(

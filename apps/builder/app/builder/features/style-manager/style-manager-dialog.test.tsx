@@ -2922,6 +2922,50 @@ test("declaration search shows only matching rows and their groups", async () =>
   expect(checkbox("display")).not.toBeNull();
 });
 
+test("dragging a collapsed group moves its contents and preserves its open state", async () => {
+  setDeclarationGroups();
+  const original = $projectSettings.get()!.styleManager!.groups;
+  const styles = $styles.get();
+  const title = page.getByRole("button", { name: "Brand", exact: true });
+  await act(async () => title.click());
+  const layout = page.getByRole("group", { name: "Layout" }).element();
+  const handle = document.querySelector<HTMLElement>(
+    '[data-group-handle="brand"]'
+  );
+  expect(handle).not.toBeNull();
+  await act(async () =>
+    userEvent.dragAndDrop(handle!, layout, {
+      targetPosition: { x: 40, y: layout.getBoundingClientRect().height - 2 },
+    })
+  );
+  expect($projectSettings.get()?.styleManager?.groups).toEqual(
+    [...original].reverse()
+  );
+  expect(title.element().getAttribute("aria-expanded")).toBe("false");
+  expect($styles.get()).toBe(styles);
+  act(() => serverSyncStore.undo());
+  const move = page.getByRole("button", { name: "Move Brand" });
+  act(() => (move.element() as HTMLElement).focus());
+  await act(async () => userEvent.keyboard("{ArrowDown}"));
+  expect($projectSettings.get()?.styleManager?.groups).toEqual(
+    [...original].reverse()
+  );
+  await act(async () => userEvent.keyboard("{ArrowUp}"));
+  expect($projectSettings.get()?.styleManager?.groups).toEqual(original);
+});
+
+test("matching groups can collapse independently during search", async () => {
+  setDeclarationGroups();
+  const search = page.getByLabelText("Search...", { exact: true });
+  await act(async () => search.fill("accent"));
+  const title = page.getByRole("button", { name: "Brand", exact: true });
+  act(() => (title.element() as HTMLElement).focus());
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect(checkbox("--accent")).toBeNull();
+  await act(async () => search.fill(""));
+  expect(checkbox("--accent")).not.toBeNull();
+});
+
 test("dragging from the grip moves declarations into closed groups and back without editing styles", async () => {
   setDeclarationGroups();
   const styles = $styles.get();
