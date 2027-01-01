@@ -240,7 +240,7 @@ export const resolveStyleSourceEntries = ({
     }
   }
 
-  const collator = new Intl.Collator();
+  const collator = new Intl.Collator(undefined, { numeric: true });
   variables.sort((a, b) => collator.compare(a.property, b.property));
   properties.sort((a, b) => collator.compare(a.property, b.property));
 

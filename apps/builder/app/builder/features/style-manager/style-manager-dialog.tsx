@@ -76,6 +76,7 @@ import {
   $styleSources,
   $styles,
 } from "~/shared/sync/data-stores";
+import { mapGroupBy } from "~/shared/shim";
 import {
   executeRuntimeMutation,
   executeRuntimeMutationSequence,
@@ -135,6 +136,7 @@ const rowActions = (selecting: boolean) => ({
 
 type TokenRowProps = {
   token: StyleSourceToken;
+  label: string;
   selected: boolean;
   checked: boolean;
   selecting: boolean;
@@ -148,6 +150,7 @@ type TokenRowProps = {
 
 const SidebarTokenRow = ({
   token,
+  label,
   selected,
   checked,
   selecting,
@@ -179,7 +182,7 @@ const SidebarTokenRow = ({
       }}
     >
       <Checkbox
-        aria-label={`Select token ${token.name}`}
+        aria-label={`Select token ${label}`}
         checked={checked}
         onCheckedChange={(next) => onToggleChecked(next === true)}
       />
@@ -196,14 +199,16 @@ const SidebarTokenRow = ({
           paddingInline: theme.spacing[2],
         }}
       >
-        <Text truncate>{token.name}</Text>
+        <Text truncate title={label}>
+          {label}
+        </Text>
       </Button>
       {token.locked && <LockIcon aria-label="Locked" />}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <IconButton
             data-row-action
-            aria-label={`${STYLE_MANAGER_COPY.actions.settings} ${token.name}`}
+            aria-label={`${STYLE_MANAGER_COPY.actions.settings} ${label}`}
           >
             <EllipsesIcon />
           </IconButton>
@@ -346,7 +351,14 @@ const OpenStyleManagerDialog = () => {
   const [selectedSourceId, setSelectedSourceId] =
     useState<string>(ROOT_INSTANCE_ID);
   const [selectedState, setSelectedState] = useState<string>("");
-  const [customStateInput, setCustomStateInput] = useState("");
+  const [customStateInput, setCustomStateInput] = useState<string>();
+  const commitCustomState = () => {
+    // An untouched field must leave a preset selected. Clearing an edited
+    // field explicitly returns to the default state.
+    if (customStateInput !== undefined) {
+      setSelectedState(customStateInput.trim());
+    }
+  };
   const [openCollectionIds, setOpenCollectionIds] = useState<Set<string>>(
     () => new Set()
   );
@@ -410,6 +422,20 @@ const OpenStyleManagerDialog = () => {
     () => new Map(allTokens.map((token) => [token.id, token])),
     [allTokens]
   );
+
+  const tokenLabels = useMemo(() => {
+    const labels = new Map<string, string>();
+    const tokensByName = mapGroupBy(allTokens, (token) => token.name);
+    for (const tokens of tokensByName.values()) {
+      tokens.forEach((token, index) => {
+        labels.set(
+          token.id,
+          tokens.length > 1 ? `#${index + 1} ${token.name}` : token.name
+        );
+      });
+    }
+    return labels;
+  }, [allTokens]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredTokens = useMemo(() => {
@@ -1032,6 +1058,7 @@ const OpenStyleManagerDialog = () => {
           })
         : undefined;
     const isChecked = selectedDeclarations.has(entry.property);
+    const hasDeclarationActions = isVariable || entry.exactDecl !== undefined;
     return (
       <Grid
         key={entry.property}
@@ -1088,15 +1115,19 @@ const OpenStyleManagerDialog = () => {
           resetDeclarations={resetDeclarations}
         />
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <IconButton
-              data-row-action
-              data-declaration-actions={entry.property}
-              aria-label={`${STYLE_MANAGER_COPY.actions.moreActions} ${entry.property}`}
-            >
-              <EllipsesIcon />
-            </IconButton>
-          </DropdownMenuTrigger>
+          {hasDeclarationActions || sourceVariableGroups.length > 0 ? (
+            <DropdownMenuTrigger asChild>
+              <IconButton
+                data-row-action
+                data-declaration-actions={entry.property}
+                aria-label={`${STYLE_MANAGER_COPY.actions.moreActions} ${entry.property}`}
+              >
+                <EllipsesIcon />
+              </IconButton>
+            </DropdownMenuTrigger>
+          ) : (
+            <Box css={{ width: theme.sizes.controlHeight }} />
+          )}
           <DropdownMenuContent align="end">
             {isVariable && (
               <DropdownMenuSub>
@@ -1142,7 +1173,7 @@ const OpenStyleManagerDialog = () => {
             )}
             {sourceVariableGroups.length > 0 && (
               <>
-                <DropdownMenuSeparator />
+                {hasDeclarationActions && <DropdownMenuSeparator />}
                 {sourceVariableGroups.map((group) => (
                   <DropdownMenuCheckboxItem
                     key={group.id}
@@ -1187,6 +1218,7 @@ const OpenStyleManagerDialog = () => {
     <SidebarTokenRow
       key={token.id}
       token={token}
+      label={tokenLabels.get(token.id)!}
       selected={activeSourceId === token.id}
       checked={selectedTokenIds.has(token.id)}
       selecting={selectedTokenIds.size > 0}
@@ -1207,7 +1239,9 @@ const OpenStyleManagerDialog = () => {
         });
       }}
       onRename={() => setTokenToRename({ id: token.id, name: token.name })}
-      onDelete={() => setTokenToDelete({ id: token.id, name: token.name })}
+      onDelete={() =>
+        setTokenToDelete({ id: token.id, name: tokenLabels.get(token.id)! })
+      }
       onToggleCollection={(colId, included) => {
         executeRuntimeMutation({
           id: "styleManager.updateCollection",
@@ -1232,8 +1266,7 @@ const OpenStyleManagerDialog = () => {
   const noTokenResults =
     normalizedQuery.length > 0 && filteredTokens.length === 0;
 
-  const activeToken = tokenById.get(activeSourceId);
-  const hiddenToken = activeToken && !visibleTokenIds.includes(activeSourceId);
+  const activeLabel = tokenLabels.get(activeSourceId);
 
   // Append missing destinations so the results stay under the pointer.
   const searchDropTargets: { name: string; groupId?: string }[] = [];
@@ -1339,41 +1372,32 @@ const OpenStyleManagerDialog = () => {
             </Flex>
             <Flex align="center" gap="2">
               <Text color="subtle">{STYLE_MANAGER_COPY.state.label}</Text>
-              <Select<(typeof COMMON_STATES)[number]>
+              <Select<string>
                 aria-label={STYLE_MANAGER_COPY.state.label}
-                options={[...COMMON_STATES]}
-                getValue={(state: string) => state || "default"}
-                getLabel={(state: string) =>
+                options={[...new Set([...COMMON_STATES, selectedState])]}
+                getValue={(state) => state || "default"}
+                getLabel={(state) =>
                   state === "" ? STYLE_MANAGER_COPY.state.none : state
                 }
-                value={
-                  COMMON_STATES.includes(
-                    selectedState as (typeof COMMON_STATES)[number]
-                  )
-                    ? (selectedState as (typeof COMMON_STATES)[number])
-                    : ""
-                }
+                value={selectedState}
+                css={{ maxWidth: theme.spacing[25] }}
                 onChange={(next) => {
                   setSelectedState(next);
-                  setCustomStateInput("");
+                  setCustomStateInput(undefined);
                 }}
               />
               <InputField
                 aria-label="Custom state selector"
                 placeholder={STYLE_MANAGER_COPY.state.placeholder}
-                value={customStateInput}
+                value={customStateInput ?? ""}
                 css={{ width: theme.spacing[22] }}
                 onChange={(event) => setCustomStateInput(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter" && customStateInput.trim()) {
-                    setSelectedState(customStateInput.trim());
+                  if (event.key === "Enter") {
+                    commitCustomState();
                   }
                 }}
-                onBlur={() => {
-                  if (customStateInput.trim()) {
-                    setSelectedState(customStateInput.trim());
-                  }
-                }}
+                onBlur={commitCustomState}
               />
             </Flex>
           </Flex>
@@ -1510,54 +1534,59 @@ const OpenStyleManagerDialog = () => {
                     )}
                   </Flex>
                 )}
-                {hiddenToken && (
+                <Flex gap="2" align="center">
                   <Button
-                    state="pressed"
+                    type="button"
                     color="ghost"
-                    css={{ justifyContent: "flex-start" }}
+                    state={
+                      activeSourceId === ROOT_INSTANCE_ID ? "pressed" : "auto"
+                    }
                     onClick={() => {
-                      updateTokenSearch("");
-                      const collection = settings.collections.find((item) =>
-                        item.tokenIds.includes(activeSourceId)
-                      );
-                      if (collection) {
-                        setOpenCollectionIds((prev) =>
-                          new Set(prev).add(collection.id)
-                        );
-                      }
+                      setSelectedSourceId(ROOT_INSTANCE_ID);
+                      setSelectedDeclarations(new Set());
                     }}
+                    css={{ flexShrink: 0 }}
                   >
-                    <Text truncate>{activeToken.name}</Text>
+                    <Text variant="monoBold">
+                      {STYLE_MANAGER_COPY.sections.globalRoot}
+                    </Text>
                   </Button>
-                )}
+                  {activeLabel !== undefined &&
+                    (visibleTokenIds.includes(activeSourceId) ? (
+                      <Text truncate title={activeLabel}>
+                        {activeLabel}
+                      </Text>
+                    ) : (
+                      <Button
+                        state="pressed"
+                        color="ghost"
+                        css={{ justifyContent: "flex-start" }}
+                        onClick={() => {
+                          updateTokenSearch("");
+                          const collection = settings.collections.find((item) =>
+                            item.tokenIds.includes(activeSourceId)
+                          );
+                          if (collection) {
+                            setOpenCollectionIds((prev) =>
+                              new Set(prev).add(collection.id)
+                            );
+                          }
+                        }}
+                      >
+                        <Text truncate title={activeLabel}>
+                          {activeLabel}
+                        </Text>
+                      </Button>
+                    ))}
+                </Flex>
               </Flex>
 
-              {/* Scrollable :root + Collections + Ungrouped tokens */}
+              {/* Scrollable Collections + Ungrouped tokens */}
               <Flex
                 direction="column"
                 gap="2"
                 css={{ flex: 1, overflowY: "auto", padding: theme.spacing[3] }}
               >
-                {/* Global Root (:root) */}
-                <Button
-                  type="button"
-                  color="ghost"
-                  state={
-                    activeSourceId === ROOT_INSTANCE_ID ? "pressed" : "auto"
-                  }
-                  onClick={() => {
-                    setSelectedSourceId(ROOT_INSTANCE_ID);
-                    setSelectedDeclarations(new Set());
-                  }}
-                  css={{ justifyContent: "flex-start" }}
-                >
-                  <Text variant="monoBold">
-                    {STYLE_MANAGER_COPY.sections.globalRoot}
-                  </Text>
-                </Button>
-
-                <Separator />
-
                 <Flex align="center" justify="between">
                   {noTokenResults ? (
                     <Text color="subtle">

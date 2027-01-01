@@ -136,6 +136,9 @@ test("scrolling past a long Variables section reveals the Properties rows", () =
     '[role="dialog"] [role="checkbox"][aria-label^="--gap-"]'
   );
   expect(variables.length).toBe(40);
+  expect(Array.from(variables, (item) => item.ariaLabel)).toEqual(
+    gapDeclarations(40).map(({ property }) => property)
+  );
   act(() => variables[0].click());
   const last = variables[variables.length - 1];
   expect(getComputedStyle(last).opacity).toBe("1");
@@ -286,6 +289,41 @@ test("editing and resetting a token state leaves the root and token default inta
   expect(input().value).toBe("12");
 });
 
+test.each(["{Enter}", "{Tab}"])(
+  "custom state shows the editing target and clearing with %s restores default",
+  async (key) => {
+    const checked: StyleDecl = {
+      ...gapDeclarations(1)[0],
+      state: ":checked",
+      value: { type: "unit", unit: "px", value: 11 },
+    };
+    act(() => {
+      $styles.set(
+        new Map($styles.get()).set(getStyleDeclKey(checked), checked)
+      );
+    });
+    const custom = page.getByRole("textbox", { name: "Custom state selector" });
+    const state = page.getByRole("combobox", { name: "State", exact: true });
+    const value = () =>
+      document.querySelector<HTMLInputElement>(
+        'input[aria-label="Value for --gap-0"]'
+      )!.value;
+    await act(async () => custom.fill(":checked"));
+    await act(async () => userEvent.keyboard(key));
+    expect.soft(state.element().textContent).toBe(":checked");
+    expect(value()).toBe("11");
+    await act(async () => custom.fill(""));
+    await act(async () => userEvent.keyboard(key));
+    expect(state.element().textContent).toBe("Default");
+    expect(value()).toBe("0");
+    await act(async () => state.click());
+    await act(async () => page.getByRole("option", { name: ":hover" }).click());
+    await act(async () => custom.click());
+    await act(async () => userEvent.keyboard("{Tab}"));
+    expect(state.element().textContent).toBe(":hover");
+  }
+);
+
 test("untyped colors display a swatch without a persistent suggestion", () => {
   const accentRow = checkbox("--accent").parentElement!;
   expect(
@@ -321,6 +359,38 @@ test("arrow keys move between tokens without changing the editing target", async
   await act(async () => userEvent.keyboard("{ArrowDown}"));
   expect(document.activeElement).toBe(token("B"));
   expect(token("A").getAttribute("aria-current")).toBe("true");
+});
+
+test("the selected token stays visible when scrolling past duplicate names", () => {
+  const sources = new Map($styleSources.get());
+  sources.set("other", { type: "token", id: "other", name: "A" });
+  for (let index = 0; index < 40; index++) {
+    const id = `extra-${index}`;
+    sources.set(id, { type: "token", id, name: id });
+  }
+  act(() => {
+    $styleSources.set(sources);
+  });
+  const list = page.getByRole("list", { name: "Ungrouped" });
+  const [first, second] = list
+    .element()
+    .querySelectorAll<HTMLButtonElement>("[aria-current]");
+  expect.soft(first.textContent).not.toBe(second.textContent);
+  act(() => second.click());
+  expect(second.getAttribute("aria-current")).toBe("true");
+  list
+    .element()
+    .lastElementChild!.scrollIntoView({ block: "end", behavior: "instant" });
+  const isVisible = (element: Element) => {
+    const rect = element.getBoundingClientRect();
+    return element.contains(
+      document.elementFromPoint(rect.x + 2, rect.y + rect.height / 2)
+    );
+  };
+  expect(isVisible(second)).toBe(false);
+  const label = page.getByText(second.textContent!, { exact: true });
+  expect(label.elements().some(isVisible)).toBe(true);
+  expect($styleSources.get()).toBe(sources);
 });
 
 test("token search keeps the active token accessible outside search results", async () => {
@@ -520,6 +590,20 @@ const setDeclarationGroups = () =>
       },
     });
   });
+
+test("an inherited property offers actions only when it can move into a group", async () => {
+  const actions = page.getByRole("button", { name: "More actions display" });
+  expect(actions.elements()).toHaveLength(1);
+  act(() => {
+    $selectedBreakpointId.set("mobile");
+  });
+  expect(actions.elements()).toHaveLength(0);
+  setDeclarationGroups();
+  await act(async () => actions.click());
+  expect(
+    page.getByRole("menuitemcheckbox", { name: "Layout" }).elements()
+  ).toHaveLength(1);
+});
 
 test("declaration search shows only categories with matching rows", async () => {
   setDeclarationGroups();
