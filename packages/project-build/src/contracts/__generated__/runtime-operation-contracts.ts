@@ -36854,6 +36854,30 @@ export const runtimeOperationContractData = [
               state: {
                 type: "string",
               },
+              modes: {
+                type: "array",
+                items: {
+                  type: "string",
+                },
+              },
+              type: {
+                type: "string",
+                enum: [
+                  "color",
+                  "dimension",
+                  "fontFamily",
+                  "fontWeight",
+                  "duration",
+                  "cubicBezier",
+                  "number",
+                  "strokeStyle",
+                  "border",
+                  "transition",
+                  "shadow",
+                  "gradient",
+                  "typography",
+                ],
+              },
               source: {
                 type: "string",
                 enum: ["local", "token", "tag"],
@@ -74964,6 +74988,30 @@ export const runtimeOperationContractData = [
               },
               state: {
                 type: "string",
+              },
+              modes: {
+                type: "array",
+                items: {
+                  type: "string",
+                },
+              },
+              type: {
+                type: "string",
+                enum: [
+                  "color",
+                  "dimension",
+                  "fontFamily",
+                  "fontWeight",
+                  "duration",
+                  "cubicBezier",
+                  "number",
+                  "strokeStyle",
+                  "border",
+                  "transition",
+                  "shadow",
+                  "gradient",
+                  "typography",
+                ],
               },
               source: {
                 type: "string",

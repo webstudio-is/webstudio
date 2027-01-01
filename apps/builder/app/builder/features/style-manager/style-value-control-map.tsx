@@ -157,6 +157,7 @@ const GenericStyleValueControl = ({
   const effectiveProperty = property ?? defaultProperty;
   return (
     <CssValueInputContainer
+      variant="chromeless"
       prefix={colorPreview && <ColorThumb color={colorPreview} />}
       id={id}
       aria-label={ariaLabel}
@@ -200,6 +201,7 @@ const ColorValueControl = ({
   const currentColor = resolveCurrentColor(value, computedValue);
   return (
     <ColorPickerControl
+      variant="chromeless"
       aria-label={ariaLabel}
       disabled={disabled}
       property={property}

@@ -14,12 +14,17 @@ import {
 import {
   $isStyleManagerOpen,
   $selectedBreakpointId,
+  $allSelectedInstanceSelectors,
+  selectInstance,
+  selectInstances,
   $selectedModeIds,
 } from "~/shared/nano-states";
 import {
   $breakpoints,
+  $instances,
   $pages,
   $projectSettings,
+  $props,
   $styles,
   $styleSourceSelections,
   $styleSources,
@@ -60,7 +65,10 @@ beforeEach(async () => {
   const selections = $styleSourceSelections.get();
   const styles = $styles.get();
   const settings = $projectSettings.get();
+  const props = $props.get();
   const pages = $pages.get();
+  const instances = $instances.get();
+  const selected = $allSelectedInstanceSelectors.get();
   $pages.set(createDefaultPages({ rootInstanceId: "body" }));
   const declarations = gapDeclarations(1);
   declarations.push({
@@ -110,7 +118,10 @@ beforeEach(async () => {
     $isStyleManagerOpen.set(false);
     $styles.set(styles);
     $pages.set(pages);
+    $instances.set(instances);
+    selectInstances(selected);
     $projectSettings.set(settings);
+    $props.set(props);
     $styleSources.set(sources);
     $styleSourceSelections.set(selections);
     $breakpoints.set(breakpoints);
@@ -123,6 +134,470 @@ const checkbox = (label: string) =>
   document.querySelector<HTMLButtonElement>(
     `[role="dialog"] [role="checkbox"][aria-label="${label}"]`
   )!;
+
+const openSharedLocalStyles = () => {
+  const pages = createDefaultPages({ rootInstanceId: "body" });
+  pages.pages.set("about", {
+    ...pages.pages.get(pages.homePageId)!,
+    id: "about",
+    name: "About",
+    path: "/about",
+    rootInstanceId: "about-body",
+  });
+  pages.pageTemplates = new Map([
+    [
+      "template",
+      {
+        ...pages.pages.get(pages.homePageId)!,
+        id: "template",
+        name: "Article",
+        rootInstanceId: "template-body",
+      },
+    ],
+  ]);
+  const sources = new Map($styleSources.get());
+  const styles = new Map($styles.get());
+  for (const [styleSourceId, property] of [
+    ["earlier", "--gap-0"],
+    ["later", "--space"],
+    ["orphan", "--lost"],
+  ] as const) {
+    sources.set(styleSourceId, { id: styleSourceId, type: "local" });
+    const decl: StyleDecl = {
+      ...gapDeclarations(1)[0],
+      styleSourceId,
+      property,
+    };
+    styles.set(getStyleDeclKey(decl), decl);
+  }
+  const selections = new Map($styleSourceSelections.get());
+  selections.set("link", {
+    instanceId: "link",
+    values: ["a", "earlier", "later"],
+  });
+  selections.set("unused", { instanceId: "unused", values: ["a"] });
+  selections.set("orphan", { instanceId: "orphan", values: ["orphan"] });
+  act(() => {
+    $isStyleManagerOpen.set(false);
+    $projectSettings.set({
+      meta: {},
+      compiler: {},
+      styleManager: {
+        collections: [],
+        variableGroups: [],
+        modes: [],
+        siteModeIds: [],
+      },
+    });
+    $pages.set(pages);
+    $instances.set(
+      new Map(
+        (
+          [
+            ["body", "Body", ["slot", "unused"]],
+            ["about-body", "Body", ["slot"]],
+            ["template-body", "Body", ["slot"]],
+            ["slot", "Slot", ["fragment"]],
+            ["fragment", "Fragment", ["link"]],
+            ["link", "Link", []],
+            ["unused", "Image", []],
+            ["orphan", "Text", []],
+          ] satisfies [string, string, string[]][]
+        ).map(([id, component, children]) => [
+          id,
+          {
+            id,
+            type: "instance",
+            component,
+            children: children.map((value) => ({ type: "id", value })),
+          },
+        ])
+      )
+    );
+    selectInstance(["link", "fragment", "slot", "body"]);
+    $styleSources.set(sources);
+    $styles.set(styles);
+    $styleSourceSelections.set(selections);
+  });
+  act(() => $isStyleManagerOpen.set(true));
+  return { styles, selections, sources };
+};
+
+test("local styles follow the selected element across shared paths without editing tokens or root", async () => {
+  const { styles, selections, sources } = openSharedLocalStyles();
+  const buttons = (name: string) =>
+    page
+      .getByRole("button", { name, exact: true })
+      .elements() as HTMLButtonElement[];
+  expect(buttons("Home")).toHaveLength(1);
+  expect(
+    buttons("Home")[0].compareDocumentPosition(buttons("B")[0]) &
+      Node.DOCUMENT_POSITION_PRECEDING
+  ).toBeTruthy();
+  expect(buttons("About")).toHaveLength(1);
+  expect(buttons("Article")).toHaveLength(1);
+  expect(buttons("Slot")).toHaveLength(1);
+  act(() => buttons("About")[0].click());
+  act(() => buttons("Article")[0].click());
+  expect(buttons("Slot")).toHaveLength(3);
+  expect(buttons("Fragment")).toHaveLength(0);
+  expect(buttons("Image")).toHaveLength(0);
+  expect(buttons("Text")).toHaveLength(0);
+  const links = buttons("Link");
+  expect(links).toHaveLength(3);
+  expect(links[0].getAttribute("aria-selected")).toBe("true");
+  expect(checkbox("--space")).not.toBeNull();
+  expect(checkbox("--accent")).toBeNull();
+  act(() => links[1].click());
+  expect(links[1].getAttribute("aria-selected")).toBe("true");
+  expect($styles.get()).toBe(styles);
+  const input = () =>
+    document.querySelector<HTMLInputElement>(
+      'input[aria-label="Value for --gap-0"]'
+    )!;
+  await act(async () => userEvent.fill(input(), "23"));
+  await act(async () => userEvent.keyboard("{Enter}"));
+  const key = getStyleDeclKey({
+    ...gapDeclarations(1)[0],
+    styleSourceId: "earlier",
+  });
+  const expected = new Map(styles);
+  expected.set(key, {
+    ...styles.get(key)!,
+    value: { type: "unit", unit: "px", value: 23 },
+  });
+  expect($styles.get()).toEqual(expected);
+  act(() => links[0].click());
+  expect(input().value).toBe("23");
+  await act(async () => userEvent.fill(input(), ""));
+  await act(async () => userEvent.keyboard("{Backspace}"));
+  expected.delete(key);
+  expect($styles.get()).toEqual(expected);
+  expect($styleSourceSelections.get()).toBe(selections);
+  expect($styleSources.get()).toBe(sources);
+});
+
+test("resetting the final local declaration keeps the next edit on the element", async () => {
+  const rootStyles = $styles.get();
+  openSharedLocalStyles();
+  act(() => checkbox("--gap-0").click());
+  act(() => checkbox("--space").click());
+  const click = (name: string) =>
+    act(async () => page.getByRole("button", { name, exact: true }).click());
+  await click("Reset value");
+  expect(checkbox("--accent")).toBeNull();
+  expect(
+    page
+      .getByRole("button", { name: "Link" })
+      .element()
+      .getAttribute("aria-selected")
+  ).toBe("true");
+  await click("Create");
+  await act(async () =>
+    page.getByRole("menuitem", { name: "Add property" }).click()
+  );
+  await act(async () =>
+    userEvent.fill(
+      page.getByLabelText("New property name").element(),
+      "display"
+    )
+  );
+  await act(async () =>
+    userEvent.fill(page.getByLabelText("New property value").element(), "block")
+  );
+  await act(async () => userEvent.keyboard("{Enter}"));
+  const edited = [...$styles.get().values()].filter(
+    (decl) => decl.property === "display"
+  );
+  expect(edited.map((decl) => decl.styleSourceId)).toEqual(["local", "later"]);
+  for (const [key, decl] of rootStyles) {
+    expect($styles.get().get(key)).toEqual(decl);
+  }
+});
+
+test("a local group belongs to its declaration source and survives unrelated resets", async () => {
+  openSharedLocalStyles();
+  act(() => checkbox("--gap-0").click());
+  await act(async () =>
+    page.getByRole("button", { name: "Group", exact: true }).click()
+  );
+  await act(async () =>
+    userEvent.fill(
+      document.querySelector<HTMLInputElement>(
+        'input[aria-label="New group"]'
+      )!,
+      "Spacing"
+    )
+  );
+  await act(async () => userEvent.keyboard("{Enter}"));
+  const groups = () => $projectSettings.get()?.styleManager?.variableGroups;
+  expect.soft(groups()?.[0]?.styleSourceId).toBe("earlier");
+  act(() => checkbox("--space").click());
+  await act(async () =>
+    page.getByRole("button", { name: "Reset value", exact: true }).click()
+  );
+  expect(groups()?.[0]?.variables).toEqual(["--gap-0"]);
+  expect(
+    page
+      .getByRole("group", { name: "Spacing" })
+      .element()
+      .contains(checkbox("--gap-0"))
+  ).toBe(true);
+});
+
+test("local groups only accept moves and new declarations on their source", async () => {
+  openSharedLocalStyles();
+  const settings = $projectSettings.get()!;
+  const variableGroups = [
+    {
+      id: "spacing",
+      name: "Spacing",
+      styleSourceId: "earlier",
+      variables: ["--gap-0"],
+    },
+    { id: "layout", name: "Layout", styleSourceId: "later", variables: [] },
+  ];
+  act(() =>
+    $projectSettings.set({
+      ...settings,
+      styleManager: { ...settings.styleManager!, variableGroups },
+    })
+  );
+  const grip = checkbox("--gap-0").parentElement!.querySelector<HTMLElement>(
+    "[data-declaration-handle]"
+  )!;
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await act(async () =>
+    userEvent.dragAndDrop(grip, button("Layout").element())
+  );
+  expect($projectSettings.get()?.styleManager?.variableGroups).toEqual(
+    variableGroups
+  );
+  act(() => checkbox("--gap-0").click());
+  act(() => checkbox("--space").click());
+  expect((button("Group").element() as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => button("Move").click());
+  expect(
+    page
+      .getByRole("menuitem")
+      .elements()
+      .map((item) => item.textContent)
+  ).toEqual(["Ungroup"]);
+  await act(async () => userEvent.keyboard("{Escape}"));
+  await act(async () => button("Create Spacing").click());
+  await act(async () =>
+    page.getByRole("menuitem", { name: "Add property" }).click()
+  );
+  await act(async () =>
+    userEvent.fill(
+      page.getByLabelText("New property name").element(),
+      "display"
+    )
+  );
+  await act(async () =>
+    userEvent.fill(page.getByLabelText("New property value").element(), "grid")
+  );
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect(
+    $projectSettings.get()?.styleManager?.variableGroups[0].variables
+  ).toEqual(["--gap-0", "display"]);
+  expect(
+    [...$styles.get().values()]
+      .filter((decl) => decl.property === "display")
+      .map((decl) => decl.styleSourceId)
+  ).toEqual(["local", "earlier"]);
+});
+
+const showsColor = (property: string, color: string) =>
+  Array.from(checkbox(property).parentElement!.querySelectorAll("span")).some(
+    (span) => getComputedStyle(span).backgroundColor === color
+  );
+
+test("local variable previews use the shared occurrence's attached token and ancestors", () => {
+  const { styles, selections } = openSharedLocalStyles();
+  const next = new Map(styles);
+  const declarations: StyleDecl[] = [
+    {
+      styleSourceId: "earlier",
+      breakpointId: "base",
+      property: "--preview",
+      value: { type: "var", value: "tone" },
+    },
+    {
+      styleSourceId: "a",
+      breakpointId: "base",
+      property: "--tone",
+      value: { type: "var", value: "accent" },
+    },
+    {
+      styleSourceId: "b",
+      breakpointId: "base",
+      property: "--accent",
+      value: { type: "unparsed", value: "#0000ff" },
+    },
+  ];
+  for (const decl of declarations) {
+    next.set(getStyleDeclKey(decl), decl);
+  }
+  act(() => {
+    $styles.set(next);
+    $styleSourceSelections.set(
+      new Map(selections).set("about-body", {
+        instanceId: "about-body",
+        values: ["b"],
+      })
+    );
+  });
+  expect(showsColor("--preview", "rgb(255, 0, 0)")).toBe(true);
+  act(() =>
+    (
+      page.getByRole("button", { name: "About" }).element() as HTMLElement
+    ).click()
+  );
+  act(() =>
+    (
+      page.getByRole("button", { name: "Link" }).elements()[1] as HTMLElement
+    ).click()
+  );
+  expect(showsColor("--preview", "rgb(0, 0, 255)")).toBe(true);
+});
+
+test("local references preview the winning section mode while editing the base value", () => {
+  const { styles } = openSharedLocalStyles();
+  const settings = $projectSettings.get()!;
+  const accent: StyleDecl = {
+    styleSourceId: "later",
+    breakpointId: "base",
+    property: "--accent",
+    value: { type: "unparsed", value: "#ff0000" },
+  };
+  const declarations: StyleDecl[] = [
+    accent,
+    {
+      ...accent,
+      modes: ["dark"],
+      value: { type: "unparsed", value: "#0000ff" },
+    },
+    {
+      ...accent,
+      property: "--direct",
+      value: { type: "var", value: "accent" },
+    },
+    {
+      ...accent,
+      property: "--nested",
+      value: { type: "var", value: "direct" },
+    },
+  ];
+  const next = new Map(styles);
+  for (const decl of declarations) {
+    next.set(getStyleDeclKey(decl), decl);
+  }
+  act(() => {
+    $projectSettings.set({
+      ...settings,
+      styleManager: {
+        ...settings.styleManager!,
+        modes: [{ id: "dark", name: "Theme", value: "dark" }],
+      },
+    });
+    $props.set(
+      new Map($props.get()).set("theme", {
+        id: "theme",
+        instanceId: "body",
+        type: "string",
+        name: "data-theme",
+        value: "dark",
+      })
+    );
+    $styles.set(next);
+  });
+  expect(showsColor("--accent", "rgb(255, 0, 0)")).toBe(true);
+  expect.soft(showsColor("--direct", "rgb(0, 0, 255)")).toBe(true);
+  expect(showsColor("--nested", "rgb(0, 0, 255)")).toBe(true);
+});
+
+test("switching targets discards an invalid intermediate value for a shared property", async () => {
+  const { styles } = openSharedLocalStyles();
+  const input = () =>
+    document.querySelector<HTMLInputElement>(
+      'input[aria-label="Value for --gap-0"]'
+    )!;
+  await act(async () => userEvent.fill(input(), "invalid-dimension"));
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect(input().value).toBe("invalid-dimension");
+  await act(async () =>
+    page.getByRole("button", { name: ":root", exact: true }).click()
+  );
+  expect(input().value).toBe("0");
+  expect($styles.get()).toEqual(styles);
+});
+
+test("hidden declarations show stored values and a mixed hidden layer list cannot be overwritten", async () => {
+  const display: StyleDecl = {
+    styleSourceId: "local",
+    breakpointId: "base",
+    property: "display",
+    value: { type: "keyword", value: "grid", hidden: true },
+  };
+  const durations: StyleDecl = {
+    styleSourceId: "local",
+    breakpointId: "base",
+    property: "animationDuration",
+    value: {
+      type: "layers",
+      value: [
+        { type: "unit", value: 1, unit: "s", hidden: true },
+        { type: "unit", value: 2, unit: "s" },
+      ],
+    },
+  };
+  act(() =>
+    $styles.set(
+      new Map([display, durations].map((decl) => [getStyleDeclKey(decl), decl]))
+    )
+  );
+  const input = (property: string) =>
+    document.querySelector<HTMLInputElement>(
+      `input[aria-label="Value for ${property}"]`
+    )!;
+  expect.soft(input("animation-duration").value).toBe("1s, 2s");
+  expect.soft(input("animation-duration").readOnly).toBe(true);
+  expect.soft(input("display").value).toBe("grid");
+  await act(async () => userEvent.fill(input("display"), "block"));
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect(input("display").value).toBe("block");
+  expect($styles.get().get(getStyleDeclKey(display))?.value).toEqual({
+    type: "keyword",
+    value: "block",
+    hidden: true,
+  });
+  expect($styles.get().get(getStyleDeclKey(durations))).toEqual(durations);
+});
+
+test("bulk tools appear only during selection and empty declaration categories stay hidden", () => {
+  expect(page.getByText("Select all", { exact: true }).elements()).toHaveLength(
+    0
+  );
+  act(() => checkbox("Select token A").click());
+  expect(checkbox("Select all tokens").getAttribute("aria-checked")).toBe(
+    "mixed"
+  );
+  act(() =>
+    (
+      page
+        .getByRole("button", { name: "A", exact: true })
+        .element() as HTMLElement
+    ).click()
+  );
+  expect(
+    page.getByRole("button", { name: "Variables", exact: true }).elements()
+  ).toHaveLength(0);
+  expect(
+    page.getByRole("button", { name: "Properties", exact: true }).elements()
+  ).toHaveLength(0);
+});
 
 test("scrolling past a long Variables section reveals the Properties rows", () => {
   act(() => {
@@ -267,12 +742,7 @@ test("editing and resetting a token state leaves the root and token default inta
   );
   expect(input().value).toBe("12");
   await act(async () =>
-    userEvent.fill(
-      document.querySelector<HTMLInputElement>(
-        'input[aria-label="Custom state selector"]'
-      )!,
-      ":hover"
-    )
+    page.getByRole("textbox", { name: "State", exact: true }).fill(":hover")
   );
   await act(async () => userEvent.keyboard("{Enter}"));
   await act(async () => userEvent.fill(input(), "24"));
@@ -302,35 +772,33 @@ test.each(["{Enter}", "{Tab}"])(
         new Map($styles.get()).set(getStyleDeclKey(checked), checked)
       );
     });
-    const custom = page.getByRole("textbox", { name: "Custom state selector" });
-    const state = page.getByRole("combobox", { name: "State", exact: true });
+    const state = page.getByRole("textbox", { name: "State", exact: true });
+    const field = state.element() as HTMLInputElement;
     const value = () =>
       document.querySelector<HTMLInputElement>(
         'input[aria-label="Value for --gap-0"]'
       )!.value;
-    await act(async () => custom.fill(":checked"));
+    await act(async () => state.fill(":checked"));
     await act(async () => userEvent.keyboard(key));
-    expect.soft(state.element().textContent).toBe(":checked");
+    expect.soft(field.value).toBe(":checked");
     expect(value()).toBe("11");
-    await act(async () => custom.fill(""));
+    await act(async () => state.fill(""));
     await act(async () => userEvent.keyboard(key));
-    expect(state.element().textContent).toBe("Default");
+    expect(field.value).toBe("");
+    expect(field.placeholder).toBe("Default");
     expect(value()).toBe("0");
-    await act(async () => state.click());
+    act(() => field.focus());
+    await act(async () => userEvent.keyboard("{ArrowDown}"));
     await act(async () => page.getByRole("option", { name: ":hover" }).click());
-    await act(async () => custom.click());
+    await act(async () => state.click());
     await act(async () => userEvent.keyboard("{Tab}"));
-    expect(state.element().textContent).toBe(":hover");
+    expect(field.value).toBe(":hover");
   }
 );
 
 test("untyped colors display a swatch without a persistent suggestion", () => {
   const accentRow = checkbox("--accent").parentElement!;
-  expect(
-    Array.from(accentRow.querySelectorAll("span")).some(
-      (span) => getComputedStyle(span).backgroundColor === "rgb(255, 0, 0)"
-    )
-  ).toBe(true);
+  expect(showsColor("--accent", "rgb(255, 0, 0)")).toBe(true);
   expect(accentRow.textContent).not.toContain("Suggested:");
 });
 
@@ -347,7 +815,8 @@ test("each list reveals all checkboxes and tracks partial selection", () => {
     expect(checkbox(other).getAttribute("aria-checked")).toBe("true");
     expect(checkbox(master).getAttribute("aria-checked")).toBe("true");
     act(() => checkbox(master).click());
-    expect(checkbox(master).getAttribute("aria-checked")).toBe("false");
+    expect(checkbox(master)).toBeNull();
+    expect(checkbox(first).getAttribute("aria-checked")).toBe("false");
   }
 });
 
@@ -361,7 +830,7 @@ test("arrow keys move between tokens without changing the editing target", async
   expect(token("A").getAttribute("aria-current")).toBe("true");
 });
 
-test("the selected token stays visible when scrolling past duplicate names", () => {
+test("the selected token stays visible just once when scrolling past duplicate names", async () => {
   const sources = new Map($styleSources.get());
   sources.set("other", { type: "token", id: "other", name: "A" });
   for (let index = 0; index < 40; index++) {
@@ -371,13 +840,16 @@ test("the selected token stays visible when scrolling past duplicate names", () 
   act(() => {
     $styleSources.set(sources);
   });
-  const list = page.getByRole("list", { name: "Ungrouped" });
+  const list = page.getByRole("list", { name: "All tokens" });
   const [first, second] = list
     .element()
     .querySelectorAll<HTMLButtonElement>("[aria-current]");
   expect.soft(first.textContent).not.toBe(second.textContent);
   act(() => second.click());
   expect(second.getAttribute("aria-current")).toBe("true");
+  expect(
+    page.getByText(second.textContent!, { exact: true }).elements()
+  ).toHaveLength(1);
   list
     .element()
     .lastElementChild!.scrollIntoView({ block: "end", behavior: "instant" });
@@ -389,7 +861,7 @@ test("the selected token stays visible when scrolling past duplicate names", () 
   };
   expect(isVisible(second)).toBe(false);
   const label = page.getByText(second.textContent!, { exact: true });
-  expect(label.elements().some(isVisible)).toBe(true);
+  await expect.poll(() => label.elements().some(isVisible)).toBe(true);
   expect($styleSources.get()).toBe(sources);
 });
 
@@ -411,6 +883,18 @@ test("token search keeps the active token accessible outside search results", as
 });
 
 test("token search hides empty categories and restores them on clearing", async () => {
+  act(() =>
+    $projectSettings.set({
+      meta: {},
+      compiler: {},
+      styleManager: {
+        collections: [{ id: "cards", name: "Cards", tokenIds: ["a"] }],
+        variableGroups: [],
+        modes: [],
+        siteModeIds: [],
+      },
+    })
+  );
   const search = document.querySelector<HTMLInputElement>(
     'input[aria-label="All tokens"]'
   )!;
@@ -424,6 +908,9 @@ test("token search hides empty categories and restores them on clearing", async 
   await act(async () => userEvent.fill(search, ""));
   expect(collections.elements()).toHaveLength(1);
   expect(checkbox("Select token B")).not.toBeNull();
+  expect(page.getByText("Ungrouped", { exact: true }).elements()).toHaveLength(
+    0
+  );
 });
 
 test("the add menu focuses the new declaration and Escape cancels only the draft", async () => {
@@ -494,6 +981,7 @@ test("collapsed sections and search remove hidden declarations from bulk actions
     ).toHaveLength(1);
   };
   const all = () => checkbox("Select all");
+  act(() => checkbox("display").click());
   act(() => all().click());
   await toggleSection("Variables", true);
   expect(all().getAttribute("aria-checked")).toBe("true");
@@ -507,8 +995,8 @@ test("collapsed sections and search remove hidden declarations from bulk actions
     page.getByRole("button", { name: "Reset value" }).elements()
   ).toHaveLength(0);
   await toggleSection("Properties", false);
-  expect(all().getAttribute("aria-checked")).toBe("false");
-  act(() => all().click());
+  expect(all()).toBeNull();
+  act(() => checkbox("display").click());
   await toggleSection("Variables", false);
   expect(checkbox("--accent").getAttribute("aria-checked")).toBe("false");
   expect(all().getAttribute("aria-checked")).toBe("mixed");
@@ -518,8 +1006,8 @@ test("collapsed sections and search remove hidden declarations from bulk actions
   await toggleSection("Variables", true);
   expect(checkbox("--accent")).toBeNull();
   await act(async () => userEvent.fill(search, "accent"));
-  expect(all().getAttribute("aria-checked")).toBe("false");
-  act(() => all().click());
+  expect(all()).toBeNull();
+  act(() => checkbox("--accent").click());
   expect(checkbox("--accent").getAttribute("aria-checked")).toBe("true");
   await act(async () =>
     page.getByRole("button", { name: "New CSS variable", exact: true }).click()
@@ -553,7 +1041,7 @@ test("collapsed collections exclude hidden tokens from bulk deletion", async () 
   const toggle = () =>
     act(async () => page.getByRole("button", { name: /^Cards/ }).click());
   const all = () => checkbox("Select all tokens");
-  act(() => all().click());
+  act(() => checkbox("Select token B").click());
   expect(checkbox("Select token B").getAttribute("aria-checked")).toBe("true");
   await toggle();
   expect(checkbox("Select token A").getAttribute("aria-checked")).toBe("false");
@@ -649,7 +1137,24 @@ test("dragging from the grip moves declarations into closed groups and back with
   expect(title("Layout", true).elements()).toHaveLength(1);
   await move("display", "Layout", true);
   expect(members()).toEqual([[], ["--accent", "display"]]);
-  await move("display", "Properties", true);
+  const grip = checkbox("display").parentElement!.querySelector<HTMLElement>(
+    "[data-declaration-handle]"
+  )!;
+  const layout = page
+    .getByRole("group", { name: "Layout", exact: true })
+    .element();
+  const pane = layout.parentElement!;
+  await act(async () =>
+    userEvent.dragAndDrop(grip, pane, {
+      targetPosition: {
+        x: 40,
+        y:
+          layout.getBoundingClientRect().bottom -
+          pane.getBoundingClientRect().top +
+          10,
+      },
+    })
+  );
   expect(members()).toEqual([[], ["--accent"]]);
   expect($styles.get()).toBe(styles);
 });

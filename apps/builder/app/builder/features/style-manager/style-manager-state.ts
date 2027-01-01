@@ -14,6 +14,9 @@ import {
   getModeConditionKey,
   type Breakpoints,
   type CssVariableType,
+  type Instance,
+  type Instances,
+  type Pages,
   type StyleDecl,
   type StyleManagerMode,
   type StyleManagerVariableGroup,
@@ -26,6 +29,116 @@ import {
   getLocalStyleSourceId,
 } from "@webstudio-is/project-build/runtime";
 import type { StyleValueSourceColor } from "~/shared/style-object-model";
+import { getInstanceKey } from "~/shared/nano-states/instances";
+
+type LocalStyleNode = {
+  key: string;
+  name: string;
+  instance?: Instance;
+  selector?: string[];
+  sourceIds: string[];
+  children: LocalStyleNode[];
+};
+
+export const getStyledLocalSources = (
+  styles: Styles,
+  styleSources: StyleSources
+) => {
+  const styled = new Set<string>();
+  for (const decl of styles.values()) {
+    if (
+      !isKeyframesProperty(decl.property) &&
+      decl.value.type !== "keyframes" &&
+      styleSources.get(decl.styleSourceId)?.type === "local"
+    ) {
+      styled.add(decl.styleSourceId);
+    }
+  }
+  return styled;
+};
+
+// Keep each Slot occurrence, even if another page references the same subtree.
+// The Navigator omits structural Fragments but still shows their descendants.
+export const getLocalStyleTree = ({
+  pages,
+  instances,
+  styleSources,
+  styleSourceSelections,
+  styled,
+  selectedKey,
+  getLabel,
+}: {
+  pages?: Pages;
+  instances: Instances;
+  styleSources: StyleSources;
+  styleSourceSelections: StyleSourceSelections;
+  styled: ReadonlySet<string>;
+  selectedKey: string;
+  getLabel: (instance: Instance) => string;
+}) => {
+  const targets = new Map<string, LocalStyleNode>();
+  const paths = new Map<string, string[]>();
+  const visit = (
+    id: string,
+    ancestors: string[],
+    path: string[]
+  ): LocalStyleNode[] => {
+    const instance = instances.get(id);
+    if (!instance || id === ROOT_INSTANCE_ID || ancestors.includes(id)) {
+      return [];
+    }
+    const selector = [id, ...ancestors];
+    const name = getLabel(instance);
+    const sourceIds =
+      styleSourceSelections
+        .get(id)
+        ?.values.filter(
+          (sourceId) => styleSources.get(sourceId)?.type === "local"
+        ) ?? [];
+    const key = getInstanceKey(selector);
+    // Resetting the last declaration must not retarget the editor to :root.
+    const selectable =
+      sourceIds.length > 0 &&
+      (key === selectedKey ||
+        sourceIds.some((sourceId) => styled.has(sourceId)));
+    const skip = instance.component === "Fragment" && !selectable;
+    const labels = skip ? path : [...path, name];
+    const children = instance.children.flatMap((child) =>
+      child.type === "id" ? visit(child.value, selector, labels) : []
+    );
+    if (skip || (!selectable && children.length === 0)) {
+      return children;
+    }
+    const node = {
+      key,
+      selector,
+      instance,
+      name,
+      sourceIds: selectable ? sourceIds : [],
+      children,
+    };
+    if (selectable) {
+      targets.set(key, node);
+      const usages = paths.get(id) ?? [];
+      usages.push(labels.join(" / "));
+      paths.set(id, usages);
+    }
+    return [node];
+  };
+  const roots: LocalStyleNode[] = [];
+  if (pages) {
+    for (const page of [
+      ...pages.pages.values(),
+      ...(pages.pageTemplates?.values() ?? []),
+    ]) {
+      const children = visit(page.rootInstanceId, [], [page.name]);
+      if (children.length) {
+        roots.push({ key: page.id, name: page.name, sourceIds: [], children });
+      }
+    }
+  }
+  return { roots, targets, paths };
+};
 
 export type ResolvedStyleManagerEntry = {
   property: CssProperty;
@@ -80,11 +193,12 @@ const isSubsetOf = (
 
 /**
  * Resolve all CSS variables and ordinary CSS properties for a style source
- * (`:root` or a token ID) under the active Global Conditions
+ * (`:root`, a token or an element's local sources) under the active Global Conditions
  * (breakpoint + independent modeIds + token state).
  */
 export const resolveStyleSourceEntries = ({
   styleSourceId,
+  localSourceIds,
   styles,
   styleSources,
   styleSourceSelections,
@@ -95,6 +209,7 @@ export const resolveStyleSourceEntries = ({
   modes,
 }: {
   styleSourceId: string;
+  localSourceIds?: readonly string[];
   styles: Styles;
   styleSources: StyleSources;
   styleSourceSelections: StyleSourceSelections;
@@ -110,7 +225,7 @@ export const resolveStyleSourceEntries = ({
   const targetSourceIds = new Set(
     styleSourceId === ROOT_INSTANCE_ID
       ? (styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? [])
-      : [styleSourceId]
+      : (localSourceIds ?? [styleSourceId])
   );
   if (targetSourceIds.size === 0) {
     return { variables: [], properties: [] };
@@ -198,11 +313,11 @@ export const resolveStyleSourceEntries = ({
       );
     });
 
-    const exactDecl = decls.find((decl) => {
+    const exactDecl = applicable.findLast((decl) => {
       const declState =
         decl.state === undefined || decl.state === "" ? undefined : decl.state;
       return (
-        decl.styleSourceId === editableId &&
+        (localSourceIds !== undefined || decl.styleSourceId === editableId) &&
         decl.breakpointId === selectedBreakpointId &&
         declState === normalizedSelectedState &&
         getModeConditionKey(decl.modes) === selectedModeKey

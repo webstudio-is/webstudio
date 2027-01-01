@@ -584,6 +584,8 @@ export const serializeStyleDeclarations = ({
         value: styleDecl.value,
         breakpoint: styleDecl.breakpointId,
         state: styleDecl.state,
+        ...(styleDecl.modes && { modes: styleDecl.modes }),
+        ...(styleDecl.type && { type: styleDecl.type }),
         source: source?.type ?? "local",
       });
     }

@@ -3,6 +3,7 @@ import {
   assetQueryWhereExpression,
   assetType,
   compilerSettings,
+  cssVariableType,
   customResponseHeader,
   dataSourceVariableValue,
   documentTypes,
@@ -165,6 +166,8 @@ const declaration = looseObject({
   value: styleValue,
   breakpoint: id,
   state: z.string().optional(),
+  modes: stringArray.optional(),
+  type: cssVariableType.optional(),
   source: z.enum(["local", "token", "tag"]),
 });
 const declarationSummary = declaration.omit({ value: true }).extend({

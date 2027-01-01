@@ -32,6 +32,49 @@ const applyMutation = <T extends Record<string, unknown>>(
 };
 
 describe("styleManager runtime operations and MCP parity", () => {
+  test("editing a local declaration preserves its visibility unless explicitly changed", async () => {
+    let state = createStyleManagerTestState();
+    const context = createTestContext();
+    const styleSourceId = "section-local";
+    state.styleSources!.set(styleSourceId, {
+      type: "local",
+      id: styleSourceId,
+    });
+    state.styleSourceSelections!.set("section-1", {
+      instanceId: "section-1",
+      values: [styleSourceId],
+    });
+    const key = {
+      styleSourceId,
+      breakpointId: "base",
+      property: "display",
+    } as const;
+    state.styles!.set(getStyleDeclKey(key), {
+      ...key,
+      value: { type: "keyword", value: "grid", hidden: true },
+      listed: true,
+    });
+    for (const hidden of [undefined, false]) {
+      state = applyMutation(
+        state,
+        await executeBuilderRuntimeOperation({
+          id: "styleManager.setDeclaration",
+          state,
+          context,
+          input: {
+            styleSourceId,
+            property: key.property,
+            value: { type: "keyword", value: "flex", hidden },
+          },
+        })
+      ).state;
+      expect(state.styles!.get(getStyleDeclKey(key))).toMatchObject({
+        listed: true,
+        value: { value: "flex", hidden: hidden ?? true },
+      });
+    }
+  });
+
   test.each(["local", "tag"])(
     "creates the first %s declaration atomically with its mode",
     async (source) => {

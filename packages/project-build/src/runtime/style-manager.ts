@@ -1333,7 +1333,10 @@ export const setStyleManagerDeclaration = (
     ...(normalizedState !== undefined ? { state: normalizedState } : {}),
     ...(modes !== undefined ? { modes } : {}),
     property: storedProperty,
-    value: parsedValue,
+    value:
+      parsedValue.hidden === undefined && existing?.value.hidden === true
+        ? { ...parsedValue, hidden: true }
+        : parsedValue,
     ...(existing?.listed ? { listed: existing.listed } : {}),
     ...(nextType !== undefined ? { type: nextType } : {}),
     ...(nextDtcg !== undefined ? { dtcg: nextDtcg } : {}),

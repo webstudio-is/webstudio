@@ -5,9 +5,9 @@ export const STYLE_MANAGER_COPY = {
   searchPlaceholder: "Search...",
   sections: {
     collections: "Collections",
-    ungrouped: "Ungrouped",
     allTokens: "All tokens",
     globalRoot: ":root",
+    localStyles: "Local styles",
     variables: "Variables",
     properties: "Properties",
   },
@@ -51,7 +51,6 @@ export const STYLE_MANAGER_COPY = {
   state: {
     label: "State",
     none: "Default",
-    placeholder: ":hover",
   },
   actions: {
     create: "Create",

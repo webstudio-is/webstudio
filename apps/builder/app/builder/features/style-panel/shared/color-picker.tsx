@@ -11,6 +11,8 @@ import { CssValueInput } from "./css-value-input";
 import type { IntermediateStyleValue } from "./css-value-input/css-value-input";
 
 type ColorPickerProps = {
+  variant?: "chromeless";
+  "aria-label"?: string;
   onChange: (value: StyleValue) => void;
   onChangeComplete: (value: StyleValue) => void;
   onReset: () => void;
@@ -24,6 +26,8 @@ type ColorPickerProps = {
 };
 
 export const ColorPickerControl = ({
+  variant,
+  "aria-label": ariaLabel,
   value,
   currentColor,
   getOptions,
@@ -43,6 +47,8 @@ export const ColorPickerControl = ({
 
   return (
     <CssValueInput
+      variant={variant}
+      aria-label={ariaLabel}
       disabled={isDisabled}
       aria-disabled={isDisabled}
       styleSource="default"

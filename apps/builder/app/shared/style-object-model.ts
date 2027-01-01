@@ -106,6 +106,9 @@ export type StyleObjectModel = {
   selectedModeIds?: readonly string[];
   /** Effective active mode IDs per instance (accounting for section overrides). */
   activeModeIdsByInstanceId?: ReadonlyMap<Instance["id"], readonly string[]>;
+  /** Editors show the selected declaration. Previews need the winning value,
+   * including when resolving inherited and nested custom properties. */
+  preferSelectedDeclaration?: boolean;
 };
 
 export const getPresetStyleDeclKey = ({
@@ -322,6 +325,7 @@ const getCascadedValue = ({
       (modes === undefined ? nestedStyles?.get(key) : undefined) ??
       styles.get(key);
     const isSelected =
+      model.preferSelectedDeclaration !== false &&
       sourceInstanceId === instanceId &&
       styleSourceId === selectedStyleSourceId &&
       state === selectedState &&

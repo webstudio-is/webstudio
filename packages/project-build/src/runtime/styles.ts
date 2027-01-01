@@ -1631,7 +1631,7 @@ const getGlobalKeyframeState = (
   };
 };
 
-const hasNestedHiddenStyleValue = (value: StyleValue): boolean => {
+export const hasNestedHiddenStyleValue = (value: StyleValue): boolean => {
   let hidden = false;
   traverseStyleValue(value, (item) => {
     if (item !== value && item.hidden === true) {
@@ -1644,7 +1644,7 @@ const hasNestedHiddenStyleValue = (value: StyleValue): boolean => {
 const hasHiddenStyleValue = (value: StyleValue): boolean =>
   value.hidden === true || hasNestedHiddenStyleValue(value);
 
-const stripHiddenFromStyleValue = (value: StyleValue): StyleValue => {
+export const stripHiddenFromStyleValue = (value: StyleValue): StyleValue => {
   const copy = structuredClone(value);
   traverseStyleValue(copy, (item) => {
     if (item.hidden === true) {

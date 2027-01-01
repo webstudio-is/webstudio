@@ -13,6 +13,7 @@ import { parseDirectPathExpression } from "@webstudio-is/expression";
 import {
   coreMetas,
   encodeDataVariableId,
+  getStyleDeclKey,
   ROOT_INSTANCE_ID,
   rootComponent,
   type Prop,
@@ -29,6 +30,7 @@ import { getInputSchemaMetadata } from "./contracts/input-schema";
 import { imageDescriptionsSetInput } from "./runtime/assets";
 import { BuilderRuntimeError } from "./runtime/errors";
 import { executeBuilderRuntimeOperation } from "./runtime/registry";
+import { createStyleManagerTestState } from "./runtime/style-manager.test-helpers";
 import { parseWebstudioJsxFragment } from "./runtime/jsx";
 import {
   createProjectSessionMcpCore,
@@ -690,6 +692,72 @@ const createConnectedClient = async (
 };
 
 describe("project session mcp adapter", () => {
+  test.each(["get-styles", "inspect-instance"])(
+    "%s distinguishes typed mode overrides on an element from its default styles",
+    async (name) => {
+      const state = createStyleManagerTestState();
+      const instanceId = "section-1";
+      const styleSourceId = "section-local";
+      state.styleSources!.set(styleSourceId, {
+        id: styleSourceId,
+        type: "local",
+      });
+      state.styleSourceSelections!.set(instanceId, {
+        instanceId,
+        values: [styleSourceId],
+      });
+      const base = {
+        styleSourceId,
+        property: "--color",
+        breakpointId: "base",
+        value: { type: "keyword", value: "red" },
+      } as const;
+      const dark = {
+        ...base,
+        modes: ["dark"],
+        type: "color" as const,
+        value: { type: "keyword" as const, value: "blue" },
+      };
+      state.styles!.set(getStyleDeclKey(base), base);
+      state.styles!.set(getStyleDeclKey(dark), dark);
+      const contract = runtimeOperationContracts.find(
+        ({ command }) => command === name
+      )!;
+      const adapter = createProjectSessionMcpCore({
+        operations: [publicOperation({ ...contract, description: name })],
+        createProjectSession: createSessionFactory(),
+        executeOperation: async ({ input }) =>
+          createEnvelope({
+            operationId: contract.id,
+            result: await executeBuilderRuntimeOperation({
+              id: contract.id,
+              state,
+              input,
+            }),
+          }),
+      });
+      const response = await adapter.callTool({
+        name,
+        input:
+          name === "get-styles"
+            ? { instanceIds: [instanceId] }
+            : { instanceId, include: ["styles"] },
+      });
+      const data = response.structuredContent.data as Record<string, unknown[]>;
+      const [original, override] =
+        data[name === "get-styles" ? "declarations" : "styles"];
+      expect(original).not.toHaveProperty("modes");
+      expect(original).not.toHaveProperty("type");
+      expect(override).toMatchObject({
+        instanceId,
+        styleSourceId,
+        property: base.property,
+        modes: ["dark"],
+        type: "color",
+      });
+    }
+  );
+
   test("returns Global root defaults through the supported inspect-instance tool", async () => {
     const contract = runtimeOperationContracts.find(
       ({ command }) => command === "inspect-instance"
