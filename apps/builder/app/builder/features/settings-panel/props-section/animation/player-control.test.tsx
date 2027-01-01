@@ -1,3 +1,4 @@
+import { createScrubPointer } from "~/shared/test-utils";
 import "@webstudio-is/design-system/global.css";
 import { getModelProperties } from "@webstudio-is/sdk-components-react/rive-options";
 import {
@@ -434,17 +435,12 @@ test("previews a shader only on the selected instance and saves only a selection
       scrubInput.parentElement!,
       "requestPointerLock"
     ).mockImplementation(() => new Promise(() => {}));
-    const scrub = (type: string, movementX = 0) =>
-      act(() =>
-        scrubInput.dispatchEvent(
-          new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
-        )
-      );
+    const scrub = createScrubPointer(scrubInput);
     let previewUpdates = 0;
     const stopListening = $memoryProps.listen(() => previewUpdates++);
     scrub("pointerdown");
     scrub("pointermove", 3);
-    scrub("pointermove", 2);
+    scrub("pointermove", 24);
     stopListening();
     expect(previewUpdates).toBe(1);
     expect(
@@ -468,15 +464,10 @@ test("previews a shader only on the selected instance and saves only a selection
       unsavedInput.parentElement!,
       "requestPointerLock"
     ).mockImplementation(() => new Promise(() => {}));
-    const unsavedScrub = (type: string, movementX = 0) =>
-      act(() =>
-        unsavedInput.dispatchEvent(
-          new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
-        )
-      );
+    const unsavedScrub = createScrubPointer(unsavedInput);
     unsavedScrub("pointerdown");
     unsavedScrub("pointermove", 3);
-    unsavedScrub("pointermove", 2);
+    unsavedScrub("pointermove", 24);
     const unsavedPreview = [...($memoryProps.get().get(key)?.values() ?? [])];
     const previewPath = unsavedPreview.find(
       (prop) =>
@@ -510,7 +501,7 @@ test("previews a shader only on the selected instance and saves only a selection
     expect($memoryProps.get().get(key)?.size ?? 0).toBe(0);
     unsavedScrub("pointerdown");
     unsavedScrub("pointermove", 3);
-    unsavedScrub("pointermove", 2);
+    unsavedScrub("pointermove", 24);
     const savedValue = unsavedInput.valueAsNumber / 100;
     unsavedScrub("pointerup");
     const savedPath = [...$props.get().values()].find(
@@ -833,17 +824,10 @@ test("previews a shader only on the selected instance and saves only a selection
       speedInput.parentElement!,
       "requestPointerLock"
     ).mockImplementation(() => new Promise(() => {}));
-    for (const [type, movementX] of [
-      ["pointerdown", 0],
-      ["pointermove", 3],
-      ["pointermove", 2],
-    ] as const) {
-      act(() =>
-        speedInput.dispatchEvent(
-          new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
-        )
-      );
-    }
+    const speedPointer = createScrubPointer(speedInput);
+    speedPointer("pointerdown");
+    speedPointer("pointermove", 3);
+    speedPointer("pointermove", 24);
     expect($memoryProps.get().get(key)?.has("frame")).toBeFalsy();
     expect($memoryProps.get().get(key)?.get("speed")?.value).toBe(
       speedInput.valueAsNumber
@@ -878,17 +862,10 @@ test("previews a shader only on the selected instance and saves only a selection
     vi.spyOn(fileInput.parentElement!, "requestPointerLock").mockImplementation(
       () => new Promise(() => {})
     );
-    for (const [type, movementX] of [
-      ["pointerdown", 0],
-      ["pointermove", 3],
-      ["pointermove", 2],
-    ] as const) {
-      act(() =>
-        fileInput.dispatchEvent(
-          new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
-        )
-      );
-    }
+    const filePointer = createScrubPointer(fileInput);
+    filePointer("pointerdown");
+    filePointer("pointermove", 3);
+    filePointer("pointermove", 24);
     expect($memoryProps.get().get(key)?.get("parameters")?.value).toBe(
       '{"amount":1}'
     );

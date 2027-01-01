@@ -12,6 +12,64 @@ const pointer = (node: Element, type: string) =>
     })
   );
 
+test("adaptive drags accelerate, settle after a pause and reset on reversal", () => {
+  const field = document.createElement("div");
+  document.body.append(field);
+  const capture = vi
+    .spyOn(field, "setPointerCapture")
+    .mockImplementation(() => {});
+  let value = 0;
+  const dispose = numericScrubControl(field, {
+    adaptive: true,
+    distanceThreshold: { pixels: 2 },
+    getInitialValue: () => value,
+    onValueInput: (event) => {
+      value = event.value;
+    },
+  });
+  let time = 0;
+  const move = (movementX: number, elapsed: number) => {
+    const event = new PointerEvent("pointermove", { movementX });
+    time += elapsed;
+    Object.defineProperty(event, "timeStamp", { value: time });
+    field.dispatchEvent(event);
+  };
+  try {
+    pointer(field, "pointerdown");
+    move(2, 16);
+    for (let i = 0; i < 12; i++) {
+      move(1, 16);
+    }
+    expect(value).toBe(1);
+    move(12, 8);
+    const first = value;
+    move(12, 8);
+    expect(value - first).toBeGreaterThan(first - 1);
+    const beforeFlick = value;
+    move(120, 10);
+    expect(value - beforeFlick).toBe(240);
+    const fast = value;
+    move(-12, 80);
+    expect(value).toBe(fast - 1);
+    move(-120, 15);
+    const paused = value;
+    move(-12, 500);
+    expect(value).toBe(paused - 1);
+    pointer(field, "pointerup");
+    pointer(field, "pointerdown");
+    move(2, 16);
+    move(6, 64);
+    move(6, 200);
+    expect(value).toBe(paused);
+    pointer(field, "pointerup");
+  } finally {
+    pointer(field, "pointercancel");
+    dispose();
+    capture.mockRestore();
+    field.remove();
+  }
+});
+
 test("hover follows the same changing eligibility as pointerdown and preserves selection", () => {
   const field = document.createElement("div");
   const input = document.createElement("input");

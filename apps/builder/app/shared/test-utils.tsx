@@ -63,3 +63,25 @@ export const clickCodeEditorLintAction = async (
     )!
   );
 };
+
+// Give synthetic drags a slow, deterministic pace regardless of the test runner.
+export const createScrubPointer = (
+  element: Element,
+  options?: PointerEventInit
+) => {
+  let time = 0;
+  return (type: string, movementX = 0, movementY = 0) => {
+    const event = new PointerEvent(type, {
+      bubbles: true,
+      pressure: 0.5,
+      movementX,
+      movementY,
+      ...options,
+    });
+    time += 5 * Math.max(Math.abs(movementX), Math.abs(movementY));
+    Object.defineProperty(event, "timeStamp", { value: time });
+    act(() => {
+      element.dispatchEvent(event);
+    });
+  };
+};

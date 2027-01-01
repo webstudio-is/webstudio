@@ -77,7 +77,7 @@ test("supports modifier keys, bounds, and caller prevention", async () => {
 const drag = (
   input: HTMLInputElement,
   end = "pointerup",
-  movements = [3, 15, -1],
+  steps = [15, -1],
   target: Element = input
 ) => {
   const container = input.parentElement!;
@@ -86,15 +86,22 @@ const drag = (
     .spyOn(container, "setPointerCapture")
     .mockImplementation(() => {});
   try {
+    let time = 0;
     for (const [type, movementX] of [
       ["pointerdown", 0],
-      ...movements.map((distance) => ["pointermove", distance] as const),
+      ["pointermove", 3],
+      ...steps.map((step) => ["pointermove", step * 12] as const),
       [end, 0],
     ] as const) {
       act(() => {
-        target.dispatchEvent(
-          new PointerEvent(type, { bubbles: true, pressure: 0.5, movementX })
-        );
+        const event = new PointerEvent(type, {
+          bubbles: true,
+          pressure: 0.5,
+          movementX,
+        });
+        time += Math.abs(movementX) * 5;
+        Object.defineProperty(event, "timeStamp", { value: time });
+        target.dispatchEvent(event);
       });
     }
   } finally {
@@ -121,7 +128,7 @@ test("the field border scrubs without making the suffix interactive", () => {
   expect(edge).toBe(field);
   edge.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
   expect(getComputedStyle(edge).cursor).toContain("10 10, ew-resize");
-  drag(input, "pointerup", [3, 1], edge);
+  drag(input, "pointerup", [1], edge);
   expect(complete).toHaveBeenCalledWith(0.55);
   const button = field.querySelector("button")!;
   button.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
@@ -142,7 +149,7 @@ test("scrubbing survives adding and removing a text unit", () => {
   for (const suffix of ["%", undefined]) {
     act(() => rerender({ suffix }));
     expect(document.activeElement).toBe(input);
-    drag(input, "pointerup", [3, 1]);
+    drag(input, "pointerup", [1]);
   }
   expect(complete.mock.calls).toEqual([[0.55], [0.6]]);
 });
@@ -200,7 +207,7 @@ test.each([{ disabled: true }, { readOnly: true }, {}])(
 test("crossing the threshold alone does not set an empty field to zero", () => {
   const onValueChange = vi.fn();
   const { input, complete } = render({ value: "", onValueChange });
-  drag(input, "pointerup", [3]);
+  drag(input, "pointerup", []);
   expect(onValueChange).not.toHaveBeenCalled();
   expect(complete).not.toHaveBeenCalled();
   expect(input.value).toBe("");
@@ -227,17 +234,17 @@ test("typing, arrows and drag preserve every digit of safe integers", async () =
   act(() => input.focus());
   await act(async () => await userEvent.keyboard("{ArrowDown}{Tab}"));
   expect.soft(input.valueAsNumber).toBe(Number.MAX_SAFE_INTEGER - 1);
-  drag(input, "pointerup", [-3, -1]);
+  drag(input, "pointerup", [-1]);
   expect(input.valueAsNumber).toBe(Number.MAX_SAFE_INTEGER - 2);
 });
 
 test("scrubs arbitrary decimals without discarding digits or accumulating noise", async () => {
   const { input } = render({ step: "any", scrubStep: 0.1, max: undefined });
   await act(async () => await userEvent.fill(input, "1.1234567890123457"));
-  drag(input, "pointerup", [3, 1]);
+  drag(input, "pointerup", [1]);
   expect.soft(input.valueAsNumber).toBe(1.2234567890123457);
   await act(async () => await userEvent.fill(input, "0.1"));
-  drag(input, "pointerup", [3, 1, 1]);
+  drag(input, "pointerup", [1, 1]);
   expect(input.valueAsNumber).toBe(0.3);
 });
 
@@ -271,7 +278,7 @@ test("scrub threshold counts pixel movements even above the safe integer range",
   const { input, complete } = render({ step: 1e18, max: undefined });
   await act(async () => await userEvent.fill(input, "1e20"));
   act(() => input.blur());
-  drag(input, "pointerup", [1, 1, 1]);
+  drag(input, "pointerup", [1]);
   expect(complete).toHaveBeenLastCalledWith(1.01e20);
 });
 
@@ -282,7 +289,7 @@ test.each([0, -1, NaN, Infinity])(
     act(() => input.focus());
     await act(async () => await userEvent.keyboard("{ArrowUp}{Tab}"));
     expect(input.valueAsNumber).toBe(1.5);
-    drag(input, "pointerup", [3, 1]);
+    drag(input, "pointerup", [1]);
     expect(input.valueAsNumber).toBe(2.5);
     await act(async () => await userEvent.fill(input, "8"));
     act(() => input.blur());
@@ -295,7 +302,7 @@ test("a slow scrub accumulates small moves instead of getting stuck below a step
   const { input, complete } = render({ step: 1, scrubStep: 0.1, max: 10 });
   await act(async () => await userEvent.fill(input, "1"));
   act(() => input.blur());
-  drag(input, "pointerup", [3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+  drag(input, "pointerup", [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
   expect(complete).toHaveBeenLastCalledWith(2);
 });
 
@@ -308,7 +315,7 @@ test("subpixel value changes accumulate before conversion to a large number", as
   });
   await act(async () => await userEvent.fill(input, "1e16"));
   act(() => input.blur());
-  drag(input, "pointerup", [3, ...Array(20).fill(1)]);
+  drag(input, "pointerup", [...Array(20).fill(1)]);
   expect(complete).toHaveBeenLastCalledWith(1e16 + 10);
 });
 
@@ -325,9 +332,9 @@ test("typing, arrows and scrubbing use the same fractional bounds and step base"
   await act(async () => await userEvent.keyboard("{ArrowUp}{Tab}"));
   expect(input.valueAsNumber).toBe(0.125);
   expect(input.validity.valid).toBe(true);
-  drag(input, "pointerup", [3, 10]);
+  drag(input, "pointerup", [10]);
   expect(complete).toHaveBeenLastCalledWith(0.625);
-  drag(input, "pointerup", [-3, -10]);
+  drag(input, "pointerup", [-10]);
   expect(complete).toHaveBeenLastCalledWith(-0.375);
 });
 
@@ -360,7 +367,7 @@ test("useScrub without a custom stepper still applies the default movement", () 
     );
   };
   act(() => root.render(<Example />));
-  drag(host.querySelector("input")!, "pointerup", [3, 2]);
+  drag(host.querySelector("input")!, "pointerup", [2]);
   expect(onChange).toHaveBeenCalledWith(9);
 });
 
@@ -377,6 +384,6 @@ test("a decimal increment controls arrows and dragging without snapping typed va
   await act(async () => await userEvent.fill(input, "-0.1234"));
   act(() => input.blur());
   expect(complete).toHaveBeenLastCalledWith(-0.1234);
-  drag(input, "pointerup", [3, 2]);
+  drag(input, "pointerup", [2]);
   expect(complete).toHaveBeenLastCalledWith(0.0766);
 });

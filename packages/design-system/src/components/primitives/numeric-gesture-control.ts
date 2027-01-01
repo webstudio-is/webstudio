@@ -71,7 +71,7 @@ type NumericScrubCallback = (event: NumericScrubEvent) => void;
 
 export type NumericScrubOptions = {
   inverse?: boolean;
-  pixelsPerStep?: number;
+  adaptive?: boolean;
   getAcceleration?: (event: PointerEvent) => number | undefined;
   minValue?: NumericScrubValue;
   maxValue?: NumericScrubValue;
@@ -94,7 +94,6 @@ export type NumericScrubOptions = {
 
 type NumericScrubState = {
   value: number;
-  remainingPixels: number;
   cursor?: HTMLImageElement;
   direction: NumericScrubDirection;
   status: "idle" | "scrubbing";
@@ -111,16 +110,10 @@ const getValueDefault = (
   {
     minValue = Number.MIN_SAFE_INTEGER,
     maxValue = Number.MAX_SAFE_INTEGER,
-    pixelsPerStep = 1,
     getAcceleration = () => 1,
   }: NumericScrubOptions,
   event: PointerEvent
 ) => {
-  if (pixelsPerStep > 1) {
-    const pixels = state.remainingPixels + movement;
-    movement = Math.trunc(pixels / pixelsPerStep);
-    state.remainingPixels = pixels % pixelsPerStep;
-  }
   // toFixed is needed to fix `1.3 - 1 = 0.30000000000000004`
   const acceleration = getAcceleration(event) ?? 1;
   const value = Number((state.value + movement * acceleration).toFixed(6));
@@ -163,6 +156,31 @@ const isWindows = () => {
   return false;
 };
 
+// Smooth signed velocity over roughly two frames. Keep partial steps so slow
+// drags work even when the browser reports one pixel at a time.
+const createAdaptiveMovement = (lastTime: number) => {
+  let velocity = 0;
+  let remainder = 0;
+  return (pixels: number, time: number) => {
+    const elapsed = Math.max(0, time - lastTime);
+    lastTime = time;
+    if (velocity * pixels < 0) {
+      velocity = 0;
+      remainder = 0;
+    }
+    const history = elapsed > 120 ? 0 : 32;
+    velocity = clamp(
+      (velocity * history + pixels) / (history + elapsed),
+      -2,
+      2
+    );
+    // From one step per 12 pixels up to two steps per pixel.
+    const twelfths = remainder + pixels * clamp(6 * velocity ** 2, 1, 24);
+    remainder = twelfths % 12;
+    return Math.trunc(twelfths / 12);
+  };
+};
+
 export const numericScrubControl = (
   targetNode: HTMLElement | SVGElement,
   options: NumericScrubOptions
@@ -179,13 +197,13 @@ export const numericScrubControl = (
     shouldHandleEvent,
   } = options;
 
+  let adaptiveMovement: ReturnType<typeof createAdaptiveMovement> | undefined;
   const cleanupTasks: Array<() => void> = [];
   const disposeOnCleanup = (fn: () => () => void) => cleanupTasks.push(fn());
 
   const state: NumericScrubState = {
     // We will read value lazyly in a moment it will be used to avoid having outdated value
     value: -1,
-    remainingPixels: 0,
     cursor: undefined,
     direction,
     status: "idle",
@@ -303,7 +321,6 @@ export const numericScrubControl = (
         mouseState.x = event.clientX;
         mouseState.y = event.clientY;
 
-        state.remainingPixels = 0;
         onStart?.();
         state.value =
           typeof distanceThreshold === "number" ? getInitialValue() : 0;
@@ -357,7 +374,7 @@ export const numericScrubControl = (
       case "pointermove": {
         const { movementY, movementX } = event;
 
-        const movement = direction === "horizontal" ? movementX : -movementY;
+        let movement = direction === "horizontal" ? movementX : -movementY;
 
         // A locked pointer moves freely on both axes, even when the value is clamped.
         if (state.cursor) {
@@ -381,6 +398,12 @@ export const numericScrubControl = (
         // Accumulate pointer distance separately from the value's scale and precision.
         const pixels =
           state.status === "idle" && typeof distanceThreshold !== "number";
+        if (state.status === "scrubbing" && adaptiveMovement) {
+          movement = adaptiveMovement(movement, event.timeStamp);
+          if (movement === 0) {
+            break;
+          }
+        }
         const getValue = options.getValue ?? getValueDefault;
         const nextValue = pixels
           ? state.value + movement
@@ -403,6 +426,9 @@ export const numericScrubControl = (
           // We need to reset the value to the initial so that the actual value starts from the initial value
           // when we start calling onValueInput.
           state.value = initialValue;
+          if (options.adaptive) {
+            adaptiveMovement = createAdaptiveMovement(event.timeStamp);
+          }
           state.status = "scrubbing";
           onStatusChange?.("scrubbing");
         }

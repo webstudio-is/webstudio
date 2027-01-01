@@ -70,7 +70,7 @@ import { useStore } from "@nanostores/react";
 import { $availableVariables, createComputedStyleDeclStore } from "../model";
 import { $isAltPressed } from "../modifier-keys";
 import { getComputedValuePreview } from "../computed-value-preview";
-import { fineScrub, isSpacingProperty, unitSteps } from "../scrub-utils";
+import { unitSteps } from "../scrub-utils";
 
 const unitlessSteps = new Map<CssProperty, number>([
   ["line-height", 0.1],
@@ -205,9 +205,8 @@ const useScrub = ({
     };
 
     const cleanup = numericScrubControl(scrubRefCurrent, {
-      ...(property === "font-size" || isSpacingProperty(property)
-        ? fineScrub
-        : { distanceThreshold: { pixels: 2 } }),
+      adaptive: true,
+      distanceThreshold: { pixels: 2 },
       getAcceleration(event) {
         return getCssStep(property, getUnit(), event);
       },

@@ -1,3 +1,4 @@
+import { createScrubPointer } from "~/shared/test-utils";
 import { act } from "react-dom/test-utils";
 import type { CssProperty, StyleValue, Unit } from "@webstudio-is/css-engine";
 import { describe, test, expect, vi } from "vitest";
@@ -102,19 +103,6 @@ describe("getItemColor", () => {
   });
 });
 
-const createPointer =
-  (input: HTMLInputElement, modifiers?: PointerEventInit) =>
-  (type: string, movementX = 0) => {
-    input.dispatchEvent(
-      new PointerEvent(type, {
-        bubbles: true,
-        pressure: 0.5,
-        movementX,
-        ...modifiers,
-      })
-    );
-  };
-
 const renderInput = (property: CssProperty, value: StyleValue) => {
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
@@ -171,17 +159,17 @@ test.each<[CssProperty, StyleValue, boolean]>([
   }
 );
 
-test.each<[CssProperty, Unit, number, number, EventModifierInit?, number?]>([
+test.each<[CssProperty, Unit, number, number, EventModifierInit?]>([
   ["line-height", "number", 1.5, 1.6],
   ["line-height", "number", 1.5, 1.51, { altKey: true }],
   ["line-height", "number", 1.5, 2.5, { shiftKey: true }],
   ["line-height", "px", 24, 25],
   ["line-height", "%", 150, 151],
-  ["font-size", "px", 12, 13, undefined, 8],
-  ["font-size", "rem", 1, 1.0625, undefined, 8],
-  ["font-size", "px", 12, 12.1, { altKey: true }, 8],
-  ["margin-left", "px", 12, 13, undefined, 8],
-  ["padding-top", "rem", 1, 1.0625, undefined, 8],
+  ["font-size", "px", 12, 13],
+  ["font-size", "rem", 1, 1.0625],
+  ["font-size", "px", 12, 12.1, { altKey: true }],
+  ["margin-left", "px", 12, 13],
+  ["padding-top", "rem", 1, 1.0625],
   ["left", "%", 30, 31],
   ["top", "%", 30, 31],
   ["right", "%", 30, 30.1, { altKey: true }],
@@ -198,7 +186,7 @@ test.each<[CssProperty, Unit, number, number, EventModifierInit?, number?]>([
   ["rotate", "turn", 0.1, 0.11],
 ])(
   "%s in %s steps from %s to %s by keyboard and drag",
-  (property, unit, value, expected, modifiers, distance = 1) => {
+  (property, unit, value, expected, modifiers) => {
     const initial = { type: "unit" as const, unit, value };
     const { input, onChangeComplete, cleanup, render } = renderInput(
       property,
@@ -226,13 +214,11 @@ test.each<[CssProperty, Unit, number, number, EventModifierInit?, number?]>([
           value: { type: "unit", unit, value: expected },
         })
       );
-      const pointer = createPointer(input, modifiers);
-      act(() => {
-        pointer("pointerdown");
-        pointer("pointermove", 2);
-        pointer("pointermove", distance);
-        pointer("pointerup");
-      });
+      const pointer = createScrubPointer(input, modifiers);
+      pointer("pointerdown");
+      pointer("pointermove", 2);
+      pointer("pointermove", 12);
+      pointer("pointerup");
       expect(onChangeComplete).toHaveBeenCalledWith(
         expect.objectContaining({
           type: "scrub-end",
@@ -255,18 +241,16 @@ test("keeps the first drag active when unitless min-width becomes pixels", () =>
   const capture = vi
     .spyOn(input, "setPointerCapture")
     .mockImplementation(() => {});
-  const pointer = createPointer(input);
+  const pointer = createScrubPointer(input);
   try {
     for (const start of [0, 5]) {
-      act(() => {
-        pointer("pointerdown");
-        pointer("pointermove", 2);
-      });
-      act(() => pointer("pointermove", 1));
+      pointer("pointerdown");
+      pointer("pointermove", 2);
+      pointer("pointermove", 12);
       expect(input.value).toBe(String(start + 1));
-      act(() => pointer("pointermove", 4));
+      pointer("pointermove", 48);
       expect(input.value).toBe(String(start + 5));
-      act(() => pointer("pointerup"));
+      pointer("pointerup");
       const saved = { type: "unit", unit: "px", value: start + 5 } as const;
       expect(onUpdate).toHaveBeenLastCalledWith(saved, { isEphemeral: false });
       render(saved);
@@ -286,20 +270,18 @@ test("font size accumulates small moves and reverses in whole steps", () => {
   const capture = vi
     .spyOn(input, "setPointerCapture")
     .mockImplementation(() => {});
-  const pointer = createPointer(input);
+  const pointer = createScrubPointer(input);
   try {
-    act(() => {
-      pointer("pointerdown");
-      pointer("pointermove", 2);
-    });
-    act(() => pointer("pointermove", 38));
+    pointer("pointerdown");
+    pointer("pointermove", 2);
+    pointer("pointermove", 58);
     expect(input.value).toBe("16");
-    act(() => pointer("pointermove", 2));
+    pointer("pointermove", 2);
     expect(input.value).toBe("17");
-    act(() => pointer("pointermove", -8));
+    pointer("pointermove", -12);
     expect(input.value).toBe("16");
   } finally {
-    act(() => pointer("pointerup"));
+    pointer("pointerup");
     capture.mockRestore();
     cleanup();
   }

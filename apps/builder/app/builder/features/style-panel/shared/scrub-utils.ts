@@ -1,9 +1,4 @@
-import type { CssProperty, Unit } from "@webstudio-is/css-engine";
-
-export const isSpacingProperty = (property: CssProperty) =>
-  property.startsWith("margin-") || property.startsWith("padding-");
-
-export const fineScrub = { distanceThreshold: { pixels: 2 }, pixelsPerStep: 8 };
+import type { Unit } from "@webstudio-is/css-engine";
 
 export const unitSteps = new Map<Unit, number>([
   ["rem", 1 / 16],
