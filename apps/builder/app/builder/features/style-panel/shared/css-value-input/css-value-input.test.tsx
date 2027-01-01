@@ -180,6 +180,8 @@ test.each<[CssProperty, Unit, number, number, EventModifierInit?, number?]>([
   ["font-size", "px", 12, 13, undefined, 8],
   ["font-size", "rem", 1, 1.0625, undefined, 8],
   ["font-size", "px", 12, 12.1, { altKey: true }, 8],
+  ["margin-left", "px", 12, 13, undefined, 8],
+  ["padding-top", "rem", 1, 1.0625, undefined, 8],
   ["left", "%", 30, 31],
   ["top", "%", 30, 31],
   ["right", "%", 30, 30.1, { altKey: true }],
