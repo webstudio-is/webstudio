@@ -233,12 +233,13 @@ export const applyBuilderPatchTransactions = (
       if (namespaceState === undefined) {
         const patch = change.patches[0];
         if (
-          change.namespace === "marketplaceProduct" &&
+          (change.namespace === "marketplaceProduct" ||
+            change.namespace === "styleManager") &&
           change.patches.length === 1 &&
           patch?.op === "replace" &&
           patch.path.length === 0
         ) {
-          (nextState as Record<string, unknown>).marketplaceProduct =
+          (nextState as Record<string, unknown>)[change.namespace] =
             structuredClone(patch.value);
           changedNamespaces.add(change.namespace);
           continue;

@@ -4,7 +4,12 @@ import type {
   BuilderPatch,
   BuilderPatchChange,
 } from "@webstudio-is/project-build/contracts";
-import { createId, type WebstudioData } from "@webstudio-is/sdk";
+import {
+  createEmptyStyleManagerData,
+  createId,
+  type StyleManagerData,
+  type WebstudioData,
+} from "@webstudio-is/sdk";
 import type { Transaction } from "@webstudio-is/sync-client";
 import { onTransactionComplete } from "./project-queue";
 import { guardedPageCopyRollbacks, pageCopyGuards } from "./page-copy-guards";
@@ -49,6 +54,24 @@ const applyBuilderPatchPayloadMutable = (
         patch.value
       ) as MarketplaceProduct;
       continue;
+    }
+    if (
+      change.namespace === "styleManager" &&
+      data.styleManager === undefined
+    ) {
+      data.styleManager =
+        change.patches.length === 1 &&
+        patch?.op === "replace" &&
+        patch.path.length === 0
+          ? (structuredClone(patch.value) as StyleManagerData)
+          : createEmptyStyleManagerData();
+      if (
+        change.patches.length === 1 &&
+        patch?.op === "replace" &&
+        patch.path.length === 0
+      ) {
+        continue;
+      }
     }
     applicableChanges.push(change);
   }

@@ -24,6 +24,7 @@ import type {
   Instance,
   Styles,
   StyleDecl,
+  StyleManagerData,
   StyleSource,
   StyleSources,
   StyleSourceSelection,
@@ -168,6 +169,7 @@ export const getAnimationSelectionName = (
   );
   return getAnimationName(entry.name?.trim() || String(index + 1), names);
 };
+import type { BuilderPatch } from "../contracts/patch";
 
 export const getUniqueNameWithSuffix = (
   name: string,
@@ -589,4 +591,45 @@ export const serializeStyleDeclarations = ({
     }
   }
   return declarations;
+};
+
+export const createStyleManagerTokenPrunePatches = ({
+  styleManager,
+  deletedTokenIds,
+}: {
+  styleManager: StyleManagerData;
+  deletedTokenIds: ReadonlySet<StyleSource["id"]>;
+}): BuilderPatch[] => {
+  const patches: BuilderPatch[] = [];
+  if (deletedTokenIds.size === 0) {
+    return patches;
+  }
+
+  for (const [groupIndex, group] of styleManager.groups.entries()) {
+    const nextTokenIds = group.tokenIds.filter(
+      (tokenId) => deletedTokenIds.has(tokenId) === false
+    );
+    if (nextTokenIds.length !== group.tokenIds.length) {
+      patches.push({
+        op: "replace",
+        path: ["groups", groupIndex, "tokenIds"],
+        value: nextTokenIds,
+      });
+    }
+  }
+
+  for (const [themeIndex, theme] of styleManager.themes.entries()) {
+    const nextTokenIds = theme.tokenIds.filter(
+      (tokenId) => deletedTokenIds.has(tokenId) === false
+    );
+    if (nextTokenIds.length !== theme.tokenIds.length) {
+      patches.push({
+        op: "replace",
+        path: ["themes", themeIndex, "tokenIds"],
+        value: nextTokenIds,
+      });
+    }
+  }
+
+  return patches;
 };

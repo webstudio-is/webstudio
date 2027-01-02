@@ -169,6 +169,7 @@ describe("builder patch contracts", () => {
     const generatedRecordNamespaceChanges = builderNamespaces.flatMap(
       (namespace) =>
         namespace === "pages" ||
+        namespace === "styleManager" ||
         namespace === "projectSettings" ||
         namespace === "marketplaceProduct"
           ? []
@@ -281,6 +282,21 @@ describe("builder patch contracts", () => {
         ["payload", index + 1, "patches", 3, "path"],
       ]),
     ]);
+
+    expect(
+      builderPatchTransactionSchema.safeParse({
+        id: "tx-style-manager-write",
+        payload: [
+          {
+            namespace: "styleManager",
+            patches: [
+              { op: "add", path: ["groups", 0], value: { id: "g1" } },
+              { op: "replace", path: ["themes", 0], value: { id: "t1" } },
+            ],
+          },
+        ],
+      }).success
+    ).toBe(false);
   });
 
   test("detects generated record writes in patch payloads", () => {
@@ -370,6 +386,7 @@ describe("builder patch contracts", () => {
     const generatedRecordNamespaceChanges = builderNamespaces.flatMap(
       (namespace) =>
         namespace === "pages" ||
+        namespace === "styleManager" ||
         namespace === "projectSettings" ||
         namespace === "marketplaceProduct"
           ? []
@@ -416,6 +433,21 @@ describe("builder patch contracts", () => {
         "path",
       ]),
     ]);
+
+    expect(
+      builderPatchTransactionSchema.safeParse({
+        id: "tx-style-manager-id",
+        payload: [
+          {
+            namespace: "styleManager",
+            patches: [
+              { op: "replace", path: ["groups", 0, "id"], value: "other-id" },
+              { op: "remove", path: ["themes", 0, "id"] },
+            ],
+          },
+        ],
+      }).success
+    ).toBe(false);
   });
 
   test("parses patch changes", () => {

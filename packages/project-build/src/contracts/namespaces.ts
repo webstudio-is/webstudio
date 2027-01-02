@@ -13,6 +13,7 @@ export const webstudioDataNamespaces = [
   "instances",
   "props",
   "styles",
+  "styleManager",
   "styleSources",
   "styleSourceSelections",
   "dataSources",

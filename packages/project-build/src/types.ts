@@ -8,6 +8,7 @@ import type {
   Resource,
   StyleDecl,
   StyleDeclKey,
+  StyleManagerData,
   StyleSource,
   StyleSourceSelection,
 } from "@webstudio-is/sdk";
@@ -23,6 +24,7 @@ export type Build = {
   pages: Pages;
   breakpoints: [Breakpoint["id"], Breakpoint][];
   styles: [StyleDeclKey, StyleDecl][];
+  styleManager?: StyleManagerData;
   styleSources: [StyleSource["id"], StyleSource][];
   styleSourceSelections: [Instance["id"], StyleSourceSelection][];
   props: [Prop["id"], Prop][];
@@ -43,6 +45,7 @@ export type CompactBuild = {
   pages: Pages;
   breakpoints: Breakpoint[];
   styles: StyleDecl[];
+  styleManager?: StyleManagerData;
   styleSources: StyleSource[];
   styleSourceSelections: StyleSourceSelection[];
   props: Prop[];

@@ -33,6 +33,9 @@ import {
   type StyleSource,
   type Styles,
   type StyleDecl,
+  type StyleManagerData,
+  styleManagerData,
+  parseStyleManagerData,
   getHomePage,
 } from "@webstudio-is/sdk";
 import {
@@ -77,6 +80,7 @@ export const buildPatchNamespaceColumns = {
   styleSourceSelections: ["styleSourceSelections", "styleSources", "styles"],
   styleSources: ["styleSources", "styleSourceSelections", "styles"],
   styles: ["styles", "styleSources", "styleSourceSelections"],
+  styleManager: ["styleManager"],
   dataSources: ["dataSources"],
   resources: ["resources"],
   marketplaceProduct: ["marketplaceProduct"],
@@ -225,6 +229,7 @@ export const createBuildPatchUpdate = async ({
     styleSources?: StyleSources;
     styleSourceSelections?: StyleSourceSelections;
     styles?: Styles;
+    styleManager?: StyleManagerData;
     marketplaceProduct?: MarketplaceProduct;
     projectSettings?: ProjectSettings;
   } = {};
@@ -418,6 +423,22 @@ export const createBuildPatchUpdate = async ({
         buildData.styles = applyBuildNamespacePatches(
           "styles",
           styles,
+          patches
+        );
+        continue;
+      }
+
+      if (namespace === "styleManager") {
+        const styleManager =
+          buildData.styleManager ??
+          parseStyleManagerData(
+            build.styleManager === undefined || build.styleManager === null
+              ? undefined
+              : parseConfig<unknown>(build.styleManager)
+          );
+        buildData.styleManager = applyBuildNamespacePatches(
+          "styleManager",
+          styleManager,
           patches
         );
         continue;
@@ -685,6 +706,11 @@ export const createBuildPatchUpdate = async ({
         return { status: "error", errors: keyframesIssue.message };
       }
     }
+  }
+  if (buildData.styleManager) {
+    update.styleManager = serializeConfig<StyleManagerData>(
+      styleManagerData.parse(buildData.styleManager)
+    );
   }
 
   if (Object.hasOwn(buildData, "marketplaceProduct")) {

@@ -27,6 +27,7 @@ import {
   $styleSources,
   $styleSourceSelections,
   $styles,
+  $styleManager,
   $marketplaceProduct,
   $projectSettings,
   $publisherHost,
@@ -86,6 +87,7 @@ const applyBuilderData = (data: LoadedBuilderData) => {
   $styleSources.set(data.styleSources);
   $styleSourceSelections.set(data.styleSourceSelections);
   $styles.set(data.styles);
+  $styleManager.set(data.styleManager);
   $marketplaceProduct.set(data.marketplaceProduct);
   $projectSettings.set(data.projectSettings);
   publishExternalContentTemplateMutation(

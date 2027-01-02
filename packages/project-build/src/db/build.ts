@@ -7,9 +7,11 @@ import {
 } from "@webstudio-is/trpc-interface/index.server";
 import { db as authDb } from "@webstudio-is/authorization-token/index.server";
 import {
+  createEmptyStyleManagerData,
   createId,
   hasCustomResponseHeaders,
   dataSource,
+  parseStyleManagerData,
   type Deployment,
   type Resource,
   type StyleSource,
@@ -47,6 +49,7 @@ import { serializeStyleSourceSelections } from "./style-source-selections";
 import {
   parseCompactInstanceData,
   parseConfig,
+  serializeConfig,
   serializeData,
 } from "./build-parser";
 import {
@@ -129,6 +132,11 @@ const parseCompactBuild = async (
     projectSettings: parsedProjectSettings,
     breakpoints: parseCompactData<Breakpoint>(build.breakpoints),
     styles: parseCompactData<StyleDecl>(build.styles),
+    styleManager: parseStyleManagerData(
+      build.styleManager === undefined || build.styleManager === null
+        ? undefined
+        : parseConfig<unknown>(build.styleManager)
+    ),
     styleSources: parseCompactData<StyleSource>(build.styleSources),
     styleSourceSelections: parseCompactData<StyleSourceSelection>(
       build.styleSourceSelections
@@ -306,6 +314,7 @@ export const createBuild = async (
     projectSettings: JSON.stringify({ meta: {}, compiler: {} }),
     breakpoints: serializeData<Breakpoint>(data.breakpoints),
     styles: serializeStyles(data.styles),
+    styleManager: serializeConfig(createEmptyStyleManagerData()),
     styleSources: serializeData<StyleSource>(data.styleSources),
     styleSourceSelections: serializeStyleSourceSelections(
       data.styleSourceSelections

@@ -6,7 +6,11 @@ import {
   type StyleProperty,
 } from "@webstudio-is/css-engine";
 import { fontWeightNames } from "@webstudio-is/fonts";
-import { getStyleDeclKey } from "@webstudio-is/sdk";
+import {
+  cssVariableType,
+  getStyleDeclKey,
+  type CssVariableType,
+} from "@webstudio-is/sdk";
 import type { BuilderState } from "../state/builder-state";
 import { isPlainRecord as isRecord } from "../shared/type-utils";
 import type { BuilderRuntimeContext } from "./context";
@@ -114,6 +118,7 @@ type NormalizedToken = {
 type CssDeclaration = {
   key?: string;
   property?: string;
+  type?: CssVariableType;
   cssValue: string;
 };
 
@@ -140,24 +145,6 @@ type ImportState = Pick<
   BuilderState,
   "breakpoints" | "pages" | "styles" | "styleSources" | "styleSourceSelections"
 >;
-
-const dtcgTokenTypeInput = z.enum([
-  "color",
-  "dimension",
-  "fontFamily",
-  "fontWeight",
-  "duration",
-  "cubicBezier",
-  "number",
-  "strokeStyle",
-  "border",
-  "transition",
-  "shadow",
-  "gradient",
-  "typography",
-]);
-
-type DtcgTokenType = z.infer<typeof dtcgTokenTypeInput>;
 
 const numberWithUnitInput = z
   .object({
@@ -306,7 +293,7 @@ const dtcgValueInputs = {
       lineHeight: z.number(),
     })
     .strict(),
-} satisfies Partial<Record<DtcgTokenType, z.ZodType>>;
+} satisfies Partial<Record<CssVariableType, z.ZodType>>;
 
 type DtcgColor = Exclude<z.infer<(typeof dtcgValueInputs)["color"]>, string>;
 
@@ -347,15 +334,18 @@ const getFigmaDocumentData = (document: unknown) => {
 
 const hasDtcgToken = (
   value: unknown,
-  inheritedType?: DtcgTokenType
+  inheritedType?: CssVariableType,
+  allowUntyped = false
 ): boolean => {
   if (isRecord(value) === false) {
     return false;
   }
-  const parsedType = dtcgTokenTypeInput.safeParse(value.$type);
-  const type = parsedType.success ? parsedType.data : inheritedType;
+  const type =
+    value.$type === undefined
+      ? inheritedType
+      : cssVariableType.safeParse(value.$type).data;
   if (
-    type !== undefined &&
+    (type !== undefined || allowUntyped) &&
     ("$value" in value || typeof value.$ref === "string")
   ) {
     return true;
@@ -363,7 +353,7 @@ const hasDtcgToken = (
   return Object.entries(value).some(
     ([name, child]) =>
       (name.startsWith("$") === false || name === "$root") &&
-      hasDtcgToken(child, type)
+      hasDtcgToken(child, type, allowUntyped)
   );
 };
 
@@ -421,6 +411,36 @@ const resolveJsonPointer = (document: unknown, pointer: string) => {
   return value;
 };
 
+const normalizeExternalRefPath = (pathname: string) =>
+  pathname.replace(/^(?:\.\/)+/, "");
+
+const findExternalDocument = (
+  pathname: string,
+  documents: Record<string, unknown>
+): unknown => {
+  if (documents[pathname] !== undefined) {
+    return documents[pathname];
+  }
+  const normalized = normalizeExternalRefPath(pathname);
+  if (documents[normalized] !== undefined) {
+    return documents[normalized];
+  }
+  const basename = normalized.split("/").at(-1);
+  if (basename !== undefined && basename.length > 0) {
+    const matches = Object.entries(documents).filter(([key]) => {
+      const normalizedKey = normalizeExternalRefPath(key);
+      return (
+        normalizedKey === basename || normalizedKey.endsWith(`/${basename}`)
+      );
+    });
+    const uniqueDocs = new Set(matches.map(([, doc]) => doc));
+    if (uniqueDocs.size === 1) {
+      return matches[0]?.[1];
+    }
+  }
+  return undefined;
+};
+
 const resolveDtcgResolver = ({
   document,
   contexts = {},
@@ -438,7 +458,8 @@ const resolveDtcgResolver = ({
   }
   const resolveReference = (reference: string, stack: string[]): unknown => {
     const [pathname, fragment] = reference.split("#", 2);
-    const sourceDocument = pathname === "" ? document : documents[pathname];
+    const sourceDocument =
+      pathname === "" ? document : findExternalDocument(pathname, documents);
     if (sourceDocument === undefined) {
       return throwBuilderRuntimeError(
         "INVALID_INPUT",
@@ -476,12 +497,29 @@ const resolveDtcgResolver = ({
   const resolveSources = (sources: unknown[], stack: string[]) => {
     let merged: Record<string, unknown> = {};
     for (const source of sources) {
-      const resolved =
-        isRecord(source) &&
-        typeof source.$ref === "string" &&
-        Object.keys(source).every((key) => key.startsWith("$"))
-          ? resolveReference(source.$ref, stack)
-          : source;
+      let resolved: unknown;
+      if (isRecord(source) && typeof source.$ref === "string") {
+        const refTarget = resolveReference(source.$ref, stack);
+        const siblingEntries = Object.entries(source).filter(
+          ([key]) => key !== "$ref"
+        );
+        if (siblingEntries.length > 0) {
+          if (isRecord(refTarget) === false) {
+            return throwBuilderRuntimeError(
+              "INVALID_INPUT",
+              "DTCG resolver sources must resolve to token documents"
+            );
+          }
+          resolved = mergeDtcgDocuments(
+            refTarget,
+            Object.fromEntries(siblingEntries)
+          );
+        } else {
+          resolved = refTarget;
+        }
+      } else {
+        resolved = source;
+      }
       if (isRecord(resolved) === false) {
         return throwBuilderRuntimeError(
           "INVALID_INPUT",
@@ -492,20 +530,44 @@ const resolveDtcgResolver = ({
     }
     return merged;
   };
+  const mergeResolutionOrderEntry = (
+    target: Record<string, unknown>,
+    siblings: Record<string, unknown>
+  ): Record<string, unknown> => {
+    const merged: Record<string, unknown> = { ...target, ...siblings };
+    if (isRecord(target.contexts) && isRecord(siblings.contexts)) {
+      merged.contexts = { ...target.contexts, ...siblings.contexts };
+    }
+    return merged;
+  };
   const resolveItem = (item: unknown) => {
     if (isRecord(item) && typeof item.$ref === "string") {
+      const siblings = Object.fromEntries(
+        Object.entries(item).filter(([key]) => key !== "$ref")
+      );
+      const hasSiblings = Object.keys(siblings).length > 0;
       const match = item.$ref.match(/^#\/(sets|modifiers)\/([^/]+)$/);
       if (match !== null) {
         const target = resolveJsonPointer(document, item.$ref);
         if (isRecord(target)) {
+          const merged = hasSiblings
+            ? mergeResolutionOrderEntry(target, siblings)
+            : target;
           return {
-            ...target,
+            ...merged,
             type: match[1] === "sets" ? "set" : "modifier",
-            name: match[2].replaceAll("~1", "/").replaceAll("~0", "~"),
+            name:
+              typeof merged.name === "string"
+                ? merged.name
+                : match[2].replaceAll("~1", "/").replaceAll("~0", "~"),
           };
         }
       }
-      return resolveReference(item.$ref, []);
+      const resolved = resolveReference(item.$ref, []);
+      if (hasSiblings && isRecord(resolved)) {
+        return mergeResolutionOrderEntry(resolved, siblings);
+      }
+      return resolved;
     }
     return item;
   };
@@ -669,7 +731,11 @@ export const detectDesignTokenSource = (
   ) {
     return { format: "figma", document };
   }
-  if (hasDtcgToken(document)) {
+  const hasDtcgSchema =
+    isRecord(document) &&
+    typeof document.$schema === "string" &&
+    document.$schema.includes("designtokens.org");
+  if (hasDtcgToken(document, undefined, hasDtcgSchema)) {
     return { format: "dtcg", document };
   }
   if (
@@ -685,11 +751,13 @@ const getDtcgTokens = ({
   document: inputDocument,
   contexts,
   documents,
+  requireType = false,
 }: {
   document: unknown;
   contexts?: Record<string, string>;
   documents?: Record<string, unknown>;
-}): NormalizedToken[] => {
+  requireType?: boolean;
+}) => {
   if (isRecord(inputDocument) === false) {
     return throwBuilderRuntimeError(
       "INVALID_INPUT",
@@ -701,7 +769,8 @@ const getDtcgTokens = ({
   );
   type RawToken = {
     path: string;
-    type?: DtcgTokenType;
+    type?: CssVariableType;
+    hasUnsupportedType: boolean;
     value: unknown;
   };
   const rawTokens = new Map<string, RawToken>();
@@ -755,20 +824,34 @@ const getDtcgTokens = ({
   const visit = (
     value: Record<string, unknown>,
     path: string[],
-    inheritedType: DtcgTokenType | undefined,
+    inheritedType: CssVariableType | undefined,
+    inheritedUnsupportedType = false,
     pointerPath = path
   ) => {
-    const parsedType =
-      value.$type === undefined
-        ? undefined
-        : dtcgTokenTypeInput.safeParse(value.$type);
-    if (parsedType !== undefined && parsedType.success === false) {
-      return throwBuilderRuntimeError(
-        "INVALID_INPUT",
-        `DTCG token or group ${path.join(".") || "<root>"} has invalid $type ${JSON.stringify(value.$type)}`
-      );
+    let type = inheritedType;
+    let hasUnsupportedType = inheritedUnsupportedType;
+    if (value.$type !== undefined) {
+      if (typeof value.$type !== "string" || value.$type.trim().length === 0) {
+        return throwBuilderRuntimeError(
+          "INVALID_INPUT",
+          `DTCG token or group ${path.join(".") || "<root>"} has invalid $type ${JSON.stringify(value.$type)}`
+        );
+      }
+      const parsedType = cssVariableType.safeParse(value.$type);
+      if (parsedType.success) {
+        type = parsedType.data;
+        hasUnsupportedType = false;
+      } else {
+        if (requireType) {
+          return throwBuilderRuntimeError(
+            "INVALID_INPUT",
+            `DTCG token or group ${path.join(".") || "<root>"} has invalid $type ${JSON.stringify(value.$type)}`
+          );
+        }
+        type = undefined;
+        hasUnsupportedType = true;
+      }
     }
-    const type = parsedType?.data ?? inheritedType;
     const hasValue = "$value" in value;
     const hasReference = "$ref" in value;
     validateMetadata(value, path, hasValue || hasReference);
@@ -805,6 +888,7 @@ const getDtcgTokens = ({
       const token = {
         path: tokenPath,
         type,
+        hasUnsupportedType,
         value: hasValue ? value.$value : { $ref: value.$ref },
       };
       rawTokens.set(tokenPath, token);
@@ -821,17 +905,20 @@ const getDtcgTokens = ({
         continue;
       }
       if (name === "$root") {
-        visit(child, path, type, [...pointerPath, name]);
+        visit(child, path, type, hasUnsupportedType, [...pointerPath, name]);
         continue;
       }
       if (name.startsWith("$")) {
         continue;
       }
       validateName(name, path);
-      visit(child, [...path, name], type, [...pointerPath, name]);
+      visit(child, [...path, name], type, hasUnsupportedType, [
+        ...pointerPath,
+        name,
+      ]);
     }
   };
-  visit(document, [], undefined);
+  visit(document, [], undefined, false);
   if (rawTokens.size === 0) {
     return throwBuilderRuntimeError(
       "INVALID_INPUT",
@@ -881,16 +968,21 @@ const getDtcgTokens = ({
       return { key: value.$ref, pointer: true } as const;
     }
   };
+  const getTarget = (reference: ReturnType<typeof getReference>) =>
+    reference === undefined
+      ? undefined
+      : reference.pointer
+        ? rawTokensByJsonPointer.get(reference.key)
+        : rawTokensByAlias.get(reference.key);
+
   let resolveToken: (
     token: RawToken,
     stack: string[]
-  ) => { type: DtcgTokenType; value: unknown };
+  ) => { type: CssVariableType | undefined; value: unknown };
   const resolveValue = (value: unknown, stack: string[]): unknown => {
     const reference = getReference(value);
     if (reference !== undefined) {
-      const targetToken = reference.pointer
-        ? rawTokensByJsonPointer.get(reference.key)
-        : rawTokensByAlias.get(reference.key);
+      const targetToken = getTarget(reference);
       if (targetToken !== undefined) {
         if (stack.includes(targetToken.path)) {
           return throwBuilderRuntimeError(
@@ -933,16 +1025,10 @@ const getDtcgTokens = ({
     return value;
   };
   resolveToken = (token, stack) => {
-    const reference = getReference(token.value);
-    const target =
-      reference === undefined
-        ? undefined
-        : reference.pointer
-          ? rawTokensByJsonPointer.get(reference.key)
-          : rawTokensByAlias.get(reference.key);
+    const target = getTarget(getReference(token.value));
     if (target === undefined) {
       const value = resolveValue(token.value, stack);
-      if (token.type === undefined) {
+      if (token.type === undefined && requireType) {
         return throwBuilderRuntimeError(
           "INVALID_INPUT",
           `DTCG token ${token.path} is missing $type`
@@ -957,19 +1043,30 @@ const getDtcgTokens = ({
       );
     }
     const resolved = resolveToken(target, [...stack, target.path]);
-    if (token.type !== undefined && token.type !== resolved.type) {
+    if (
+      token.type !== undefined &&
+      resolved.type !== undefined &&
+      token.type !== resolved.type
+    ) {
       return throwBuilderRuntimeError(
         "INVALID_INPUT",
         `DTCG token ${token.path} has type ${token.type} but aliases ${resolved.type}`
       );
     }
-    return resolved;
+    return {
+      type: token.hasUnsupportedType
+        ? undefined
+        : (token.type ?? resolved.type),
+      value: resolved.value,
+    };
   };
 
-  return Array.from(rawTokens.values(), (token) => {
+  const tokens: NormalizedToken[] = Array.from(rawTokens.values(), (token) => {
     const resolved = resolveToken(token, [token.path]);
     const valueInput =
-      dtcgValueInputs[resolved.type as keyof typeof dtcgValueInputs];
+      resolved.type === undefined
+        ? undefined
+        : dtcgValueInputs[resolved.type as keyof typeof dtcgValueInputs];
     if (
       valueInput !== undefined &&
       valueInput.safeParse(resolved.value).success === false
@@ -979,8 +1076,64 @@ const getDtcgTokens = ({
         `DTCG token ${token.path} has an invalid ${resolved.type} value`
       );
     }
-    return { ...token, ...resolved };
+    return {
+      ...token,
+      type: resolved.type ?? "unknown",
+      value: resolved.value,
+    };
   });
+  return {
+    tokens,
+    rawTokens,
+    getAliasPath: (value: unknown) => getTarget(getReference(value))?.path,
+  };
+};
+
+/**
+ * Extract the set of token dot-paths defined in a DTCG Format or Resolver
+ * document after Resolver composition and `$extends` expansion, without
+ * resolving token value aliases. Used to determine exact token source origin
+ * when a Resolver places sets after a modifier in `resolutionOrder`.
+ */
+export const extractDtcgTokenPaths = ({
+  document: inputDocument,
+  contexts,
+  documents,
+}: {
+  document: unknown;
+  contexts?: Record<string, string>;
+  documents?: Record<string, unknown>;
+}): Set<string> => {
+  const paths = new Set<string>();
+  if (isRecord(inputDocument) === false) {
+    return paths;
+  }
+  const document = resolveDtcgGroupExtensions(
+    resolveDtcgResolver({ document: inputDocument, contexts, documents })
+  );
+  const visit = (value: Record<string, unknown>, path: string[]) => {
+    if ("$value" in value || "$ref" in value) {
+      if (path.length > 0) {
+        paths.add(path.join("."));
+      }
+      return;
+    }
+    for (const [name, child] of Object.entries(value)) {
+      if (isRecord(child) === false) {
+        continue;
+      }
+      if (name === "$root") {
+        visit(child, path);
+        continue;
+      }
+      if (name.startsWith("$")) {
+        continue;
+      }
+      visit(child, [...path, name]);
+    }
+  };
+  visit(document, []);
+  return paths;
 };
 
 const genericFontFamilies = new Set([
@@ -1249,7 +1402,8 @@ const toCssValue = (token: NormalizedToken) => {
     if (
       typeof value.colorSpace === "string" &&
       Array.isArray(value.components) &&
-      value.components.length === 3
+      value.components.length === 3 &&
+      colorValueInput.safeParse(value).success
     ) {
       return toDtcgColorCss(value as DtcgColor);
     }
@@ -1260,17 +1414,35 @@ const toCssValue = (token: NormalizedToken) => {
   );
 };
 
-const toCssDeclarations = (token: NormalizedToken): CssDeclaration[] => {
+const toCssDeclarations = (
+  token: NormalizedToken,
+  alias?: (
+    type: CssVariableType,
+    field: string,
+    index?: number
+  ) => string | undefined
+): CssDeclaration[] => {
   const value = token.value;
-  const convert = (type: string, child: unknown) =>
-    toCssValue({ ...token, type, value: child });
+  const convert = (type: CssVariableType, field: string, index = 0) => {
+    const layer = Array.isArray(value) ? value[index] : value;
+    return (
+      alias?.(type, field, index) ??
+      toCssValue({
+        ...token,
+        type,
+        value: isRecord(layer) ? layer[field] : undefined,
+      })
+    );
+  };
   if (token.type === "strokeStyle" && isRecord(value)) {
     return [
       {
         key: "dash-array",
         property: "stroke-dasharray",
         cssValue: (value.dashArray as unknown[])
-          .map((item: unknown) => convert("dimension", item))
+          .map((item: unknown) =>
+            toCssValue({ ...token, type: "dimension", value: item })
+          )
           .join(" "),
       },
       {
@@ -1285,7 +1457,7 @@ const toCssDeclarations = (token: NormalizedToken): CssDeclaration[] => {
       return [
         {
           property: "border",
-          cssValue: `${convert("dimension", value.width)} ${convert("strokeStyle", value.style)} ${convert("color", value.color)}`,
+          cssValue: `${convert("dimension", "width")} ${convert("strokeStyle", "style")} ${convert("color", "color")}`,
         },
       ];
     }
@@ -1293,12 +1465,14 @@ const toCssDeclarations = (token: NormalizedToken): CssDeclaration[] => {
       {
         key: "color",
         property: "border-color",
-        cssValue: convert("color", value.color),
+        type: "color",
+        cssValue: convert("color", "color"),
       },
       {
         key: "width",
         property: "border-width",
-        cssValue: convert("dimension", value.width),
+        type: "dimension",
+        cssValue: convert("dimension", "width"),
       },
       ...toCssDeclarations({
         ...token,
@@ -1311,7 +1485,7 @@ const toCssDeclarations = (token: NormalizedToken): CssDeclaration[] => {
     return [
       {
         property: "transition",
-        cssValue: `${convert("duration", value.duration)} ${convert("cubicBezier", value.timingFunction)} ${convert("duration", value.delay)}`,
+        cssValue: `${convert("duration", "duration")} ${convert("cubicBezier", "timingFunction")} ${convert("duration", "delay")}`,
       },
     ];
   }
@@ -1321,17 +1495,17 @@ const toCssDeclarations = (token: NormalizedToken): CssDeclaration[] => {
       {
         property: "box-shadow",
         cssValue: shadows
-          .map((shadow) => {
+          .map((shadow, index) => {
             if (isRecord(shadow) === false) {
               return "";
             }
             return [
               shadow.inset === true ? "inset" : undefined,
-              convert("dimension", shadow.offsetX),
-              convert("dimension", shadow.offsetY),
-              convert("dimension", shadow.blur),
-              convert("dimension", shadow.spread),
-              convert("color", shadow.color),
+              convert("dimension", "offsetX", index),
+              convert("dimension", "offsetY", index),
+              convert("dimension", "blur", index),
+              convert("dimension", "spread", index),
+              convert("color", "color", index),
             ]
               .filter((part) => part !== undefined)
               .join(" ");
@@ -1345,11 +1519,11 @@ const toCssDeclarations = (token: NormalizedToken): CssDeclaration[] => {
       {
         property: "background-image",
         cssValue: `linear-gradient(90deg, ${value
-          .map((stop) => {
+          .map((stop, index) => {
             if (isRecord(stop) === false) {
               return "";
             }
-            return `${convert("color", stop.color)} ${Number(stop.position) * 100}%`;
+            return `${convert("color", "color", index)} ${Number(stop.position) * 100}%`;
           })
           .join(", ")})`,
       },
@@ -1360,27 +1534,32 @@ const toCssDeclarations = (token: NormalizedToken): CssDeclaration[] => {
       {
         key: "font-family",
         property: "font-family",
-        cssValue: convert("fontFamily", value.fontFamily),
+        type: "fontFamily",
+        cssValue: convert("fontFamily", "fontFamily"),
       },
       {
         key: "font-size",
         property: "font-size",
-        cssValue: convert("dimension", value.fontSize),
+        type: "dimension",
+        cssValue: convert("dimension", "fontSize"),
       },
       {
         key: "font-weight",
         property: "font-weight",
-        cssValue: convert("fontWeight", value.fontWeight),
+        type: "fontWeight",
+        cssValue: convert("fontWeight", "fontWeight"),
       },
       {
         key: "letter-spacing",
         property: "letter-spacing",
-        cssValue: convert("dimension", value.letterSpacing),
+        type: "dimension",
+        cssValue: convert("dimension", "letterSpacing"),
       },
       {
         key: "line-height",
         property: "line-height",
-        cssValue: convert("number", value.lineHeight),
+        type: "number",
+        cssValue: convert("number", "lineHeight"),
       },
     ];
   }
@@ -1405,19 +1584,96 @@ const toImportedTokenName = (name: string) => {
 
 const toCssVariableName = (name: string) => `--${toImportedTokenName(name)}`;
 
+const assertUniqueNormalizedImportEntries = (
+  normalized: readonly NormalizedImportEntry[]
+) => {
+  const seen = new Set<string>();
+  for (const token of normalized) {
+    const key = `${token.target}:${token.outputName}`;
+    if (seen.has(key)) {
+      return throwBuilderRuntimeError(
+        "INVALID_INPUT",
+        `Multiple source tokens map to ${token.outputName}`
+      );
+    }
+    seen.add(key);
+  }
+};
+
+// Alias references need the final variable names, including prefixes and
+// decomposed outputs. Keep the validated literal when the target is not a
+// compatible CSS variable. Other importers consume resolved literals.
+const preserveDtcgAliases = (
+  { tokens, rawTokens, getAliasPath }: ReturnType<typeof getDtcgTokens>,
+  entries: NormalizedImportEntry[]
+) => {
+  const variables = new Map<string, NormalizedImportEntry[]>();
+  for (const entry of entries) {
+    if (entry.target === "css-variable") {
+      const group = variables.get(entry.path) ?? [];
+      group.push(entry);
+      variables.set(entry.path, group);
+    }
+  }
+  const getTarget = (raw: unknown) => {
+    const path = getAliasPath(raw);
+    return path === undefined ? undefined : variables.get(path);
+  };
+  for (const token of tokens) {
+    const group = variables.get(token.path);
+    if (group === undefined) {
+      continue;
+    }
+    const raw = rawTokens.get(token.path)?.value;
+    const target = getTarget(raw);
+    if (target !== undefined && target.length !== group.length) {
+      continue;
+    }
+    const setValue = (entry: NormalizedImportEntry, cssValue: string) => {
+      entry.cssValue = cssValue;
+      entry.declarations[0].cssValue = cssValue;
+    };
+    if (target !== undefined) {
+      for (const [index, entry] of group.entries()) {
+        setValue(entry, `var(${target[index].outputName})`);
+      }
+      continue;
+    }
+    const layers: unknown[] = Array.isArray(raw) ? raw : [raw];
+    if (layers.every(isRecord) === false) {
+      continue;
+    }
+    const declarations = toCssDeclarations(token, (type, field, index = 0) => {
+      const ref = getTarget(layers[index]?.[field]);
+      if (ref?.length === 1 && ref[0].type === type) {
+        return `var(${ref[0].outputName})`;
+      }
+    });
+    for (const [index, entry] of group.entries()) {
+      setValue(entry, declarations[index].cssValue);
+    }
+  }
+};
+
 export const normalizeDesignTokenImport = (
-  input: z.infer<typeof designTokenImportInput>
+  input: z.infer<typeof designTokenImportInput>,
+  options?: { requireDtcgType?: boolean; preserveDtcgAliases?: boolean }
 ): NormalizedImportEntry[] => {
-  const tokens =
+  const source =
     input.source.format === "dtcg"
-      ? getDtcgTokens(input.source)
-      : getFigmaTokens(
-          input.source.document,
-          input.source.mode,
-          input.source.allModes
-        );
+      ? getDtcgTokens({
+          ...input.source,
+          requireType: options?.requireDtcgType,
+        })
+      : {
+          tokens: getFigmaTokens(
+            input.source.document,
+            input.source.mode,
+            input.source.allModes
+          ),
+        };
   const prefix = input.prefix?.trim();
-  return tokens.flatMap<NormalizedImportEntry>((token) => {
+  const normalized = source.tokens.flatMap<NormalizedImportEntry>((token) => {
     const target =
       input.mapping?.[token.type] ??
       input.defaultTarget ??
@@ -1435,6 +1691,7 @@ export const normalizeDesignTokenImport = (
         );
         return withDeclarationSummary({
           ...summary,
+          type: declaration.type ?? summary.type,
           target: target.target,
           outputName,
           declarations: [
@@ -1459,6 +1716,11 @@ export const normalizeDesignTokenImport = (
       }),
     ];
   });
+  assertUniqueNormalizedImportEntries(normalized);
+  if (options?.preserveDtcgAliases && "rawTokens" in source) {
+    preserveDtcgAliases(source, normalized);
+  }
+  return normalized;
 };
 
 const getImportState = (state: ImportState, breakpoint: string | undefined) => {
@@ -1527,6 +1789,10 @@ const isMatchingImportEntry = ({
   if (styleSourceId === undefined) {
     return false;
   }
+  const effectiveCssVariableType =
+    entry.target === "css-variable"
+      ? cssVariableType.safeParse(entry.type).data
+      : undefined;
   const declarationsMatch = entry.declarations.every((declaration) => {
     const style = state.styles?.get(
       getStyleDeclKey({
@@ -1536,7 +1802,13 @@ const isMatchingImportEntry = ({
         state: undefined,
       })
     );
-    return style !== undefined && toValue(style.value) === declaration.cssValue;
+    if (style === undefined || toValue(style.value) !== declaration.cssValue) {
+      return false;
+    }
+    if (entry.target === "css-variable") {
+      return style.type === effectiveCssVariableType;
+    }
+    return true;
   });
   if (entry.target === "css-variable") {
     return declarationsMatch;
@@ -1572,20 +1844,11 @@ const createImportPlan = (
 ): ImportPlanEntry[] => {
   const { existingCssVariables, existingTokens } = importState;
   const normalized = normalizeDesignTokenImport(input);
-  const seen = new Set<string>();
   const occupiedNames = {
     "css-variable": new Set(existingCssVariables),
     "design-token": new Set(existingTokens.keys()),
   };
   for (const token of normalized) {
-    const key = `${token.target}:${token.outputName}`;
-    if (seen.has(key)) {
-      return throwBuilderRuntimeError(
-        "INVALID_INPUT",
-        `Multiple source tokens map to ${token.outputName}`
-      );
-    }
-    seen.add(key);
     occupiedNames[token.target].add(token.outputName);
   }
   return normalized.map((token) => {
@@ -1651,19 +1914,33 @@ export const importDesignTokens = (
   const plan = createImportPlan(state, input, importState);
   const { existingTokens } = importState;
   const accumulator = createRuntimeMutationAccumulator(state);
-  const cssVariables = Object.fromEntries(
-    plan
-      .filter(
-        (entry) => entry.target === "css-variable" && entry.action !== "skip"
-      )
-      .map((entry) => [entry.outputName, entry.declarations[0].cssValue])
+  const cssVariableEntries = plan.filter(
+    (entry) => entry.target === "css-variable" && entry.action !== "skip"
   );
+  const cssVariables = Object.fromEntries(
+    cssVariableEntries.map((entry) => [
+      entry.outputName,
+      entry.declarations[0].cssValue,
+    ])
+  );
+  const cssVariableTypeMap: Record<string, CssVariableType | null> = {};
+  for (const entry of cssVariableEntries) {
+    const type = cssVariableType.safeParse(entry.type);
+    if (type.success) {
+      cssVariableTypeMap[entry.outputName] = type.data;
+    } else if (entry.action === "overwrite") {
+      cssVariableTypeMap[entry.outputName] = null;
+    }
+  }
   if (Object.keys(cssVariables).length > 0) {
     accumulator.stage(
       defineCssVariables(
         accumulator.state,
         {
           vars: cssVariables,
+          ...(Object.keys(cssVariableTypeMap).length > 0
+            ? { types: cssVariableTypeMap }
+            : {}),
           overwrite: input.collision === "overwrite",
           breakpoint: input.breakpoint,
         },

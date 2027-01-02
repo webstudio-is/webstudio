@@ -44,6 +44,7 @@ describe("migrateLoadedData", () => {
       "instances",
       "props",
       "styles",
+      "styleManager",
       "styleSources",
       "styleSourceSelections",
       "dataSources",

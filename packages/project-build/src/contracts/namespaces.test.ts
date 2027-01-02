@@ -11,6 +11,7 @@ test("defines the shared builder namespace catalog", () => {
     "instances",
     "props",
     "styles",
+    "styleManager",
     "styleSources",
     "styleSourceSelections",
     "dataSources",
@@ -24,6 +25,7 @@ test("defines the shared builder namespace catalog", () => {
     "instances",
     "props",
     "styles",
+    "styleManager",
     "styleSources",
     "styleSourceSelections",
     "dataSources",
@@ -35,10 +37,12 @@ test("defines the shared builder namespace catalog", () => {
     "marketplaceProduct",
   ]);
   expect(pageCopyNamespaces).not.toContain("assetFolders");
+  expect(pageCopyNamespaces).not.toContain("styleManager");
   expect(new Set(pageCopyNamespaces)).toEqual(
     new Set(
       webstudioDataNamespaces.filter(
-        (namespace) => namespace !== "assetFolders"
+        (namespace) =>
+          namespace !== "assetFolders" && namespace !== "styleManager"
       )
     )
   );

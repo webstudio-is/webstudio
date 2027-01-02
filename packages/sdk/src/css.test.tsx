@@ -38,6 +38,59 @@ const generateAllCss = (config: Omit<CssConfig, "atomic">) => {
   return { cssText, atomicCssText, classes, atomicClasses };
 };
 
+test("renders theme tokens after root variables in atomic and regular CSS", () => {
+  const data = renderData(<Box ws:id="box" />);
+  const { cssText, atomicCssText } = generateAllCss({
+    ...data,
+    breakpoints: toMap<Breakpoint>([{ id: "base", label: "Base" }]),
+    styleSources: new Map([
+      ["root-local", { id: "root-local", type: "local" }],
+      ["dark-token", { id: "dark-token", type: "token", name: "Dark" }],
+    ]),
+    styleSourceSelections: new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+    ]),
+    styles: new Map([
+      [
+        "root-color",
+        {
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "--surface",
+          value: { type: "keyword", value: "white" },
+        },
+      ],
+      [
+        "theme-color",
+        {
+          styleSourceId: "dark-token",
+          breakpointId: "base",
+          property: "--surface",
+          value: { type: "keyword", value: "black" },
+        },
+      ],
+    ]),
+    styleManager: {
+      groups: [],
+      themes: [{ id: "dark", name: "Dark", tokenIds: ["dark-token"] }],
+    },
+    componentMetas: new Map(),
+    assetBaseUrl: "/",
+  });
+  for (const output of [cssText, atomicCssText]) {
+    expect(output).toContain(":root");
+    expect(output).toContain('[data-theme="Dark"]');
+    expect(output).toContain("--surface: white");
+    expect(output).toContain("--surface: black");
+    expect(output.indexOf(":root")).toBeLessThan(
+      output.indexOf('[data-theme="Dark"]')
+    );
+  }
+});
+
 test("renders an unattached tag token before instance styles", () => {
   const data = renderData(
     <Box

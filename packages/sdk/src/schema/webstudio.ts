@@ -12,6 +12,7 @@ import {
 } from "./style-source-selections";
 import { styleSource, type StyleSources } from "./style-sources";
 import { styleDecl, type Styles } from "./styles";
+import type { StyleManagerData } from "./style-manager";
 import type { Pages } from "./pages";
 
 /**
@@ -51,4 +52,5 @@ export type WebstudioData = {
   styleSourceSelections: StyleSourceSelections;
   styleSources: StyleSources;
   styles: Styles;
+  styleManager?: StyleManagerData;
 };
