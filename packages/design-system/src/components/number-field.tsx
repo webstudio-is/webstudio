@@ -7,7 +7,7 @@ import {
 } from "react";
 import { InputField } from "./input-field";
 import { useScrub } from "./primitives/use-scrub";
-import { handleNumericInputArrowKeys } from "./primitives/numeric-input-arrow-keys";
+import { getNumericInputMultiplier } from "./primitives/numeric-input-arrow-keys";
 
 type Limits = { min?: number; max?: number; step?: number | "any" };
 type Value = number | "";
@@ -36,7 +36,7 @@ const decimal = new Intl.NumberFormat("en-US", {
 export const constrainNumber = (
   value: number,
   { min, max, step = "any" }: Limits,
-  { increment = 0, count = 1 } = {}
+  { increment = 0, tenths = 10, initialDirection = 0 } = {}
 ) => {
   const size = step === "any" ? 0 : step;
   if (size === 0 && increment === 0) {
@@ -46,7 +46,7 @@ export const constrainNumber = (
   // Align decimal places before stepping. Rounding to a fixed number of significant
   // digits would change valid large integers and fractional offsets.
   const numbers = [value, min ?? 0, max ?? 0, size, increment];
-  if (!numbers.every(Number.isFinite) || !Number.isSafeInteger(count)) {
+  if (!numbers.every(Number.isFinite) || !Number.isSafeInteger(tenths)) {
     return value;
   }
   const parts = numbers.map((number) => {
@@ -56,17 +56,19 @@ export const constrainNumber = (
       digits.find(({ type }) => type === "fraction")?.value ?? "";
     return { whole, fraction, sign: number < 0 ? -1n : 1n };
   });
-  const places = Math.max(...parts.map(({ fraction }) => fraction.length));
+  // Keep one extra decimal place for Alt without rounding the increment.
+  const places = Math.max(...parts.map(({ fraction }) => fraction.length)) + 1;
   const [start, base, limit, stride, delta] = parts.map(
     ({ whole, fraction, sign }) =>
       sign * BigInt(whole + fraction.padEnd(places, "0"))
   );
-  let next = start + delta * BigInt(count);
+  let next = start + (delta * BigInt(tenths)) / 10n;
   const remainder = (number: bigint) =>
     (((number - base) % stride) + stride) % stride;
-  // From an off-step value the first step goes to the adjacent valid value.
+  // The first step picks the adjacent valid value. Keep that alignment on reversal.
   if (stride > 0n && delta === stride && remainder(start) !== 0n) {
-    next += (count < 0 ? stride : 0n) - remainder(start);
+    const direction = initialDirection || tenths;
+    next += (direction < 0 ? stride : 0n) - remainder(start);
   }
   const finite = BigInt(Number.MAX_VALUE) * 10n ** BigInt(places);
   const lower = min === undefined ? -finite : base;
@@ -169,30 +171,33 @@ export const NumberField = forwardRef<HTMLDivElement, Props>(
       onChangeComplete?.(result);
     };
 
-    // Accumulate pixels, not rounded values. Small movements can be less than
-    // either a step or the precision of the starting number.
-    const origin = useRef({ value: 0, pixels: 0 });
+    // Count tenths of a step so switching modifiers never rescales past movement.
+    // A fixed step cannot accept finer values, even with Alt.
+    const stepTenths = (event: Pick<KeyboardEvent, "altKey" | "shiftKey">) => {
+      const multiplier = getNumericInputMultiplier(event);
+      return step !== "any" && multiplier < 1 ? 10 : multiplier * 10;
+    };
+    const origin = useRef({ value: 0, tenths: 0, initialDirection: 0 });
     const start = current === "" ? (min ?? 0) : current;
     const scrub = useScrub({
       disabled: disabled || emptyRange,
       distanceThreshold,
-      getValue(_, movement) {
+      getValue(_, movement, _options, event) {
         const drag = origin.current;
-        drag.pixels += movement;
-        if (drag.pixels === 0) {
-          return drag.value;
-        }
+        drag.initialDirection ||= Math.sign(movement);
+        drag.tenths += movement * stepTenths(event);
         const next = constrainNumber(drag.value, limits, {
           increment: scrubStep,
-          count: drag.pixels,
+          tenths: drag.tenths,
+          initialDirection: drag.initialDirection,
         });
         // Discard overshoot so reversing at a bound responds immediately.
-        const raw = drag.value + drag.pixels * scrubStep;
+        const raw = drag.value + (drag.tenths / 10) * scrubStep;
         if (
-          (drag.pixels > 0 && max !== undefined && raw >= max) ||
-          (drag.pixels < 0 && min !== undefined && raw <= min)
+          (drag.tenths > 0 && max !== undefined && raw >= max) ||
+          (drag.tenths < 0 && min !== undefined && raw <= min)
         ) {
-          origin.current = { value: next, pixels: 0 };
+          origin.current = { value: next, tenths: 0, initialDirection: 0 };
         }
         return next;
       },
@@ -200,7 +205,7 @@ export const NumberField = forwardRef<HTMLDivElement, Props>(
       shouldHandleEvent: (node) =>
         node === scrub.inputRef.current || node === scrub.scrubRef.current,
       onStart: () => {
-        origin.current = { value: start, pixels: 0 };
+        origin.current = { value: start, tenths: 0, initialDirection: 0 };
       },
       onChange: (next) => change(next, "scrub"),
       onChangeComplete: complete,
@@ -271,13 +276,9 @@ export const NumberField = forwardRef<HTMLDivElement, Props>(
             if (emptyRange) {
               return;
             }
-            const delta = handleNumericInputArrowKeys(0, event);
             const next = constrainNumber(Number(current), limits, {
-              increment:
-                step === "any" && Math.abs(delta) < 1
-                  ? increment / 10
-                  : increment,
-              count: event.shiftKey ? delta : Math.sign(delta),
+              increment,
+              tenths: (event.key === "ArrowUp" ? 1 : -1) * stepTenths(event),
             });
             if (next !== current) {
               change(next, "arrow");

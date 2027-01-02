@@ -77,7 +77,7 @@ test("supports modifier keys, bounds, and caller prevention", async () => {
 const drag = (
   input: HTMLInputElement,
   end = "pointerup",
-  steps = [15, -1],
+  steps: (number | [number, EventModifierInit])[] = [15, -1],
   target: Element = input
 ) => {
   const container = input.parentElement!;
@@ -87,10 +87,13 @@ const drag = (
     .mockImplementation(() => {});
   try {
     let time = 0;
-    for (const [type, movementX] of [
+    for (const [type, movementX, modifiers] of [
       ["pointerdown", 0],
       ["pointermove", 3],
-      ...steps.map((step) => ["pointermove", step * 12] as const),
+      ...steps.map((step) => {
+        const [distance, keys] = typeof step === "number" ? [step] : step;
+        return ["pointermove", distance * 12, keys] as const;
+      }),
       [end, 0],
     ] as const) {
       act(() => {
@@ -98,6 +101,7 @@ const drag = (
           bubbles: true,
           pressure: 0.5,
           movementX,
+          ...modifiers,
         });
         time += Math.abs(movementX) * 5;
         Object.defineProperty(event, "timeStamp", { value: time });
@@ -108,6 +112,54 @@ const drag = (
     capture.mockRestore();
   }
 };
+
+test("changing modifiers during a drag only scales new movements", () => {
+  const { input, complete } = render({ step: "any", increment: 0.01 });
+  drag(input, "pointerup", [
+    1,
+    [1, { altKey: true }],
+    [1, { shiftKey: true }],
+    -1,
+  ]);
+  expect(complete.mock.calls).toEqual([[0.601]]);
+});
+
+test("fine dragging reverses immediately after a fast drag hits either bound", () => {
+  const { input, complete } = render({ step: "any", scrubStep: 0.05 });
+  for (const direction of [1, -1]) {
+    drag(input, "pointerup", [
+      [3 * direction, { shiftKey: true }],
+      [-direction, { altKey: true }],
+    ]);
+  }
+  expect(complete.mock.calls).toEqual([[0.995], [0.005]]);
+});
+
+test("Shift takes ten fixed steps and Alt keeps the smallest valid step", () => {
+  const { input, complete } = render({ step: 0.05, max: 2 });
+  drag(input, "pointerup", [
+    [1, { shiftKey: true, altKey: true }],
+    [-1, { altKey: true }],
+  ]);
+  expect(complete.mock.calls).toEqual([[0.95]]);
+  expect(input.validity.valid).toBe(true);
+});
+
+test.each([
+  [1, 0.48],
+  [-1, 0.52],
+])(
+  "reversing a Shift drag from an off-step value lands on a valid step (%s)",
+  (direction, expected) => {
+    const { input, complete } = render({ step: 0.04 });
+    drag(input, "pointerup", [
+      [direction, { shiftKey: true }],
+      [-direction, { shiftKey: true }],
+    ]);
+    expect(complete.mock.calls).toEqual([[expected]]);
+    expect(input.validity.valid).toBe(true);
+  }
+);
 
 test("a narrow range scrubs in steps, immediately reverses at the limit and restores focus", () => {
   const { input, complete } = render();
