@@ -36,12 +36,16 @@ const AbortButton = styled(SmallIconButton, {
 
 const SearchFieldBase: ForwardRefRenderFunction<
   HTMLInputElement,
-  ComponentProps<typeof InputField> & { onAbort?: () => void }
+  ComponentProps<typeof InputField> & {
+    onAbort?: () => void;
+    resetValue?: string;
+  }
 > = (props, ref) => {
   const {
     onChange,
     onAbort,
     value: propsValue = "",
+    resetValue = "",
     onKeyDown,
     prefix = <SearchIconStyled />,
     suffix,
@@ -52,8 +56,9 @@ const SearchFieldBase: ForwardRefRenderFunction<
   useEffect(() => {
     setValue(String(propsValue));
   }, [propsValue]);
+  const canReset = value.length > 0 && value !== resetValue;
   const handleCancel = () => {
-    setValue("");
+    setValue(resetValue);
     onAbort?.();
   };
   return (
@@ -71,7 +76,7 @@ const SearchFieldBase: ForwardRefRenderFunction<
         <Flex align="center" css={{ padding: theme.spacing[2] }}>
           {suffix}
           <AbortButton
-            hidden={value.length > 0 ? "true" : "false"}
+            hidden={canReset ? "true" : "false"}
             aria-label="Reset search"
             title="Reset search"
             tabIndex={-1}
@@ -87,7 +92,7 @@ const SearchFieldBase: ForwardRefRenderFunction<
         onChange?.(event);
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && value.length !== 0) {
+        if (event.key === "Escape" && canReset) {
           event.preventDefault();
           // Required to prevent first click closing the dialog.
           event.stopPropagation();

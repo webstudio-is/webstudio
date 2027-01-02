@@ -235,21 +235,6 @@ const openSharedLocalStyles = (expand = true) => {
   return { styles, selections, sources };
 };
 
-test("search scope control is centered within the search field", () => {
-  const search = page.getByPlaceholder("Search...").element();
-  const field = search.parentElement!;
-  const button = field.querySelector<HTMLButtonElement>(
-    "button[aria-haspopup=menu]"
-  )!;
-  expect(button.querySelector("svg")).not.toBeNull();
-  const fieldRect = field.getBoundingClientRect();
-  const buttonRect = button.getBoundingClientRect();
-  expect(buttonRect.top + buttonRect.height / 2).toBeCloseTo(
-    fieldRect.top + fieldRect.height / 2,
-    0
-  );
-});
-
 test("opening Style Manager focuses the shared search above both panes", async () => {
   expect(page.getByPlaceholder("Search...").elements()).toHaveLength(1);
   const search = page.getByPlaceholder("Search...");
@@ -258,8 +243,10 @@ test("opening Style Manager focuses the shared search above both panes", async (
     divider.element().getBoundingClientRect().top
   );
   expect(document.activeElement).toBe(search.element());
+  expect((search.element() as HTMLInputElement).value).toBe("in:all ");
+  expect(page.getByRole("tab").elements()).toHaveLength(3);
   await act(async () => userEvent.keyboard("styles"));
-  expect((search.element() as HTMLInputElement).value).toBe("styles");
+  expect((search.element() as HTMLInputElement).value).toBe("in:all styles");
 });
 
 test("the canvas stays interactive while Style Manager is open", async () => {
@@ -981,11 +968,10 @@ test("hidden declarations show stored values and a mixed hidden layer list canno
   expect.soft(input("animation-duration").readOnly).toBe(true);
   expect.soft(input("display").value).toBe("grid");
   const search = page.getByPlaceholder("Search...");
-  await toggleSearchScopes("All", "Values");
-  await act(async () => search.fill("1s"));
+  await act(async () => search.fill("in:value 1s"));
   expect.soft(input("animation-duration")?.value).toBe("1s, 2s");
   expect(input("display")).toBeNull();
-  await act(async () => search.fill("grid"));
+  await act(async () => search.fill("in:value grid"));
   expect.soft(input("display")?.value).toBe("grid");
   expect(input("animation-duration")).toBeNull();
   await act(async () => search.fill(""));
@@ -1773,8 +1759,7 @@ test("project search edits the matching local occurrence and condition without e
 
 test("project search keeps new declarations with the matching token and preserves its filter", async () => {
   const search = page.getByPlaceholder("Search...");
-  await toggleSearchScopes("All", "Tokens");
-  await act(async () => search.fill("A"));
+  await act(async () => search.fill("in:token A"));
   const token = sourceResult("A");
   const create = token
     .getByRole("button", { name: "Create", exact: true })
@@ -1793,11 +1778,10 @@ test("project search keeps new declarations with the matching token and preserve
       })
     )?.value
   ).toEqual({ type: "unit", value: 16, unit: "px" });
-  expect((search.element() as HTMLInputElement).value).toBe("A");
+  expect((search.element() as HTMLInputElement).value).toBe("in:token A");
   expect(
     token.getByRole("checkbox", { name: "width" }).elements()
   ).toHaveLength(1);
-  expect(scopeButton.element().textContent).toBe("Tokens");
 });
 
 test("All searches declarations in the active breakpoint and skips group labels", async () => {
@@ -1829,18 +1813,6 @@ test("All searches declarations in the active breakpoint and skips group labels"
   expect(checkbox("--accent")).toBeNull();
 });
 
-const scopeButton = page.getByRole("search").getByRole("button").first();
-const scopeOption = (name: string) =>
-  page.getByRole("menuitemcheckbox", { name, exact: true });
-
-const toggleSearchScopes = async (...names: string[]) => {
-  await act(async () => scopeButton.click());
-  for (const name of names) {
-    await act(async () => scopeOption(name).click());
-  }
-  await act(async () => userEvent.keyboard("{Escape}"));
-};
-
 test("changing scopes before typing keeps both bulk selections", async () => {
   const declaration: StyleDecl = {
     styleSourceId: "a",
@@ -1856,52 +1828,38 @@ test("changing scopes before typing keeps both bulk selections", async () => {
   selectTab("Tokens");
   act(() => checkbox("Select token A").click());
   act(() => checkbox("display").click());
-  await toggleSearchScopes("All", "Values");
+  await act(async () => page.getByPlaceholder("Search...").fill("in:value "));
   expect(checkbox("Select token A").getAttribute("aria-checked")).toBe("true");
   expect(checkbox("display").getAttribute("aria-checked")).toBe("true");
-  await act(async () => page.getByPlaceholder("Search...").fill("grid"));
+  await act(async () =>
+    page.getByPlaceholder("Search...").fill("in:value grid")
+  );
   expect(checkbox("Select all tokens")).toBeNull();
   expect(checkbox("Select all")).toBeNull();
 });
 
-test("All toggles every scope and the menu keeps partial selections", async () => {
+test("suggestions replace All, combine filters and dismiss before the search clears", async () => {
   const search = page.getByPlaceholder("Search...");
-  const trigger = scopeButton.element();
-  await act(async () => search.fill("grid"));
-  const checked = () =>
-    page
-      .getByRole("menuitemcheckbox", { checked: true })
-      .elements()
-      .map((item) => item.textContent);
-  await act(async () => scopeButton.click());
-  const all = [
-    "All",
-    "Tokens",
-    "Local styles",
-    "Properties",
-    "Variables",
-    "Values",
-  ];
-  expect(checked()).toEqual(all);
-  await act(async () => scopeOption("All").click());
-  expect(checked()).toEqual([]);
-  expect(trigger.textContent).toBe("None");
-  expect(checkbox("display")).toBeNull();
-  await act(async () => scopeOption("Tokens").click());
-  await act(async () => scopeOption("Values").click());
+  const input = search.element() as HTMLInputElement;
+  await act(async () => userEvent.keyboard("in:val"));
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect(input.value).toBe("in:value ");
+  await act(async () => userEvent.keyboard("grid "));
+  await act(async () => userEvent.keyboard("{Tab}"));
+  expect(input.value).toBe("in:value grid in:");
+  await act(async () =>
+    page.getByRole("option", { name: "in:token", exact: false }).click()
+  );
+  expect(input.value).toBe("in:value grid in:token ");
   expect(checkbox("display")).not.toBeNull();
+  expect(document.activeElement).toBe(input);
+  await act(async () => userEvent.keyboard("in:"));
   await act(async () => userEvent.keyboard("{Escape}"));
-  expect(trigger.textContent).toBe("Custom (2)");
-  expect(document.activeElement).toBe(trigger);
-  await act(async () => scopeButton.click());
-  expect(checked()).toEqual(["Tokens", "Values"]);
-  await act(async () => scopeOption("Variables").click());
-  expect(trigger.textContent).toBe("Custom (3)");
-  await act(async () => scopeOption("All").click());
-  expect(checked()).toEqual(all);
+  expect(input.value).toBe("in:value grid in:token in:");
+  expect(page.getByRole("option").elements()).toHaveLength(0);
   await act(async () => userEvent.keyboard("{Escape}"));
-  expect(trigger.textContent).toBe("All");
-  expect((search.element() as HTMLInputElement).value).toBe("grid");
+  expect(input.value).toBe("in:all ");
+  expect($isStyleManagerOpen.get()).toBe(true);
 });
 
 test("search scopes distinguish variable definitions, references, properties and values", async () => {
@@ -1931,30 +1889,28 @@ test("search scopes distinguish variable definitions, references, properties and
   await act(async () => search.fill("accent"));
   expect(row("Global root").elements()).toHaveLength(1);
   expect(row("A").elements()).toHaveLength(1);
-  await toggleSearchScopes("All", "Variables");
-  expect(scopeButton.element().textContent).toBe("Variables");
+  await act(async () => search.fill("in:variable accent"));
   expect(row("Global root").elements()).toHaveLength(1);
   expect(row("A").elements()).toHaveLength(0);
-  await toggleSearchScopes("Values");
+  await act(async () => search.fill("in:variable,value accent"));
   expect(row("Global root").elements()).toHaveLength(1);
   expect(row("A").elements()).toHaveLength(1);
-  await toggleSearchScopes("Variables");
+  await act(async () => search.fill("in:value accent"));
   expect(row("Global root").elements()).toHaveLength(0);
   await act(async () => row("A").click());
-  expect((search.element() as HTMLInputElement).value).toBe("accent");
+  expect((search.element() as HTMLInputElement).value).toBe("in:value accent");
   expect(checkbox("color")).not.toBeNull();
   expect(checkbox("display")).toBeNull();
-  await act(async () => search.fill("grid"));
+  await act(async () => search.fill("in:value grid"));
   expect(checkbox("display")).not.toBeNull();
   expect(checkbox("color")).toBeNull();
-  await toggleSearchScopes("Values", "Properties");
+  await act(async () => search.fill("in:property grid"));
   expect(row("A").elements()).toHaveLength(0);
-  await act(async () => search.fill("display"));
+  await act(async () => search.fill("in:property display"));
   expect(row("A").elements()).toHaveLength(1);
   expect(checkbox("display")).not.toBeNull();
   expect(checkbox("color")).toBeNull();
-  await toggleSearchScopes("Properties", "Tokens");
-  await act(async () => search.fill("A"));
+  await act(async () => search.fill("in:token A"));
   expect(row("Global root").elements()).toHaveLength(0);
   expect(row("A").elements()).toHaveLength(1);
   expect(checkbox("color")).not.toBeNull();
@@ -1967,12 +1923,10 @@ test("local search shows matching paths and finds declarations on shared instanc
   const search = page.getByPlaceholder("Search...");
   const row = (name: string) =>
     sidebar.getByRole("button", { name, exact: true });
-  await act(async () => search.fill("a"));
-  await toggleSearchScopes("All", "Local styles");
+  await act(async () => search.fill("in:local-styles a"));
   expect(row("About").elements()).toHaveLength(1);
   expect(row("A").elements()).toHaveLength(0);
-  await toggleSearchScopes("All");
-  await act(async () => search.fill("--space"));
+  await act(async () => search.fill("in:all --space"));
   expect(row("Link").elements()).toHaveLength(3);
   expect(row("A").elements()).toHaveLength(0);
   await act(async () => row("Link").first().click());
@@ -2447,7 +2401,7 @@ test.each([1200, 414])(
       await act(async () => search.fill("--accent"));
       await act(async () => userEvent.keyboard("{Escape}"));
       expect($isStyleManagerOpen.get()).toBe(true);
-      expect((search.element() as HTMLInputElement).value).toBe("");
+      expect((search.element() as HTMLInputElement).value).toBe("in:all ");
       expect(document.activeElement).toBe(search.element());
       await act(async () => userEvent.keyboard("{Escape}"));
       expect($isStyleManagerOpen.get()).toBe(false);
@@ -3550,7 +3504,7 @@ test("a group draft stays visible through search and clears if the group disappe
   expect($isStyleManagerOpen.get()).toBe(true);
   expect(
     (page.getByPlaceholder("Search...").element() as HTMLInputElement).value
-  ).toBe("");
+  ).toBe("in:all ");
   await act(async () => userEvent.keyboard("{Escape}"));
   await expect.poll(() => $isStyleManagerOpen.get()).toBe(false);
 });

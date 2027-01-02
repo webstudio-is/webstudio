@@ -25,6 +25,10 @@ import {
   hasNestedHiddenStyleValue,
   stripHiddenFromStyleValue,
 } from "@webstudio-is/project-build/runtime";
+import {
+  matchQuery,
+  parseQuery,
+} from "@webstudio-is/design-system/query-input-utils";
 import type { StyleValueSourceColor } from "~/shared/style-object-model";
 import { getInstanceKey } from "~/shared/nano-states/instances";
 import { mapGroupBy } from "~/shared/shim";
@@ -352,6 +356,37 @@ export const allSearchScopes: ReadonlySet<StyleManagerSearchScope> = new Set(
   Object.keys(STYLE_MANAGER_SEARCH_SCOPES) as StyleManagerSearchScope[]
 );
 
+const searchFields = [
+  {
+    name: "in",
+    exclusive: "all",
+    values: ["all", ...allSearchScopes],
+    labels: {
+      all: STYLE_MANAGER_COPY.searchAll,
+      ...STYLE_MANAGER_SEARCH_SCOPES,
+    },
+  },
+];
+
+export const parseStyleManagerQuery = (value: string) => {
+  const query = parseQuery(value, searchFields, { boolean: true });
+  const values = new Set(query.filters.flatMap((filter) => filter.values));
+  const scopes = new Set(
+    [...allSearchScopes].filter((scope) => values.has(scope))
+  );
+  return { query, scopes: scopes.size ? scopes : allSearchScopes };
+};
+
+export const matchesStyleManagerQuery = (
+  query: ReturnType<typeof parseStyleManagerQuery>["query"],
+  scope: StyleManagerSearchScope | undefined,
+  text: string
+) =>
+  matchQuery(query, [text], {
+    text: (value) => value,
+    values: (_value, field) => (field === "in" && scope ? [scope] : []),
+  }).length > 0;
+
 // Search and deferred rows show the same stored layers as the value control.
 export const getDeclarationDisplay = (value: StyleValue) => {
   const hiddenChildren = hasNestedHiddenStyleValue(value);
@@ -368,13 +403,27 @@ export const createDeclarationSearchMatcher = (
 ) => {
   const filter = query.trim().toLowerCase();
   return ({ property, value }: ResolvedStyleManagerEntry) =>
-    (scopes.has(property.startsWith("--") ? "variables" : "properties") &&
+    (scopes.has(property.startsWith("--") ? "variable" : "property") &&
       property.toLowerCase().includes(filter)) ||
-    (scopes.has("values") &&
+    (scopes.has("value") &&
       toValue(getDeclarationDisplay(value).value)
         .toLowerCase()
         .includes(filter));
 };
+
+export const createBooleanDeclarationMatcher =
+  (query: ReturnType<typeof parseStyleManagerQuery>["query"]) =>
+  ({ property, value }: ResolvedStyleManagerEntry) =>
+    matchesStyleManagerQuery(
+      query,
+      property.startsWith("--") ? "variable" : "property",
+      property
+    ) ||
+    matchesStyleManagerQuery(
+      query,
+      "value",
+      toValue(getDeclarationDisplay(value).value)
+    );
 
 export const getDeclarationSections = ({
   entries,
@@ -386,6 +435,7 @@ export const getDeclarationSections = ({
   showAllEntries = false,
   collapsedGroups,
   collapsedSearchGroups,
+  matchEntry,
 }: {
   entries: ReturnType<typeof resolveStyleSourceEntries>;
   groups: readonly StyleManagerGroup[];
@@ -396,11 +446,12 @@ export const getDeclarationSections = ({
   showAllEntries?: boolean;
   collapsedGroups: ReadonlySet<string>;
   collapsedSearchGroups?: ReadonlySet<string>;
+  matchEntry?: (entry: ResolvedStyleManagerEntry) => boolean;
 }) => {
   const searching = query.trim().length > 0;
   const filtering = searching && !showAllEntries;
   const matches = filtering
-    ? createDeclarationSearchMatcher(query, scopes)
+    ? (matchEntry ?? createDeclarationSearchMatcher(query, scopes))
     : () => true;
   const ungrouped = new Map(entries);
   const order = new Set(ungroupedOrder);

@@ -48,7 +48,7 @@ import {
   PanelTabsTrigger,
   PanelTabsContent,
   ResettableLabel,
-  SearchField,
+  QueryInput,
   SectionTitle,
   SectionTitleButton,
   SectionTitleLabel,
@@ -70,7 +70,6 @@ import {
   useDrop,
 } from "@webstudio-is/design-system";
 import {
-  ChevronDownIcon,
   DragHandleIcon,
   EllipsesIcon,
   LockIcon,
@@ -160,13 +159,15 @@ import { BreakpointsContainer } from "~/builder/features/breakpoints/breakpoints
 import {
   CSS_VARIABLE_TYPE_LABELS,
   STYLE_MANAGER_COPY,
-  STYLE_MANAGER_SEARCH_SCOPES,
 } from "./style-manager-copy";
 import {
   allSearchScopes,
+  parseStyleManagerQuery,
   buildAvailableVariableOptions,
   comparePropertyNames,
+  createBooleanDeclarationMatcher,
   createDeclarationSearchMatcher,
+  matchesStyleManagerQuery,
   getSelectionState,
   getLocalStyleTree,
   isDeclaration,
@@ -818,6 +819,7 @@ const SourceDeclarations = ({
   rootEntries,
   searchQuery,
   searchScopes,
+  booleanQuery,
   showAllEntries,
   collapsedGroups,
   setCollapsedGroups,
@@ -837,6 +839,7 @@ const SourceDeclarations = ({
   rootEntries: ReturnType<typeof resolveStyleSourceEntries>;
   searchQuery: string;
   searchScopes: typeof allSearchScopes;
+  booleanQuery?: ReturnType<typeof parseStyleManagerQuery>["query"];
   showAllEntries: boolean;
   collapsedGroups: Set<string>;
   setCollapsedGroups: React.Dispatch<React.SetStateAction<Set<string>>>;
@@ -1147,6 +1150,9 @@ const SourceDeclarations = ({
     showAllEntries,
     collapsedGroups,
     collapsedSearchGroups,
+    matchEntry: booleanQuery
+      ? createBooleanDeclarationMatcher(booleanQuery)
+      : undefined,
   });
   const collapsedGroupIds = isSearching
     ? collapsedSearchGroups
@@ -2320,6 +2326,9 @@ const SourceDeclarations = ({
     </>
   );
 };
+
+const defaultQuery = "in:all ";
+
 const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   const [opener] = useState(() => document.activeElement);
   const canvasTarget = useRef<string[]>();
@@ -2367,21 +2376,20 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     ]
   );
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchScopes, setSearchScopes] = useState(allSearchScopes);
+  const [{ query, scopes: searchScopes }, setSearch] = useState(() =>
+    parseStyleManagerQuery(defaultQuery)
+  );
+  const searchQuery = query.text;
+  const booleanQuery = query.expression.some(({ symbol }) => symbol !== "x")
+    ? query
+    : undefined;
+  const canResetSearch =
+    query.value.trim() !== "" && query.value.trim() !== defaultQuery.trim();
   const searchAll = searchScopes.size === allSearchScopes.size;
-  const [firstScope] = searchScopes;
-  const scopeLabel = searchAll
-    ? STYLE_MANAGER_COPY.searchAll
-    : searchScopes.size > 1
-      ? STYLE_MANAGER_COPY.searchCustom(searchScopes.size)
-      : firstScope
-        ? STYLE_MANAGER_SEARCH_SCOPES[firstScope]
-        : STYLE_MANAGER_COPY.typeSelector.none;
-  const updateSearch = (value: string, scopes = searchScopes) => {
-    setSearchQuery(value);
-    setSearchScopes(scopes);
-    if (scopes !== searchScopes && value === searchQuery && !value.trim()) {
+  const updateSearch = (value: string) => {
+    const next = parseStyleManagerQuery(value);
+    setSearch(next);
+    if (!searchQuery && !next.query.text) {
       return;
     }
     declarationPane.current?.scrollTo({ top: 0 });
@@ -2548,9 +2556,10 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   const isSearching = normalizedQuery.length > 0;
   const searchDeclarations =
     isSearching &&
-    (searchScopes.has("properties") ||
-      searchScopes.has("variables") ||
-      searchScopes.has("values"));
+    (booleanQuery !== undefined ||
+      searchScopes.has("property") ||
+      searchScopes.has("variable") ||
+      searchScopes.has("value"));
   const searchableEntries = useMemo(() => {
     const entries = new Map<string, ReturnType<typeof resolveEntries>>();
     if (!searchDeclarations) {
@@ -2584,10 +2593,9 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     stylesIndex,
   ]);
   const declarationMatches = useMemo(() => {
-    const matches = createDeclarationSearchMatcher(
-      normalizedQuery,
-      searchScopes
-    );
+    const matches = booleanQuery
+      ? createBooleanDeclarationMatcher(booleanQuery)
+      : createDeclarationSearchMatcher(normalizedQuery, searchScopes);
     const ids = new Set<string>();
     for (const [id, entries] of searchableEntries) {
       for (const entry of entries.values()) {
@@ -2598,19 +2606,23 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       }
     }
     return ids;
-  }, [normalizedQuery, searchScopes, searchableEntries]);
+  }, [booleanQuery, normalizedQuery, searchScopes, searchableEntries]);
   const tokenNameMatches = useMemo(
     () =>
       new Set(
-        searchScopes.has("tokens") && isSearching
+        (booleanQuery !== undefined || searchScopes.has("token")) && isSearching
           ? allTokens.flatMap(({ id, name }) => {
               const label = searchAll ? tokenLabels.get(id)! : name;
-              return label.toLowerCase().includes(normalizedQuery) ? [id] : [];
+              const matches = booleanQuery
+                ? matchesStyleManagerQuery(booleanQuery, "token", label)
+                : label.toLowerCase().includes(normalizedQuery);
+              return matches ? [id] : [];
             })
           : []
       ),
     [
       allTokens,
+      booleanQuery,
       isSearching,
       normalizedQuery,
       searchAll,
@@ -2630,8 +2642,9 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   const collections = useMemo(() => {
     const matches = new Set(filteredTokens.map((token) => token.id));
     return settings.collections.flatMap((collection) => {
-      const matchName =
-        searchAll && collection.name.toLowerCase().includes(normalizedQuery);
+      const matchName = booleanQuery
+        ? matchesStyleManagerQuery(booleanQuery, undefined, collection.name)
+        : searchAll && collection.name.toLowerCase().includes(normalizedQuery);
       const tokens = collection.tokenIds.flatMap((id) => {
         const token = tokenById.get(id);
         return token && (!isSearching || matchName || matches.has(id))
@@ -2644,30 +2657,40 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     });
   }, [
     settings.collections,
+    booleanQuery,
     filteredTokens,
     isSearching,
     normalizedQuery,
     searchAll,
     tokenById,
   ]);
-  const rootNameMatches =
-    searchAll &&
-    STYLE_MANAGER_COPY.sections.globalRoot
-      .toLowerCase()
-      .includes(normalizedQuery);
+  const rootNameMatches = booleanQuery
+    ? matchesStyleManagerQuery(
+        booleanQuery,
+        undefined,
+        STYLE_MANAGER_COPY.sections.globalRoot
+      )
+    : searchAll &&
+      STYLE_MANAGER_COPY.sections.globalRoot
+        .toLowerCase()
+        .includes(normalizedQuery);
   const showGlobalRoot =
     !isSearching || rootNameMatches || declarationMatches.has(ROOT_INSTANCE_ID);
   const showAllTokens = !isSearching || filteredTokens.length > 0;
   const expandAllTokens =
     openCollectionIds.has(allTokensSection) || isSearching;
-  const searchLocalNames = searchScopes.has("localStyles");
+  const searchLocalNames =
+    booleanQuery !== undefined || searchScopes.has("local-styles");
   const { localNodes, localMatches } = useMemo(() => {
     const roots = localTree.roots;
     const localMatches = new Map<string, boolean>();
     const filter = (nodes: typeof roots): typeof roots =>
       nodes.flatMap((node) => {
         const nameMatches =
-          searchLocalNames && node.name.toLowerCase().includes(normalizedQuery);
+          searchLocalNames &&
+          (booleanQuery
+            ? matchesStyleManagerQuery(booleanQuery, "local-styles", node.name)
+            : node.name.toLowerCase().includes(normalizedQuery));
         const match = nameMatches || declarationMatches.has(node.key);
         if (match && node.sourceIds.length) {
           localMatches.set(node.key, nameMatches);
@@ -2680,6 +2703,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     return { localNodes: isSearching ? filter(roots) : roots, localMatches };
   }, [
     localTree.roots,
+    booleanQuery,
     normalizedQuery,
     isSearching,
     searchLocalNames,
@@ -2856,7 +2880,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       });
       const tokenId = mutation?.result.tokenIds[0];
       if (tokenId) {
-        updateSearch("");
+        updateSearch(defaultQuery);
         setCollectionOpen(sectionId, true);
         selectSource(tokenId);
         if (focusCreatedToken) {
@@ -2900,7 +2924,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
         setCollectionOpen(mutation.result.collectionId, true);
       }
       selectTab("tokens");
-      updateSearch("");
+      updateSearch(defaultQuery);
       setCollectionForm(undefined);
     } catch (error) {
       toast.error(
@@ -3348,6 +3372,10 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             searchInput.current?.focus();
+            searchInput.current?.setSelectionRange(
+              defaultQuery.length,
+              defaultQuery.length
+            );
           }}
           onInteractOutside={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => {
@@ -3370,8 +3398,8 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
               // Radix handles Escape before the search field receives it.
               event.preventDefault();
               event.stopPropagation();
-              if (searchQuery) {
-                updateSearch("");
+              if (canResetSearch) {
+                updateSearch(defaultQuery);
               } else {
                 $isStyleManagerOpen.set(false);
               }
@@ -3392,8 +3420,8 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
               setCollectionForm(undefined);
             } else if (draft) {
               setDraft(undefined);
-            } else if (searchQuery) {
-              updateSearch("");
+            } else if (canResetSearch) {
+              updateSearch(defaultQuery);
             } else {
               return;
             }
@@ -3467,61 +3495,13 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
             }}
           >
             <Box role="search" css={{ maxWidth: theme.spacing[29] }}>
-              <SearchField
+              <QueryInput
                 inputRef={searchInput}
-                value={searchQuery}
+                query={query}
                 placeholder={STYLE_MANAGER_COPY.searchPlaceholder}
                 aria-label={STYLE_MANAGER_COPY.searchPlaceholder}
-                onChange={(event) => updateSearch(event.target.value)}
-                onAbort={() => updateSearch("")}
-                prefix={
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        title={scopeLabel}
-                        suffix={<ChevronDownIcon aria-hidden="true" />}
-                        css={{
-                          display: "grid",
-                          gap: 0,
-                          height: theme.spacing[10],
-                          px: theme.spacing[1],
-                        }}
-                      >
-                        {scopeLabel}
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start">
-                      <DropdownMenuCheckboxItem
-                        checked={searchAll}
-                        onSelect={(event) => event.preventDefault()}
-                        onCheckedChange={(checked) =>
-                          updateSearch(
-                            searchQuery,
-                            checked ? allSearchScopes : new Set()
-                          )
-                        }
-                      >
-                        {STYLE_MANAGER_COPY.searchAll}
-                      </DropdownMenuCheckboxItem>
-                      <DropdownMenuSeparator />
-                      {Array.from(allSearchScopes, (scope) => (
-                        <DropdownMenuCheckboxItem
-                          key={scope}
-                          checked={searchScopes.has(scope)}
-                          onSelect={(event) => event.preventDefault()}
-                          onCheckedChange={(checked) =>
-                            updateSearch(
-                              searchQuery,
-                              updateMembership(searchScopes, [scope], checked)
-                            )
-                          }
-                        >
-                          {STYLE_MANAGER_SEARCH_SCOPES[scope]}
-                        </DropdownMenuCheckboxItem>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                }
+                onChange={updateSearch}
+                resetValue={defaultQuery}
               />
             </Box>
             <BreakpointsContainer showCanvasControls={false} />
@@ -3891,6 +3871,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                               rootEntries={rootEntries}
                               searchQuery={searchQuery}
                               searchScopes={searchScopes}
+                              booleanQuery={booleanQuery}
                               showAllEntries={showAllEntries}
                               collapsedGroups={collapsedGroups}
                               setCollapsedGroups={setCollapsedGroups}

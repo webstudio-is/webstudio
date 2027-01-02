@@ -5,7 +5,6 @@ export const STYLE_MANAGER_COPY = {
   panelTitle: "Style manager",
   searchPlaceholder: "Search...",
   searchAll: "All",
-  searchCustom: (count: number) => `Custom (${count})`,
   sections: {
     collections: "Collections",
     allTokens: "Tokens",
@@ -84,11 +83,11 @@ export const STYLE_MANAGER_COPY = {
 } as const;
 
 export const STYLE_MANAGER_SEARCH_SCOPES = {
-  tokens: STYLE_MANAGER_COPY.sections.allTokens,
-  localStyles: STYLE_MANAGER_COPY.sections.localStyles,
-  properties: STYLE_MANAGER_COPY.sections.properties,
-  variables: STYLE_MANAGER_COPY.sections.variables,
-  values: "Values",
+  token: STYLE_MANAGER_COPY.sections.allTokens,
+  "local-styles": STYLE_MANAGER_COPY.sections.localStyles,
+  property: STYLE_MANAGER_COPY.sections.properties,
+  variable: STYLE_MANAGER_COPY.sections.variables,
+  value: "Values",
 } as const;
 
 export type StyleManagerSearchScope = keyof typeof STYLE_MANAGER_SEARCH_SCOPES;
