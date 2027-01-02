@@ -4,16 +4,12 @@ import { useStore } from "@nanostores/react";
 import {
   type Instance,
   ROOT_INSTANCE_ID,
-  deriveModeAttributeName,
   getStyleDeclKey,
   getTagFromStyleId,
   descendantComponent,
   rootComponent,
-  resolveModeScopes,
-  getModeConditionKey,
   type Breakpoint,
   type StyleDecl,
-  type StyleManagerMode,
   type StyleSource,
   type StyleSourceSelection,
   createImageValueTransformer,
@@ -60,9 +56,7 @@ import {
   $registeredComponentMetas,
   $selectedBreakpoint,
   $selectedStyleState,
-  $styleManagerModes,
   $temporaryTagStyleId,
-  $validSelectedModeIds,
   assetBaseUrl,
 } from "~/shared/nano-states";
 import { $assets } from "~/shared/sync/data-stores";
@@ -476,7 +470,7 @@ const getEphemeralNonTagStyleSourceIds = (
     ) {
       continue;
     }
-    if (isKeyframesStyleDecl(styleDecl)) {
+    if (styleDecl.modes?.length || isKeyframesStyleDecl(styleDecl)) {
       continue;
     }
     if (
@@ -741,12 +735,10 @@ const $transformValue = computed($assets, (assets) =>
 );
 
 const getEphemeralProperty = (
-  styleDecl: Pick<StyleDecl, "styleSourceId" | "state" | "property" | "modes">
+  styleDecl: Pick<StyleDecl, "styleSourceId" | "state" | "property">
 ) => {
-  const { styleSourceId, state = "", property, modes } = styleDecl;
-  const modeSuffix =
-    modes !== undefined && modes.length > 0 ? `-m-${modes.join("_")}` : "";
-  return `--${styleSourceId}-${state}${modeSuffix}-${property}`;
+  const { styleSourceId, state = "", property } = styleDecl;
+  return `--${styleSourceId}-${state}-${property}`;
 };
 
 // wrap normal style value with var(--namespace, value) to support ephemeral styles updates
@@ -808,28 +800,12 @@ const computeDescendantSelectors = <
 
 /**
  * Convert StyleDecl to declaration params for sheet operations.
- * Returns `undefined` when a declaration references a deleted/invalid mode.
  */
-const toDeclarationParams = (
-  styleDecl: StyleDecl,
-  modes: readonly StyleManagerMode[] = $styleManagerModes.get()
-) => {
-  const resolved = resolveModeScopes(styleDecl.modes, modes);
-  if (resolved === undefined) {
-    return undefined;
-  }
-  return {
-    breakpoint: styleDecl.breakpointId,
-    selector: styleDecl.state ?? "",
-    ...(resolved.scopes.length > 0
-      ? {
-          scopes: resolved.scopes,
-          scopeOrder: resolved.scopeOrder,
-        }
-      : {}),
-    property: styleDecl.property,
-  };
-};
+const toDeclarationParams = (styleDecl: StyleDecl) => ({
+  breakpoint: styleDecl.breakpointId,
+  selector: styleDecl.state ?? "",
+  property: styleDecl.property,
+});
 
 const isKeyframesStyleDecl = (styleDecl: StyleDecl) =>
   isKeyframesProperty(styleDecl.property) ||
@@ -863,6 +839,7 @@ const computeStylesDiff = ({
   const stylesSet = new Set<StyleDecl>();
   for (const style of styles.values()) {
     if (
+      !style.modes?.length &&
       !isExplicitReducedMotionStyleDecl(style, pureReducedMotionBreakpointIds)
     ) {
       stylesSet.add(style);
@@ -1065,7 +1042,6 @@ export const subscribeStyles = () => {
       $simulatedBreakpoints,
       $transformValue,
       $tagEphemeralStyles,
-      $styleManagerModes,
     ],
     (...args) => args
   ).subscribe(
@@ -1076,7 +1052,6 @@ export const subscribeStyles = () => {
       mediaRules,
       transformValue,
       ephemeralStyles,
-      modes,
     ]) => {
       tagStyleSheet.clear();
       tagExplicitReducedMotionSheet.clear();
@@ -1102,11 +1077,7 @@ export const subscribeStyles = () => {
         if (tag === undefined) {
           continue;
         }
-        if (isKeyframesStyleDecl(styleDecl)) {
-          continue;
-        }
-        const declParams = toDeclarationParams(styleDecl, modes);
-        if (declParams === undefined) {
+        if (styleDecl.modes?.length || isKeyframesStyleDecl(styleDecl)) {
           continue;
         }
         const targetSheet = isExplicitReducedMotionStyleDecl(
@@ -1116,7 +1087,7 @@ export const subscribeStyles = () => {
           ? tagExplicitReducedMotionSheet
           : tagStyleSheet;
         targetSheet.addNestingRule(tag).setDeclaration({
-          ...declParams,
+          ...toDeclarationParams(styleDecl),
           value: styleDecl.value,
         });
       }
@@ -1261,21 +1232,18 @@ export const subscribeStyles = () => {
             styleDecl,
             pureReducedMotionBreakpointIds
           ) === false ||
+          styleDecl.modes?.length ||
           isKeyframesStyleDecl(styleDecl) ||
           resolveTagFromStyleSourceId(styleDecl.styleSourceId, styleSources) !==
             undefined
         ) {
           continue;
         }
-        const declParams = toDeclarationParams(styleDecl);
-        if (declParams === undefined) {
-          continue;
-        }
         const rule = userExplicitReducedMotionSheet.addMixinRule(
           styleDecl.styleSourceId
         );
         rule.setDeclaration({
-          ...declParams,
+          ...toDeclarationParams(styleDecl),
           value: toVarValue(styleDecl, transformValue),
         });
       }
@@ -1321,105 +1289,44 @@ export const subscribeStyles = () => {
   // add/delete declarations in mixins
   let prevStylesSet = new Set<StyleDecl>();
   let prevTransformValue: undefined | TransformValue;
-  let prevModes: readonly StyleManagerMode[] = $styleManagerModes.get();
   // track value transformer to properly serialize var() fallback as unparsed
   // before it was managed css engine but here toValue is invoked by styles renderer directly
   const unsubscribeStyles = computed(
-    [
-      $styles,
-      $transformValue,
-      $pureReducedMotionBreakpointIds,
-      $styleManagerModes,
-    ],
-    (styles, transformValue, pureReducedMotionBreakpointIds, modes) =>
-      [styles, transformValue, pureReducedMotionBreakpointIds, modes] as const
-  ).subscribe(
-    ([styles, transformValue, pureReducedMotionBreakpointIds, modes]) => {
-      const modesChanged = prevModes !== modes;
-      const { addedStyles, deletedStyles, nextPrevStylesSet } =
-        computeStylesDiff({
-          styles,
-          transformValue,
-          prevStylesSet,
-          pureReducedMotionBreakpointIds,
-          prevTransformValue: modesChanged ? undefined : prevTransformValue,
-        });
-      const oldModes = prevModes;
-      prevTransformValue = transformValue;
-      prevStylesSet = nextPrevStylesSet;
-      prevModes = modes;
-      const getUserRule = (styleDecl: StyleDecl) => {
-        if (
-          $styleSources.get().get(styleDecl.styleSourceId)?.type === "tag" ||
-          isKeyframesStyleDecl(styleDecl)
-        ) {
-          return;
-        }
-        return userSheet.addMixinRule(styleDecl.styleSourceId);
-      };
-      // When modes changed (rename/reorder/delete), clear previous scoped keys first.
-      if (modesChanged) {
-        for (const styleDecl of styles.values()) {
-          if (styleDecl.modes && styleDecl.modes.length > 0) {
-            const oldParams = toDeclarationParams(styleDecl, oldModes);
-            if (oldParams !== undefined) {
-              getUserRule(styleDecl)?.deleteDeclaration(oldParams);
-            }
-          }
-        }
+    [$styles, $transformValue, $pureReducedMotionBreakpointIds],
+    (styles, transformValue, pureReducedMotionBreakpointIds) =>
+      [styles, transformValue, pureReducedMotionBreakpointIds] as const
+  ).subscribe(([styles, transformValue, pureReducedMotionBreakpointIds]) => {
+    const { addedStyles, deletedStyles, nextPrevStylesSet } = computeStylesDiff(
+      {
+        styles,
+        transformValue,
+        prevStylesSet,
+        pureReducedMotionBreakpointIds,
+        prevTransformValue,
       }
-      // delete before adding declarations by the same key
-      for (const styleDecl of deletedStyles) {
-        const oldParams = toDeclarationParams(styleDecl, oldModes);
-        if (oldParams !== undefined) {
-          getUserRule(styleDecl)?.deleteDeclaration(oldParams);
-        }
+    );
+    prevTransformValue = transformValue;
+    prevStylesSet = nextPrevStylesSet;
+    const getUserRule = (styleDecl: StyleDecl) => {
+      if (
+        $styleSources.get().get(styleDecl.styleSourceId)?.type === "tag" ||
+        isKeyframesStyleDecl(styleDecl)
+      ) {
+        return;
       }
-      for (const styleDecl of addedStyles) {
-        const nextParams = toDeclarationParams(styleDecl, modes);
-        if (nextParams !== undefined) {
-          getUserRule(styleDecl)?.setDeclaration({
-            ...nextParams,
-            value: toVarValue(styleDecl, transformValue),
-          });
-        }
-      }
-      renderUserSheetInTheNextFrame();
+      return userSheet.addMixinRule(styleDecl.styleSourceId);
+    };
+    // delete before adding declarations by the same key
+    for (const styleDecl of deletedStyles) {
+      getUserRule(styleDecl)?.deleteDeclaration(toDeclarationParams(styleDecl));
     }
-  );
-
-  // Sync active editing modes onto canvas <html> attributes so real CSS @scope
-  // cascade (including nested section overrides) renders live on the canvas.
-  const appliedCanvasModeAttrs = new Set<string>();
-  const unsubscribeCanvasModes = computed(
-    [$validSelectedModeIds, $styleManagerModes],
-    (selectedModeIds, modes) => [selectedModeIds, modes] as const
-  ).subscribe(([selectedModeIds, modes]) => {
-    if (typeof document === "undefined") {
-      return;
+    for (const styleDecl of addedStyles) {
+      getUserRule(styleDecl)?.setDeclaration({
+        ...toDeclarationParams(styleDecl),
+        value: toVarValue(styleDecl, transformValue),
+      });
     }
-    const modeById = new Map(modes.map((mode) => [mode.id, mode]));
-    const nextAttrs = new Map<string, string>();
-    for (const modeId of selectedModeIds) {
-      const mode = modeById.get(modeId);
-      if (mode === undefined) {
-        continue;
-      }
-      const attr = deriveModeAttributeName(mode.name);
-      if (attr !== undefined) {
-        nextAttrs.set(attr, mode.value);
-      }
-    }
-    for (const attr of Array.from(appliedCanvasModeAttrs)) {
-      if (nextAttrs.has(attr) === false) {
-        document.documentElement.removeAttribute(attr);
-        appliedCanvasModeAttrs.delete(attr);
-      }
-    }
-    for (const [attr, value] of nextAttrs) {
-      document.documentElement.setAttribute(attr, value);
-      appliedCanvasModeAttrs.add(attr);
-    }
+    renderUserSheetInTheNextFrame();
   });
 
   // keep userSheet @keyframes in sync with persisted and ephemeral styles
@@ -1539,13 +1446,6 @@ export const subscribeStyles = () => {
     activeStylesSubscriptions = Math.max(0, activeStylesSubscriptions - 1);
     unsubscribeBreakpoints();
     unsubscribeStyles();
-    unsubscribeCanvasModes();
-    if (typeof document !== "undefined") {
-      for (const attr of Array.from(appliedCanvasModeAttrs)) {
-        document.documentElement.removeAttribute(attr);
-      }
-      appliedCanvasModeAttrs.clear();
-    }
     unsubscribeUserKeyframes();
     unsubscribeStyleSourceSelections();
     unsubscribeTagStyles();
@@ -1840,7 +1740,7 @@ const renderStateStyles = ({
   }
   const selector = getInstanceSelector(instanceId);
   for (const styleDecl of styles) {
-    if (isKeyframesStyleDecl(styleDecl)) {
+    if (styleDecl.modes?.length || isKeyframesStyleDecl(styleDecl)) {
       continue;
     }
     const tag = getTagFromStyleId(styleDecl.styleSourceId);
@@ -1859,14 +1759,11 @@ const renderStateStyles = ({
       : isExplicitReducedMotion && explicitReducedMotionSheet !== undefined
         ? explicitReducedMotionSheet
         : sheet;
-    const params = toDeclarationParams(styleDecl);
-    if (params === undefined) {
-      continue;
-    }
     const rule = targetSheet.addNestingRule(previewSelector);
     rule.setDeclaration({
-      ...params,
+      breakpoint: styleDecl.breakpointId,
       selector: "",
+      property: styleDecl.property,
       value: toStyleValue(styleDecl, transformValue),
     });
   }
@@ -1991,7 +1888,7 @@ let activeStateStylesSubscriptions = 0;
 const subscribeStateStyles = () => {
   activeStateStylesSubscriptions += 1;
   const unsubscribeState = computed(
-    [$instanceStyles, $selectedBreakpoint, $styleManagerModes],
+    [$instanceStyles, $selectedBreakpoint],
     (...args) => args
   ).subscribe(([instanceStyles, selectedBreakpoint]) => {
     renderCurrentStateStyles(
@@ -2074,13 +1971,10 @@ const applyStateSheetTarget = (
   styleDecl: StyleDecl,
   updatedStateSheets: Set<StyleSheetRegular>
 ) => {
-  const params = toDeclarationParams(styleDecl);
-  if (params === undefined) {
-    return;
-  }
   target.sheet.addNestingRule(target.previewSelector).setDeclaration({
-    ...params,
+    breakpoint: styleDecl.breakpointId,
     selector: "",
+    property: styleDecl.property,
     value: target.value,
   });
   updatedStateSheets.add(target.sheet);
@@ -2089,7 +1983,7 @@ const applyStateSheetTarget = (
 const findPersistedUserStyleDecl = (
   target: Pick<
     StyleDecl,
-    "styleSourceId" | "breakpointId" | "state" | "property" | "modes"
+    "styleSourceId" | "breakpointId" | "state" | "property"
   >,
   styles: ReadonlyMap<string, StyleDecl>,
   styleSources: ReadonlyMap<string, StyleSource>,
@@ -2113,8 +2007,7 @@ const findPersistedUserStyleDecl = (
       styleDecl.styleSourceId === target.styleSourceId &&
       styleDecl.breakpointId === target.breakpointId &&
       (styleDecl.state ?? "") === targetState &&
-      getModeConditionKey(styleDecl.modes) ===
-        getModeConditionKey(target.modes) &&
+      !styleDecl.modes?.length &&
       isNonKeyframesStyleDecl(styleDecl) &&
       hyphenateProperty(styleDecl.property) === targetProperty
     ) {
@@ -2162,18 +2055,12 @@ const cleanupUserSheetDeclaration = (
   );
   const mixinRule = userSheet.addMixinRule(styleDecl.styleSourceId);
   if (persisted !== undefined) {
-    const persistedParams = toDeclarationParams(persisted);
-    if (persistedParams !== undefined) {
-      mixinRule.setDeclaration({
-        ...persistedParams,
-        value: toVarValue(persisted, transformValue),
-      });
-    }
+    mixinRule.setDeclaration({
+      ...toDeclarationParams(persisted),
+      value: toVarValue(persisted, transformValue),
+    });
   } else {
-    const declParams = toDeclarationParams(styleDecl);
-    if (declParams !== undefined) {
-      mixinRule.deleteDeclaration(declParams);
-    }
+    mixinRule.deleteDeclaration(toDeclarationParams(styleDecl));
   }
 };
 
@@ -2313,18 +2200,15 @@ const applyEphemeralStyles = (ephemeralStyles?: readonly StyleDecl[]) => {
       );
       let userSheetApplied = false;
       if (canRenderUserSheet && !isTagStyle && !isExplicitReducedMotion) {
-        const declParams = toDeclarationParams(styleDecl);
-        if (declParams !== undefined) {
-          const rule = userSheet.addNestingRule(selector);
-          const mixinRule = userSheet.addMixinRule(styleDecl.styleSourceId);
-          mixinRule.setDeclaration({
-            ...declParams,
-            value,
-          });
-          rule.addMixin(styleDecl.styleSourceId);
-          userSheetApplied = true;
-          userSheetUpdated = true;
-        }
+        const rule = userSheet.addNestingRule(selector);
+        const mixinRule = userSheet.addMixinRule(styleDecl.styleSourceId);
+        mixinRule.setDeclaration({
+          ...toDeclarationParams(styleDecl),
+          value,
+        });
+        rule.addMixin(styleDecl.styleSourceId);
+        userSheetApplied = true;
+        userSheetUpdated = true;
       }
 
       // When editing state styles (e.g., :hover), also render var() in state sheets

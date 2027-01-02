@@ -2179,14 +2179,12 @@ type StyleDeclarationDeleteInput = {
 
 export const updateStyleDeclarations = projectMutationInput<
   AuthProjectParams & {
-    modeIds?: string[];
     updates: StyleDeclarationUpdateInput[];
   }
 >("update-styles");
 
 export const deleteStyleDeclarations = projectMutationInput<
   AuthProjectParams & {
-    modeIds?: string[];
     deletions: StyleDeclarationDeleteInput[];
   }
 >("delete-styles");
@@ -2317,14 +2315,6 @@ export const updateVariableGroup = runtimeProjectMutation(
 export const deleteVariableGroup = runtimeProjectMutation(
   "delete-variable-group"
 );
-
-export const createStyleMode = runtimeProjectMutation("create-style-mode");
-
-export const updateStyleMode = runtimeProjectMutation("update-style-mode");
-
-export const deleteStyleMode = runtimeProjectMutation("delete-style-mode");
-
-export const setSiteModes = runtimeProjectMutation("set-site-modes");
 
 export const setStyleManagerDeclaration = runtimeProjectMutation(
   "set-style-manager-declaration"

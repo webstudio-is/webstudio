@@ -34,7 +34,121 @@ const applyMutation = <T extends Record<string, unknown>>(
 });
 
 describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
-  test("preserves existing mode-specific values on skip, even when base values match", async () => {
+  test("rejects orphaned draft overrides instead of exporting them as base values", () => {
+    const state = createStyleManagerTestState();
+    const decl = {
+      styleSourceId: "token-btn",
+      property: "display" as const,
+      breakpointId: "base",
+      modes: ["missing"],
+      value: { type: "keyword" as const, value: "none" },
+    };
+    state.styles!.set(getStyleDeclKey(decl), decl);
+    expect(() =>
+      executeBuilderRuntimeOperation({
+        id: "styleManager.exportDtcg",
+        state,
+        input: {},
+      })
+    ).toThrow(expect.objectContaining({ code: "NOT_FOUND" }));
+  });
+
+  test("keeps earlier draft values distinct on edit and imports the selected value once", async () => {
+    const context = createTestContext();
+    let state = createStyleManagerTestState();
+    const mode = { id: "dark", name: "theme", value: "dark" };
+    state.styleManager = {
+      collections: [],
+      groups: [],
+      modes: [mode],
+      siteModeIds: [mode.id],
+    };
+    const setGap = async (value: string) =>
+      applyMutation(
+        state,
+        await executeBuilderRuntimeOperation({
+          id: "styleManager.setDeclaration",
+          context,
+          state,
+          input: {
+            styleSourceId: ROOT_INSTANCE_ID,
+            property: "--gap",
+            value,
+            type: "number",
+            dtcg: { description: "Gap" },
+          },
+        })
+      ).state;
+    state = await setGap("0");
+    const override = {
+      styleSourceId:
+        state.styleSourceSelections!.get(ROOT_INSTANCE_ID)!.values[0],
+      property: "--gap" as const,
+      breakpointId: "base",
+      modes: [mode.id],
+      value: { type: "unparsed" as const, value: "2" },
+    };
+    state = {
+      ...state,
+      styles: new Map(state.styles).set(getStyleDeclKey(override), override),
+    };
+    state = await setGap("1");
+    state = applyMutation(
+      state,
+      await executeBuilderRuntimeOperation({
+        id: "styleManager.createCollection",
+        context,
+        state,
+        input: { name: "Core" },
+      })
+    ).state;
+    expect(state.styleManager).toMatchObject({
+      modes: [mode],
+      siteModeIds: [mode.id],
+    });
+    expect(state.styles!.get(getStyleDeclKey(override))).toEqual(override);
+    const { document } = await executeBuilderRuntimeOperation<{
+      document: unknown;
+    }>({
+      id: "styleManager.exportDtcg",
+      state,
+      context,
+      input: { format: "format" },
+    });
+    expect(inspectDtcgDocument(document)).toMatchObject({
+      kind: "format",
+      modifiers: [
+        { name: "theme", contexts: ["dark"], defaultContext: "dark" },
+      ],
+    });
+    state = createStyleManagerTestState();
+    for (let i = 0; i < 2; i++) {
+      const imported = applyMutation(
+        state,
+        await executeBuilderRuntimeOperation({
+          id: "styleManager.importDtcg",
+          state,
+          context,
+          input: { document },
+        })
+      );
+      expect(imported.result.counts).toMatchObject({
+        importedVariables: 1,
+        conflicts: 0,
+      });
+      state = imported.state;
+      expect([...state.styles!.values()]).toMatchObject([
+        {
+          property: "--gap",
+          value: { value: 2 },
+          type: "number",
+          dtcg: { description: "Gap" },
+        },
+      ]);
+    }
+  });
+
+  test("resolves the declared context and preserves its value on repeated imports with skip", async () => {
     let state = createStyleManagerTestState();
     const context = createTestContext();
     const resolver = (value: number) => ({
@@ -42,6 +156,7 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
       sets: { base: { sources: [{ gap: { $type: "number", $value: 1 } }] } },
       modifiers: {
         theme: {
+          default: "dark",
           contexts: { dark: [{ gap: { $type: "number", $value: value } }] },
         },
       },
@@ -58,10 +173,66 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
         })
       ).state;
     }
-    const dark = Array.from(state.styles!.values()).find(
-      (decl) => decl.modes?.length
+    expect(
+      Array.from(state.styles!.values(), (decl) => toValue(decl.value))
+    ).toEqual(["2"]);
+  });
+
+  test("resolves portable overrides and equal-specificity draft values in definition order", async () => {
+    const state = createStyleManagerTestState();
+    const theme = { name: "theme", value: "dark" };
+    const density = { name: "density", value: "compact" };
+    const document = {
+      version: "2025.10",
+      sets: { base: { sources: [{}] } },
+      modifiers: {
+        theme: {
+          default: "dark",
+          contexts: {
+            dark: [
+              {
+                gap: { $type: "dimension", $value: { value: 10, unit: "px" } },
+              },
+            ],
+          },
+        },
+      },
+      resolutionOrder: [{ $ref: "#/sets/base" }, { $ref: "#/modifiers/theme" }],
+      $extensions: {
+        [WEBSTUDIO_DTCG_EXTENSION_KEY]: {
+          version: WEBSTUDIO_DTCG_EXTENSION_VERSION,
+          modes: [theme, density],
+          siteModes: [theme, density],
+          nonPortableVariables: [
+            { property: "--gap", cssValue: "calc(1rem + 1px)" },
+          ],
+          tokens: [
+            {
+              name: "test",
+              declarations: [
+                { property: "display", cssValue: "grid", modes: [density] },
+                { property: "display", cssValue: "flex", modes: [theme] },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    const result = applyMutation(
+      state,
+      await executeBuilderRuntimeOperation({
+        id: "styleManager.importDtcg",
+        state,
+        context: createTestContext(),
+        input: { document },
+      })
     );
-    expect(toValue(dark!.value)).toBe("2");
+    expect(result.result.counts).toMatchObject({ importedVariables: 1 });
+    expect(
+      Array.from(result.state.styles!.values(), (decl) =>
+        toValue(decl.value)
+      ).sort()
+    ).toEqual(["10px", "grid"]);
   });
 
   test("imports a fixed context without recreating extension modes and preserves token locks", async () => {
@@ -102,7 +273,7 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
         id: "styleManager.importDtcg",
         state,
         context,
-        input: { document, importModes: false, contexts: { theme: "dark" } },
+        input: { document, contexts: { theme: "dark" } },
       })
     ).state;
     expect.soft(next.styleManager?.modes ?? []).toEqual([]);
@@ -146,30 +317,9 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
     });
   });
 
-  test("exports and reimports Resolver 2025.10 with independent modes, collections, mixed property groups, calc(), var() fallbacks, ordinary token CSS, and third-party extensions without loss", async () => {
+  test("exports and reimports Resolver 2025.10 with breakpoint and state overrides, collections, mixed property groups, calc(), var() fallbacks, ordinary token CSS, and third-party extensions without loss", async () => {
     const context = createTestContext();
     let state = createStyleManagerTestState();
-
-    const dark = applyMutation(
-      state,
-      await executeBuilderRuntimeOperation({
-        id: "styleManager.createMode",
-        state,
-        input: { name: "theme", value: "dark" },
-        context,
-      })
-    );
-    state = dark.state;
-    const compact = applyMutation(
-      state,
-      await executeBuilderRuntimeOperation({
-        id: "styleManager.createMode",
-        state,
-        input: { name: "density", value: "compact" },
-        context,
-      })
-    );
-    state = compact.state;
 
     // Clear inferred color variable (no manual type set -> no warning expected)
     state = applyMutation(
@@ -187,22 +337,6 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
             deprecated: false,
             extensions: { "com.example.tool": { locked: true } },
           },
-        },
-        context,
-      })
-    ).state;
-
-    // Dark override on --brand
-    state = applyMutation(
-      state,
-      await executeBuilderRuntimeOperation({
-        id: "styleManager.setDeclaration",
-        state,
-        input: {
-          styleSourceId: ROOT_INSTANCE_ID,
-          property: "--brand",
-          value: "#60a5fa",
-          modeIds: [dark.result.modeId],
         },
         context,
       })
@@ -261,7 +395,8 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
           styleSourceId: "token-btn",
           property: "padding-top",
           value: "4px",
-          modeIds: [compact.result.modeId],
+          breakpoint: "mobile",
+          state: ":hover",
         },
         context,
       })
@@ -329,7 +464,7 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
     const exported = (await executeBuilderRuntimeOperation({
       id: "styleManager.exportDtcg",
       state,
-      input: { scope: "project", format: "auto" },
+      input: { scope: "project", format: "resolver" },
       context,
     })) as {
       format: "format" | "resolver";
@@ -404,7 +539,7 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
       await executeBuilderRuntimeOperation({
         id: "styleManager.importDtcg",
         state: cleanState,
-        input: { document: exported.document, importModes: true },
+        input: { document: exported.document },
         context: createTestContext(),
       })
     );
@@ -418,18 +553,6 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
         property: "--brand",
       })
     );
-    expect
-      .soft(
-        nextState.styles?.has(
-          getStyleDeclKey({
-            styleSourceId: nextRootId,
-            breakpointId: "base",
-            property: "--brand",
-            modes: [nextState.styleManager!.modes[0].id],
-          })
-        )
-      )
-      .toBe(true);
     expect(brandDecl?.dtcg?.description).toBe("Primary brand color");
     expect(brandDecl?.dtcg?.extensions).toEqual({
       "com.example.tool": { locked: true },
@@ -469,6 +592,16 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
       ["paddingTop", "4px"],
       ["--gap", "4px"],
     ]);
+    expect(
+      nextState.styles!.get(
+        getStyleDeclKey({
+          styleSourceId: button!.id,
+          breakpointId: "mobile",
+          state: ":hover",
+          property: "paddingTop",
+        })
+      )
+    ).toBeDefined();
     expect(nextState.styleManager?.groups).toMatchObject([
       {
         name: "Palette",
@@ -481,9 +614,6 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
         properties: buttonProperties,
       },
     ]);
-    expect(
-      nextState.styleManager?.modes.map((m) => `${m.name}=${m.value}`)
-    ).toEqual(["theme=dark", "density=compact"]);
   });
 
   test("preserves values with absent or unsupported $type leaving Webstudio type unset, and enforces explicit contexts for Resolver modifiers without defaults", async () => {
@@ -542,7 +672,7 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
     expect(unknownTypeDecl?.type).toBeUndefined();
     expect(toValue(unknownTypeDecl!.value)).toBe("special-val");
 
-    // Resolver without default must reject when importModes=false and contexts omitted
+    // Resolver without default must reject when contexts are omitted
     const resolverNoDefault = {
       version: "2025.10",
       sets: {
@@ -571,7 +701,7 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
       executeBuilderRuntimeOperation({
         id: "styleManager.importDtcg",
         state,
-        input: { document: resolverNoDefault, importModes: false },
+        input: { document: resolverNoDefault },
         context,
       })
     ).toThrow(/has no default and requires an explicit context/i);

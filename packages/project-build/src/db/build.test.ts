@@ -124,8 +124,6 @@ describe("loadBuildById (msw)", () => {
     expect(build.styleManager).toEqual({
       collections: [],
       groups: [],
-      modes: [],
-      siteModeIds: [],
     });
   });
 

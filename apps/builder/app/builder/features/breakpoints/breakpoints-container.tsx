@@ -79,7 +79,7 @@ export const BreakpointsContainer = ({
         {selectedBreakpoint && (
           <BreakpointsMenu
             triggerRef={menuTrigger}
-            showElementScope={showCanvasControls}
+            showCanvasControls={showCanvasControls}
             breakpoints={breakpoints}
             selectedBreakpoint={selectedBreakpoint}
             open={breakpointsMenuView === "initial"}

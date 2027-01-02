@@ -3733,10 +3733,6 @@ describe("builder runtime registry", () => {
       ["styleManager.createVariableGroup", {}],
       ["styleManager.updateVariableGroup", {}],
       ["styleManager.deleteVariableGroup", {}],
-      ["styleManager.createMode", {}],
-      ["styleManager.updateMode", {}],
-      ["styleManager.deleteMode", {}],
-      ["styleManager.setSiteModes", {}],
       ["styleManager.setDeclaration", {}],
       ["styleManager.deleteDeclarations", {}],
       ["styleManager.setVariableType", {}],
@@ -4091,7 +4087,7 @@ describe("builder runtime registry", () => {
       ],
       ["assets.delete", { assetIdsOrPrefixes: ["asset"] }],
       ["assets.replace", { fromAssetId: "asset", toAssetId: "next" }],
-      ["styleManager.createMode", { name: "theme", value: "dark" }],
+      ["styleManager.createCollection", { name: "Core" }],
       [
         "contentBlocks.migrateTemplateReferences",
         {

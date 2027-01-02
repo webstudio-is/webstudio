@@ -166,7 +166,6 @@ const declaration = looseObject({
   value: styleValue,
   breakpoint: id,
   state: z.string().optional(),
-  modes: stringArray.optional(),
   type: cssVariableType.optional(),
   source: z.enum(["local", "token", "tag"]),
 });
@@ -825,19 +824,6 @@ export const runtimeOutputSchemas = {
         variables: stringArray,
       })
     ),
-    modes: z.array(
-      looseObject({
-        id: id,
-        name: z.string(),
-        value: z.string(),
-        attribute: z.string(),
-        order: z.number().int().nonnegative(),
-        singleDeclarationCount: z.number().int().nonnegative(),
-        combinedDeclarationCount: z.number().int().nonnegative(),
-        isSiteDefault: z.boolean(),
-      })
-    ),
-    siteModeIds: stringArray,
   }),
   "styleManager.createCollection": looseObject({
     collectionId: id,
@@ -879,47 +865,11 @@ export const runtimeOutputSchemas = {
   "styleManager.deleteVariableGroup": looseObject({
     groupId: id,
   }),
-  "styleManager.createMode": looseObject({
-    modeId: id,
-    mode: looseObject({
-      id: id,
-      name: z.string(),
-      value: z.string(),
-    }),
-    attribute: z.string(),
-  }),
-  "styleManager.updateMode": looseObject({
-    modeId: id,
-    mode: looseObject({
-      id: id,
-      name: z.string(),
-      value: z.string(),
-    }),
-    attribute: z.string(),
-    rewrittenPropCount: z.number().int().nonnegative(),
-    unrewrittenReferences: z.array(
-      looseObject({
-        location: z.enum(["customCode", "prop", "dataSource"]),
-        id: z.string(),
-        detail: z.string(),
-      })
-    ),
-  }),
-  "styleManager.deleteMode": looseObject({
-    modeId: id,
-    removedDeclarationCount: z.number().int().nonnegative(),
-    singleDeclarationCount: z.number().int().nonnegative(),
-    combinedDeclarationCount: z.number().int().nonnegative(),
-  }),
-  "styleManager.setSiteModes": looseObject({
-    siteModeIds: stringArray,
-  }),
   "styleManager.setDeclaration": looseObject({
     styleKey: z.string(),
     styleSourceId: id,
     breakpointId: id,
     property: z.string(),
-    modes: stringArray,
     type: z.string().nullable(),
   }),
   "styleManager.deleteDeclarations": looseObject({
@@ -947,7 +897,6 @@ export const runtimeOutputSchemas = {
     counts: looseObject({
       portableTokens: z.number().int().nonnegative(),
       nonPortableVariables: z.number().int().nonnegative(),
-      exportedModes: z.number().int().nonnegative(),
       exportedCollections: z.number().int().nonnegative(),
       exportedWebstudioTokens: z.number().int().nonnegative(),
     }),
@@ -957,7 +906,6 @@ export const runtimeOutputSchemas = {
     counts: looseObject({
       importedVariables: z.number().int().nonnegative(),
       importedTokens: z.number().int().nonnegative(),
-      createdModes: z.number().int().nonnegative(),
       skipped: z.number().int().nonnegative(),
       conflicts: z.number().int().nonnegative(),
     }),

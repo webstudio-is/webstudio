@@ -27,7 +27,6 @@ import {
   $detectedFontsWeights,
   $builderMode,
   $selectedBreakpointId,
-  $selectedModeIds,
   $textEditingInstanceSelector,
   $textEditorContextMenu,
   $textEditorContextMenuCommand,
@@ -417,7 +416,6 @@ export const createObjectPool = () => {
     new NanostoresSyncObject("memoryProps", $memoryProps),
     new NanostoresSyncObject("detectedFontsWeights", $detectedFontsWeights),
     new NanostoresSyncObject("selectedBreakpointId", $selectedBreakpointId),
-    new NanostoresSyncObject("selectedModeIds", $selectedModeIds),
     new NanostoresSyncObject(
       "textEditingInstanceSelector",
       $textEditingInstanceSelector

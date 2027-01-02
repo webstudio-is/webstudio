@@ -3,8 +3,6 @@ import { enableMapSet } from "immer";
 import { describe, expect, test } from "vitest";
 import { registerContainers, serverSyncStore } from "~/shared/sync/sync-stores";
 import {
-  $selectedModeIds,
-  clearSelectedModes,
   $selectedBreakpointId,
   $selectedStyleState,
   $selectedStyleSources,
@@ -12,7 +10,6 @@ import {
 import { createDefaultPages } from "@webstudio-is/project-build";
 import { $breakpoints, $pages } from "~/shared/sync/data-stores";
 import {
-  $styleManager,
   $assets,
   $dataSources,
   $instances,
@@ -179,44 +176,6 @@ describe("use-style-data", () => {
     deleteProperty("color");
 
     expect($styles.get().size).toBe(0);
-  });
-
-  test("the first local style is scoped in preview and on save and undoes with its source", () => {
-    setupBaseStores();
-    $styleSources.set(new Map());
-    $styleSourceSelections.set(new Map());
-    $selectedStyleSources.set(new Map());
-    $styles.set(new Map());
-    const previous = $styleManager.get();
-    $styleManager.set({
-      modes: [{ id: "dark", name: "theme", value: "dark" }],
-      collections: [],
-      groups: [],
-      siteModeIds: [],
-    });
-    $selectedModeIds.set(["dark"]);
-    const batch = createBatchUpdate();
-    batch.setProperty("color")({ type: "keyword", value: "white" });
-    batch.publish({ isEphemeral: true });
-    expect($ephemeralStyles.get()[0]?.modes).toEqual(["dark"]);
-    batch.setProperty("color")({ type: "keyword", value: "white" });
-    batch.publish();
-    clearSelectedModes();
-    $styleManager.set(previous);
-    const [styleSourceId] = $styleSourceSelections.get().get("body")!.values;
-    const key = {
-      styleSourceId,
-      breakpointId: "base",
-      property: "color",
-    } as const;
-    expect($styles.get().has(getStyleDeclKey(key))).toBe(false);
-    expect(
-      $styles.get().get(getStyleDeclKey({ ...key, modes: ["dark"] }))?.value
-    ).toEqual({ type: "keyword", value: "white" });
-    serverSyncStore.undo();
-    expect($styles.get().size).toBe(0);
-    expect($styleSources.get().size).toBe(0);
-    expect($styleSourceSelections.get().size).toBe(0);
   });
 
   test("writes styles for implicit local source through runtime generated ids", () => {

@@ -1,5 +1,5 @@
 {
-  "bundleVersion": "bundle-10afv4a",
+  "bundleVersion": "bundle-pcuzn1",
   "build": {
     "id": "823cc69d-b2ed-418b-823c-2efc717319cd",
     "projectId": "8a7358b1-7de3-459d-b7b1-56dddfb6ce1e",
@@ -146,9 +146,7 @@
     "resources": [],
     "styleManager": {
       "collections": [],
-      "groups": [],
-      "modes": [],
-      "siteModeIds": []
+      "groups": []
     },
     "projectSettings": {
       "meta": {},

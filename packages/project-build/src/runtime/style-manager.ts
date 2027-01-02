@@ -23,11 +23,8 @@ import {
 } from "@webstudio-is/css-engine";
 import {
   ROOT_INSTANCE_ID,
-  canonicalizeModeIds,
   cssVariableType,
-  deriveModeAttributeName,
   getStyleDeclKey,
-  isSafeModeAttributeValue,
   parseStyleManagerSettings,
   styleDeclDtcgMeta,
   styleManagerGroup,
@@ -35,7 +32,6 @@ import {
   type StyleDecl,
   type StyleDeclDtcgMeta,
   type StyleManagerCollection,
-  type StyleManagerMode,
   type StyleManagerSettings,
   type StyleManagerGroup,
 } from "@webstudio-is/sdk";
@@ -356,106 +352,12 @@ const resolveBreakpointId = (
   );
 };
 
-export const validateModeIdsAgainstSettings = (
-  modeIds: readonly string[] | undefined,
-  modes: readonly StyleManagerMode[]
-): string[] | undefined => {
-  const canonical = canonicalizeModeIds(modeIds);
-  if (canonical.length === 0) {
-    return undefined;
-  }
-  const modeById = new Map(modes.map((mode) => [mode.id, mode]));
-  const seenAttributes = new Set<string>();
-  for (const modeId of canonical) {
-    const mode = modeById.get(modeId);
-    if (mode === undefined) {
-      return throwBuilderRuntimeError(
-        "NOT_FOUND",
-        `Style mode "${modeId}" not found`
-      );
-    }
-    const attribute = deriveModeAttributeName(mode.name);
-    if (attribute === undefined) {
-      return throwBuilderRuntimeError(
-        "BAD_REQUEST",
-        `Style mode "${mode.name}" does not derive a valid data-* attribute`
-      );
-    }
-    if (seenAttributes.has(attribute)) {
-      return throwBuilderRuntimeError(
-        "BAD_REQUEST",
-        `Cannot combine multiple modes sharing attribute "${attribute}"`
-      );
-    }
-    seenAttributes.add(attribute);
-  }
-  return canonical;
-};
-
-export type StyleModeDeleteImpact = {
-  modeId: string;
-  modeName: string;
-  modeValue: string;
-  attribute: `data-${string}`;
-  singleDeclarationCount: number;
-  combinedDeclarationCount: number;
-  totalDeclarationCount: number;
-  affectedStyleSourceIds: string[];
-  wasSiteDefault: boolean;
-};
-
-export const getStyleModeDeleteImpact = (
-  state: Pick<BuilderState, "styleManager" | "styles">,
-  modeId: string
-): StyleModeDeleteImpact => {
-  const settings = getStyleManagerSettings(state);
-  const mode = settings.modes.find((item) => item.id === modeId);
-  if (mode === undefined) {
-    return throwBuilderRuntimeError(
-      "NOT_FOUND",
-      `Style mode "${modeId}" not found`
-    );
-  }
-  const attribute = deriveModeAttributeName(mode.name);
-  if (attribute === undefined) {
-    return throwBuilderRuntimeError(
-      "BAD_REQUEST",
-      `Style mode "${mode.name}" has an invalid attribute name`
-    );
-  }
-  let singleDeclarationCount = 0;
-  let combinedDeclarationCount = 0;
-  const affectedStyleSourceIds = new Set<string>();
-  for (const decl of state.styles?.values() ?? []) {
-    if (decl.modes === undefined || decl.modes.includes(modeId) === false) {
-      continue;
-    }
-    if (decl.modes.length === 1) {
-      singleDeclarationCount += 1;
-    } else {
-      combinedDeclarationCount += 1;
-    }
-    affectedStyleSourceIds.add(decl.styleSourceId);
-  }
-  return {
-    modeId: mode.id,
-    modeName: mode.name,
-    modeValue: mode.value,
-    attribute,
-    singleDeclarationCount,
-    combinedDeclarationCount,
-    totalDeclarationCount: singleDeclarationCount + combinedDeclarationCount,
-    affectedStyleSourceIds: Array.from(affectedStyleSourceIds).sort(),
-    wasSiteDefault: settings.siteModeIds.includes(modeId),
-  };
-};
-
 // ---------------------------------------------------------------------------
 // Read
 // ---------------------------------------------------------------------------
 
 export const getStyleManager = (
-  state: Pick<BuilderState, "styleManager" | "styles" | "styleSources">
+  state: Pick<BuilderState, "styleManager" | "styleSources">
 ) => {
   const settings = getStyleManagerSettings(state);
   const existingTokenIds = new Set(
@@ -463,32 +365,12 @@ export const getStyleManager = (
       .filter((source) => source.type === "token")
       .map((source) => source.id)
   );
-  const singleCounts = new Map<string, number>();
-  const combinedCounts = new Map<string, number>();
-  for (const decl of state.styles?.values() ?? []) {
-    if (decl.modes === undefined || decl.modes.length === 0) {
-      continue;
-    }
-    const target = decl.modes.length === 1 ? singleCounts : combinedCounts;
-    for (const modeId of decl.modes) {
-      target.set(modeId, (target.get(modeId) ?? 0) + 1);
-    }
-  }
   return {
     collections: settings.collections.map((collection) => ({
       ...collection,
       tokenIds: collection.tokenIds.filter((id) => existingTokenIds.has(id)),
     })),
     variableGroups: settings.groups.map(toRuntimeGroup),
-    modes: settings.modes.map((mode, order) => ({
-      ...mode,
-      attribute: deriveModeAttributeName(mode.name) ?? `data-${mode.name}`,
-      order,
-      singleDeclarationCount: singleCounts.get(mode.id) ?? 0,
-      combinedDeclarationCount: combinedCounts.get(mode.id) ?? 0,
-      isSiteDefault: settings.siteModeIds.includes(mode.id),
-    })),
-    siteModeIds: settings.siteModeIds,
   };
 };
 
@@ -778,335 +660,15 @@ export const deleteVariableGroup = (
 };
 
 // ---------------------------------------------------------------------------
-// Modes
+// Per-declaration editing (breakpoints, states, locked tokens)
 // ---------------------------------------------------------------------------
 
-export const styleModeCreateInput = z.object({
-  name: z.string().trim().min(1),
-  value: z.string().trim().min(1),
-  index: z.number().int().min(0).optional(),
-});
-
-const validateMode = (
-  modes: StyleManagerMode[],
-  { name, value }: Pick<StyleManagerMode, "name" | "value">,
-  current?: StyleManagerMode
-) => {
-  const attribute = deriveModeAttributeName(name);
-  if (attribute === undefined) {
-    return throwBuilderRuntimeError(
-      "BAD_REQUEST",
-      `Mode name "${name}" cannot derive a valid non-reserved data-* attribute`
-    );
-  }
-  if (isSafeModeAttributeValue(value) === false) {
-    return throwBuilderRuntimeError(
-      "BAD_REQUEST",
-      `Mode value "${value}" is not a valid attribute selector value`
-    );
-  }
-  const duplicate = modes.some(
-    (mode) =>
-      mode !== current &&
-      deriveModeAttributeName(mode.name) === attribute &&
-      mode.value.trim().toLowerCase() === value.toLowerCase()
-  );
-  if (duplicate) {
-    return throwBuilderRuntimeError(
-      "CONFLICT",
-      `Mode "${attribute}=${value}" already exists`
-    );
-  }
-  return attribute;
-};
-
-export const createStyleMode = (
-  state: Pick<BuilderState, "styleManager">,
-  input: z.infer<typeof styleModeCreateInput>,
-  context: BuilderRuntimeContext
-) => {
-  const settings = getStyleManagerSettings(state);
-  const name = input.name.trim();
-  const value = input.value.trim();
-  const attribute = validateMode(settings.modes, { name, value });
-  const mode: StyleManagerMode = {
-    id: context.createId(),
-    name,
-    value,
-  };
-  const modes = [...settings.modes];
-  modes.splice(Math.max(0, input.index ?? modes.length), 0, mode);
-  return editStyleManager(
-    settings,
-    { modes },
-    { modeId: mode.id, mode, attribute }
-  );
-};
-
-export const styleModeUpdateInput = z.object({
-  modeId: z.string().min(1),
-  name: z.string().trim().min(1).optional(),
-  value: z.string().trim().min(1).optional(),
-  index: z.number().int().min(0).optional(),
-});
-
-const collectUnrewrittenModeReferences = ({
-  state,
-  oldAttribute,
-  oldValue,
-}: {
-  state: Pick<BuilderState, "props" | "dataSources" | "projectSettings">;
-  oldAttribute: string;
-  oldValue: string;
-}): Array<{
-  location: "customCode" | "prop" | "dataSource";
-  id: string;
-  detail: string;
-}> => {
-  const references: Array<{
-    location: "customCode" | "prop" | "dataSource";
-    id: string;
-    detail: string;
-  }> = [];
-  const customCode = state.projectSettings?.meta.code;
-  if (customCode && customCode.includes(oldAttribute)) {
-    references.push({
-      location: "customCode",
-      id: "projectSettings.meta.code",
-      detail: `Custom code references "${oldAttribute}"`,
-    });
-  }
-  for (const prop of state.props?.values() ?? []) {
-    if (prop.name === oldAttribute && prop.type !== "string") {
-      references.push({
-        location: "prop",
-        id: prop.id,
-        detail: `Dynamic prop "${prop.name}" on instance "${prop.instanceId}" cannot be safely rewritten`,
-      });
-    } else if (
-      prop.type === "string" &&
-      prop.name !== oldAttribute &&
-      (prop.value.includes(oldAttribute) ||
-        prop.value.includes(`${oldAttribute}="${oldValue}"`))
-    ) {
-      references.push({
-        location: "prop",
-        id: prop.id,
-        detail: `String prop "${prop.name}" on instance "${prop.instanceId}" mentions "${oldAttribute}"`,
-      });
-    }
-  }
-  for (const ds of state.dataSources?.values() ?? []) {
-    if (
-      ds.type === "variable" &&
-      ds.value.type === "string" &&
-      ds.value.value.includes(oldAttribute)
-    ) {
-      references.push({
-        location: "dataSource",
-        id: ds.id,
-        detail: `Variable "${ds.name}" mentions "${oldAttribute}"`,
-      });
-    }
-  }
-  return references;
-};
-
-export const updateStyleMode = (
-  state: Pick<
-    BuilderState,
-    "styleManager" | "projectSettings" | "props" | "dataSources" | "styles"
-  >,
-  input: z.infer<typeof styleModeUpdateInput>
-) => {
-  const settings = getStyleManagerSettings(state);
-  const currentIndex = settings.modes.findIndex(
-    (item) => item.id === input.modeId
-  );
-  if (currentIndex === -1) {
-    return throwBuilderRuntimeError(
-      "NOT_FOUND",
-      `Style mode "${input.modeId}" not found`
-    );
-  }
-  const current = settings.modes[currentIndex];
-  const oldAttribute = deriveModeAttributeName(current.name);
-  const nextName = input.name?.trim() ?? current.name;
-  const nextValue = input.value?.trim() ?? current.value;
-  const updatedMode: StyleManagerMode = {
-    ...current,
-    name: nextName,
-    value: nextValue,
-  };
-  const nextAttribute = validateMode(settings.modes, updatedMode, current);
-  const nextModes = settings.modes.filter((mode) => mode !== current);
-  nextModes.splice(Math.max(0, input.index ?? currentIndex), 0, updatedMode);
-  const occupied = new Set<string>();
-  if (oldAttribute !== nextAttribute) {
-    validateModeIdsAgainstSettings(settings.siteModeIds, nextModes);
-    for (const decl of state.styles?.values() ?? []) {
-      if (decl.modes?.includes(current.id) && decl.modes.length > 1) {
-        validateModeIdsAgainstSettings(decl.modes, nextModes);
-      }
-    }
-    for (const prop of state.props?.values() ?? []) {
-      if (prop.name === nextAttribute) {
-        occupied.add(prop.instanceId);
-      }
-    }
-  }
-
-  const propPatches: BuilderPatch[] = [];
-  let unrewrittenReferences: ReturnType<
-    typeof collectUnrewrittenModeReferences
-  > = [];
-  const attributeOrValueChanged =
-    oldAttribute !== undefined &&
-    (oldAttribute !== nextAttribute || current.value !== nextValue);
-  if (attributeOrValueChanged) {
-    for (const [propId, prop] of state.props ?? []) {
-      if (
-        prop.type === "string" &&
-        prop.name === oldAttribute &&
-        prop.value === current.value
-      ) {
-        if (occupied.has(prop.instanceId)) {
-          return throwBuilderRuntimeError(
-            "CONFLICT",
-            `Cannot combine multiple modes sharing attribute "${nextAttribute}"`
-          );
-        }
-        propPatches.push({
-          op: "replace",
-          path: [propId],
-          value: {
-            ...prop,
-            name: nextAttribute,
-            value: nextValue,
-          },
-        });
-      }
-    }
-    unrewrittenReferences = collectUnrewrittenModeReferences({
-      state,
-      oldAttribute,
-      oldValue: current.value,
-    });
-  }
-
-  const payload = compactBuilderPatchPayload([
-    createStyleManagerSettingsPatch(settings, {
-      ...settings,
-      modes: nextModes,
-    }),
-    { namespace: "props", patches: propPatches },
-  ]);
-
-  return createRuntimeMutation({
-    payload,
-    result: {
-      modeId: updatedMode.id,
-      mode: updatedMode,
-      attribute: nextAttribute,
-      rewrittenPropCount: propPatches.length,
-      unrewrittenReferences,
-    },
-    invalidatesNamespaces:
-      propPatches.length > 0 ? ["styleManager", "props"] : ["styleManager"],
-  });
-};
-
-export const styleModeDeleteInput = z.object({
-  modeId: z.string().min(1),
-  force: z
-    .boolean()
-    .optional()
-    .describe(
-      "Must be true to delete a mode that has conditional style declarations (both single-mode and combined-mode declarations referencing this mode will be removed; underlying tokens are preserved)."
-    ),
-});
-
-export const deleteStyleMode = (
-  state: Pick<BuilderState, "styleManager" | "styles" | "props">,
-  input: z.infer<typeof styleModeDeleteInput>
-) => {
-  const settings = getStyleManagerSettings(state);
-  if (state.styles === undefined) {
-    return throwBuilderRuntimeError(
-      "BAD_REQUEST",
-      "Styles namespace is missing"
-    );
-  }
-  const impact = getStyleModeDeleteImpact(state, input.modeId);
-  if (impact.totalDeclarationCount > 0 && input.force !== true) {
-    return throwBuilderRuntimeError(
-      "CONFLICT",
-      `Mode "${impact.attribute}=${impact.modeValue}" has ${impact.totalDeclarationCount} conditional declaration(s) (${impact.singleDeclarationCount} single-mode, ${impact.combinedDeclarationCount} combined). Pass force: true to delete this mode and its conditional declarations while keeping underlying tokens.`
-    );
-  }
-  const stylePatches: BuilderPatch[] = [];
-  for (const [styleKey, decl] of state.styles) {
-    if (decl.modes?.includes(input.modeId)) {
-      stylePatches.push({ op: "remove", path: [styleKey] });
-    }
-  }
-  const propPatches: BuilderPatch[] = [];
-  for (const [id, prop] of state.props ?? []) {
-    if (
-      prop.type === "string" &&
-      prop.name === impact.attribute &&
-      prop.value === impact.modeValue
-    ) {
-      propPatches.push({ op: "remove", path: [id] });
-    }
-  }
-  const nextSettings: StyleManagerSettings = {
-    ...settings,
-    modes: settings.modes.filter((item) => item.id !== input.modeId),
-    siteModeIds: settings.siteModeIds.filter((id) => id !== input.modeId),
-  };
-  const payload = compactBuilderPatchPayload([
-    createStyleManagerSettingsPatch(settings, nextSettings),
-    { namespace: "styles", patches: stylePatches },
-    { namespace: "props", patches: propPatches },
-  ]);
-  return createRuntimeMutation({
-    payload,
-    result: {
-      modeId: input.modeId,
-      removedDeclarationCount: stylePatches.length,
-      singleDeclarationCount: impact.singleDeclarationCount,
-      combinedDeclarationCount: impact.combinedDeclarationCount,
-    },
-    invalidatesNamespaces: payload.map((change) => change.namespace),
-  });
-};
-
-export const siteModesSetInput = z.object({
-  modeIds: z.array(z.string().min(1)),
-});
-
-export const setSiteModes = (
-  state: Pick<BuilderState, "styleManager">,
-  input: z.infer<typeof siteModesSetInput>
-) => {
-  const settings = getStyleManagerSettings(state);
-  const siteModeIds =
-    validateModeIdsAgainstSettings(input.modeIds, settings.modes) ?? [];
-  return editStyleManager(settings, { siteModeIds }, { siteModeIds });
-};
-
-// ---------------------------------------------------------------------------
-// Per-declaration editing (works with modes, breakpoints, states, locked tokens)
-// ---------------------------------------------------------------------------
-
-export const styleManagerSetDeclarationInput = z.object({
+export const styleManagerSetDeclarationInput = z.strictObject({
   styleSourceId: z.string().min(1),
   property: z.string().min(1),
   value: z.union([z.string(), styleValue]),
   breakpoint: z.string().optional(),
   state: z.string().optional(),
-  modeIds: z.array(z.string().min(1)).optional(),
   type: cssVariableType.nullable().optional(),
   dtcg: styleDeclDtcgMeta.nullable().optional(),
 });
@@ -1138,11 +700,7 @@ const parseStyleManagerDeclValue = (
 export const setStyleManagerDeclaration = (
   state: Pick<
     BuilderState,
-    | "breakpoints"
-    | "styles"
-    | "styleSources"
-    | "styleSourceSelections"
-    | "styleManager"
+    "breakpoints" | "styles" | "styleSources" | "styleSourceSelections"
   >,
   input: z.infer<typeof styleManagerSetDeclarationInput>,
   context: BuilderRuntimeContext
@@ -1157,8 +715,6 @@ export const setStyleManagerDeclaration = (
       "Style namespaces are missing"
     );
   }
-  const settings = getStyleManagerSettings(state);
-  const modes = validateModeIdsAgainstSettings(input.modeIds, settings.modes);
   const breakpointId = resolveBreakpointId(state, input.breakpoint);
   if (
     input.state !== undefined &&
@@ -1238,7 +794,6 @@ export const setStyleManagerDeclaration = (
     styleSourceId: targetStyleSourceId,
     breakpointId,
     state: normalizedState,
-    modes,
     property: storedProperty,
   });
   const existing = state.styles.get(declKey);
@@ -1258,7 +813,6 @@ export const setStyleManagerDeclaration = (
     styleSourceId: targetStyleSourceId,
     breakpointId,
     ...(normalizedState !== undefined ? { state: normalizedState } : {}),
-    ...(modes !== undefined ? { modes } : {}),
     property: storedProperty,
     value:
       parsedValue.hidden === undefined && existing?.value.hidden === true
@@ -1294,7 +848,6 @@ export const setStyleManagerDeclaration = (
       styleSourceId: targetStyleSourceId,
       breakpointId,
       property: hyphenated,
-      modes: modes ?? [],
       type: nextType ?? null,
     },
     invalidatesNamespaces:
@@ -1304,15 +857,14 @@ export const setStyleManagerDeclaration = (
   });
 };
 
-export const styleManagerDeleteDeclarationsInput = z.object({
+export const styleManagerDeleteDeclarationsInput = z.strictObject({
   declarations: z
     .array(
-      z.object({
+      z.strictObject({
         styleSourceId: z.string().min(1),
         property: z.string().min(1),
         breakpoint: z.string().optional(),
         state: z.string().optional(),
-        modeIds: z.array(z.string().min(1)).optional(),
       })
     )
     .min(1),
@@ -1342,8 +894,6 @@ export const deleteStyleManagerDeclarations = (
 
   for (const item of input.declarations) {
     const breakpointId = resolveBreakpointId(state, item.breakpoint);
-    const modes = canonicalizeModeIds(item.modeIds);
-    const normalizedModes = modes.length > 0 ? modes : undefined;
     const normalizedState =
       item.state === undefined || item.state === "" ? undefined : item.state;
     const sourceId =
@@ -1366,7 +916,6 @@ export const deleteStyleManagerDeclarations = (
       styleSourceId: sourceId,
       breakpointId,
       state: normalizedState,
-      modes: normalizedModes,
       property: storedProperty,
     });
     if (state.styles.has(key) && seenKeys.has(key) === false) {
@@ -1429,23 +978,18 @@ export const deleteStyleManagerDeclarations = (
   });
 };
 
-export const cssVariableTypeSetInput = z.object({
+export const cssVariableTypeSetInput = z.strictObject({
   styleSourceId: z.string().min(1),
   property: customPropertyNameSchema,
   breakpoint: z.string().optional(),
   state: z.string().optional(),
-  modeIds: z.array(z.string().min(1)).optional(),
   type: cssVariableType.nullable(),
 });
 
 export const setCssVariableType = (
   state: Pick<
     BuilderState,
-    | "breakpoints"
-    | "styles"
-    | "styleSources"
-    | "styleSourceSelections"
-    | "styleManager"
+    "breakpoints" | "styles" | "styleSources" | "styleSourceSelections"
   >,
   input: z.infer<typeof cssVariableTypeSetInput>
 ) => {
@@ -1455,8 +999,6 @@ export const setCssVariableType = (
       "Styles namespace is missing"
     );
   }
-  const settings = getStyleManagerSettings(state);
-  const modes = validateModeIdsAgainstSettings(input.modeIds, settings.modes);
   const breakpointId = resolveBreakpointId(state, input.breakpoint);
   const normalizedState =
     input.state === undefined || input.state === "" ? undefined : input.state;
@@ -1471,7 +1013,6 @@ export const setCssVariableType = (
           styleSourceId: sourceId,
           breakpointId,
           state: normalizedState,
-          modes,
           property: input.property as StyleProperty,
         });
   const foundDecl =

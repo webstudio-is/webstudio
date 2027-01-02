@@ -72,7 +72,7 @@ const handlePasteDesignTokens = async (value: string): Promise<PasteResult> => {
           styleSourceSelections: data.styleSourceSelections,
           styleManager: $styleManager.get(),
         },
-        { document: parsed, importModes: true }
+        { document: parsed }
       );
       const resolution = await resolveTokenConflicts(
         plan.conflicts.map((conflict) => ({ tokenName: conflict.name }))
@@ -84,7 +84,6 @@ const handlePasteDesignTokens = async (value: string): Promise<PasteResult> => {
         id: "styleManager.importDtcg",
         input: {
           document: parsed,
-          importModes: true,
           collision: collisionByResolution[resolution],
         },
       });
@@ -94,11 +93,11 @@ const handlePasteDesignTokens = async (value: string): Promise<PasteResult> => {
           error: "Design tokens cannot be pasted in the current context.",
         };
       }
-      const { importedVariables, importedTokens, createdModes, skipped } =
+      const { importedVariables, importedTokens, skipped } =
         mutation.result.counts;
       const imported = importedVariables + importedTokens;
       builderApi.toast.success(
-        `Imported ${imported} ${imported === 1 ? "token" : "tokens"}${createdModes > 0 ? `, ${createdModes} ${createdModes === 1 ? "mode" : "modes"}` : ""}${skipped === 0 ? "" : `; skipped ${skipped} existing`}.`
+        `Imported ${imported} ${imported === 1 ? "token" : "tokens"}${skipped === 0 ? "" : `; skipped ${skipped} existing`}.`
       );
       return pasteHandled;
     } catch (error) {

@@ -30,15 +30,10 @@ export const generateAtomic = (sheet: StyleSheet, options: Options) => {
     }
     // convert each declaration into separate rule
     for (const declaration of rule.getMergedDeclarations()) {
-      const scopeHashPart =
-        declaration.scopes
-          ?.map(([attribute, value]) => `${attribute}=${value}`)
-          .join("&") ?? "";
       const atomicHash = hash(
         descendantSuffix +
           declaration.breakpoint +
           declaration.selector +
-          scopeHashPart +
           declaration.property +
           toValue(declaration.value, transformValue)
       );

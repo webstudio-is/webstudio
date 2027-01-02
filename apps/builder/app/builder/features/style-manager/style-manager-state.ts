@@ -9,15 +9,12 @@ import {
 } from "@webstudio-is/css-engine";
 import {
   ROOT_INSTANCE_ID,
-  compareModeConditionPrecedence,
-  getModeConditionKey,
   type Breakpoints,
   type CssVariableType,
   type Instance,
   type Instances,
   type Pages,
   type StyleDecl,
-  type StyleManagerMode,
   type StyleManagerGroup,
   type StyleSourceSelections,
   type StyleSources,
@@ -29,7 +26,10 @@ import {
 import type { StyleValueSourceColor } from "~/shared/style-object-model";
 import { getInstanceKey } from "~/shared/nano-states/instances";
 import { mapGroupBy } from "~/shared/shim";
-import { STYLE_MANAGER_COPY } from "./style-manager-copy";
+import {
+  STYLE_MANAGER_COPY,
+  type StyleManagerSearchScope,
+} from "./style-manager-copy";
 
 export const comparePropertyNames = new Intl.Collator(undefined, {
   numeric: true,
@@ -50,8 +50,10 @@ type LocalStyleNode = {
   children: LocalStyleNode[];
 };
 
-export const isDeclaration = ({ property, value }: StyleDecl) =>
-  !isKeyframesProperty(property) && value.type !== "keyframes";
+export const isDeclaration = ({ property, value, modes }: StyleDecl) =>
+  !modes?.length &&
+  !isKeyframesProperty(property) &&
+  value.type !== "keyframes";
 
 export const getStyledLocalSources = (
   stylesBySource: ReadonlyMap<string, StyleDecl[]>,
@@ -174,12 +176,12 @@ export const getLocalStyleTree = ({
 export type ResolvedStyleManagerEntry = {
   property: CssProperty;
   value: StyleValue;
-  /** Declaration defined at the exact selected (breakpoint, state, modeIds). */
+  /** Declaration defined at the selected breakpoint and state. */
   exactDecl?: StyleDecl;
   styleSourceId: string;
   /** Source cue consistent with Webstudio Style Panel. */
   sourceColor: StyleValueSourceColor;
-  /** Human-readable provenance summary (breakpoint + modes + state). */
+  /** Human-readable provenance summary (breakpoint and state). */
   originLabel: string;
   type?: CssVariableType;
 };
@@ -187,24 +189,13 @@ export type ResolvedStyleManagerEntry = {
 const formatOriginLabel = ({
   decl,
   breakpoints,
-  modesById,
 }: {
   decl: StyleDecl;
   breakpoints: Breakpoints;
-  modesById: ReadonlyMap<string, StyleManagerMode>;
 }): string => {
   const parts: string[] = [];
   const bp = breakpoints.get(decl.breakpointId);
   parts.push(bp?.label ?? decl.breakpointId);
-  if (decl.modes && decl.modes.length > 0) {
-    const modeLabels = decl.modes
-      .map((id) => {
-        const mode = modesById.get(id);
-        return mode ? `${mode.name}=${mode.value}` : id;
-      })
-      .join(" + ");
-    parts.push(modeLabels);
-  }
   if (decl.state) {
     parts.push(decl.state);
   }
@@ -220,8 +211,6 @@ export const resolveStyleSourceEntries = ({
   breakpoints,
   selectedBreakpointId,
   selectedState,
-  selectedModeIds,
-  modes,
 }: {
   styleSourceId: string;
   localSourceIds?: readonly string[];
@@ -231,8 +220,6 @@ export const resolveStyleSourceEntries = ({
   breakpoints: Breakpoints;
   selectedBreakpointId: string | undefined;
   selectedState: string | undefined;
-  selectedModeIds: readonly string[];
-  modes: readonly StyleManagerMode[];
 }) => {
   const sources =
     styleSourceId === ROOT_INSTANCE_ID
@@ -252,20 +239,16 @@ export const resolveStyleSourceEntries = ({
   const breakpointRank = new Map(
     applicableBreakpoints.map((id, index) => [id, index])
   );
-  const activeModes = new Set(selectedModeIds);
-  const selectedModeKey = getModeConditionKey(selectedModeIds);
-  const modesById = new Map(modes.map((mode) => [mode.id, mode]));
 
   // The index preserves declaration order within each source. A stable sort
-  // keeps later sources last when state, breakpoint and mode all tie.
+  // keeps later sources last when state and breakpoint tie.
   const applicable = [...new Set(sources)]
     .flatMap((id) => stylesBySource.get(id) ?? [])
     .filter(
       (decl) =>
         isDeclaration(decl) &&
         breakpointRank.has(decl.breakpointId) &&
-        (!decl.state || decl.state === selectedState) &&
-        !decl.modes?.some((id) => !activeModes.has(id))
+        (!decl.state || decl.state === selectedState)
     );
   const byProperty = mapGroupBy(
     applicable,
@@ -283,15 +266,13 @@ export const resolveStyleSourceEntries = ({
       (left, right) =>
         Number(Boolean(left.state)) - Number(Boolean(right.state)) ||
         breakpointRank.get(left.breakpointId)! -
-          breakpointRank.get(right.breakpointId)! ||
-        compareModeConditionPrecedence(left.modes, right.modes, modes)
+          breakpointRank.get(right.breakpointId)!
     );
     const exactDecl = declarations.findLast(
       (decl) =>
         (localSourceIds !== undefined || decl.styleSourceId === editableId) &&
         decl.breakpointId === selectedBreakpointId &&
-        (decl.state || undefined) === (selectedState || undefined) &&
-        getModeConditionKey(decl.modes) === selectedModeKey
+        (decl.state || undefined) === (selectedState || undefined)
     );
     const winner = declarations.at(-1)!;
     const decl = exactDecl ?? winner;
@@ -305,7 +286,7 @@ export const resolveStyleSourceEntries = ({
         : winner === exactDecl
           ? "local"
           : "overwritten",
-      originLabel: formatOriginLabel({ decl, breakpoints, modesById }),
+      originLabel: formatOriginLabel({ decl, breakpoints }),
       type: decl.type,
     });
   }
@@ -362,12 +343,28 @@ export const resolveDeclarationDraft = (
   };
 };
 
+export const createDeclarationSearchMatcher = (
+  query: string,
+  scope: StyleManagerSearchScope
+) => {
+  const filter = query.trim().toLowerCase();
+  return ({ property, value }: ResolvedStyleManagerEntry) =>
+    ((scope === "all" ||
+      (scope === "properties" && !property.startsWith("--")) ||
+      (scope === "variables" && property.startsWith("--"))) &&
+      property.toLowerCase().includes(filter)) ||
+    ((scope === "all" || scope === "values") &&
+      toValue(value).toLowerCase().includes(filter));
+};
+
 export const getDeclarationSections = ({
   entries,
   groups,
   ungroupedOrder,
   draftGroupId,
   query,
+  scope = "all",
+  showAllEntries = false,
   collapsedGroups,
   collapsedSearchGroups,
 }: {
@@ -376,15 +373,16 @@ export const getDeclarationSections = ({
   ungroupedOrder?: readonly string[];
   draftGroupId?: string;
   query: string;
+  scope?: StyleManagerSearchScope;
+  showAllEntries?: boolean;
   collapsedGroups: ReadonlySet<string>;
   collapsedSearchGroups?: ReadonlySet<string>;
 }) => {
-  const filter = query.trim().toLowerCase();
-  const searching = filter.length > 0;
-  const matches = (entry: ResolvedStyleManagerEntry) =>
-    !searching ||
-    entry.property.toLowerCase().includes(filter) ||
-    toValue(entry.value).toLowerCase().includes(filter);
+  const searching = query.trim().length > 0;
+  const filtering = searching && !showAllEntries;
+  const matches = filtering
+    ? createDeclarationSearchMatcher(query, scope)
+    : () => true;
   const ungrouped = new Map(entries);
   const order = new Set(ungroupedOrder);
   const sections = groups
@@ -410,7 +408,7 @@ export const getDeclarationSections = ({
     })
     .filter(
       (section) =>
-        !searching ||
+        !filtering ||
         section.group.id === draftGroupId ||
         section.groupEntries.length > 0
     );
@@ -437,7 +435,7 @@ export const getDeclarationSections = ({
     visibleEntries,
     searching,
     noResults:
-      searching &&
+      filtering &&
       ungroupedEntries.length === 0 &&
       !sections.some((section) => section.groupEntries.length > 0),
   };

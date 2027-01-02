@@ -1,12 +1,7 @@
 import { z } from "zod";
-import {
-  deriveModeAttributeName,
-  isSafeModeAttributeValue,
-} from "../mode-runtime";
 
 export const styleManagerCollectionId = z.string().min(1);
 export const styleManagerGroupId = z.string().min(1);
-export const styleManagerModeId = z.string().min(1);
 
 export const styleManagerCollection = z.object({
   id: styleManagerCollectionId,
@@ -32,13 +27,11 @@ export const styleManagerGroup = z.object({
 
 export type StyleManagerGroup = z.infer<typeof styleManagerGroup>;
 
-export const styleManagerMode = z.object({
-  id: styleManagerModeId,
+const legacyMode = z.object({
+  id: z.string().min(1),
   name: z.string().trim().min(1),
   value: z.string().trim().min(1),
 });
-
-export type StyleManagerMode = z.infer<typeof styleManagerMode>;
 
 export const styleManagerSettings = z
   .object({
@@ -46,8 +39,9 @@ export const styleManagerSettings = z
     groups: z.array(styleManagerGroup).default([]),
     // Distinguish an intentionally empty layout from a source with no saved layout.
     emptyGroupSourceIds: z.array(z.string().min(1)).optional(),
-    modes: z.array(styleManagerMode).default([]),
-    siteModeIds: z.array(styleManagerModeId).default([]),
+    // Preserve earlier drafts without initializing mode settings on new projects.
+    modes: z.array(legacyMode).optional(),
+    siteModeIds: z.array(z.string().min(1)).optional(),
   })
   .superRefine((data, context) => {
     const collectionIds = new Set<string>();
@@ -115,72 +109,6 @@ export const styleManagerSettings = z
         sourceVars.add(variable);
       }
     }
-
-    const modeIds = new Set<string>();
-    const modePairs = new Set<string>();
-    const modeById = new Map<
-      string,
-      { attribute: `data-${string}`; value: string }
-    >();
-    for (const [index, mode] of data.modes.entries()) {
-      if (modeIds.has(mode.id)) {
-        context.addIssue({
-          code: "custom",
-          path: ["modes", index, "id"],
-          message: "Duplicate mode id",
-        });
-      }
-      modeIds.add(mode.id);
-      const attribute = deriveModeAttributeName(mode.name);
-      if (attribute === undefined) {
-        context.addIssue({
-          code: "custom",
-          path: ["modes", index, "name"],
-          message:
-            "Mode name must derive a valid non-reserved data-* attribute",
-        });
-      }
-      if (isSafeModeAttributeValue(mode.value) === false) {
-        context.addIssue({
-          code: "custom",
-          path: ["modes", index, "value"],
-          message: "Mode value must be a safe attribute selector value",
-        });
-      }
-      if (attribute !== undefined) {
-        const pairKey = `${attribute}=${mode.value.trim().toLowerCase()}`;
-        if (modePairs.has(pairKey)) {
-          context.addIssue({
-            code: "custom",
-            path: ["modes", index, "value"],
-            message: `Duplicate mode value "${mode.value}" for "${attribute}"`,
-          });
-        }
-        modePairs.add(pairKey);
-        modeById.set(mode.id, { attribute, value: mode.value.trim() });
-      }
-    }
-
-    const seenSiteAttributes = new Set<string>();
-    for (const [index, modeId] of data.siteModeIds.entries()) {
-      const modeInfo = modeById.get(modeId);
-      if (modeInfo === undefined) {
-        context.addIssue({
-          code: "custom",
-          path: ["siteModeIds", index],
-          message: "Site mode id must reference an existing mode",
-        });
-        continue;
-      }
-      if (seenSiteAttributes.has(modeInfo.attribute)) {
-        context.addIssue({
-          code: "custom",
-          path: ["siteModeIds", index],
-          message: `Only one site default mode can be active per attribute (${modeInfo.attribute})`,
-        });
-      }
-      seenSiteAttributes.add(modeInfo.attribute);
-    }
   });
 
 export type StyleManagerSettings = z.infer<typeof styleManagerSettings>;
@@ -188,8 +116,6 @@ export type StyleManagerSettings = z.infer<typeof styleManagerSettings>;
 export const createEmptyStyleManagerSettings = (): StyleManagerSettings => ({
   collections: [],
   groups: [],
-  modes: [],
-  siteModeIds: [],
 });
 
 export const parseStyleManagerSettings = (
@@ -199,118 +125,4 @@ export const parseStyleManagerSettings = (
     return createEmptyStyleManagerSettings();
   }
   return styleManagerSettings.parse(value);
-};
-
-export const canonicalizeModeIds = (
-  modeIds: readonly string[] | undefined
-): string[] => {
-  if (modeIds === undefined || modeIds.length === 0) {
-    return [];
-  }
-  return Array.from(new Set(modeIds)).sort();
-};
-
-export const getModeConditionKey = (
-  modeIds: readonly string[] | undefined
-): string => canonicalizeModeIds(modeIds).join(",");
-
-export type ResolvedModeScope = {
-  scopes: Array<readonly [attribute: `data-${string}`, value: string]>;
-  scopeOrder: number;
-};
-
-/**
- * Resolve a declaration's `modes` array against project mode definitions into
- * ordered CSS `@scope` conditions and deterministic cascade rank.
- *
- * Returns `undefined` when any referenced mode ID is missing/invalid or two
- * modes share the same attribute name.
- */
-export const resolveModeScopes = (
-  modeIds: readonly string[] | undefined,
-  modes: readonly StyleManagerMode[]
-): ResolvedModeScope | undefined => {
-  const canonical = canonicalizeModeIds(modeIds);
-  if (canonical.length === 0) {
-    return { scopes: [], scopeOrder: 0 };
-  }
-  const indexById = new Map<
-    string,
-    { index: number; attribute: `data-${string}`; value: string }
-  >();
-  for (let index = 0; index < modes.length; index += 1) {
-    const mode = modes[index];
-    const attribute = deriveModeAttributeName(mode.name);
-    if (attribute !== undefined && isSafeModeAttributeValue(mode.value)) {
-      indexById.set(mode.id, { index, attribute, value: mode.value });
-    }
-  }
-  const resolved: Array<{
-    index: number;
-    attribute: `data-${string}`;
-    value: string;
-  }> = [];
-  const seenAttributes = new Set<string>();
-  for (const modeId of canonical) {
-    const item = indexById.get(modeId);
-    if (item === undefined || seenAttributes.has(item.attribute)) {
-      return undefined;
-    }
-    seenAttributes.add(item.attribute);
-    resolved.push(item);
-  }
-  resolved.sort((a, b) => a.index - b.index);
-  // Compute a strictly increasing order number within each arity based on
-  // defined mode order (highest mode index dominates, then next highest, etc.)
-  // so later-defined modes win ties consistently.
-  const base = Math.max(modes.length + 1, 2);
-  let scopeOrder = 0;
-  for (let i = resolved.length - 1; i >= 0; i -= 1) {
-    scopeOrder = scopeOrder * base + (resolved[i].index + 1);
-  }
-  return {
-    scopes: resolved.map((item) => [item.attribute, item.value] as const),
-    scopeOrder,
-  };
-};
-
-/**
- * Compare two mode conditions for CSS cascade precedence:
- * 1. Higher arity (combined modes) beats lower arity (single modes or base).
- * 2. At equal arity, later defined mode order wins.
- */
-export const compareModeConditionPrecedence = (
-  leftModeIds: readonly string[] | undefined,
-  rightModeIds: readonly string[] | undefined,
-  modes: readonly StyleManagerMode[]
-): number => {
-  const left = resolveModeScopes(leftModeIds, modes);
-  const right = resolveModeScopes(rightModeIds, modes);
-  const leftArity = left?.scopes.length ?? 0;
-  const rightArity = right?.scopes.length ?? 0;
-  if (leftArity !== rightArity) {
-    return leftArity - rightArity;
-  }
-  return (left?.scopeOrder ?? 0) - (right?.scopeOrder ?? 0);
-};
-
-export const getSiteModeAttributes = (
-  settings: Pick<StyleManagerSettings, "modes" | "siteModeIds"> | undefined
-): Record<string, string> => {
-  const attributes: Record<string, string> = {};
-  if (settings === undefined || settings.siteModeIds.length === 0) {
-    return attributes;
-  }
-  const modeById = new Map(settings.modes.map((mode) => [mode.id, mode]));
-  for (const modeId of settings.siteModeIds) {
-    const mode = modeById.get(modeId);
-    if (mode === undefined) {
-      continue;
-    }
-    const attribute = deriveModeAttributeName(mode.name);
-    if (attribute !== undefined && isSafeModeAttributeValue(mode.value)) {
-      attributes[attribute] = mode.value;
-    }
-  }
-  return attributes;
 };

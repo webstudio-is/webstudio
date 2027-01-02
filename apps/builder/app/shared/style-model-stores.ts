@@ -8,8 +8,6 @@ import {
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import {
-  canonicalizeModeIds,
-  deriveModeAttributeName,
   getHtmlTagFromInstance,
   rootComponent,
   ROOT_INSTANCE_ID,
@@ -20,12 +18,7 @@ import {
   type WsComponentMeta,
 } from "@webstudio-is/sdk";
 import type { InstancePath } from "@webstudio-is/project-build/runtime";
-import {
-  $registeredComponentMetas,
-  $propsIndex,
-  $styleManagerModes,
-  $validSelectedModeIds,
-} from "~/shared/nano-states";
+import { $registeredComponentMetas, $propsIndex } from "~/shared/nano-states";
 import {
   $props,
   $styles,
@@ -139,6 +132,7 @@ export const getDefinedStyles = ({
   }
   for (const styleDecl of styles.values()) {
     if (
+      styleDecl.modes?.length ||
       isKeyframesProperty(styleDecl.property) ||
       styleDecl.value.type === "keyframes"
     ) {
@@ -180,7 +174,7 @@ export const getDefinedStyles = ({
   ];
 };
 
-// Project indexes are shared. Tags, active modes and matching states must
+// Project indexes are shared. Tags and matching states must
 // come from the requested occurrence, which can differ from canvas selection.
 export const createStyleObjectModel = ({
   $instancePath,
@@ -230,61 +224,6 @@ export const createStyleObjectModel = ({
     return instanceComponents;
   });
 
-  const $activeModeIdsByInstanceId = computed(
-    [$instancePath, $props, $styleManagerModes, $validSelectedModeIds],
-    (instancePath, props, modes, selectedModeIds) => {
-      const map = new Map<Instance["id"], readonly string[]>();
-      if (modes.length === 0 || instancePath === undefined) {
-        return map;
-      }
-      const modeByAttrAndValue = new Map<string, string>();
-      const attrByModeId = new Map<string, string>();
-      for (const mode of modes) {
-        const attr = deriveModeAttributeName(mode.name);
-        if (attr !== undefined) {
-          modeByAttrAndValue.set(`${attr}=${mode.value}`, mode.id);
-          attrByModeId.set(mode.id, attr);
-        }
-      }
-      const propsByInstanceId = new Map<string, Map<string, string>>();
-      for (const prop of props.values()) {
-        if (prop.type === "string" && prop.name.startsWith("data-")) {
-          let mapForInstance = propsByInstanceId.get(prop.instanceId);
-          if (mapForInstance === undefined) {
-            mapForInstance = new Map();
-            propsByInstanceId.set(prop.instanceId, mapForInstance);
-          }
-          mapForInstance.set(prop.name, prop.value);
-        }
-      }
-      // Walk root-to-leaf so nearer section mode attributes override outer ones.
-      const activeByAttr = new Map<string, string>();
-      for (const modeId of selectedModeIds) {
-        const attr = attrByModeId.get(modeId);
-        if (attr !== undefined) {
-          activeByAttr.set(attr, modeId);
-        }
-      }
-      for (let index = instancePath.length - 1; index >= 0; index -= 1) {
-        const instanceId = instancePath[index].instance.id;
-        const instanceAttrs = propsByInstanceId.get(instanceId);
-        if (instanceAttrs !== undefined) {
-          for (const [attr, value] of instanceAttrs) {
-            const matchedModeId = modeByAttrAndValue.get(`${attr}=${value}`);
-            if (matchedModeId !== undefined) {
-              activeByAttr.set(attr, matchedModeId);
-            }
-          }
-        }
-        map.set(
-          instanceId,
-          canonicalizeModeIds(Array.from(activeByAttr.values()))
-        );
-      }
-      return map;
-    }
-  );
-
   const $styleObjectModel = computed(
     [
       $indexedStyles,
@@ -296,9 +235,6 @@ export const createStyleObjectModel = ({
       $matchingBreakpoints,
       $matchingStates,
       $matchingStatesByInstanceId,
-      $styleManagerModes,
-      $validSelectedModeIds,
-      $activeModeIdsByInstanceId,
     ],
     (
       { styles, nestedTagStyles },
@@ -309,10 +245,7 @@ export const createStyleObjectModel = ({
       instanceComponents,
       matchingBreakpoints,
       matchingStates,
-      matchingStatesByInstanceId,
-      modes,
-      selectedModeIds,
-      activeModeIdsByInstanceId
+      matchingStatesByInstanceId
     ): StyleObjectModel => {
       return {
         styles,
@@ -326,9 +259,6 @@ export const createStyleObjectModel = ({
         matchingBreakpoints,
         matchingStates,
         matchingStatesByInstanceId,
-        modes,
-        selectedModeIds,
-        activeModeIdsByInstanceId,
       };
     }
   );

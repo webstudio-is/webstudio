@@ -2,7 +2,6 @@ import type { Breakpoint, Breakpoints } from "@webstudio-is/sdk";
 import {
   PanelContent,
   Flex,
-  Grid,
   Button,
   Text,
   theme,
@@ -15,13 +14,7 @@ import {
 } from "@webstudio-is/design-system";
 import { EllipsesIcon } from "@webstudio-is/icons";
 import { groupBreakpoints } from "@webstudio-is/project-build/runtime";
-import { useStore } from "@nanostores/react";
-import { ManageModes, ModesControl } from "./modes-control";
-import {
-  $selectedBreakpointId,
-  $styleManagerModes,
-  $validSelectedModeIds,
-} from "~/shared/nano-states";
+import { $selectedBreakpointId } from "~/shared/nano-states";
 import { setCanvasWidth } from "../../shared/calc-canvas-width";
 
 export const compactBreakpoints = {
@@ -33,7 +26,7 @@ type BreakpointsMenuProps = {
   triggerRef?: React.Ref<HTMLButtonElement>;
   breakpoints: Breakpoints;
   selectedBreakpoint: Breakpoint;
-  showElementScope?: boolean;
+  showCanvasControls?: boolean;
   open: boolean;
   triggerOpen: boolean;
   onOpenChange: (open: boolean) => void;
@@ -46,28 +39,16 @@ export const BreakpointsMenu = ({
   selectedBreakpoint,
   open,
   triggerOpen,
-  showElementScope,
+  showCanvasControls,
   onOpenChange,
   onEditClick,
 }: BreakpointsMenuProps) => {
-  const selectedModeIds = useStore($validSelectedModeIds);
-  const modes = useStore($styleManagerModes);
   const grouped = groupBreakpoints(Array.from(breakpoints.values()));
   const selectedCustom = grouped.custom.find(
     (bp) => bp.id === selectedBreakpoint.id
   );
 
-  const activeModes = modes.filter((mode) => selectedModeIds.includes(mode.id));
-  const modeSummary = activeModes.map((mode) => `${mode.name}:${mode.value}`);
-  const summary = [selectedCustom?.label, ...modeSummary]
-    .filter(Boolean)
-    .join(" + ");
-  const compactSummary = [
-    selectedBreakpoint.label,
-    ...activeModes.map((mode) => mode.value),
-  ].join(" + ");
-  const context = [selectedBreakpoint.label, ...modeSummary].join(" + ");
-  const compact = showElementScope
+  const compact = showCanvasControls
     ? compactBreakpoints.canvas
     : compactBreakpoints.dialog;
 
@@ -79,14 +60,14 @@ export const BreakpointsMenu = ({
           type="button"
           color="ghost"
           aria-label="Breakpoints with custom conditions"
-          aria-description={context}
-          state={triggerOpen || summary ? "pressed" : "auto"}
+          aria-description={selectedBreakpoint.label}
+          state={triggerOpen || selectedCustom ? "pressed" : "auto"}
           prefix={
-            selectedCustom && showElementScope ? undefined : <EllipsesIcon />
+            selectedCustom && showCanvasControls ? undefined : <EllipsesIcon />
           }
           suffix={
             <>
-              {summary && (
+              {selectedCustom && (
                 <Text
                   truncate
                   css={{
@@ -94,7 +75,7 @@ export const BreakpointsMenu = ({
                     [compact]: { display: "none" },
                   }}
                 >
-                  {summary}
+                  {selectedCustom.label}
                 </Text>
               )}
               <Text
@@ -107,7 +88,7 @@ export const BreakpointsMenu = ({
                   },
                 }}
               >
-                {compactSummary}
+                {selectedBreakpoint.label}
               </Text>
             </>
           }
@@ -172,14 +153,10 @@ export const BreakpointsMenu = ({
             </Flex>
           </DropdownMenuCheckboxItem>
         ))}
-        {modes.length > 0 && <DropdownMenuSeparator />}
-
-        <ModesControl showElementScope={showElementScope} />
         <DropdownMenuSeparator />
-        <PanelContent as={Grid} columns={2} gap="2">
-          <ManageModes />
+        <PanelContent as={Flex} justify="center">
           <DropdownMenuItem asChild onSelect={onEditClick}>
-            <Button>Edit breakpoints</Button>
+            <Button css={{ width: "100%" }}>Edit breakpoints</Button>
           </DropdownMenuItem>
         </PanelContent>
       </DropdownMenuContent>

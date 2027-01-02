@@ -135,7 +135,8 @@ export const serializeDesignTokens = ({
     )
     .map((styleSource) => {
       const tokenDecls = styleDecls.filter(
-        (style) => style.styleSourceId === styleSource.id
+        (style) =>
+          !style.modes?.length && style.styleSourceId === styleSource.id
       );
       const usageCount = selections.filter((selection) =>
         selection.values.includes(styleSource.id)
@@ -185,6 +186,9 @@ export const listTagStyles = (
   }
   const declarationsBySource = new Map<string, StyleDecl[]>();
   for (const declaration of state.styles.values()) {
+    if (declaration.modes?.length) {
+      continue;
+    }
     const declarations =
       declarationsBySource.get(declaration.styleSourceId) ?? [];
     declarations.push(declaration);
@@ -507,15 +511,11 @@ export const cssStyleUpdateInput = z
   })
   .strict();
 
-const modeIdsInput = z.array(z.string().min(1)).optional();
-
-export const styleUpdateDeclarationsInput = z.object({
-  modeIds: modeIdsInput,
+export const styleUpdateDeclarationsInput = z.strictObject({
   updates: jsonArrayInput(z.union([styleUpdateInput, cssStyleUpdateInput])),
 });
 
-export const styleDeleteDeclarationsInput = z.object({
-  modeIds: modeIdsInput,
+export const styleDeleteDeclarationsInput = z.strictObject({
   deletions: jsonArrayInput(styleDeleteInput),
 });
 
@@ -529,13 +529,11 @@ const selectedStyleDeleteInput = styleDeleteInput.extend({
   styleSourceId: z.string(),
 });
 
-export const selectedStyleUpdateDeclarationsInput = z.object({
-  modeIds: modeIdsInput,
+export const selectedStyleUpdateDeclarationsInput = z.strictObject({
   updates: jsonArrayInput(selectedStyleUpdateInput),
 });
 
-export const selectedStyleDeleteDeclarationsInput = z.object({
-  modeIds: modeIdsInput,
+export const selectedStyleDeleteDeclarationsInput = z.strictObject({
   deletions: jsonArrayInput(selectedStyleDeleteInput),
 });
 
@@ -1676,7 +1674,7 @@ export const serializeCssVariables = ({
   filter?: string;
   withUsage?: boolean;
 }) => {
-  const styleList = Array.from(styles);
+  const styleList = Array.from(styles).filter((decl) => !decl.modes?.length);
   const propList = Array.from(props);
   const styleSourceSelectionList = Array.from(styleSourceSelections);
   const instanceIdByStyleSourceId = getInstanceIdByStyleSourceId(
@@ -2544,19 +2542,16 @@ export const getStyleDeclKeyFromInput = ({
   property,
   breakpoint = DEFAULT_BREAKPOINT_ID,
   state,
-  modes,
 }: {
   styleSourceId: StyleSource["id"];
   property: unknown;
   breakpoint?: string;
   state?: StyleDecl["state"];
-  modes?: StyleDecl["modes"];
 }) =>
   getStyleDeclKey({
     styleSourceId,
     breakpointId: breakpoint,
     state,
-    modes,
     property: normalizeStyleProperty(property),
   });
 
@@ -3739,7 +3734,6 @@ export const createDesignTokenExtractionPayload = ({
 };
 
 export const createStyleDeclarationUpdatePayload = ({
-  modeIds,
   updates,
   styleSources,
   styleSourceSelections,
@@ -3747,7 +3741,6 @@ export const createStyleDeclarationUpdatePayload = ({
   createdLocalSourceIds = new Map(),
   createId,
 }: {
-  modeIds?: string[];
   updates: Array<z.infer<typeof styleUpdateInput>>;
   styleSources: Pick<StyleSources, "get">;
   styleSourceSelections: Iterable<StyleSourceSelection>;
@@ -3799,9 +3792,6 @@ export const createStyleDeclarationUpdatePayload = ({
       state: update.state,
       listed: update.listed,
     })) {
-      if (modeIds?.length && !isKeyframesProperty(nextStyleDecl.property)) {
-        nextStyleDecl.modes = modeIds;
-      }
       const key = getStyleDeclKey(nextStyleDecl);
       stylePatches.set(key, {
         op: existingStyleKeys.has(key) ? "replace" : "add",
@@ -3825,13 +3815,11 @@ export const createStyleDeclarationUpdatePayload = ({
 };
 
 export const createStyleDeclarationDeletePayload = ({
-  modeIds,
   deletions,
   styleSources,
   styleSourceSelections,
   styles,
 }: {
-  modeIds?: string[];
   deletions: Array<z.infer<typeof styleDeleteInput>>;
   styleSources: Pick<StyleSources, "get">;
   styleSourceSelections: Iterable<StyleSourceSelection>;
@@ -3866,7 +3854,6 @@ export const createStyleDeclarationDeletePayload = ({
           breakpoint: deletion.breakpoint,
           state: deletion.state,
           property: deletion.property,
-          modes: modeIds,
         })
       );
     },
@@ -3878,13 +3865,11 @@ export const createStyleDeclarationDeletePayload = ({
 };
 
 export const createSelectedStyleDeclarationUpdatePayload = ({
-  modeIds,
   updates,
   styleSources,
   styleSourceSelections,
   styles,
 }: {
-  modeIds?: string[];
   updates: Array<
     Omit<z.infer<typeof styleUpdateInput>, "createLocalIfMissing"> & {
       styleSource: StyleSource;
@@ -3956,9 +3941,6 @@ export const createSelectedStyleDeclarationUpdatePayload = ({
       state: update.state,
       listed: update.listed,
     })) {
-      if (modeIds?.length && !isKeyframesProperty(styleDecl.property)) {
-        styleDecl.modes = modeIds;
-      }
       const styleKey = getStyleDeclKey(styleDecl);
       stylePatches.push({
         op: existingStyleKeys.has(styleKey)
@@ -3989,11 +3971,9 @@ export const createSelectedStyleDeclarationUpdatePayload = ({
 };
 
 export const createSelectedStyleDeclarationDeletePayload = ({
-  modeIds,
   deletions,
   styles,
 }: {
-  modeIds?: string[];
   deletions: Array<
     Omit<z.infer<typeof styleDeleteInput>, "instanceId"> & {
       styleSourceId: StyleSource["id"];
@@ -4010,7 +3990,6 @@ export const createSelectedStyleDeclarationDeletePayload = ({
         breakpoint: deletion.breakpoint,
         state: deletion.state,
         property: deletion.property,
-        modes: modeIds,
       }),
   });
   return {
@@ -4431,7 +4410,6 @@ export const updateStyleDeclarations = (
 
   const { payload, styleKeys, missingLocalStyleSourceInstanceIds } =
     createStyleDeclarationUpdatePayload({
-      modeIds: input.modeIds,
       updates: normalizedUpdates,
       styleSources: styleState.styleSources,
       styleSourceSelections: styleState.styleSourceSelections.values(),
@@ -4469,7 +4447,6 @@ export const deleteStyleDeclarations = (
     input.deletions.map((deletion) => deletion.instanceId)
   );
   const { payload, styleKeys } = createStyleDeclarationDeletePayload({
-    modeIds: input.modeIds,
     deletions: input.deletions.map((deletion) =>
       withValidatedBreakpoint(deletion, state.breakpoints)
     ),
@@ -4561,7 +4538,6 @@ export const updateSelectedStyleDeclarations = (
     };
   });
   const { payload, styleKeys } = createSelectedStyleDeclarationUpdatePayload({
-    modeIds: input.modeIds,
     updates,
     styleSources: styleState.styleSources,
     styleSourceSelections: styleState.styleSourceSelections.values(),
@@ -4601,7 +4577,6 @@ export const deleteSelectedStyleDeclarations = (
     }
   }
   const { payload, styleKeys } = createSelectedStyleDeclarationDeletePayload({
-    modeIds: input.modeIds,
     deletions: input.deletions.map((deletion) =>
       withValidatedBreakpoint(deletion, state.breakpoints)
     ),

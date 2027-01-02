@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { type StyleProperty, styleValue } from "@webstudio-is/css-engine";
 import type { Simplify } from "type-fest";
-import { canonicalizeModeIds } from "./style-manager";
+// Keep earlier draft overrides distinct from unscoped declarations.
+const canonicalizeModeIds = (ids?: string[]) => Array.from(new Set(ids)).sort();
 
 export const cssVariableTypes = [
   "color",
@@ -45,10 +46,7 @@ const styleDeclRaw = z
         }
         return canonicalizeModeIds(value);
       })
-      .optional()
-      .describe(
-        "Optional mode IDs scoping this individual declaration to active mode condition(s)"
-      ),
+      .optional(),
     // @todo can't figure out how to make property to be enum
     property: z.string(),
     value: styleValue,

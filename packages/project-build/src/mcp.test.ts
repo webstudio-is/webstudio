@@ -693,7 +693,7 @@ const createConnectedClient = async (
 
 describe("project session mcp adapter", () => {
   test.each(["get-styles", "inspect-instance"])(
-    "%s distinguishes typed mode overrides on an element from its default styles",
+    "%s shows typed declarations without exposing inactive draft overrides",
     async (name) => {
       const state = createStyleManagerTestState();
       const instanceId = "section-1";
@@ -710,6 +710,7 @@ describe("project session mcp adapter", () => {
         styleSourceId,
         property: "--color",
         breakpointId: "base",
+        type: "color",
         value: { type: "keyword", value: "red" },
       } as const;
       const dark = {
@@ -744,17 +745,16 @@ describe("project session mcp adapter", () => {
             : { instanceId, include: ["styles"] },
       });
       const data = response.structuredContent.data as Record<string, unknown[]>;
-      const [original, override] =
-        data[name === "get-styles" ? "declarations" : "styles"];
-      expect(original).not.toHaveProperty("modes");
-      expect(original).not.toHaveProperty("type");
-      expect(override).toMatchObject({
-        instanceId,
-        styleSourceId,
-        property: base.property,
-        modes: ["dark"],
-        type: "color",
-      });
+      expect(
+        data[name === "get-styles" ? "declarations" : "styles"]
+      ).toMatchObject([
+        {
+          instanceId,
+          styleSourceId,
+          property: base.property,
+          type: "color",
+        },
+      ]);
     }
   );
 

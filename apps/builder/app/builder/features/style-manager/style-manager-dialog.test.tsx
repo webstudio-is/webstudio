@@ -20,7 +20,6 @@ import {
   $allSelectedInstanceSelectors,
   selectInstance,
   selectInstances,
-  $selectedModeIds,
 } from "~/shared/nano-states";
 import {
   $breakpoints,
@@ -63,7 +62,6 @@ beforeAll(async () => {
 beforeEach(async () => {
   const breakpointId = $selectedBreakpointId.get();
   const pageId = $selectedPageId.get();
-  const modeIds = $selectedModeIds.get();
   $selectedBreakpointId.set("base");
   const container = document.createElement("div");
   container.dataset.dialogBoundary = "";
@@ -137,7 +135,6 @@ beforeEach(async () => {
     $styleSourceSelections.set(selections);
     $breakpoints.set(breakpoints);
     $selectedBreakpointId.set(breakpointId);
-    $selectedModeIds.set(modeIds);
   };
 });
 
@@ -193,8 +190,6 @@ const openSharedLocalStyles = (expand = true) => {
     $styleManager.set({
       collections: [],
       groups: [],
-      modes: [],
-      siteModeIds: [],
     });
     $pages.set(pages);
     $instances.set(
@@ -244,6 +239,7 @@ const openSharedLocalStyles = (expand = true) => {
 };
 
 test("opening Style Manager focuses sidebar search", async () => {
+  expect(page.getByPlaceholder("Search...").elements()).toHaveLength(1);
   const search = page.getByRole("complementary").getByPlaceholder("Search...");
   expect(document.activeElement).toBe(search.element());
   await act(async () => userEvent.keyboard("styles"));
@@ -894,58 +890,6 @@ test("local variable previews use the shared occurrence's attached token and anc
   expect(showsColor("--preview", "rgb(0, 0, 255)")).toBe(true);
 });
 
-test("local references preview the winning section mode while editing the base value", () => {
-  const { styles } = openSharedLocalStyles();
-  const settings = $styleManager.get();
-  const accent: StyleDecl = {
-    styleSourceId: "later",
-    breakpointId: "base",
-    property: "--accent",
-    value: { type: "unparsed", value: "#ff0000" },
-  };
-  const declarations: StyleDecl[] = [
-    accent,
-    {
-      ...accent,
-      modes: ["dark"],
-      value: { type: "unparsed", value: "#0000ff" },
-    },
-    {
-      ...accent,
-      property: "--direct",
-      value: { type: "var", value: "accent" },
-    },
-    {
-      ...accent,
-      property: "--nested",
-      value: { type: "var", value: "direct" },
-    },
-  ];
-  const next = new Map(styles);
-  for (const decl of declarations) {
-    next.set(getStyleDeclKey(decl), decl);
-  }
-  act(() => {
-    $styleManager.set({
-      ...settings,
-      modes: [{ id: "dark", name: "Theme", value: "dark" }],
-    });
-    $props.set(
-      new Map($props.get()).set("theme", {
-        id: "theme",
-        instanceId: "body",
-        type: "string",
-        name: "data-theme",
-        value: "dark",
-      })
-    );
-    $styles.set(next);
-  });
-  expect(showsColor("--accent", "rgb(255, 0, 0)")).toBe(true);
-  expect.soft(showsColor("--direct", "rgb(0, 0, 255)")).toBe(true);
-  expect(showsColor("--nested", "rgb(0, 0, 255)")).toBe(true);
-});
-
 test("switching targets discards an invalid intermediate value for a shared property", async () => {
   const { styles } = openSharedLocalStyles();
   const input = () =>
@@ -1244,22 +1188,9 @@ test("selection skips unchanged CSS editors while conditions and value edits upd
     breakpointId: "mobile",
     value: { type: "unit", unit: "px", value: 22 },
   };
-  const compact: StyleDecl = {
-    ...mobile,
-    modes: ["compact"],
-    value: { type: "unit", unit: "px", value: 33 },
-  };
   act(() => {
-    $styleManager.set({
-      collections: [],
-      groups: [],
-      modes: [{ id: "compact", name: "density", value: "compact" }],
-      siteModeIds: [],
-    });
     $styles.set(
-      new Map(
-        [base, mobile, compact].map((decl) => [getStyleDeclKey(decl), decl])
-      )
+      new Map([base, mobile].map((decl) => [getStyleDeclKey(decl), decl]))
     );
   });
   const value = () =>
@@ -1279,13 +1210,9 @@ test("selection skips unchanged CSS editors while conditions and value edits upd
   });
   expect(value()).toBe(22);
   act(() => {
-    $selectedModeIds.set(["compact"]);
-  });
-  expect(value()).toBe(33);
-  act(() => {
     $styles.set(
-      new Map($styles.get()).set(getStyleDeclKey(compact), {
-        ...compact,
+      new Map($styles.get()).set(getStyleDeclKey(mobile), {
+        ...mobile,
         value: { type: "unit", unit: "px", value: 44 },
       })
     );
@@ -1409,14 +1336,9 @@ test.each(["tokens", "declarations"] as const)(
     const sources = $styleSources.get();
     const token = page.getByRole("button", { name: "A", exact: true });
     const sidebar = page.getByRole("complementary");
-    const leftSearch = sidebar.getByPlaceholder("Search...");
-    const rightSearch = page.getByRole("textbox", {
-      name: "Search...",
-      exact: true,
-    });
+    const search = sidebar.getByPlaceholder("Search...");
     await act(async () => token.click());
-    await act(async () => leftSearch.fill("A"));
-    await act(async () => rightSearch.fill("--gap"));
+    await act(async () => search.fill("--gap"));
     act(() => checkbox("Select token A").click());
     act(() => checkbox("--gap-0").click());
     const isToken = kind === "tokens";
@@ -1439,8 +1361,7 @@ test.each(["tokens", "declarations"] as const)(
       )
     ).toBe("true");
     expect(token.element().getAttribute("aria-selected")).toBe("true");
-    expect((leftSearch.element() as HTMLInputElement).value).toBe("A");
-    expect((rightSearch.element() as HTMLInputElement).value).toBe("--gap");
+    expect((search.element() as HTMLInputElement).value).toBe("--gap");
     expect($styles.get()).toBe(styles);
     expect($styleSources.get()).toBe(sources);
   }
@@ -1612,8 +1533,6 @@ test("opening a long sidebar and selecting a token in a collection preserves the
     $styleManager.set({
       collections: [{ id: "cards", name: "Cards", tokenIds: ["last"] }],
       groups: [],
-      modes: [],
-      siteModeIds: [],
     });
   });
   act(() => $isStyleManagerOpen.set(true));
@@ -1666,12 +1585,147 @@ test("collapsing or searching tokens hides the selected row while preserving its
   expect(token.element().getAttribute("aria-selected")).toBe("true");
 });
 
+test("All searches declarations in the active breakpoint and skips group labels", async () => {
+  setDeclarationGroups();
+  const mobile: StyleDecl = {
+    styleSourceId: "local",
+    breakpointId: "mobile",
+    property: "display",
+    value: { type: "keyword", value: "flex" },
+  };
+  act(() =>
+    $styles.set(new Map($styles.get()).set(getStyleDeclKey(mobile), mobile))
+  );
+  const sidebar = page.getByRole("complementary");
+  const search = sidebar.getByPlaceholder("Search...");
+  const root = sidebar.getByRole("button", {
+    name: "Global root",
+    exact: true,
+  });
+  await act(async () => search.fill("Brand"));
+  expect(root.elements()).toHaveLength(0);
+  await act(async () => search.fill("flex"));
+  expect(root.elements()).toHaveLength(0);
+  act(() => {
+    $selectedBreakpointId.set("mobile");
+  });
+  expect(root.elements()).toHaveLength(1);
+  expect(checkbox("display")).not.toBeNull();
+  expect(checkbox("--accent")).toBeNull();
+});
+
+const changeSearchScope = async (from: string, to: string) => {
+  const sidebar = page.getByRole("complementary");
+  await act(async () =>
+    sidebar.getByRole("button", { name: from, exact: true }).click()
+  );
+  await act(async () =>
+    page.getByRole("menuitemradio", { name: to, exact: true }).click()
+  );
+};
+
+test("search scopes distinguish variable definitions, references, properties and values", async () => {
+  const styles = new Map($styles.get());
+  const declarations: StyleDecl[] = [
+    {
+      styleSourceId: "a",
+      breakpointId: "base",
+      property: "color",
+      value: { type: "var", value: "accent" },
+    },
+    {
+      styleSourceId: "a",
+      breakpointId: "base",
+      property: "display",
+      value: { type: "keyword", value: "grid" },
+    },
+  ];
+  for (const declaration of declarations) {
+    styles.set(getStyleDeclKey(declaration), declaration);
+  }
+  act(() => $styles.set(styles));
+  const sidebar = page.getByRole("complementary");
+  const search = sidebar.getByPlaceholder("Search...");
+  const row = (name: string) =>
+    sidebar.getByRole("button", { name, exact: true });
+  await act(async () => search.fill("accent"));
+  expect(row("Global root").elements()).toHaveLength(1);
+  expect(row("A").elements()).toHaveLength(1);
+  await changeSearchScope("All", "Variables");
+  expect(row("Global root").elements()).toHaveLength(1);
+  expect(row("A").elements()).toHaveLength(0);
+  await changeSearchScope("Variables", "Values");
+  expect(row("Global root").elements()).toHaveLength(0);
+  await act(async () => row("A").click());
+  expect((search.element() as HTMLInputElement).value).toBe("accent");
+  expect(checkbox("color")).not.toBeNull();
+  expect(checkbox("display")).toBeNull();
+  await act(async () => search.fill("grid"));
+  expect(checkbox("display")).not.toBeNull();
+  expect(checkbox("color")).toBeNull();
+  await changeSearchScope("Values", "Properties");
+  expect(row("A").elements()).toHaveLength(0);
+  await act(async () => search.fill("display"));
+  expect(row("A").elements()).toHaveLength(1);
+  expect(checkbox("display")).not.toBeNull();
+  expect(checkbox("color")).toBeNull();
+  await changeSearchScope("Properties", "Tokens");
+  await act(async () => search.fill("A"));
+  expect(row("Global root").elements()).toHaveLength(0);
+  expect(row("A").elements()).toHaveLength(1);
+  expect(checkbox("color")).not.toBeNull();
+  expect(checkbox("display")).not.toBeNull();
+});
+
+test("local search shows matching paths and finds declarations on shared instances", async () => {
+  openSharedLocalStyles(false);
+  const sidebar = page.getByRole("complementary");
+  const search = sidebar.getByPlaceholder("Search...");
+  const row = (name: string) =>
+    sidebar.getByRole("button", { name, exact: true });
+  await act(async () => search.fill("a"));
+  await changeSearchScope("All", "Local styles");
+  expect(row("About").elements()).toHaveLength(1);
+  expect(row("A").elements()).toHaveLength(0);
+  await changeSearchScope("Local styles", "All");
+  await act(async () => search.fill("--space"));
+  expect(row("Link").elements()).toHaveLength(3);
+  expect(row("A").elements()).toHaveLength(0);
+  await act(async () => row("Link").first().click());
+  expect(checkbox("--space")).not.toBeNull();
+  expect(checkbox("--gap-0")).toBeNull();
+  await act(async () => search.fill("--lost"));
+  expect(sidebar.getByText("No results").elements()).toHaveLength(1);
+});
+
+test("matching a collection keeps its tokens editable alongside value matches", async () => {
+  const declaration = { ...gapDeclarations(1)[0], styleSourceId: "a" };
+  act(() => {
+    $styles.set(
+      new Map($styles.get()).set(getStyleDeclKey(declaration), declaration)
+    );
+    $styleManager.set({
+      groups: [],
+      collections: [{ id: "layout", name: "Grid", tokenIds: ["a", "b"] }],
+    });
+  });
+  const sidebar = page.getByRole("complementary");
+  await act(async () => sidebar.getByPlaceholder("Search...").fill("grid"));
+  expect(checkbox("display")).not.toBeNull();
+  await act(async () =>
+    sidebar.getByRole("button", { name: "A", exact: true }).click()
+  );
+  expect(checkbox("--gap-0")).not.toBeNull();
+  await act(async () =>
+    sidebar.getByRole("button", { name: "B", exact: true }).click()
+  );
+  expect(emptyCreate.elements()).toHaveLength(1);
+});
+
 test("sidebar search preserves collection and instance paths and restores collapsed branches", async () => {
   openSharedLocalStyles();
   act(() =>
     $styleManager.set({
-      modes: [],
-      siteModeIds: [],
       groups: [],
       collections: [
         { id: "cards", name: "Cards", tokenIds: ["b"] },
@@ -1754,8 +1808,6 @@ const setBrandCollection = () =>
     $styleManager.set({
       collections: [{ id: "brand", name: "Brand", tokenIds: ["a"] }],
       groups: [],
-      modes: [],
-      siteModeIds: [],
     })
   );
 
@@ -1967,7 +2019,7 @@ test("new token commits on blur and discards empty or cancelled names", async ()
   ).toEqual(["A", "B", "Ink"]);
 });
 
-const setConditions = (theme = "Theme") => {
+const setConditions = () => {
   act(() => {
     $breakpoints.set(
       new Map($breakpoints.get())
@@ -1983,13 +2035,6 @@ const setConditions = (theme = "Theme") => {
           maxWidth: 767,
         })
     );
-    $styleManager.set({
-      collections: [],
-      groups: [],
-      modes: [{ id: "dark", name: theme, value: "dark" }],
-      siteModeIds: [],
-    });
-    $selectedModeIds.set(["dark"]);
   });
 };
 
@@ -2010,12 +2055,24 @@ test.each(["light", "dark"])(
     try {
       const dialog = page.getByRole("dialog").element();
       const surface = getComputedStyle(dialog).backgroundColor;
+      const divider = page
+        .getByRole("separator", { name: "Style manager" })
+        .element();
+      await userEvent.hover(divider);
+      const { left, right } = divider.getBoundingClientRect();
       for (const name of ["Tokens", "Local styles", "Brand", "Layout"]) {
         const header = page
           .getByRole("button", { name, exact: true })
           .element().parentElement!;
         expect(getComputedStyle(header).position).toBe("sticky");
         expect(getComputedStyle(header).backgroundColor).toBe(surface);
+        const { top, height } = header.getBoundingClientRect();
+        // Both edges of the drag target extend beyond the 1px separator.
+        for (const x of [left - 1, right + 1]) {
+          expect(document.elementFromPoint(x, top + height / 2), name).toBe(
+            divider
+          );
+        }
       }
     } finally {
       if (previous === undefined) {
@@ -2070,17 +2127,14 @@ test("the breakpoint buttons are centered together and the ellipsis is centered 
   ).toBeLessThan(1);
 });
 
-test("declaration search, viewport widths, conditions, and state share one row in that order", () => {
+test("viewport widths, conditions, and state share one row in that order", () => {
   setConditions();
   const state = page
     .getByRole("textbox", { name: "State" })
     .element()
     .getBoundingClientRect();
-  const search = page.getByLabelText("Search...").element().parentElement!;
-  expect(search.getBoundingClientRect().width).toBe(144);
   let right = 0;
   for (const control of [
-    page.getByLabelText("Search..."),
     page.getByLabelText("Breakpoints", { exact: true }),
     conditionsMenu(),
     page.getByRole("textbox", { name: "State" }),
@@ -2093,24 +2147,13 @@ test("declaration search, viewport widths, conditions, and state share one row i
   }
 });
 
-test.each(["sidebar", "declarations", "compact declarations"] as const)(
-  "Escape clears the focused %s search before closing the dialog",
-  async (kind) => {
+test.each([1200, 414])(
+  "Escape clears the search before closing the dialog at %i",
+  async (width) => {
     try {
-      if (kind === "compact declarations") {
-        await act(async () => page.viewport(414, 700));
-        const trigger = page.getByRole("button", {
-          name: "Search...",
-          exact: true,
-        });
-        await expect.poll(() => trigger.elements().length).toBe(1);
-        await act(async () => trigger.click());
-      }
-      const search =
-        kind === "sidebar"
-          ? page.getByRole("complementary").getByPlaceholder("Search...")
-          : page.getByRole("textbox", { name: "Search...", exact: true });
-      await act(async () => search.fill(kind === "sidebar" ? "A" : "--accent"));
+      await act(async () => page.viewport(width, 700));
+      const search = page.getByPlaceholder("Search...");
+      await act(async () => search.fill("--accent"));
       await act(async () => userEvent.keyboard("{Escape}"));
       expect($isStyleManagerOpen.get()).toBe(true);
       expect((search.element() as HTMLInputElement).value).toBe("");
@@ -2122,41 +2165,6 @@ test.each(["sidebar", "declarations", "compact declarations"] as const)(
     }
   }
 );
-
-test("compact declaration search opens a full input and preserves the filter", async () => {
-  try {
-    await act(async () => page.viewport(414, 700));
-    const trigger = page.getByRole("button", {
-      name: "Search...",
-      exact: true,
-    });
-    const field = page.getByRole("textbox", { name: "Search...", exact: true });
-    await expect.poll(() => trigger.elements().length).toBe(1);
-    expect(field.elements()).toHaveLength(0);
-    act(() => (trigger.element() as HTMLElement).focus());
-    await act(async () => userEvent.keyboard("{Enter}"));
-    await expect
-      .poll(() => document.activeElement === field.element())
-      .toBe(true);
-    expect(
-      field.element().parentElement!.getBoundingClientRect().width
-    ).toBeGreaterThanOrEqual(144);
-    await act(async () => field.fill("--accent"));
-    await act(async () => trigger.click());
-    expect(field.elements()).toHaveLength(0);
-    await act(async () => trigger.click());
-    expect((field.element() as HTMLInputElement).value).toBe("--accent");
-    await act(async () => userEvent.keyboard("{Escape}"));
-    expect((field.element() as HTMLInputElement).value).toBe("");
-    await act(async () => field.fill("--accent"));
-    await act(async () => page.viewport(1200, 700));
-    await expect.poll(() => trigger.elements().length).toBe(0);
-    expect(field.elements()).toHaveLength(1);
-    expect((field.element() as HTMLInputElement).value).toBe("--accent");
-  } finally {
-    await act(async () => page.viewport(1200, 700));
-  }
-});
 
 test("the closed menu identifies the active breakpoint when the viewport shrinks", async () => {
   const dialog = page.getByRole("dialog").element();
@@ -2176,15 +2184,11 @@ test("the closed menu identifies the active breakpoint when the viewport shrinks
     expect(
       page.getByRole("textbox", { name: "State" }).elements()
     ).toHaveLength(1);
-    const search = page
-      .getByRole("button", { name: "Search...", exact: true })
-      .element()
-      .getBoundingClientRect();
     const state = page
       .getByRole("textbox", { name: "State" })
       .element()
       .getBoundingClientRect();
-    expect(state.top).toBeLessThan(search.bottom);
+    expect(state.top).toBeLessThan(trigger.getBoundingClientRect().bottom);
     expect(state.right).toBeLessThanOrEqual(
       dialog.getBoundingClientRect().right
     );
@@ -2194,9 +2198,10 @@ test("the closed menu identifies the active breakpoint when the viewport shrinks
 });
 
 test.each([642, 800, 920])(
-  "the narrow toolbar at %i keeps search, active conditions, and state on one line",
+  "the narrow toolbar at %i keeps active conditions and state on one line",
   async (width) => {
-    setConditions("Very long color scheme");
+    setConditions();
+    act(() => $selectedBreakpointId.set("reduce"));
     const dialog = page.getByRole("dialog").element();
     const bounds = dialog.getBoundingClientRect();
     await act(async () =>
@@ -2207,15 +2212,12 @@ test.each([642, 800, 920])(
     );
     expect(dialog.getBoundingClientRect().width).toBeLessThan(width + 10);
     expect(conditionsMenu().element().getAttribute("aria-description")).toBe(
-      "Base + Very long color scheme:dark"
+      "Motion"
     );
     expect((conditionsMenu().element() as HTMLElement).innerText).toBe(
-      "Base + dark"
+      "Motion"
     );
-    const search = page
-      .getByLabelText("Search...")
-      .element()
-      .getBoundingClientRect();
+    const menu = conditionsMenu().element().getBoundingClientRect();
     const right = dialog.getBoundingClientRect().right;
     for (const control of [
       conditionsMenu(),
@@ -2223,8 +2225,8 @@ test.each([642, 800, 920])(
     ]) {
       const rect = control.element().getBoundingClientRect();
       expect(rect.right).toBeLessThanOrEqual(right);
-      expect(rect.bottom).toBeGreaterThan(search.top);
-      expect(rect.top).toBeLessThan(search.bottom);
+      expect(rect.bottom).toBeGreaterThan(menu.top);
+      expect(rect.top).toBeLessThan(menu.bottom);
     }
     await act(async () => conditionsMenu().click());
     expect(
@@ -2232,14 +2234,14 @@ test.each([642, 800, 920])(
     ).toHaveLength(1);
     expect(
       page
-        .getByRole("menuitemcheckbox", { name: "dark" })
+        .getByRole("menuitemcheckbox", { name: "Motion" })
         .element()
         .getAttribute("aria-checked")
     ).toBe("true");
   }
 );
 
-test("the breakpoint menu separates viewport widths, custom conditions and independent modes", async () => {
+test("the breakpoint menu separates viewport widths and custom conditions", async () => {
   setConditions();
   await act(async () => conditionsMenu().click());
   const menu = page.getByRole("menu");
@@ -2249,36 +2251,14 @@ test("the breakpoint menu separates viewport widths, custom conditions and indep
     .querySelectorAll('[role="menuitemcheckbox"],[role="separator"]');
   const index = (name: string) =>
     Array.from(items).indexOf(check(name).element());
-  for (const name of ["Motion", "dark"]) {
-    expect(items[index(name) - 1].getAttribute("role")).toBe("separator");
-  }
+  expect(items[index("Motion") - 1].getAttribute("role")).toBe("separator");
   expect(index("Motion")).toBeGreaterThan(index("Mobile"));
-  expect(index("dark")).toBeGreaterThan(index("Motion"));
   await act(async () => check("Motion").click());
   expect($selectedBreakpointId.get()).toBe("reduce");
-  expect($selectedModeIds.get()).toEqual(["dark"]);
-  await act(async () => conditionsMenu().click());
-  await act(async () => check("dark").click());
-  expect($selectedModeIds.get()).toEqual([]);
-  expect($selectedBreakpointId.get()).toBe("reduce");
-  const manage = menu.getByRole("menuitem", { name: "Manage modes" });
-  const edit = menu.getByRole("menuitem", { name: "Edit breakpoints" });
-  expect(manage.element().getBoundingClientRect().top).toBe(
-    edit.element().getBoundingClientRect().top
-  );
-  await act(async () => manage.click());
-  await act(async () => page.getByLabelText("New mode name").fill("Density"));
-  await act(async () => page.getByLabelText("New mode value").fill("Compact"));
-  await act(async () => userEvent.keyboard("{Enter}"));
-  expect($styleManager.get().modes.map((mode) => mode.name)).toEqual([
-    "Theme",
-    "Density",
-  ]);
-  await act(async () => userEvent.keyboard("{Escape}"));
   expect($isStyleManagerOpen.get()).toBe(true);
 });
 
-test("the canvas menu keeps element modes separate from Style Manager and the breakpoint editor opens once", async () => {
+test("the canvas and Style Manager each open a single breakpoint editor", async () => {
   openSharedLocalStyles();
   setConditions();
   const host = document.createElement("div");
@@ -2299,7 +2279,6 @@ test("the canvas menu keeps element modes separate from Style Manager and the br
         .click()
     );
     expect(document.querySelectorAll("[role=menu]")).toHaveLength(1);
-    expect(page.getByText("Element mode").elements()).toHaveLength(0);
     await act(async () => userEvent.keyboard("{End}"));
     expect(document.activeElement?.textContent).toBe("Edit breakpoints");
     await act(async () => userEvent.keyboard("{Enter}"));
@@ -2319,7 +2298,6 @@ test("the canvas menu keeps element modes separate from Style Manager and the br
       .toBe(true);
     act(() => $isStyleManagerOpen.set(false));
     await act(async () => conditionsMenu().click());
-    expect(page.getByText("Element mode").elements()).toHaveLength(1);
     const condition = page.getByText("prefers-reduced-motion:reduce").element();
     expect(condition.scrollWidth).toBeLessThanOrEqual(condition.clientWidth);
     await act(async () => userEvent.keyboard("{End}{Enter}"));
@@ -2664,8 +2642,6 @@ test("tree keyboard navigation moves from collections through tokens", async () 
     $styleManager.set({
       collections: [{ id: "one", name: "Cards", tokenIds: ["a"] }],
       groups: [],
-      modes: [],
-      siteModeIds: [],
     });
   });
   const collection = page
@@ -2867,8 +2843,6 @@ test("collapsed collections exclude hidden tokens from bulk deletion", async () 
     $styleManager.set({
       collections: [{ id: "one", name: "Cards", tokenIds: ["a"] }],
       groups: [],
-      modes: [],
-      siteModeIds: [],
     });
   });
   await act(async () =>
@@ -2953,7 +2927,6 @@ test("deleting a group confirms all conditions and only removes declarations own
       ...gapDeclarations(1)[0],
       breakpointId: "mobile",
       state: ":hover",
-      modes: ["dark"],
     },
     { ...gapDeclarations(1)[0], styleSourceId: "a" },
   ];
@@ -3071,8 +3044,6 @@ const setDeclarationGroups = () =>
           properties: [],
         },
       ],
-      modes: [],
-      siteModeIds: [],
     });
   });
 
@@ -3221,6 +3192,11 @@ test("a group draft stays visible through search and clears if the group disappe
     1
   );
   await act(async () => userEvent.keyboard("{Escape}"));
+  expect($isStyleManagerOpen.get()).toBe(true);
+  expect(
+    (page.getByPlaceholder("Search...").element() as HTMLInputElement).value
+  ).toBe("");
+  await act(async () => userEvent.keyboard("{Escape}"));
   await expect.poll(() => $isStyleManagerOpen.get()).toBe(false);
 });
 
@@ -3270,6 +3246,8 @@ test("only the hovered or focused group reveals its header actions", async () =>
   ).toBeGreaterThanOrEqual(grip.getBoundingClientRect().right);
   await other.hover();
   act(() => (title.element() as HTMLElement).focus());
+  await act(async () => userEvent.keyboard("{Tab}{Shift>}{Tab}{/Shift}"));
+  expect(document.activeElement).toBe(title.element());
   expect(getComputedStyle(actions).opacity).toBe("1");
   expect(actions.firstElementChild).toBe(
     group.getByRole("button", { name: "Delete" }).element()
@@ -3311,8 +3289,6 @@ test("an inherited property offers actions only when it can move into a group", 
     $styleManager.set({
       groups: [],
       collections: [],
-      modes: [],
-      siteModeIds: [],
       emptyGroupSourceIds: [ROOT_INSTANCE_ID],
     })
   );

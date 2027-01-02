@@ -11815,8 +11815,6 @@ export const runtimeOperationContractData = [
                             type: "string",
                           },
                           modes: {
-                            description:
-                              "Optional mode IDs scoping this individual declaration to active mode condition(s)",
                             type: "array",
                             items: {
                               type: "string",
@@ -15503,8 +15501,6 @@ export const runtimeOperationContractData = [
                             type: "string",
                           },
                           modes: {
-                            description:
-                              "Optional mode IDs scoping this individual declaration to active mode condition(s)",
                             type: "array",
                             items: {
                               type: "string",
@@ -19310,8 +19306,6 @@ export const runtimeOperationContractData = [
                             type: "string",
                           },
                           modes: {
-                            description:
-                              "Optional mode IDs scoping this individual declaration to active mode condition(s)",
                             type: "array",
                             items: {
                               type: "string",
@@ -22998,8 +22992,6 @@ export const runtimeOperationContractData = [
                             type: "string",
                           },
                           modes: {
-                            description:
-                              "Optional mode IDs scoping this individual declaration to active mode condition(s)",
                             type: "array",
                             items: {
                               type: "string",
@@ -29807,8 +29799,6 @@ export const runtimeOperationContractData = [
                                   type: "string",
                                 },
                                 modes: {
-                                  description:
-                                    "Optional mode IDs scoping this individual declaration to active mode condition(s)",
                                   type: "array",
                                   items: {
                                     type: "string",
@@ -33705,8 +33695,6 @@ export const runtimeOperationContractData = [
                                   type: "string",
                                 },
                                 modes: {
-                                  description:
-                                    "Optional mode IDs scoping this individual declaration to active mode condition(s)",
                                   type: "array",
                                   items: {
                                     type: "string",
@@ -36853,12 +36841,6 @@ export const runtimeOperationContractData = [
               },
               state: {
                 type: "string",
-              },
-              modes: {
-                type: "array",
-                items: {
-                  type: "string",
-                },
               },
               type: {
                 type: "string",
@@ -49428,8 +49410,6 @@ export const runtimeOperationContractData = [
                             type: "string",
                           },
                           modes: {
-                            description:
-                              "Optional mode IDs scoping this individual declaration to active mode condition(s)",
                             type: "array",
                             items: {
                               type: "string",
@@ -53201,8 +53181,6 @@ export const runtimeOperationContractData = [
                             type: "string",
                           },
                           modes: {
-                            description:
-                              "Optional mode IDs scoping this individual declaration to active mode condition(s)",
                             type: "array",
                             items: {
                               type: "string",
@@ -60639,8 +60617,6 @@ export const runtimeOperationContractData = [
                     type: "string",
                   },
                   modes: {
-                    description:
-                      "Optional mode IDs scoping this individual declaration to active mode condition(s)",
                     type: "array",
                     items: {
                       type: "string",
@@ -67049,8 +67025,6 @@ export const runtimeOperationContractData = [
                     type: "string",
                   },
                   modes: {
-                    description:
-                      "Optional mode IDs scoping this individual declaration to active mode condition(s)",
                     type: "array",
                     items: {
                       type: "string",
@@ -74992,12 +74966,6 @@ export const runtimeOperationContractData = [
               state: {
                 type: "string",
               },
-              modes: {
-                type: "array",
-                items: {
-                  type: "string",
-                },
-              },
               type: {
                 type: "string",
                 enum: [
@@ -75115,13 +75083,6 @@ export const runtimeOperationContractData = [
     inputSchema: {
       type: "object",
       properties: {
-        modeIds: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
         updates: {
           minItems: 1,
           type: "array",
@@ -75207,6 +75168,7 @@ export const runtimeOperationContractData = [
           },
         },
       },
+      additionalProperties: false,
       required: ["updates"],
     },
     outputSchema: {
@@ -75228,7 +75190,6 @@ export const runtimeOperationContractData = [
       "styleSources",
       "styleSourceSelections",
       "breakpoints",
-      "styleManager",
     ],
     writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
     invalidatesNamespaces: ["styles", "styleSources", "styleSourceSelections"],
@@ -75242,13 +75203,6 @@ export const runtimeOperationContractData = [
     inputSchema: {
       type: "object",
       properties: {
-        modeIds: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
         deletions: {
           minItems: 1,
           type: "array",
@@ -75275,6 +75229,7 @@ export const runtimeOperationContractData = [
           },
         },
       },
+      additionalProperties: false,
       required: ["deletions"],
     },
     outputSchema: {
@@ -75296,7 +75251,6 @@ export const runtimeOperationContractData = [
       "styleSources",
       "styleSourceSelections",
       "breakpoints",
-      "styleManager",
     ],
     writeNamespaces: ["styles"],
     invalidatesNamespaces: ["styles"],
@@ -75311,13 +75265,6 @@ export const runtimeOperationContractData = [
     inputSchema: {
       type: "object",
       properties: {
-        modeIds: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
         updates: {
           minItems: 1,
           type: "array",
@@ -75368,6 +75315,7 @@ export const runtimeOperationContractData = [
           },
         },
       },
+      additionalProperties: false,
       required: ["updates"],
     },
     outputSchema: {
@@ -75389,7 +75337,6 @@ export const runtimeOperationContractData = [
       "styleSources",
       "styleSourceSelections",
       "breakpoints",
-      "styleManager",
     ],
     writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
     invalidatesNamespaces: ["styles", "styleSources", "styleSourceSelections"],
@@ -75403,13 +75350,6 @@ export const runtimeOperationContractData = [
     inputSchema: {
       type: "object",
       properties: {
-        modeIds: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
         deletions: {
           minItems: 1,
           type: "array",
@@ -75439,6 +75379,7 @@ export const runtimeOperationContractData = [
           },
         },
       },
+      additionalProperties: false,
       required: ["deletions"],
     },
     outputSchema: {
@@ -75460,7 +75401,6 @@ export const runtimeOperationContractData = [
       "styleSources",
       "styleSourceSelections",
       "breakpoints",
-      "styleManager",
     ],
     writeNamespaces: ["styles"],
     invalidatesNamespaces: ["styles"],
@@ -76349,66 +76289,11 @@ export const runtimeOperationContractData = [
             additionalProperties: {},
           },
         },
-        modes: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              id: {
-                type: "string",
-              },
-              name: {
-                type: "string",
-              },
-              value: {
-                type: "string",
-              },
-              attribute: {
-                type: "string",
-              },
-              order: {
-                type: "integer",
-                minimum: 0,
-                maximum: 9007199254740991,
-              },
-              singleDeclarationCount: {
-                type: "integer",
-                minimum: 0,
-                maximum: 9007199254740991,
-              },
-              combinedDeclarationCount: {
-                type: "integer",
-                minimum: 0,
-                maximum: 9007199254740991,
-              },
-              isSiteDefault: {
-                type: "boolean",
-              },
-            },
-            required: [
-              "id",
-              "name",
-              "value",
-              "attribute",
-              "order",
-              "singleDeclarationCount",
-              "combinedDeclarationCount",
-              "isSiteDefault",
-            ],
-            additionalProperties: {},
-          },
-        },
-        siteModeIds: {
-          type: "array",
-          items: {
-            type: "string",
-          },
-        },
       },
-      required: ["collections", "variableGroups", "modes", "siteModeIds"],
+      required: ["collections", "variableGroups"],
       additionalProperties: {},
     },
-    readNamespaces: ["styleManager", "styles", "styleSources"],
+    readNamespaces: ["styleManager", "styleSources"],
     writeNamespaces: [],
     invalidatesNamespaces: [],
     retryOnConflict: false,
@@ -76753,255 +76638,6 @@ export const runtimeOperationContractData = [
     requiresConfirm: true,
   },
   {
-    id: "styleManager.createMode",
-    command: "create-style-mode",
-    client: "createStyleMode",
-    kind: "mutation",
-    inputSchema: {
-      type: "object",
-      properties: {
-        name: {
-          type: "string",
-          minLength: 1,
-        },
-        value: {
-          type: "string",
-          minLength: 1,
-        },
-        index: {
-          type: "integer",
-          minimum: 0,
-          maximum: 9007199254740991,
-        },
-      },
-      required: ["name", "value"],
-    },
-    outputSchema: {
-      type: "object",
-      properties: {
-        modeId: {
-          type: "string",
-        },
-        mode: {
-          type: "object",
-          properties: {
-            id: {
-              type: "string",
-            },
-            name: {
-              type: "string",
-            },
-            value: {
-              type: "string",
-            },
-          },
-          required: ["id", "name", "value"],
-          additionalProperties: {},
-        },
-        attribute: {
-          type: "string",
-        },
-      },
-      required: ["modeId", "mode", "attribute"],
-      additionalProperties: {},
-    },
-    readNamespaces: ["styleManager"],
-    writeNamespaces: ["styleManager"],
-    invalidatesNamespaces: ["styleManager"],
-    retryOnConflict: false,
-  },
-  {
-    id: "styleManager.updateMode",
-    command: "update-style-mode",
-    client: "updateStyleMode",
-    kind: "mutation",
-    inputSchema: {
-      type: "object",
-      properties: {
-        modeId: {
-          type: "string",
-          minLength: 1,
-        },
-        name: {
-          type: "string",
-          minLength: 1,
-        },
-        value: {
-          type: "string",
-          minLength: 1,
-        },
-        index: {
-          type: "integer",
-          minimum: 0,
-          maximum: 9007199254740991,
-        },
-      },
-      required: ["modeId"],
-    },
-    outputSchema: {
-      type: "object",
-      properties: {
-        modeId: {
-          type: "string",
-        },
-        mode: {
-          type: "object",
-          properties: {
-            id: {
-              type: "string",
-            },
-            name: {
-              type: "string",
-            },
-            value: {
-              type: "string",
-            },
-          },
-          required: ["id", "name", "value"],
-          additionalProperties: {},
-        },
-        attribute: {
-          type: "string",
-        },
-        rewrittenPropCount: {
-          type: "integer",
-          minimum: 0,
-          maximum: 9007199254740991,
-        },
-        unrewrittenReferences: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              location: {
-                type: "string",
-                enum: ["customCode", "prop", "dataSource"],
-              },
-              id: {
-                type: "string",
-              },
-              detail: {
-                type: "string",
-              },
-            },
-            required: ["location", "id", "detail"],
-            additionalProperties: {},
-          },
-        },
-      },
-      required: [
-        "modeId",
-        "mode",
-        "attribute",
-        "rewrittenPropCount",
-        "unrewrittenReferences",
-      ],
-      additionalProperties: {},
-    },
-    readNamespaces: [
-      "styleManager",
-      "projectSettings",
-      "props",
-      "dataSources",
-      "styles",
-    ],
-    writeNamespaces: ["styleManager", "props"],
-    invalidatesNamespaces: ["styleManager", "props"],
-    retryOnConflict: false,
-  },
-  {
-    id: "styleManager.deleteMode",
-    command: "delete-style-mode",
-    client: "deleteStyleMode",
-    kind: "mutation",
-    inputSchema: {
-      type: "object",
-      properties: {
-        modeId: {
-          type: "string",
-          minLength: 1,
-        },
-        force: {
-          description:
-            "Must be true to delete a mode that has conditional style declarations (both single-mode and combined-mode declarations referencing this mode will be removed; underlying tokens are preserved).",
-          type: "boolean",
-        },
-      },
-      required: ["modeId"],
-    },
-    outputSchema: {
-      type: "object",
-      properties: {
-        modeId: {
-          type: "string",
-        },
-        removedDeclarationCount: {
-          type: "integer",
-          minimum: 0,
-          maximum: 9007199254740991,
-        },
-        singleDeclarationCount: {
-          type: "integer",
-          minimum: 0,
-          maximum: 9007199254740991,
-        },
-        combinedDeclarationCount: {
-          type: "integer",
-          minimum: 0,
-          maximum: 9007199254740991,
-        },
-      },
-      required: [
-        "modeId",
-        "removedDeclarationCount",
-        "singleDeclarationCount",
-        "combinedDeclarationCount",
-      ],
-      additionalProperties: {},
-    },
-    readNamespaces: ["styleManager", "styles", "props"],
-    writeNamespaces: ["styleManager", "styles", "props"],
-    invalidatesNamespaces: ["styleManager", "styles", "props"],
-    retryOnConflict: false,
-    requiresConfirm: true,
-  },
-  {
-    id: "styleManager.setSiteModes",
-    command: "set-site-modes",
-    client: "setSiteModes",
-    kind: "mutation",
-    inputSchema: {
-      type: "object",
-      properties: {
-        modeIds: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
-      },
-      required: ["modeIds"],
-    },
-    outputSchema: {
-      type: "object",
-      properties: {
-        siteModeIds: {
-          type: "array",
-          items: {
-            type: "string",
-          },
-        },
-      },
-      required: ["siteModeIds"],
-      additionalProperties: {},
-    },
-    readNamespaces: ["styleManager"],
-    writeNamespaces: ["styleManager"],
-    invalidatesNamespaces: ["styleManager"],
-    retryOnConflict: false,
-  },
-  {
     id: "styleManager.setDeclaration",
     command: "set-style-manager-declaration",
     client: "setStyleManagerDeclaration",
@@ -77032,13 +76668,6 @@ export const runtimeOperationContractData = [
         },
         state: {
           type: "string",
-        },
-        modeIds: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
         },
         type: {
           anyOf: [
@@ -77104,6 +76733,7 @@ export const runtimeOperationContractData = [
         },
       },
       required: ["styleSourceId", "property", "value"],
+      additionalProperties: false,
       $defs: {
         __schema0: {
           anyOf: [
@@ -79816,12 +79446,6 @@ export const runtimeOperationContractData = [
         property: {
           type: "string",
         },
-        modes: {
-          type: "array",
-          items: {
-            type: "string",
-          },
-        },
         type: {
           anyOf: [
             {
@@ -79838,13 +79462,11 @@ export const runtimeOperationContractData = [
         "styleSourceId",
         "breakpointId",
         "property",
-        "modes",
         "type",
       ],
       additionalProperties: {},
     },
     readNamespaces: [
-      "styleManager",
       "breakpoints",
       "styles",
       "styleSources",
@@ -79882,19 +79504,14 @@ export const runtimeOperationContractData = [
               state: {
                 type: "string",
               },
-              modeIds: {
-                type: "array",
-                items: {
-                  type: "string",
-                  minLength: 1,
-                },
-              },
             },
             required: ["styleSourceId", "property"],
+            additionalProperties: false,
           },
         },
       },
       required: ["declarations"],
+      additionalProperties: false,
     },
     outputSchema: {
       type: "object",
@@ -79942,13 +79559,6 @@ export const runtimeOperationContractData = [
         state: {
           type: "string",
         },
-        modeIds: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
         type: {
           anyOf: [
             {
@@ -79976,6 +79586,7 @@ export const runtimeOperationContractData = [
         },
       },
       required: ["styleSourceId", "property", "type"],
+      additionalProperties: false,
     },
     outputSchema: {
       type: "object",
@@ -79998,7 +79609,6 @@ export const runtimeOperationContractData = [
       additionalProperties: {},
     },
     readNamespaces: [
-      "styleManager",
       "breakpoints",
       "styles",
       "styleSources",
@@ -80019,16 +79629,9 @@ export const runtimeOperationContractData = [
         scope: {
           default: "project",
           type: "string",
-          enum: ["project", "collections", "modes"],
+          enum: ["project", "collections"],
         },
         collectionIds: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
-        modeIds: {
           type: "array",
           items: {
             type: "string",
@@ -80041,6 +79644,7 @@ export const runtimeOperationContractData = [
           enum: ["auto", "format", "resolver"],
         },
       },
+      additionalProperties: false,
       required: [],
     },
     outputSchema: {
@@ -80097,11 +79701,6 @@ export const runtimeOperationContractData = [
               minimum: 0,
               maximum: 9007199254740991,
             },
-            exportedModes: {
-              type: "integer",
-              minimum: 0,
-              maximum: 9007199254740991,
-            },
             exportedCollections: {
               type: "integer",
               minimum: 0,
@@ -80116,7 +79715,6 @@ export const runtimeOperationContractData = [
           required: [
             "portableTokens",
             "nonPortableVariables",
-            "exportedModes",
             "exportedCollections",
             "exportedWebstudioTokens",
           ],
@@ -80162,17 +79760,6 @@ export const runtimeOperationContractData = [
             type: "string",
           },
         },
-        importModes: {
-          default: true,
-          type: "boolean",
-        },
-        modeModifiers: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
         sets: {
           type: "array",
           items: {
@@ -80186,6 +79773,7 @@ export const runtimeOperationContractData = [
         },
       },
       required: [],
+      additionalProperties: false,
     },
     outputSchema: {
       type: "object",
@@ -80207,11 +79795,6 @@ export const runtimeOperationContractData = [
               minimum: 0,
               maximum: 9007199254740991,
             },
-            createdModes: {
-              type: "integer",
-              minimum: 0,
-              maximum: 9007199254740991,
-            },
             skipped: {
               type: "integer",
               minimum: 0,
@@ -80226,7 +79809,6 @@ export const runtimeOperationContractData = [
           required: [
             "importedVariables",
             "importedTokens",
-            "createdModes",
             "skipped",
             "conflicts",
           ],

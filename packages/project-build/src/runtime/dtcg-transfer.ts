@@ -18,12 +18,9 @@ import {
   ROOT_INSTANCE_ID,
   getRootLocalStyleSourceIds,
   cssVariableType,
-  deriveModeAttributeName,
-  isSafeModeAttributeValue,
   type CssVariableType,
   type StyleDecl,
   type StyleDeclDtcgMeta,
-  type StyleManagerMode,
   type StyleSource,
 } from "@webstudio-is/sdk";
 import type { BuilderState } from "../state/builder-state";
@@ -40,11 +37,9 @@ import {
 } from "./styles";
 import {
   createStyleCollection,
-  createStyleMode,
   createVariableGroup,
   getStyleManagerSettings,
   inferCssVariableTypeFromValue,
-  setSiteModes,
   setStyleManagerDeclaration,
   updateStyleCollection,
   updateVariableGroup,
@@ -683,7 +678,7 @@ type WebstudioExtensionPayload = {
     name: string;
     variables: string[];
   }>;
-  modes?: Array<{ name: string; value: string; attribute: string }>;
+  modes?: Array<{ name: string; value: string }>;
   siteModes?: Array<{ name: string; value: string }>;
   nonPortableVariables?: WebstudioExtensionDeclaration[];
   tokens?: WebstudioExtensionToken[];
@@ -696,10 +691,9 @@ export type DtcgExportWarning = {
   message: string;
 };
 
-export const dtcgExportInput = z.object({
-  scope: z.enum(["project", "collections", "modes"]).default("project"),
+export const dtcgExportInput = z.strictObject({
+  scope: z.enum(["project", "collections"]).default("project"),
   collectionIds: z.array(z.string().min(1)).optional(),
-  modeIds: z.array(z.string().min(1)).optional(),
   format: z.enum(["auto", "format", "resolver"]).default("auto"),
 });
 
@@ -710,7 +704,6 @@ export type DtcgExportResult = {
   counts: {
     portableTokens: number;
     nonPortableVariables: number;
-    exportedModes: number;
     exportedCollections: number;
     exportedWebstudioTokens: number;
   };
@@ -762,9 +755,10 @@ export const exportStyleManagerDtcg = (
       tokensById.set(source.id, source);
     }
   }
-  const modeById = new Map(settings.modes.map((m) => [m.id, m]));
+  const legacyModes = settings.modes ?? [];
+  const modeById = new Map(legacyModes.map((m) => [m.id, m]));
 
-  // Select collections / tokens / modes according to scope
+  // Select collections and tokens according to scope
   const selectedCollectionSet =
     input.scope === "collections"
       ? new Set(input.collectionIds ?? settings.collections.map((c) => c.id))
@@ -790,19 +784,7 @@ export const exportStyleManagerDtcg = (
     }
   }
 
-  const selectedModes: StyleManagerMode[] =
-    input.scope === "modes" && input.modeIds !== undefined
-      ? settings.modes.filter((mode) => input.modeIds?.includes(mode.id))
-      : settings.modes;
-  const selectedModeIdSet = new Set(selectedModes.map((m) => m.id));
-
-  const format: "format" | "resolver" =
-    input.format === "auto"
-      ? selectedModes.length > 0
-        ? "resolver"
-        : "format"
-      : input.format;
-
+  const format = input.format === "auto" ? "format" : input.format;
   const warnings: DtcgExportWarning[] = [];
   const nonPortableVariables: WebstudioExtensionDeclaration[] = [];
 
@@ -988,9 +970,15 @@ export const exportStyleManagerDtcg = (
     ...(decl.state ? { state: decl.state } : {}),
     ...(decl.modes && decl.modes.length > 0
       ? {
-          modes: decl.modes.flatMap((modeId) => {
+          modes: decl.modes.map((modeId) => {
             const mode = modeById.get(modeId);
-            return mode ? [{ name: mode.name, value: mode.value }] : [];
+            if (mode === undefined) {
+              return throwBuilderRuntimeError(
+                "NOT_FOUND",
+                `Style mode "${modeId}" not found`
+              );
+            }
+            return { name: mode.name, value: mode.value };
           }),
         }
       : {}),
@@ -1013,13 +1001,6 @@ export const exportStyleManagerDtcg = (
     }
   }
 
-  // Non-base breakpoint / state / combined-mode :root variables go in nonPortableVariables
-  // Single-mode base-breakpoint :root variables go into Resolver modifier contexts when format === "resolver"
-  const resolverModifierContexts = new Map<
-    string,
-    Map<string, Record<string, unknown>>
-  >();
-
   for (const decl of rootVarDecls) {
     const isBase = decl.breakpointId === baseBreakpoint?.id;
     const isStateless = decl.state === undefined || decl.state === "";
@@ -1027,46 +1008,7 @@ export const exportStyleManagerDtcg = (
     if (isBase && isStateless && declModes.length === 0) {
       continue; // already handled above
     }
-    if (
-      format === "resolver" &&
-      isBase &&
-      isStateless &&
-      declModes.length === 1 &&
-      selectedModeIdSet.has(declModes[0])
-    ) {
-      const mode = modeById.get(declModes[0]);
-      if (mode !== undefined) {
-        const entry = buildDtcgTokenEntry(
-          decl,
-          `${ROOT_INSTANCE_ID}[${mode.name}=${mode.value}]`
-        );
-        if (entry !== undefined) {
-          let contexts = resolverModifierContexts.get(mode.name);
-          if (contexts === undefined) {
-            contexts = new Map();
-            resolverModifierContexts.set(mode.name, contexts);
-          }
-          let ctxTree = contexts.get(mode.value);
-          if (ctxTree === undefined) {
-            ctxTree = {};
-            contexts.set(mode.value, ctxTree);
-          }
-          const segments = toDtcgPathSegments(
-            decl.property,
-            exportedPathByVar.get(decl.property)
-          );
-          setNestedToken(ctxTree, segments, entry);
-          continue;
-        }
-      }
-    }
-    // Preserve breakpoint/state/combined-mode/non-portable root variable in Webstudio extension
-    if (
-      declModes.length === 0 ||
-      declModes.every((id) => selectedModeIdSet.has(id))
-    ) {
-      nonPortableVariables.push(toExtDecl(decl));
-    }
+    nonPortableVariables.push(toExtDecl(decl));
   }
 
   // Build Webstudio tokens payload (NO warnings for routine ordinary CSS properties!)
@@ -1079,13 +1021,6 @@ export const exportStyleManagerDtcg = (
     const tokenDecls: WebstudioExtensionDeclaration[] = [];
     for (const decl of state.styles.values()) {
       if (decl.styleSourceId !== tokenId) {
-        continue;
-      }
-      if (
-        decl.modes &&
-        decl.modes.length > 0 &&
-        decl.modes.every((id) => selectedModeIdSet.has(id)) === false
-      ) {
         continue;
       }
       tokenDecls.push(toExtDecl(decl));
@@ -1129,22 +1064,17 @@ export const exportStyleManagerDtcg = (
             })),
         }
       : {}),
-    ...(selectedModes.length > 0
+    ...(legacyModes.length > 0
       ? {
-          modes: selectedModes.map((mode) => ({
+          modes: legacyModes.map((mode) => ({
             name: mode.name,
             value: mode.value,
-            attribute:
-              deriveModeAttributeName(mode.name) ?? `data-${mode.name}`,
           })),
         }
       : {}),
-    ...(settings.siteModeIds.length > 0
+    ...(settings.siteModeIds?.length
       ? {
           siteModes: settings.siteModeIds.flatMap((id) => {
-            if (!selectedModeIdSet.has(id)) {
-              return [];
-            }
             const mode = modeById.get(id);
             return mode ? [{ name: mode.name, value: mode.value }] : [];
           }),
@@ -1158,44 +1088,6 @@ export const exportStyleManagerDtcg = (
 
   let document: Record<string, unknown>;
   if (format === "resolver") {
-    // Group selectedModes by mode.name preserving first-seen modifier order
-    const modifierOrder: string[] = [];
-    const modesByModifier = new Map<string, StyleManagerMode[]>();
-    for (const mode of selectedModes) {
-      let list = modesByModifier.get(mode.name);
-      if (list === undefined) {
-        list = [];
-        modesByModifier.set(mode.name, list);
-        modifierOrder.push(mode.name);
-      }
-      list.push(mode);
-    }
-
-    const modifiers: Record<string, unknown> = {};
-    const resolutionOrder: Array<Record<string, string>> = [
-      { $ref: "#/sets/base" },
-    ];
-    for (const modName of modifierOrder) {
-      const modModes = modesByModifier.get(modName) ?? [];
-      const contexts: Record<string, unknown[]> = {};
-      let defaultContext: string | undefined;
-      for (const mode of modModes) {
-        const ctxTree =
-          resolverModifierContexts.get(modName)?.get(mode.value) ?? {};
-        contexts[mode.value] = [ctxTree];
-        if (settings.siteModeIds.includes(mode.id)) {
-          defaultContext = mode.value;
-        }
-      }
-      modifiers[modName] = {
-        contexts,
-        ...(defaultContext !== undefined ? { default: defaultContext } : {}),
-      };
-      resolutionOrder.push({
-        $ref: `#/modifiers/${escapeJsonPointer(modName)}`,
-      });
-    }
-
     document = {
       $schema: DTCG_RESOLVER_SCHEMA_URL,
       version: "2025.10",
@@ -1204,8 +1096,7 @@ export const exportStyleManagerDtcg = (
           sources: [baseTokenTree],
         },
       },
-      modifiers,
-      resolutionOrder,
+      resolutionOrder: [{ $ref: "#/sets/base" }],
       $extensions: {
         [WEBSTUDIO_DTCG_EXTENSION_KEY]: extensionPayload,
       },
@@ -1227,7 +1118,6 @@ export const exportStyleManagerDtcg = (
     counts: {
       portableTokens: portableTokenCount,
       nonPortableVariables: nonPortableVariables.length,
-      exportedModes: selectedModes.length,
       exportedCollections: selectedCollections.length,
       exportedWebstudioTokens: exportedWebstudioTokens.length,
     },
@@ -1249,6 +1139,7 @@ export type DtcgDocumentInspection =
   | {
       kind: "format";
       tokenCount: number;
+      modifiers: DtcgModifierInspection[];
       hasWebstudioExtension: boolean;
     }
   | {
@@ -1707,6 +1598,28 @@ const parseResolverEntries = (
   return entries;
 };
 
+// Earlier Webstudio exports can carry conditional values in the extension
+// even in Format documents. Offer those choices through the same context picker.
+const legacyContexts = (extension?: WebstudioExtensionPayload) => {
+  const values = new Map<string, Set<string>>();
+  for (const { name, value } of extension?.modes ?? []) {
+    const contexts = values.get(name) ?? new Set<string>();
+    contexts.add(value);
+    values.set(name, contexts);
+  }
+  return Array.from(values, ([name, values]) => {
+    const defaultContext = extension?.siteModes?.find(
+      (item) => item.name === name
+    )?.value;
+    return {
+      name,
+      contexts: [...values],
+      defaultContext,
+      requiresContext: defaultContext === undefined,
+    };
+  });
+};
+
 export const inspectDtcgDocument = (
   document: unknown,
   documents: Record<string, unknown> = {}
@@ -1740,7 +1653,12 @@ export const inspectDtcgDocument = (
       return {
         kind: "resolver",
         sets,
-        modifiers,
+        modifiers: [
+          ...modifiers,
+          ...legacyContexts(parseWebstudioExtension(document)).filter(
+            (item) => !modifiers.some((modifier) => modifier.name === item.name)
+          ),
+        ],
         missingReferences: Array.from(missing),
         hasWebstudioExtension,
       };
@@ -1766,6 +1684,7 @@ export const inspectDtcgDocument = (
     return {
       kind: "format",
       tokenCount: tokens.length,
+      modifiers: legacyContexts(parseWebstudioExtension(document)),
       hasWebstudioExtension,
     };
   } catch (error) {
@@ -1777,25 +1696,11 @@ export const inspectDtcgDocument = (
   }
 };
 
-export const dtcgImportInput = z.object({
+export const dtcgImportInput = z.strictObject({
   document: z.unknown(),
   documents: z.record(z.string(), z.unknown()).optional(),
-  /**
-   * Explicit context selections for Resolver modifiers (required for any
-   * fixed modifier that has no `default` when `importModes` is false or when
-   * that modifier is excluded from `modeModifiers`).
-   */
+  // Choose one context per modifier. Only declared defaults may be omitted.
   contexts: z.record(z.string(), z.string()).optional(),
-  /**
-   * Import Resolver modifiers as independent Webstudio modes (default true).
-   * Set false to resolve a single flat context using `contexts` + defaults.
-   */
-  importModes: z.boolean().default(true),
-  /**
-   * Optional subset of Resolver modifier names to import as Webstudio modes.
-   * Any remaining modifier must have a default or an explicit entry in `contexts`.
-   */
-  modeModifiers: z.array(z.string().min(1)).optional(),
   /**
    * Optional subset of Resolver set names to include. Defaults to all sets.
    */
@@ -1817,7 +1722,6 @@ export type DtcgImportPlan = {
   kind: "format" | "resolver";
   conflicts: DtcgImportConflict[];
   rootDeclarations: WebstudioExtensionDeclaration[];
-  modes: Array<{ name: string; value: string }>;
   extension?: WebstudioExtensionPayload;
 };
 
@@ -1857,34 +1761,34 @@ export const planStyleManagerDtcgImport = (
 
   let kind: "format" | "resolver" = "format";
   let baseVariables: ExtractedDtcgToken[] = [];
-  const modeDeclarations: WebstudioExtensionDeclaration[] = [];
-  const modes: DtcgImportPlan["modes"] = [];
   const fixed = new Map<string, string>();
+  const chooseContext = (
+    name: string,
+    contexts: string[],
+    defaultContext?: string
+  ) => {
+    const selected = input.contexts?.[name] ?? defaultContext;
+    if (selected === undefined) {
+      return throwBuilderRuntimeError(
+        "INVALID_INPUT",
+        `Resolver modifier "${name}" has no default and requires an explicit context (${contexts.join(", ")})`
+      );
+    }
+    if (!contexts.includes(selected)) {
+      return throwBuilderRuntimeError(
+        "INVALID_INPUT",
+        `Resolver modifier "${name}" has no context "${selected}"`
+      );
+    }
+    fixed.set(name, selected);
+    return selected;
+  };
 
   if (isResolverDocument(input.document)) {
     kind = "resolver";
     const entries = parseResolverEntries(input.document);
     const allowedSets = input.sets ? new Set(input.sets) : undefined;
-    const modeModifierSet =
-      input.importModes === false
-        ? new Set<string>()
-        : input.modeModifiers !== undefined
-          ? new Set(input.modeModifiers)
-          : new Set(
-              entries
-                .filter(
-                  (
-                    e
-                  ): e is Extract<
-                    ResolvedResolverEntry,
-                    { type: "modifier" }
-                  > => e.type === "modifier"
-                )
-                .map((e) => e.name)
-            );
-
-    // Combine base sets + any fixed (non-mode) modifiers in exact resolutionOrder
-    // BEFORE resolving aliases, honoring DTCG 2025.10 ordered merging!
+    // Merge selected sets and contexts in resolutionOrder before resolving aliases.
     let baseTree: Record<string, unknown> = {};
     for (const entry of entries) {
       if (entry.type === "set") {
@@ -1901,37 +1805,17 @@ export const planStyleManagerDtcgImport = (
         );
         continue;
       }
-      if (modeModifierSet.has(entry.name)) {
-        // Modifier is imported as independent Webstudio modes; validate names/values
-        if (deriveModeAttributeName(entry.name) === undefined) {
-          return throwBuilderRuntimeError(
-            "INVALID_INPUT",
-            `Resolver modifier "${entry.name}" cannot derive a valid data-* mode attribute`
-          );
-        }
-        continue;
-      }
-      // Fixed modifier: MUST have explicit context or declared default (never guess first!)
-      const chosenContext =
-        input.contexts?.[entry.name] ?? entry.defaultContext;
-      if (chosenContext === undefined) {
-        return throwBuilderRuntimeError(
-          "INVALID_INPUT",
-          `Resolver modifier "${entry.name}" has no default and requires an explicit context (${Object.keys(entry.contexts).join(", ")})`
-        );
-      }
-      fixed.set(entry.name, chosenContext);
-      const ctxSources = entry.contexts[chosenContext];
-      if (ctxSources === undefined) {
-        return throwBuilderRuntimeError(
-          "INVALID_INPUT",
-          `Resolver modifier "${entry.name}" has no context "${chosenContext}"`
-        );
-      }
       baseTree = mergeDtcgTrees(
         baseTree,
         resolveResolverSources({
-          sources: ctxSources,
+          sources:
+            entry.contexts[
+              chooseContext(
+                entry.name,
+                Object.keys(entry.contexts),
+                entry.defaultContext
+              )
+            ],
           rootDoc: input.document,
           documents,
         })
@@ -1939,109 +1823,81 @@ export const planStyleManagerDtcgImport = (
     }
 
     baseVariables = extractTokensFromFormatTree(baseTree);
-    const baseByProp = new Map(baseVariables.map((t) => [t.property, t]));
-
-    // Now compute per-mode overrides for every modifier mapped to Webstudio modes
-    for (const entry of entries) {
-      if (entry.type !== "modifier" || !modeModifierSet.has(entry.name)) {
-        continue;
-      }
-      for (const [ctxName, ctxSources] of Object.entries(entry.contexts)) {
-        if (!isSafeModeAttributeValue(ctxName)) {
-          return throwBuilderRuntimeError(
-            "INVALID_INPUT",
-            `Resolver modifier "${entry.name}" context "${ctxName}" is not a valid mode attribute value`
-          );
-        }
-        // Merge baseTree + context sources so aliases inside context resolve against base!
-        const ctxRawTree = resolveResolverSources({
-          sources: ctxSources,
-          rootDoc: input.document,
-          documents,
-        });
-        const mergedForCtx = mergeDtcgTrees(baseTree, ctxRawTree);
-        const extractedMerged = extractTokensFromFormatTree(mergedForCtx);
-        // Extract only tokens actually defined in ctxRawTree (or changed vs base)
-        const ctxOwnPaths = new Set(
-          extractTokensFromFormatTree(ctxRawTree).map((t) => t.path)
-        );
-        const overrides = extractedMerged.filter((token) => {
-          if (ctxOwnPaths.has(token.path)) {
-            return true;
-          }
-          const baseToken = baseByProp.get(token.property);
-          return (
-            baseToken === undefined || baseToken.cssValue !== token.cssValue
-          );
-        });
-        const mode = { name: entry.name, value: ctxName };
-        modes.push(mode);
-        for (const token of overrides) {
-          modeDeclarations.push({ ...token, modes: [mode] });
-        }
-      }
-    }
   } else {
     baseVariables = extractTokensFromFormatTree(input.document);
   }
 
-  const modeKey = (mode: { name: string; value: string }) =>
-    `${deriveModeAttributeName(mode.name)}=${mode.value.toLowerCase()}`;
   const declarationKey = (
     decl: Omit<WebstudioExtensionDeclaration, "cssValue">
-  ) =>
-    JSON.stringify([
-      decl.property,
-      decl.breakpoint,
-      decl.state,
-      (decl.modes ?? []).map(modeKey).sort(),
-    ]);
-  if (extension && (!input.importModes || fixed.size > 0)) {
-    const retain = (mode: { name: string }) =>
-      input.importModes && !fixed.has(mode.name);
-    const flatten = (declarations: WebstudioExtensionDeclaration[]) => {
-      const byKey = new Map<string, WebstudioExtensionDeclaration>();
-      // Apply base values first and explicit combined conditions last.
-      const ordered = declarations.toSorted(
-        (a, b) => (a.modes?.length ?? 0) - (b.modes?.length ?? 0)
-      );
-      for (const decl of ordered) {
-        if (
-          decl.modes?.some(
-            (mode) => !retain(mode) && fixed.get(mode.name) !== mode.value
+  ) => JSON.stringify([decl.property, decl.breakpoint, decl.state]);
+  for (const { name, contexts, defaultContext } of legacyContexts(extension)) {
+    if (!fixed.has(name)) {
+      chooseContext(name, contexts, defaultContext);
+    }
+  }
+  let rootDeclarations: WebstudioExtensionDeclaration[] = [
+    ...(extension?.nonPortableVariables ?? []),
+    ...baseVariables,
+  ];
+  if (extension) {
+    // At equal specificity the later-defined condition wins in earlier drafts.
+    const conditions = extension.modes ?? [];
+    const rank = (decl: WebstudioExtensionDeclaration) =>
+      (decl.modes ?? [])
+        .map(({ name, value }) =>
+          conditions.findIndex(
+            (mode) => mode.name === name && mode.value === value
           )
-        ) {
+        )
+        .sort((a, b) => b - a);
+    const flatten = (declarations: WebstudioExtensionDeclaration[]) => {
+      if (
+        fixed.size === 0 &&
+        !declarations.some((decl) => decl.modes?.length)
+      ) {
+        return declarations;
+      }
+      const byKey = new Map<string, WebstudioExtensionDeclaration>();
+      const ordered = declarations.toSorted((a, b) => {
+        const left = rank(a);
+        const right = rank(b);
+        if (left.length !== right.length) {
+          return left.length - right.length;
+        }
+        for (const [index, order] of left.entries()) {
+          if (order !== right[index]) {
+            return order - right[index];
+          }
+        }
+        return 0;
+      });
+      for (const decl of ordered) {
+        if (decl.modes?.some((mode) => fixed.get(mode.name) !== mode.value)) {
           continue;
         }
-        const next = { ...decl, modes: decl.modes?.filter(retain) };
-        byKey.set(declarationKey(next), next);
+        const { modes: _modes, ...next } = decl;
+        const key = declarationKey(next);
+        byKey.set(key, { ...byKey.get(key), ...next });
       }
       return Array.from(byKey.values());
     };
+    rootDeclarations = flatten(rootDeclarations);
     extension = {
       ...extension,
-      modes: extension.modes?.filter(retain),
-      siteModes: extension.siteModes?.filter(retain),
       tokens: extension.tokens?.map((token) => ({
         ...token,
         declarations: flatten(token.declarations),
       })),
-      nonPortableVariables: flatten(extension.nonPortableVariables ?? []),
     };
   }
-  const rootDeclarations: WebstudioExtensionDeclaration[] = [
-    ...baseVariables,
-    ...modeDeclarations,
-    ...(extension?.nonPortableVariables ?? []),
-  ];
   const conflicts: DtcgImportConflict[] = [];
   const seenConflicts = new Set<string>();
   const rootTarget = getCssVariableRootTarget(state, undefined);
-  const modesById = new Map(
-    getStyleManagerSettings(state).modes.map((mode) => [mode.id, mode])
-  );
   const existingBySource = new Map<string, Map<string, string>>();
   for (const decl of state.styles?.values() ?? []) {
+    if (decl.modes?.length) {
+      continue;
+    }
     let source = existingBySource.get(decl.styleSourceId);
     if (!source) {
       source = new Map();
@@ -2055,7 +1911,6 @@ export const planStyleManagerDtcgImport = (
           : (state.breakpoints?.get(decl.breakpointId)?.label ??
             decl.breakpointId),
       state: decl.state,
-      modes: decl.modes?.flatMap((id) => modesById.get(id) ?? []),
     });
     source.set(key, toValue(decl.value));
   }
@@ -2106,7 +1961,6 @@ export const planStyleManagerDtcgImport = (
     kind,
     conflicts,
     rootDeclarations,
-    modes,
     extension,
   };
 };
@@ -2134,49 +1988,7 @@ export const importStyleManagerDtcg = (
   const collision = input.collision ?? "skip";
   const accumulator = createRuntimeMutationAccumulator(state);
 
-  // 1. Ensure all modes from Resolver modifiers and Webstudio extension exist
-  const modeIdByPair = new Map<string, string>();
-  const refreshModeMap = () => {
-    modeIdByPair.clear();
-    const current = getStyleManagerSettings(accumulator.state);
-    for (const mode of current.modes) {
-      const attr = deriveModeAttributeName(mode.name);
-      if (attr !== undefined) {
-        modeIdByPair.set(`${attr}=${mode.value.toLowerCase()}`, mode.id);
-      }
-    }
-  };
-  refreshModeMap();
-
-  const ensureMode = (name: string, value: string): string => {
-    const attr = deriveModeAttributeName(name);
-    if (attr === undefined) {
-      return throwBuilderRuntimeError(
-        "INVALID_INPUT",
-        `Invalid mode name "${name}"`
-      );
-    }
-    const key = `${attr}=${value.trim().toLowerCase()}`;
-    const existingId = modeIdByPair.get(key);
-    if (existingId !== undefined) {
-      return existingId;
-    }
-    const created = accumulator.stage(
-      createStyleMode(accumulator.state, { name, value }, context)
-    );
-    refreshModeMap();
-    return created.modeId;
-  };
-
-  const initialModeCount = getStyleManagerSettings(accumulator.state).modes
-    .length;
-  for (const extMode of plan.extension?.modes ?? []) {
-    ensureMode(extMode.name, extMode.value);
-  }
-  for (const mode of plan.modes) {
-    ensureMode(mode.name, mode.value);
-  }
-  // 2. Import base CSS variables with conflict handling
+  // Import base CSS variables with conflict handling
   const existingVarNames = new Set<string>();
   for (const decl of accumulator.state.styles?.values() ?? []) {
     if (decl.property.startsWith("--")) {
@@ -2224,7 +2036,6 @@ export const importStyleManagerDtcg = (
           value: rewriteReferences(decl.cssValue),
           breakpoint: decl.breakpoint,
           state: decl.state,
-          modeIds: decl.modes?.map((m) => ensureMode(m.name, m.value)),
           type: decl.type ?? null,
           dtcg: renamed
             ? { ...decl.dtcg, path: renamed.slice(2) }
@@ -2243,7 +2054,7 @@ export const importStyleManagerDtcg = (
     importedVariables += 1;
   }
 
-  // 3. Import Webstudio tokens from extension
+  // Import Webstudio tokens from extension
   const conflictTokenSet = new Set(
     plan.conflicts.filter((c) => c.kind === "token").map((c) => c.name)
   );
@@ -2304,7 +2115,7 @@ export const importStyleManagerDtcg = (
     importedTokens += 1;
   }
 
-  // 4. Restore collections & variableGroups & siteModes from extension
+  // Restore collections and groups from the extension.
   for (const extCol of plan.extension?.collections ?? []) {
     const tokenIds = extCol.tokenNames
       .map((name) => {
@@ -2381,26 +2192,11 @@ export const importStyleManagerDtcg = (
     }
   }
 
-  if (plan.extension?.siteModes && plan.extension.siteModes.length > 0) {
-    const currentSettings = getStyleManagerSettings(accumulator.state);
-    if (currentSettings.siteModeIds.length === 0) {
-      const siteModeIds = plan.extension.siteModes.map((m) =>
-        ensureMode(m.name, m.value)
-      );
-      accumulator.stage(
-        setSiteModes(accumulator.state, { modeIds: siteModeIds })
-      );
-    }
-  }
-
   return accumulator.complete({
     kind: plan.kind,
     counts: {
       importedVariables,
       importedTokens,
-      createdModes:
-        getStyleManagerSettings(accumulator.state).modes.length -
-        initialModeCount,
       skipped: skippedCount,
       conflicts: plan.conflicts.length,
     },

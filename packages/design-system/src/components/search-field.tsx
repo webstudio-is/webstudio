@@ -43,6 +43,7 @@ const SearchFieldBase: ForwardRefRenderFunction<
     onAbort,
     value: propsValue = "",
     onKeyDown,
+    prefix = <SearchIconStyled />,
     suffix,
     ...rest
   } = props;
@@ -65,7 +66,7 @@ const SearchFieldBase: ForwardRefRenderFunction<
       type="text"
       value={value}
       inputRef={mergeRefs(inputRef, rest.inputRef)}
-      prefix={<SearchIconStyled />}
+      prefix={prefix}
       suffix={
         <Flex align="center" css={{ padding: theme.spacing[2] }}>
           {suffix}

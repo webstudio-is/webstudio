@@ -50,7 +50,6 @@ import {
   collectGlobalRootAnimationKeyframes,
   createImageValueTransformer,
   generateCss,
-  getSiteModeAttributes,
   toRuntimeBreakpoints,
   ROOT_INSTANCE_ID,
   elementComponent,
@@ -1806,8 +1805,6 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
         `[${JSON.stringify(name)}]:${JSON.stringify(variants)}`
     )
     .join(",");
-  const styleManagerModes = siteData.build.styleManager?.modes ?? [];
-  const siteModeAttributes = getSiteModeAttributes(siteData.build.styleManager);
   const cssConfig = {
     instances: publishedInstances,
     props: publishedProps,
@@ -1816,7 +1813,6 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
     styles: publishableStyles,
     styleSources: publishedStyleSources,
     styleSourceSelections: publishedStyleSourceSelections,
-    modes: styleManagerModes,
     // pass only used metas to not generate unused preset styles
     componentMetas: usedMetas,
     assetBaseUrl,
@@ -2063,18 +2059,10 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
       import { Fragment, useState } from "react";
       import { renderText, useResource, useVariableState } from "@webstudio-is/react-sdk/runtime";
       ${
-        pagePath === "/" && styleManagerModes.length > 0
-          ? 'import { registerModeRuntimeApi, restorePersistedModes } from "@webstudio-is/sdk/mode-runtime";\n'
-          : ""
-      }${
         usedRuntimeHelpers.has("formatManagedFormErrors")
           ? 'import { formatManagedFormErrors } from "@webstudio-is/sdk";\n'
           : ""
-      }${importsString}${componentBuildSetupString}${
-        pagePath === "/" && styleManagerModes.length > 0
-          ? `\n\n      if (typeof document !== "undefined") { registerModeRuntimeApi(); restorePersistedModes(${JSON.stringify(siteModeAttributes)}); }`
-          : ""
-      }
+      }${importsString}${componentBuildSetupString}
 
       export const projectId = "${siteData.build.projectId}";
 

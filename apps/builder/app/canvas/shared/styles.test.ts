@@ -134,7 +134,7 @@ const createStylesMap = (decls: readonly StyleDecl[]) =>
   new Map(decls.map((decl) => [getStyleDeclKey(decl), decl]));
 
 describe("renderStateStyles", () => {
-  test("keeps dark-only hover previews inside the dark mode boundary", () => {
+  test("excludes legacy conditional values from hover previews", () => {
     const restore = saveStore($styleManager);
     try {
       $styleManager.set({
@@ -155,10 +155,7 @@ describe("renderStateStyles", () => {
         transformValue: mockTransformValue,
         toStyleValue: mockToStyleValue,
       });
-      expect(sheet.cssText).toContain(
-        '@scope ([data-theme="dark"]) to ([data-theme])'
-      );
-      expect(sheet.cssText).toContain("color: red");
+      expect(sheet.cssText).not.toContain("color: red");
     } finally {
       restore();
     }

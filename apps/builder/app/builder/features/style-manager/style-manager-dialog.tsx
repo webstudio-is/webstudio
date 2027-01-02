@@ -20,6 +20,8 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -34,9 +36,6 @@ import {
   ListItem,
   ListPositionIndicator,
   PanelContent,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
   ResettableLabel,
   SearchField,
   SectionTitle,
@@ -64,7 +63,6 @@ import {
   EllipsesIcon,
   LockIcon,
   PlusIcon,
-  SearchIcon,
   TrashIcon,
 } from "@webstudio-is/icons";
 import {
@@ -93,9 +91,7 @@ import {
   selectInstance,
   $registeredComponentMetas,
   $virtualInstances,
-  $styleManagerModes,
   $stylesIndex,
-  $validSelectedModeIds,
   getInstanceKey,
 } from "~/shared/nano-states";
 import {
@@ -151,10 +147,13 @@ import { BreakpointsContainer } from "~/builder/features/breakpoints/breakpoints
 import {
   CSS_VARIABLE_TYPE_LABELS,
   STYLE_MANAGER_COPY,
+  STYLE_MANAGER_SEARCH_SCOPES,
+  type StyleManagerSearchScope,
 } from "./style-manager-copy";
 import {
   buildAvailableVariableOptions,
   comparePropertyNames,
+  createDeclarationSearchMatcher,
   getSelectionState,
   getLocalStyleTree,
   isDeclaration,
@@ -780,75 +779,10 @@ const DeferredEditor = ({
   );
 };
 
-const DeclarationSearch = ({
-  value,
-  onChange,
-  onEscapeKeyDown,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  onEscapeKeyDown: (event: KeyboardEvent) => void;
-}) => {
-  const slot = useRef<HTMLDivElement>(null);
-  const [compact, setCompact] = useState(false);
-  useEffect(() => {
-    const element = slot.current;
-    if (!element) {
-      return;
-    }
-    const observer = new ResizeObserver(([entry]) => {
-      setCompact(entry.contentRect.width < 96);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  const field = (
-    <SearchField
-      data-search="declarations"
-      value={value}
-      aria-label={STYLE_MANAGER_COPY.searchPlaceholder}
-      placeholder={STYLE_MANAGER_COPY.searchPlaceholder}
-      onChange={(event) => onChange(event.target.value)}
-      onAbort={() => onChange("")}
-    />
-  );
-  return (
-    <Box
-      ref={slot}
-      css={{ width: "100%", maxWidth: theme.spacing[24], minWidth: 0 }}
-    >
-      {compact ? (
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button
-              color="ghost"
-              aria-label={STYLE_MANAGER_COPY.searchPlaceholder}
-              aria-description={value || undefined}
-              prefix={<SearchIcon />}
-              state={value ? "pressed" : undefined}
-            />
-          </PopoverTrigger>
-          <PopoverContent
-            align="start"
-            css={{ width: theme.spacing[26] }}
-            onEscapeKeyDown={onEscapeKeyDown}
-          >
-            <PanelContent>{field}</PanelContent>
-          </PopoverContent>
-        </Popover>
-      ) : (
-        field
-      )}
-    </Box>
-  );
-};
-
 const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   const [opener] = useState(() => document.activeElement);
   const canvasTarget = useRef<string[]>();
   const settings = useStore($styleManager);
-  const modes = useStore($styleManagerModes);
-  const selectedModeIds = useStore($validSelectedModeIds);
   const breakpoints = useStore($breakpoints);
   const selectedBreakpoint = useStore($selectedBreakpoint);
   const styleSources = useStore($styleSources);
@@ -890,10 +824,17 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   );
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [declarationQuery, setDeclarationQuery] = useState("");
-  const updateSidebarSearch = (value: string) => {
+  const [searchScope, setSearchScope] =
+    useState<StyleManagerSearchScope>("all");
+  const updateSearch = (value: string, scope = searchScope) => {
     setSearchQuery(value);
+    setSearchScope(scope);
+    if (scope !== searchScope && value === searchQuery && !value.trim()) {
+      return;
+    }
+    setCollapsedSearchGroups(new Set());
     setSelectedTokenIds(new Set());
+    setSelectedDeclarations(new Set());
   };
   const activeLocal = localTree.targets.get(selectedSourceId);
   const [selectedState, setSelectedState] = useState<string>("");
@@ -1009,34 +950,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     return labels;
   }, [allTokens, usages, instances, settings.collections]);
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filteredTokens = useMemo(
-    () =>
-      normalizedQuery
-        ? allTokens.filter((token) =>
-            tokenLabels.get(token.id)!.toLowerCase().includes(normalizedQuery)
-          )
-        : allTokens,
-    [allTokens, normalizedQuery, tokenLabels]
-  );
-  const collections = useMemo(() => {
-    const matches = new Set(filteredTokens.map((token) => token.id));
-    return settings.collections.flatMap((collection) => {
-      const matchName = collection.name.toLowerCase().includes(normalizedQuery);
-      const tokens = collection.tokenIds.flatMap((id) => {
-        const token = tokenById.get(id);
-        return token && (matchName || matches.has(id)) ? [token] : [];
-      });
-      return !normalizedQuery || tokens.length ? [{ collection, tokens }] : [];
-    });
-  }, [settings.collections, filteredTokens, normalizedQuery, tokenById]);
-  const showGlobalRoot = STYLE_MANAGER_COPY.sections.globalRoot
-    .toLowerCase()
-    .includes(normalizedQuery);
-  const showAllTokens = !normalizedQuery || filteredTokens.length > 0;
-  const expandAllTokens =
-    openCollectionIds.has(allTokensSection) || Boolean(normalizedQuery);
-
   const activeSourceId =
     activeLocal?.sourceIds.at(-1) ??
     (tokenById.has(selectedSourceId) ? selectedSourceId : ROOT_INSTANCE_ID);
@@ -1107,26 +1020,36 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   ]);
   const localVariables = useStore($localVariables);
 
-  const {
-    resolvedEntries,
-    allRootAndSourceVariables,
-    availableVariableOptions,
-  } = useMemo(() => {
-    const resolve = (styleSourceId: string) =>
+  const resolveEntries = useCallback(
+    (styleSourceId: string, localSourceIds?: readonly string[]) =>
       resolveStyleSourceEntries({
         styleSourceId,
-        localSourceIds:
-          styleSourceId === activeSourceId ? activeLocal?.sourceIds : undefined,
+        localSourceIds,
         stylesBySource: stylesIndex.stylesByStyleSourceId,
         styleSources,
         styleSourceSelections,
         breakpoints,
         selectedBreakpointId: selectedBreakpoint?.id,
         selectedState: selectedState || undefined,
-        selectedModeIds,
-        modes,
-      });
-    const resolvedEntries = resolve(activeSourceId);
+      }),
+    [
+      stylesIndex,
+      styleSources,
+      styleSourceSelections,
+      breakpoints,
+      selectedBreakpoint?.id,
+      selectedState,
+    ]
+  );
+  const {
+    resolvedEntries,
+    allRootAndSourceVariables,
+    availableVariableOptions,
+  } = useMemo(() => {
+    const resolvedEntries = resolveEntries(
+      activeSourceId,
+      activeLocal?.sourceIds
+    );
     const allRootAndSourceVariables = new Map(localVariables);
     if (!activeLocal) {
       const addVariables = (entries: typeof resolvedEntries) => {
@@ -1137,7 +1060,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
         }
       };
       if (activeSourceId !== ROOT_INSTANCE_ID) {
-        addVariables(resolve(ROOT_INSTANCE_ID));
+        addVariables(resolveEntries(ROOT_INSTANCE_ID));
       }
       addVariables(resolvedEntries);
     }
@@ -1148,19 +1071,151 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
         allRootAndSourceVariables
       ),
     };
+  }, [activeSourceId, activeLocal, localVariables, resolveEntries]);
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const isSearching = normalizedQuery.length > 0;
+  const searchDeclarations =
+    isSearching && searchScope !== "tokens" && searchScope !== "localStyles";
+  const searchableEntries = useMemo(() => {
+    const entries = new Map<string, ResolvedStyleManagerEntry[]>();
+    if (!searchDeclarations) {
+      return entries;
+    }
+    // Resolve once per active condition. Typing only matches the displayed
+    // declarations, including on legacy instances with multiple local sources.
+    const resolve = (id: string, localSourceIds?: string[]) =>
+      Array.from(resolveEntries(id, localSourceIds).values());
+    entries.set(ROOT_INSTANCE_ID, resolve(ROOT_INSTANCE_ID));
+    for (const { id } of allTokens) {
+      if (stylesIndex.stylesByStyleSourceId.has(id)) {
+        entries.set(id, resolve(id));
+      }
+    }
+    const byLocalSources = new Map<string, ResolvedStyleManagerEntry[]>();
+    for (const [key, { sourceIds }] of localTree.targets) {
+      const sourceKey = JSON.stringify(sourceIds);
+      let declarations = byLocalSources.get(sourceKey);
+      if (declarations === undefined) {
+        declarations = resolve(sourceIds.at(-1)!, sourceIds);
+        byLocalSources.set(sourceKey, declarations);
+      }
+      entries.set(key, declarations);
+    }
+    return entries;
   }, [
-    activeSourceId,
-    activeLocal,
-    localVariables,
+    searchDeclarations,
+    allTokens,
+    localTree.targets,
+    resolveEntries,
     stylesIndex,
-    styleSources,
-    styleSourceSelections,
-    breakpoints,
-    selectedBreakpoint?.id,
-    selectedState,
-    selectedModeIds,
-    modes,
   ]);
+  const declarationMatches = useMemo(() => {
+    const matches = createDeclarationSearchMatcher(
+      normalizedQuery,
+      searchScope
+    );
+    const ids = new Set<string>();
+    for (const [id, entries] of searchableEntries) {
+      if (entries.some(matches)) {
+        ids.add(id);
+      }
+    }
+    return ids;
+  }, [normalizedQuery, searchScope, searchableEntries]);
+  const tokenNameMatches = useMemo(
+    () =>
+      new Set(
+        (searchScope === "all" || searchScope === "tokens") && isSearching
+          ? allTokens.flatMap(({ id, name }) => {
+              const label =
+                searchScope === "tokens" ? name : tokenLabels.get(id)!;
+              return label.toLowerCase().includes(normalizedQuery) ? [id] : [];
+            })
+          : []
+      ),
+    [allTokens, isSearching, normalizedQuery, searchScope, tokenLabels]
+  );
+  const filteredTokens = useMemo(
+    () =>
+      isSearching
+        ? allTokens.filter(
+            ({ id }) => tokenNameMatches.has(id) || declarationMatches.has(id)
+          )
+        : allTokens,
+    [allTokens, declarationMatches, isSearching, tokenNameMatches]
+  );
+  const collections = useMemo(() => {
+    const matches = new Set(filteredTokens.map((token) => token.id));
+    return settings.collections.flatMap((collection) => {
+      const matchName =
+        searchScope === "all" &&
+        collection.name.toLowerCase().includes(normalizedQuery);
+      const tokens = collection.tokenIds.flatMap((id) => {
+        const token = tokenById.get(id);
+        return token && (!isSearching || matchName || matches.has(id))
+          ? [token]
+          : [];
+      });
+      return !isSearching || tokens.length
+        ? [{ collection, tokens, matchName }]
+        : [];
+    });
+  }, [
+    settings.collections,
+    filteredTokens,
+    isSearching,
+    normalizedQuery,
+    searchScope,
+    tokenById,
+  ]);
+  const rootNameMatches =
+    searchScope === "all" &&
+    STYLE_MANAGER_COPY.sections.globalRoot
+      .toLowerCase()
+      .includes(normalizedQuery);
+  const showGlobalRoot =
+    !isSearching || rootNameMatches || declarationMatches.has(ROOT_INSTANCE_ID);
+  const showAllTokens = !isSearching || filteredTokens.length > 0;
+  const expandAllTokens =
+    openCollectionIds.has(allTokensSection) || isSearching;
+  const searchLocalNames =
+    searchScope === "all" || searchScope === "localStyles";
+  const localNodes = useMemo(() => {
+    const roots = localTree.roots;
+    const filter = (nodes: typeof roots): typeof roots =>
+      nodes.flatMap((node) => {
+        const children = filter(node.children);
+        return children.length ||
+          declarationMatches.has(node.key) ||
+          (searchLocalNames &&
+            node.name.toLowerCase().includes(normalizedQuery))
+          ? [{ ...node, children }]
+          : [];
+      });
+    return isSearching ? filter(roots) : roots;
+  }, [
+    localTree.roots,
+    normalizedQuery,
+    isSearching,
+    searchLocalNames,
+    declarationMatches,
+  ]);
+  const sidebarHasResults =
+    showGlobalRoot ||
+    showAllTokens ||
+    collections.length > 0 ||
+    localNodes.length > 0;
+  const selectedNameMatches =
+    selectedSourceId === ROOT_INSTANCE_ID
+      ? rootNameMatches
+      : tokenNameMatches.has(selectedSourceId) ||
+        collections.some(
+          ({ collection, matchName }) =>
+            matchName && collection.tokenIds.includes(selectedSourceId)
+        ) ||
+        (searchLocalNames &&
+          activeLocal?.name.toLowerCase().includes(normalizedQuery));
 
   const getDeclarationSource = useCallback(
     (property: string) =>
@@ -1178,7 +1233,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     [projectId, activeSourceId]
   );
   // Keep the initial layout virtual until the first group edit. Include every
-  // condition so saving the layout in one mode preserves the others.
+  // breakpoint and state so editing the layout preserves all properties.
   const defaults = useMemo(() => {
     const groups: StyleManagerGroup[] = [];
     for (const styleSourceId of activeLocal?.sourceIds ?? [activeSourceId]) {
@@ -1297,12 +1352,11 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
           isDeclaration(decl) &&
           names.has(hyphenateProperty<string>(decl.property))
       )
-      .map(({ styleSourceId, property, breakpointId, state, modes }) => ({
+      .map(({ styleSourceId, property, breakpointId, state }) => ({
         styleSourceId,
         property,
         breakpoint: breakpointId,
         state,
-        modeIds: modes,
       }));
   }, [groupToDelete, stylesIndex, styleSources]);
   const sourceGroups = useMemo(() => {
@@ -1333,7 +1387,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     activeSourceId,
     selectedBreakpoint?.id,
     selectedState,
-    selectedModeIds,
   ]);
   const [selectionContext, setSelectionContext] = useState(editContext);
   if (selectionContext !== editContext) {
@@ -1342,48 +1395,30 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     setSelectedDeclarations(new Set());
     setDraft(undefined);
     setGroupForm(undefined);
-    setDeclarationQuery("");
   }
-  const updateDeclarationSearch = (query: string) => {
-    setDeclarationQuery(query);
-    setCollapsedSearchGroups(new Set());
-    setSelectedDeclarations(new Set());
-  };
-  const handleSearchEscape = (event: KeyboardEvent) => {
-    const input = event.target;
-    if (!(input instanceof HTMLInputElement) || !input.dataset.search) {
-      return false;
-    }
-    // Radix handles Escape on the document before the field receives it.
-    event.preventDefault();
-    event.stopPropagation();
-    if (input.value === "") {
-      $isStyleManagerOpen.set(false);
-    } else if (input.dataset.search === "sidebar") {
-      updateSidebarSearch("");
-    } else {
-      updateDeclarationSearch("");
-    }
-    return true;
-  };
   const {
     ungroupedEntries,
     ungroupedNames,
     sections,
     visibleEntries,
-    searching,
     noResults,
   } = getDeclarationSections({
     entries: resolvedEntries,
     groups: sourceGroups,
     ungroupedOrder: styleManagerPropertySort[sortKey(null)]?.order,
     draftGroupId: draft?.groupId,
-    query: declarationQuery,
+    query: searchQuery,
+    scope: searchScope,
+    showAllEntries:
+      Boolean(selectedNameMatches) ||
+      (sidebarHasResults && declarationMatches.size === 0),
     collapsedGroups,
     collapsedSearchGroups,
   });
-  const collapsedGroupIds = searching ? collapsedSearchGroups : collapsedGroups;
-  const setCollapsedGroupIds = searching
+  const collapsedGroupIds = isSearching
+    ? collapsedSearchGroups
+    : collapsedGroups;
+  const setCollapsedGroupIds = isSearching
     ? setCollapsedSearchGroups
     : setCollapsedGroups;
   if (
@@ -1396,7 +1431,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     new Set([
       ...(expandAllTokens ? filteredTokens.map((token) => token.id) : []),
       ...collections.flatMap(({ collection, tokens }) =>
-        normalizedQuery || openCollectionIds.has(collection.id)
+        isSearching || openCollectionIds.has(collection.id)
           ? tokens.map((token) => token.id)
           : []
       ),
@@ -1483,7 +1518,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
               value,
               breakpoint: selectedBreakpoint?.id,
               state: selectedState || undefined,
-              modeIds: selectedModeIds.length > 0 ? selectedModeIds : undefined,
               ...(type !== undefined ? { type } : {}),
             },
           },
@@ -1511,7 +1545,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       getDeclarationSource,
       selectedBreakpoint?.id,
       selectedState,
-      selectedModeIds,
     ]
   );
 
@@ -1528,17 +1561,11 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
             property,
             breakpoint: selectedBreakpoint?.id,
             state: selectedState || undefined,
-            modeIds: selectedModeIds.length > 0 ? selectedModeIds : undefined,
           })),
         },
       });
     },
-    [
-      getDeclarationSource,
-      selectedBreakpoint?.id,
-      selectedState,
-      selectedModeIds,
-    ]
+    [getDeclarationSource, selectedBreakpoint?.id, selectedState]
   );
 
   const setVariableType = (
@@ -1564,7 +1591,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
         property: entry.property,
         breakpoint: targetDecl.breakpointId,
         state: targetDecl.state,
-        modeIds: targetDecl.modes,
         type: nextType,
       },
     });
@@ -1873,7 +1899,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       });
       const tokenId = mutation?.result.tokenIds[0];
       if (tokenId) {
-        updateSidebarSearch("");
+        updateSearch("");
         setCollectionOpen(sectionId, true);
         setSelectedSourceId(tokenId);
         if (focusCreatedToken) {
@@ -1916,7 +1942,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       if (mutation?.result.collectionId) {
         setCollectionOpen(mutation.result.collectionId, true);
       }
-      updateSidebarSearch("");
+      updateSearch("");
       setCollectionForm(undefined);
     } catch (error) {
       toast.error(
@@ -2017,7 +2043,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
             })
           ) {
             setDraft(undefined);
-            updateDeclarationSearch("");
+            updateSearch("");
           }
         }}
       />
@@ -2224,7 +2250,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                     )
                   }
                 >
-                  {STYLE_MANAGER_COPY.modes.moveUp}
+                  {STYLE_MANAGER_COPY.actions.moveUp}
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={index === siblings.length - 1}
@@ -2236,7 +2262,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                     )
                   }
                 >
-                  {STYLE_MANAGER_COPY.modes.moveDown}
+                  {STYLE_MANAGER_COPY.actions.moveDown}
                 </DropdownMenuItem>
                 {currentGroupId !== null && (
                   <DropdownMenuItem
@@ -2422,12 +2448,12 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     const label = collection?.name ?? STYLE_MANAGER_COPY.sections.allTokens;
     const renaming =
       typeof collectionForm === "object" && collectionForm.id === id;
-    const isOpen = Boolean(normalizedQuery) || openCollectionIds.has(id);
+    const isOpen = isSearching || openCollectionIds.has(id);
     return (
       <CollapsibleSectionRoot
         key={collection ? `collection-${collection.id}` : "all"}
         fullWidth
-        collapsible={!normalizedQuery}
+        collapsible={!isSearching}
         isOpen={isOpen}
         onOpenChange={(open) => setCollectionOpen(id, open)}
         trigger={
@@ -2435,7 +2461,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
             arrowFocus={false}
             data-tree-button
             onKeyDown={(event) => {
-              if (event.ctrlKey || event.metaKey || normalizedQuery) {
+              if (event.ctrlKey || event.metaKey || isSearching) {
                 return;
               }
               const expanded = getTreeExpansionFromKey(event.key, isOpen);
@@ -2583,18 +2609,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
         .map((page) => page.key)
     );
   });
-  const localNodes = useMemo(() => {
-    const roots = localTree.roots;
-    const filter = (nodes: typeof roots): typeof roots =>
-      nodes.flatMap((node) => {
-        const children = filter(node.children);
-        return children.length ||
-          node.name.toLowerCase().includes(normalizedQuery)
-          ? [{ ...node, children }]
-          : [];
-      });
-    return normalizedQuery ? filter(roots) : roots;
-  }, [localTree, normalizedQuery]);
   const setLocalNodesExpanded = (
     nodes: typeof localTree.roots,
     expanded: boolean,
@@ -2627,7 +2641,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     nodes.map((node) => {
       const { key, instance, name, children, sourceIds } = node;
       const expanded = children.length
-        ? Boolean(normalizedQuery) || !collapsedNodes.has(key)
+        ? isSearching || !collapsedNodes.has(key)
         : undefined;
       const onExpand = (open: boolean, all: boolean) =>
         setLocalNodesExpanded([node], open, all);
@@ -2637,10 +2651,10 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
             level={level}
             tabbable={level === 1}
             isSelected={selectedSourceId === key}
-            scrollIntoViewOnSelect={!normalizedQuery}
-            isExpanded={normalizedQuery ? undefined : expanded}
+            scrollIntoViewOnSelect={!isSearching}
+            isExpanded={isSearching ? undefined : expanded}
             onExpand={
-              normalizedQuery || expanded === undefined ? undefined : onExpand
+              isSearching || expanded === undefined ? undefined : onExpand
             }
             action={
               sourceIds.some((id) => styled.has(id)) ? (
@@ -2658,11 +2672,11 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
               ) : undefined
             }
             buttonProps={{
-              "aria-expanded": normalizedQuery ? undefined : expanded,
+              "aria-expanded": isSearching ? undefined : expanded,
               title: name,
               onClick: sourceIds.length
                 ? () => setSelectedSourceId(key)
-                : normalizedQuery
+                : isSearching
                   ? undefined
                   : (event) => onExpand(!expanded, event.altKey),
             }}
@@ -2735,7 +2749,15 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
               event.preventDefault();
               return;
             }
-            if (handleSearchEscape(event)) {
+            if (event.target === sidebarSearchInput.current) {
+              // Radix handles Escape before the search field receives it.
+              event.preventDefault();
+              event.stopPropagation();
+              if (searchQuery) {
+                updateSearch("");
+              } else {
+                $isStyleManagerOpen.set(false);
+              }
               return;
             }
             const form =
@@ -2755,6 +2777,8 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
               setGroupForm(undefined);
             } else if (draft) {
               setDraft(undefined);
+            } else if (searchQuery) {
+              updateSearch("");
             } else {
               return;
             }
@@ -2827,22 +2851,65 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                   [treeActionBoundary]: "100%",
                 }}
               >
-                <PanelContent as={Flex} direction="column" gap="2">
+                <PanelContent
+                  as={Flex}
+                  direction="column"
+                  gap="2"
+                  css={{ containerType: "inline-size" }}
+                >
                   <SearchField
                     inputRef={sidebarSearchInput}
-                    data-search="sidebar"
                     value={searchQuery}
                     placeholder={STYLE_MANAGER_COPY.searchPlaceholder}
-                    aria-label={[
-                      STYLE_MANAGER_COPY.sections.globalRoot,
-                      STYLE_MANAGER_COPY.sections.collections,
-                      STYLE_MANAGER_COPY.sections.allTokens,
-                      STYLE_MANAGER_COPY.sections.localStyles,
-                    ].join(", ")}
-                    onChange={(event) =>
-                      updateSidebarSearch(event.target.value)
+                    aria-label={STYLE_MANAGER_COPY.searchPlaceholder}
+                    onChange={(event) => updateSearch(event.target.value)}
+                    onAbort={() => updateSearch("")}
+                    prefix={
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            title={STYLE_MANAGER_SEARCH_SCOPES[searchScope]}
+                            css={{
+                              height: theme.spacing[10],
+                              maxWidth: theme.spacing[20],
+                              px: theme.spacing[1],
+                              "@container (max-width: 124px)": {
+                                maxWidth: theme.spacing[13],
+                              },
+                            }}
+                          >
+                            {STYLE_MANAGER_SEARCH_SCOPES[searchScope]}
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start">
+                          <DropdownMenuRadioGroup
+                            value={searchScope}
+                            onValueChange={(scope) =>
+                              updateSearch(
+                                searchQuery,
+                                scope as StyleManagerSearchScope
+                              )
+                            }
+                          >
+                            {Object.entries(STYLE_MANAGER_SEARCH_SCOPES).map(
+                              ([scope, label]) => (
+                                <DropdownMenuRadioItem
+                                  key={scope}
+                                  value={scope}
+                                  css={{
+                                    "&[aria-checked=true]": {
+                                      backgroundColor: selectedItemBackground,
+                                    },
+                                  }}
+                                >
+                                  {label}
+                                </DropdownMenuRadioItem>
+                              )
+                            )}
+                          </DropdownMenuRadioGroup>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     }
-                    onAbort={() => updateSidebarSearch("")}
                   />
                   {/* Token bulk selection bar */}
                   {selectedTokenIds.size > 0 && (
@@ -2990,7 +3057,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                       trigger={
                         <SectionTitle
                           onClick={
-                            normalizedQuery
+                            isSearching
                               ? undefined
                               : (event) => {
                                   if (event.altKey) {
@@ -3007,7 +3074,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                               !event.altKey ||
                               event.metaKey ||
                               event.ctrlKey ||
-                              normalizedQuery
+                              isSearching
                             ) {
                               return;
                             }
@@ -3036,7 +3103,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                       }
                       fullWidth
                       showSeparator={false}
-                      collapsible={!normalizedQuery}
+                      collapsible={!isSearching}
                       isOpen={localStylesOpen}
                       onOpenChange={setLocalStylesOpen}
                     >
@@ -3047,16 +3114,13 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                       </TreeRoot>
                     </CollapsibleSectionRoot>
                   )}
-                  {!showGlobalRoot &&
-                    !showAllTokens &&
-                    !collections.length &&
-                    !localNodes.length && (
-                      <PanelContent>
-                        <Text color="subtle">
-                          {STYLE_MANAGER_COPY.empty.noResults}
-                        </Text>
-                      </PanelContent>
-                    )}
+                  {!sidebarHasResults && (
+                    <PanelContent>
+                      <Text color="subtle">
+                        {STYLE_MANAGER_COPY.empty.noResults}
+                      </Text>
+                    </PanelContent>
+                  )}
                 </Box>
               </Flex>
             }
@@ -3072,18 +3136,19 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                     minHeight: theme.spacing[15],
                     containerType: "inline-size",
                     overflowX: "auto",
+                    "& > :first-child": { gridColumn: 2 },
                     "@media (max-width: 600px)": {
                       gap: theme.spacing[3],
                     },
                   }}
                 >
-                  <DeclarationSearch
-                    value={declarationQuery}
-                    onChange={updateDeclarationSearch}
-                    onEscapeKeyDown={handleSearchEscape}
-                  />
                   <BreakpointsContainer showCanvasControls={false} />
-                  <Flex align="center" justify="end" gap="2">
+                  <Flex
+                    align="center"
+                    justify="end"
+                    gap="2"
+                    css={{ gridColumn: 3 }}
+                  >
                     <Text
                       as="label"
                       id="style-manager-state-label"
@@ -3146,7 +3211,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                 >
                   {groupForm === "open" && groupNameField()}
 
-                  {noResults && !draft && (
+                  {sidebarHasResults && noResults && !draft && (
                     <Text color="subtle">
                       {STYLE_MANAGER_COPY.empty.noResults}
                     </Text>
@@ -3264,7 +3329,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                       <ListPositionIndicator x={0} y={dropLine} length="100%" />
                     )}
                     <Box data-ungrouped>
-                      {!searching &&
+                      {!noResults &&
                         !draft &&
                         groupForm !== "open" &&
                         sourceGroups.length === 0 &&

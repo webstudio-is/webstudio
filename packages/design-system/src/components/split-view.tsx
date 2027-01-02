@@ -13,6 +13,7 @@ import { numericScrubControl } from "./primitives/numeric-gesture-control";
 const separatorWidth = 1;
 
 const separatorStyle = css({
+  zIndex: 1,
   position: "relative",
   width: separatorWidth,
   height: "100%",
@@ -36,6 +37,7 @@ const separatorStyle = css({
 });
 
 const paneStyle = css({
+  isolation: "isolate",
   display: "grid",
   gridTemplateRows: "minmax(0, 1fr)",
   height: "100%",
@@ -246,6 +248,7 @@ export const SplitView = ({
     <Box
       ref={containerRef}
       css={{
+        isolation: "isolate",
         display: "grid",
         height: "100%",
         minWidth: 0,

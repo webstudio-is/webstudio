@@ -560,7 +560,7 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "get-style-manager",
     description:
-      "Read Style Manager collections, user-defined variable groups, independent modes (with derived data-* attributes, precedence order, and conditional declaration counts), and site default modes.",
+      "Read Style Manager collections and user-defined variable groups.",
     examples: ["MCP/API: get-style-manager {}"],
   },
   {
@@ -608,40 +608,11 @@ const curatedPublicApiOperationDocumentation = [
     examples: ['MCP/API: delete-variable-group {"groupId":"grp-1"}'],
   },
   {
-    command: "create-style-mode",
-    description:
-      "Create a switchable Style Manager mode with a name and value. Derives a validated data-* HTML attribute from name; independent mode names can be active simultaneously, and defined order decides ties (later wins).",
-    examples: [
-      'MCP/API: create-style-mode {"name":"theme","value":"dark"}',
-      'MCP/API: create-style-mode {"name":"density","value":"compact"}',
-    ],
-  },
-  {
-    command: "update-style-mode",
-    description:
-      "Rename a mode's name/value (updating generated selectors and matching static data-* element props while reporting custom code or dynamic binding references that cannot be safely rewritten) or reorder its cascade precedence index.",
-    examples: [
-      'MCP/API: update-style-mode {"modeId":"mode-1","value":"midnight","index":1}',
-    ],
-  },
-  {
-    command: "delete-style-mode",
-    description:
-      "Delete a mode and remove its single-mode and combined-mode conditional declarations while keeping underlying tokens. Returns CONFLICT with exact impact counts if conditional declarations exist unless force is true.",
-    examples: ['MCP/API: delete-style-mode {"modeId":"mode-1","force":true}'],
-  },
-  {
-    command: "set-site-modes",
-    description:
-      "Set the project's default site-wide mode IDs (at most one mode per derived data-* attribute). Separate from Builder editing context; client-side persistence uses localStorage while cookie-backed SSR persistence is a separate follow-up.",
-    examples: ['MCP/API: set-site-modes {"modeIds":["mode-dark"]}'],
-  },
-  {
     command: "set-style-manager-declaration",
     description:
-      "Create or update an individual CSS property or custom property declaration on :root or any token (including locked tokens) for an optional breakpoint, state, and single or combined modeIds, plus optional CSS variable type and DTCG metadata.",
+      "Create or update an individual CSS property or custom property declaration on :root or any token (including locked tokens) for an optional breakpoint and state, plus optional CSS variable type and DTCG metadata.",
     examples: [
-      'MCP/API: set-style-manager-declaration {"styleSourceId":":root","property":"--surface","value":"#111111","modeIds":["mode-dark"],"type":"color"}',
+      'MCP/API: set-style-manager-declaration {"styleSourceId":":root","property":"--surface","value":"#111111","type":"color"}',
     ],
   },
   {
@@ -649,7 +620,7 @@ const curatedPublicApiOperationDocumentation = [
     description:
       "Delete one or more individual conditional or unconditional CSS declarations from :root or tokens (supports bulk deletion).",
     examples: [
-      'MCP/API: delete-style-manager-declarations {"declarations":[{"styleSourceId":":root","property":"--surface","modeIds":["mode-dark"]}]}',
+      'MCP/API: delete-style-manager-declarations {"declarations":[{"styleSourceId":":root","property":"--surface"}]}',
     ],
   },
   {
@@ -672,7 +643,7 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "import-dtcg",
     description:
-      "Import DTCG 2025.10 Format or Resolver JSON (including bundled external documents and $extensions['is.webstudio.style-manager'] v1). Honors DTCG type inheritance, leaves Webstudio type unset when $type is absent or unsupported, requires explicit contexts for fixed Resolver modifiers without defaults, preserves $description/$deprecated/third-party $extensions, maps Resolver modifiers to independent Webstudio modes, and returns CONFLICT with conflicting names if collision ('skip' | 'overwrite' | 'rename') is omitted.",
+      "Import DTCG 2025.10 Format or Resolver JSON (including bundled external documents and $extensions['is.webstudio.style-manager'] v1). Honors DTCG type inheritance, leaves Webstudio type unset when $type is absent or unsupported, requires explicit contexts for Resolver modifiers without defaults, preserves $description/$deprecated/third-party $extensions, and returns CONFLICT with conflicting names if collision ('skip' | 'overwrite' | 'rename') is omitted.",
     examples: [
       'MCP/API: import-dtcg {"document":{"color":{"brand":{"$type":"color","$value":"#1a56db"}}},"collision":"overwrite"}',
     ],

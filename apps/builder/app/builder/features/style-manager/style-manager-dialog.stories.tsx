@@ -175,8 +175,6 @@ export const Sidebar = ({
             properties: ["border-bottom-right-radius", "--corner"],
           },
         ],
-        modes: [],
-        siteModeIds: [],
       }),
       setForStory($isStyleManagerOpen, true),
     ];

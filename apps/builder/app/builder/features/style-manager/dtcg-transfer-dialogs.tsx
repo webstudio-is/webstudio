@@ -22,6 +22,7 @@ import {
 } from "@webstudio-is/design-system";
 import { CopyIcon, DownloadIcon, UploadIcon } from "@webstudio-is/icons";
 import {
+  BuilderRuntimeError,
   exportStyleManagerDtcg,
   inspectDtcgDocument,
   planStyleManagerDtcgImport,
@@ -102,7 +103,6 @@ export const DtcgImportDialog = ({
   const [rawJson, setRawJson] = useState("");
   const [externalDocs, setExternalDocs] = useState<Record<string, unknown>>({});
   const [selectedSets, setSelectedSets] = useState<string[] | undefined>();
-  const [importModes, setImportModes] = useState(true);
   const [contexts, setContexts] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
 
@@ -180,13 +180,13 @@ export const DtcgImportDialog = ({
   };
 
   const missingRequiredContexts = useMemo(() => {
-    if (inspection?.kind !== "resolver" || importModes) {
+    if (!inspection || inspection.kind === "invalid") {
       return [];
     }
     return inspection.modifiers.filter(
       (mod) => mod.requiresContext && !contexts[mod.name]
     );
-  }, [inspection, importModes, contexts]);
+  }, [inspection, contexts]);
 
   const canImport =
     parsedDoc !== undefined &&
@@ -194,8 +194,8 @@ export const DtcgImportDialog = ({
     inspection !== undefined &&
     inspection.kind !== "invalid" &&
     (inspection.kind !== "resolver" ||
-      (inspection.missingReferences.length === 0 &&
-        missingRequiredContexts.length === 0));
+      inspection.missingReferences.length === 0) &&
+    missingRequiredContexts.length === 0;
 
   const handleImport = async () => {
     if (!canImport) {
@@ -215,7 +215,6 @@ export const DtcgImportDialog = ({
         documents:
           Object.keys(externalDocs).length > 0 ? externalDocs : undefined,
         sets: selectedSets,
-        importModes,
         contexts: Object.keys(contexts).length > 0 ? contexts : undefined,
       };
       const plan = planStyleManagerDtcgImport(state, baseInput);
@@ -233,10 +232,9 @@ export const DtcgImportDialog = ({
         },
       });
       if (mutation) {
-        const { importedVariables, importedTokens, createdModes } =
-          mutation.result.counts;
+        const { importedVariables, importedTokens } = mutation.result.counts;
         toast.success(
-          `Imported ${importedVariables} variables, ${importedTokens} tokens, ${createdModes} modes.`
+          `Imported ${importedVariables} variables, ${importedTokens} tokens, 0 modes.`
         );
         onOpenChange(false);
       }
@@ -303,45 +301,39 @@ export const DtcgImportDialog = ({
                   />
                 </Flex>
               )}
-              {inspection.modifiers.length > 0 && (
-                <Flex direction="column" gap="2">
-                  <TransferCheckbox
-                    label={STYLE_MANAGER_COPY.dtcg.importAsModes}
-                    checked={importModes}
-                    onChange={setImportModes}
-                  />
-                  {!importModes &&
-                    inspection.modifiers.map((modifier) => (
-                      <Flex
-                        key={modifier.name}
-                        justify="between"
-                        align="center"
-                        gap="2"
-                      >
-                        <Text>
-                          {modifier.name}
-                          {modifier.requiresContext ? " *" : ""}
-                        </Text>
-                        <Select
-                          aria-label={`${STYLE_MANAGER_COPY.dtcg.contextLabel} ${modifier.name}`}
-                          options={modifier.contexts}
-                          value={
-                            contexts[modifier.name] ?? modifier.defaultContext
-                          }
-                          placeholder={STYLE_MANAGER_COPY.dtcg.contextLabel}
-                          onChange={(value) =>
-                            setContexts((prev) => ({
-                              ...prev,
-                              [modifier.name]: value,
-                            }))
-                          }
-                        />
-                      </Flex>
-                    ))}
-                </Flex>
-              )}
             </Flex>
           )}
+          {inspection &&
+            inspection.kind !== "invalid" &&
+            inspection.modifiers.length > 0 && (
+              <Flex direction="column" gap="2">
+                {inspection.modifiers.map((modifier) => (
+                  <Flex
+                    key={modifier.name}
+                    justify="between"
+                    align="center"
+                    gap="2"
+                  >
+                    <Text>
+                      {modifier.name}
+                      {modifier.requiresContext ? " *" : ""}
+                    </Text>
+                    <Select
+                      aria-label={`${STYLE_MANAGER_COPY.dtcg.contextLabel} ${modifier.name}`}
+                      options={modifier.contexts}
+                      value={contexts[modifier.name] ?? modifier.defaultContext}
+                      placeholder={STYLE_MANAGER_COPY.dtcg.contextLabel}
+                      onChange={(value) =>
+                        setContexts((prev) => ({
+                          ...prev,
+                          [modifier.name]: value,
+                        }))
+                      }
+                    />
+                  </Flex>
+                ))}
+              </Flex>
+            )}
           {error && <Text color="destructive">{error}</Text>}
         </PanelContent>
         <DialogActions>
@@ -370,40 +362,42 @@ export const DtcgExportDialog = ({
   const styleSources = useStore($styleSources);
   const styleSourceSelections = useStore($styleSourceSelections);
 
-  const [scope, setScope] = useState<"project" | "collections" | "modes">(
-    "project"
-  );
+  const [scope, setScope] = useState<"project" | "collections">("project");
   const [format, setFormat] = useState<"auto" | "format" | "resolver">("auto");
   const [selectedCollectionIds, setSelectedCollectionIds] = useState<string[]>(
     []
   );
-  const [selectedModeIds, setSelectedModeIds] = useState<string[]>([]);
 
-  const exportResult = useMemo(() => {
+  const { result: exportResult, error } = useMemo(() => {
     if (!open) {
-      return undefined;
+      return {};
     }
-    return exportStyleManagerDtcg(
-      {
-        breakpoints,
-        styles,
-        styleSources,
-        styleSourceSelections,
-        styleManager: settings,
-      },
-      {
-        scope,
-        format,
-        collectionIds:
-          scope === "collections" && selectedCollectionIds.length > 0
-            ? selectedCollectionIds
-            : undefined,
-        modeIds:
-          scope === "modes" && selectedModeIds.length > 0
-            ? selectedModeIds
-            : undefined,
+    try {
+      return {
+        result: exportStyleManagerDtcg(
+          {
+            breakpoints,
+            styles,
+            styleSources,
+            styleSourceSelections,
+            styleManager: settings,
+          },
+          {
+            scope,
+            format,
+            collectionIds:
+              scope === "collections" && selectedCollectionIds.length > 0
+                ? selectedCollectionIds
+                : undefined,
+          }
+        ),
+      };
+    } catch (error) {
+      if (error instanceof BuilderRuntimeError) {
+        return { error: error.message };
       }
-    );
+      throw error;
+    }
   }, [
     open,
     breakpoints,
@@ -414,7 +408,6 @@ export const DtcgExportDialog = ({
     scope,
     format,
     selectedCollectionIds,
-    selectedModeIds,
   ]);
 
   const jsonOutput = useMemo(
@@ -455,9 +448,9 @@ export const DtcgExportDialog = ({
               <Text variant="titles">
                 {STYLE_MANAGER_COPY.dtcg.exportScopeLabel}
               </Text>
-              <Select<"project" | "collections" | "modes">
+              <Select<"project" | "collections">
                 aria-label={STYLE_MANAGER_COPY.dtcg.exportScopeLabel}
-                options={["project", "collections", "modes"]}
+                options={["project", "collections"]}
                 getLabel={(value: typeof scope) =>
                   STYLE_MANAGER_COPY.dtcg.exportScopes[value]
                 }
@@ -488,16 +481,6 @@ export const DtcgExportDialog = ({
               onChange={setSelectedCollectionIds}
             />
           )}
-          {scope === "modes" && settings.modes.length > 0 && (
-            <TransferOptions
-              options={settings.modes.map(({ id, name, value }) => ({
-                id,
-                name: name + "=" + value,
-              }))}
-              selected={selectedModeIds}
-              onChange={setSelectedModeIds}
-            />
-          )}
 
           {exportResult && exportResult.warnings.length > 0 && (
             <Box
@@ -517,22 +500,31 @@ export const DtcgExportDialog = ({
             </Box>
           )}
 
-          <TextArea
-            aria-label={STYLE_MANAGER_COPY.dtcg.exportTitle}
-            rows={10}
-            readOnly
-            value={jsonOutput}
-          />
+          {error ? (
+            <Text color="destructive">{error}</Text>
+          ) : (
+            <TextArea
+              aria-label={STYLE_MANAGER_COPY.dtcg.exportTitle}
+              rows={10}
+              readOnly
+              value={jsonOutput}
+            />
+          )}
         </PanelContent>
         <DialogActions>
           <Button
             color="primary"
             prefix={<DownloadIcon />}
+            disabled={!exportResult}
             onClick={handleDownload}
           >
             {STYLE_MANAGER_COPY.actions.download}
           </Button>
-          <Button prefix={<CopyIcon />} onClick={handleCopy}>
+          <Button
+            prefix={<CopyIcon />}
+            disabled={!exportResult}
+            onClick={handleCopy}
+          >
             {STYLE_MANAGER_COPY.actions.copy}
           </Button>
           <DialogClose>

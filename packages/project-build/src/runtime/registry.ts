@@ -330,20 +330,6 @@ const mutationContract = (input: {
 const pageNamespaces = ["pages", "instances"] as const;
 const pageExpressionNamespaces = ["pages", "instances", "dataSources"] as const;
 const instanceReadNamespaces = ["pages", "instances", "props"] as const;
-const validateStyleModes = <T extends { modeIds?: string[] }>(
-  state: Pick<BuilderState, "styleManager">,
-  input: T
-) =>
-  input.modeIds?.length
-    ? {
-        ...input,
-        modeIds: styleManager.validateModeIdsAgainstSettings(
-          input.modeIds,
-          styleManager.getStyleManagerSettings(state).modes
-        ),
-      }
-    : input;
-
 const styleNamespaces = [
   "styles",
   "styleSources",
@@ -1865,76 +1851,43 @@ export const builderRuntimeOperations = [
     "styles.updateDeclarations",
     api("update-styles", "updateStyleDeclarations"),
     mutationContract({
-      readNamespaces: [
-        "instances",
-        ...styleNamespaces,
-        "breakpoints",
-        "styleManager",
-      ],
+      readNamespaces: ["instances", ...styleNamespaces, "breakpoints"],
       writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
     }),
     styles.styleUpdateDeclarationsInput,
     ({ state, input, context }) =>
-      styles.updateStyleDeclarations(
-        state,
-        validateStyleModes(state, input),
-        context
-      )
+      styles.updateStyleDeclarations(state, input, context)
   ),
   runtimeOperation(
     "styles.deleteDeclarations",
     api("delete-styles", "deleteStyleDeclarations"),
     mutationContract({
-      readNamespaces: [
-        "instances",
-        ...styleNamespaces,
-        "breakpoints",
-        "styleManager",
-      ],
+      readNamespaces: ["instances", ...styleNamespaces, "breakpoints"],
       writeNamespaces: ["styles"],
       retryOnConflict: true,
     }),
     styles.styleDeleteDeclarationsInput,
-    ({ state, input }) =>
-      styles.deleteStyleDeclarations(state, validateStyleModes(state, input))
+    ({ state, input }) => styles.deleteStyleDeclarations(state, input)
   ),
   runtimeOperation(
     "styles.updateSelectedDeclarations",
     api("update-selected-styles", "updateSelectedStyleDeclarations"),
     mutationContract({
-      readNamespaces: [
-        "instances",
-        ...styleNamespaces,
-        "breakpoints",
-        "styleManager",
-      ],
+      readNamespaces: ["instances", ...styleNamespaces, "breakpoints"],
       writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
     }),
     styles.selectedStyleUpdateDeclarationsInput,
-    ({ state, input }) =>
-      styles.updateSelectedStyleDeclarations(
-        state,
-        validateStyleModes(state, input)
-      )
+    ({ state, input }) => styles.updateSelectedStyleDeclarations(state, input)
   ),
   runtimeOperation(
     "styles.deleteSelectedDeclarations",
     api("delete-selected-styles", "deleteSelectedStyleDeclarations"),
     mutationContract({
-      readNamespaces: [
-        "instances",
-        ...styleNamespaces,
-        "breakpoints",
-        "styleManager",
-      ],
+      readNamespaces: ["instances", ...styleNamespaces, "breakpoints"],
       writeNamespaces: ["styles"],
     }),
     styles.selectedStyleDeleteDeclarationsInput,
-    ({ state, input }) =>
-      styles.deleteSelectedStyleDeclarations(
-        state,
-        validateStyleModes(state, input)
-      )
+    ({ state, input }) => styles.deleteSelectedStyleDeclarations(state, input)
   ),
   runtimeOperation(
     "styles.replaceValues",
@@ -2013,7 +1966,7 @@ export const builderRuntimeOperations = [
   runtimeOperation(
     "styleManager.get",
     api("get-style-manager", "getStyleManager"),
-    readContract(["styleManager", "styles", "styleSources"]),
+    readContract(["styleManager", "styleSources"]),
     z.object({}).strict(),
     ({ state }) => styleManager.getStyleManager(state)
   ),
@@ -2080,57 +2033,10 @@ export const builderRuntimeOperations = [
     ({ state, input }) => styleManager.deleteVariableGroup(state, input)
   ),
   runtimeOperation(
-    "styleManager.createMode",
-    api("create-style-mode", "createStyleMode"),
-    mutationContract({
-      readNamespaces: ["styleManager"],
-      writeNamespaces: ["styleManager"],
-    }),
-    styleManager.styleModeCreateInput,
-    ({ state, input, context }) =>
-      styleManager.createStyleMode(state, input, context)
-  ),
-  runtimeOperation(
-    "styleManager.updateMode",
-    api("update-style-mode", "updateStyleMode"),
-    mutationContract({
-      readNamespaces: [
-        "styleManager",
-        "projectSettings",
-        "props",
-        "dataSources",
-        "styles",
-      ],
-      writeNamespaces: ["styleManager", "props"],
-    }),
-    styleManager.styleModeUpdateInput,
-    ({ state, input }) => styleManager.updateStyleMode(state, input)
-  ),
-  runtimeOperation(
-    "styleManager.deleteMode",
-    api("delete-style-mode", "deleteStyleMode"),
-    mutationContract({
-      readNamespaces: ["styleManager", "styles", "props"],
-      writeNamespaces: ["styleManager", "styles", "props"],
-    }),
-    styleManager.styleModeDeleteInput,
-    ({ state, input }) => styleManager.deleteStyleMode(state, input)
-  ),
-  runtimeOperation(
-    "styleManager.setSiteModes",
-    api("set-site-modes", "setSiteModes"),
-    mutationContract({
-      readNamespaces: ["styleManager"],
-      writeNamespaces: ["styleManager"],
-    }),
-    styleManager.siteModesSetInput,
-    ({ state, input }) => styleManager.setSiteModes(state, input)
-  ),
-  runtimeOperation(
     "styleManager.setDeclaration",
     api("set-style-manager-declaration", "setStyleManagerDeclaration"),
     mutationContract({
-      readNamespaces: ["styleManager", "breakpoints", ...styleNamespaces],
+      readNamespaces: ["breakpoints", ...styleNamespaces],
       writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
     }),
     styleManager.styleManagerSetDeclarationInput,
@@ -2152,7 +2058,7 @@ export const builderRuntimeOperations = [
     "styleManager.setVariableType",
     api("set-css-variable-type", "setCssVariableType"),
     mutationContract({
-      readNamespaces: ["styleManager", "breakpoints", ...styleNamespaces],
+      readNamespaces: ["breakpoints", ...styleNamespaces],
       writeNamespaces: ["styles"],
     }),
     styleManager.cssVariableTypeSetInput,

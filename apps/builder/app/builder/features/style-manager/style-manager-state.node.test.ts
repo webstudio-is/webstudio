@@ -1,23 +1,10 @@
 import { describe, expect, test } from "vitest";
 import {
   ROOT_INSTANCE_ID,
-  getStyleDeclKey,
   type Breakpoint,
   type StyleDecl,
-  type StyleManagerMode,
 } from "@webstudio-is/sdk";
 import { toValue } from "@webstudio-is/css-engine";
-import {
-  getComputedStyleDecl,
-  type StyleObjectModel,
-} from "~/shared/style-object-model";
-import {
-  $selectedModeIds,
-  $validSelectedModeIds,
-  clearSelectedModes,
-  toggleSelectedMode,
-} from "~/shared/nano-states/modes";
-import { $styleManager } from "~/shared/sync/data-stores";
 import {
   getSelectionState,
   getDeclarationSections,
@@ -33,23 +20,6 @@ const breakpoints = new Map<string, Breakpoint>([
   [mobileBp.id, mobileBp],
 ]);
 
-const darkMode: StyleManagerMode = {
-  id: "m-dark",
-  name: "theme",
-  value: "dark",
-};
-const lightMode: StyleManagerMode = {
-  id: "m-light",
-  name: "theme",
-  value: "light",
-};
-const compactMode: StyleManagerMode = {
-  id: "m-compact",
-  name: "density",
-  value: "compact",
-};
-const modes = [lightMode, darkMode, compactMode];
-
 describe("Style Manager condition cascade and source cues", () => {
   test("keeps an untyped override untyped and excludes inactive conditions", () => {
     const base: StyleDecl = {
@@ -62,7 +32,7 @@ describe("Style Manager condition cascade and source cues", () => {
     const declarations: StyleDecl[] = [
       base,
       { ...base, breakpointId: "mobile", type: undefined },
-      { ...base, property: "--dark", modes: [darkMode.id] },
+      { ...base, property: "--dark", modes: ["legacy"] },
       { ...base, property: "--hover", state: ":hover" },
     ];
     const entries = resolveStyleSourceEntries({
@@ -73,15 +43,13 @@ describe("Style Manager condition cascade and source cues", () => {
       breakpoints,
       selectedBreakpointId: "mobile",
       selectedState: undefined,
-      selectedModeIds: [],
-      modes,
     });
     expect(
       Array.from(entries.values(), ({ property, type }) => [property, type])
     ).toEqual([["--gap", undefined]]);
   });
 
-  test("resolves breakpoint + independent modes + combined mode + state with accurate local/remote/overwritten cues", () => {
+  test("shows local and inherited values at the selected breakpoint and state", () => {
     const decls: StyleDecl[] = [
       {
         styleSourceId: "tok-card",
@@ -91,37 +59,14 @@ describe("Style Manager condition cascade and source cues", () => {
       },
       {
         styleSourceId: "tok-card",
-        breakpointId: "base",
-        modes: [darkMode.id],
-        property: "color",
-        value: { type: "keyword", value: "navy" },
-      },
-      {
-        styleSourceId: "tok-card",
-        breakpointId: "base",
-        modes: [compactMode.id],
-        property: "color",
-        value: { type: "keyword", value: "green" },
-      },
-      {
-        styleSourceId: "tok-card",
-        breakpointId: "base",
-        modes: [darkMode.id, compactMode.id],
-        property: "color",
-        value: { type: "keyword", value: "purple" },
-      },
-      {
-        styleSourceId: "tok-card",
         breakpointId: "mobile",
         state: ":hover",
-        modes: [darkMode.id],
         property: "color",
         value: { type: "keyword", value: "yellow" },
       },
     ];
     const resolveColor = (
       selectedBreakpointId: string,
-      selectedModeIds: string[],
       selectedState?: string
     ) =>
       resolveStyleSourceEntries({
@@ -132,26 +77,15 @@ describe("Style Manager condition cascade and source cues", () => {
         breakpoints,
         selectedBreakpointId,
         selectedState,
-        selectedModeIds,
-        modes,
       }).get("color")!;
 
-    const darkView = resolveColor("base", [darkMode.id]);
-    expect(darkView.sourceColor).toBe("local");
-    expect(toValue(darkView.value)).toBe("navy");
-    expect(darkView.originLabel).toBe("Base · theme=dark");
-
-    const combinedView = resolveColor("base", [darkMode.id, compactMode.id]);
-    expect(combinedView.sourceColor).toBe("local");
-    expect(toValue(combinedView.value)).toBe("purple");
-
-    const hoverView = resolveColor("mobile", [darkMode.id], ":hover");
+    const hoverView = resolveColor("mobile", ":hover");
     expect(hoverView.sourceColor).toBe("local");
     expect(toValue(hoverView.value)).toBe("yellow");
 
-    const mobileDarkView = resolveColor("mobile", [darkMode.id]);
-    expect(mobileDarkView.sourceColor).toBe("remote");
-    expect(toValue(mobileDarkView.value)).toBe("navy");
+    const mobileView = resolveColor("mobile");
+    expect(mobileView.sourceColor).toBe("remote");
+    expect(toValue(mobileView.value)).toBe("blue");
   });
 
   test("Global root breaks ties by source order even when the style index is reversed", () => {
@@ -182,121 +116,12 @@ describe("Style Manager condition cascade and source cues", () => {
       breakpoints,
       selectedBreakpointId: "base",
       selectedState: undefined,
-      selectedModeIds: [],
-      modes,
     });
     expect(entries.get("color")).toMatchObject({
       sourceColor: "overwritten",
       exactDecl: local,
       value: local.value,
     });
-  });
-
-  test("StyleObjectModel respects nested section mode overrides, equal-arity order, and combined precedence", () => {
-    const decls: StyleDecl[] = [
-      {
-        styleSourceId: "tok-card",
-        breakpointId: "base",
-        property: "color",
-        value: { type: "keyword", value: "black" },
-      },
-      {
-        styleSourceId: "tok-card",
-        breakpointId: "base",
-        modes: [lightMode.id],
-        property: "color",
-        value: { type: "keyword", value: "gray" },
-      },
-      {
-        styleSourceId: "tok-card",
-        breakpointId: "base",
-        modes: [darkMode.id],
-        property: "color",
-        value: { type: "keyword", value: "white" },
-      },
-      {
-        styleSourceId: "tok-card",
-        breakpointId: "base",
-        modes: [compactMode.id],
-        property: "color",
-        value: { type: "keyword", value: "silver" },
-      },
-    ];
-    const baseModel: StyleObjectModel = {
-      styles: new Map(decls.map((d) => [getStyleDeclKey(d), d])),
-      nestedTagStyles: new Map(),
-      styleSourceSelections: new Map([
-        ["card", { instanceId: "card", values: ["tok-card"] }],
-      ]),
-      styleSourceSelectionOrder: new Map([["card", 0]]),
-      tagStyleIds: new Map(),
-      presetStyles: new Map(),
-      instanceTags: new Map([["card", "div"]]),
-      instanceComponents: new Map([["card", "Box"]]),
-      matchingBreakpoints: ["base"],
-      matchingStates: new Set(),
-      modes,
-      selectedModeIds: [darkMode.id, compactMode.id],
-      // Card is inside a section overriding theme=light while inheriting density=compact
-      activeModeIdsByInstanceId: new Map([
-        ["card", [lightMode.id, compactMode.id]],
-      ]),
-    };
-
-    // compactMode (index 2) is defined after lightMode (index 0) -> later defined mode wins
-    const resolved = getComputedStyleDecl({
-      model: baseModel,
-      instanceSelector: ["card", "section", ROOT_INSTANCE_ID],
-      styleSourceId: "tok-card",
-      property: "color",
-    });
-    expect(toValue(resolved.computedValue)).toBe("silver");
-    expect(resolved.source.modes).toEqual([compactMode.id]);
-
-    // Section overriding only theme=light (no compact) resolves lightMode over dark editing context
-    const lightSectionModel: StyleObjectModel = {
-      ...baseModel,
-      selectedModeIds: [darkMode.id],
-      activeModeIdsByInstanceId: new Map([["card", [lightMode.id]]]),
-    };
-    const resolvedLight = getComputedStyleDecl({
-      model: lightSectionModel,
-      instanceSelector: ["card", "section", ROOT_INSTANCE_ID],
-      styleSourceId: "tok-card",
-      property: "color",
-    });
-    expect(toValue(resolvedLight.computedValue)).toBe("gray");
-    expect(resolvedLight.source.modes).toEqual([lightMode.id]);
-  });
-
-  test("toggles independent modes together while switching mutually exclusive values on the same attribute", () => {
-    $styleManager.set({
-      collections: [],
-      groups: [],
-      modes,
-      siteModeIds: [],
-    });
-    clearSelectedModes();
-
-    toggleSelectedMode(darkMode.id);
-    expect($validSelectedModeIds.get()).toEqual([darkMode.id]);
-
-    // Independent attribute adds alongside dark
-    toggleSelectedMode(compactMode.id);
-    expect($validSelectedModeIds.get()).toEqual([compactMode.id, darkMode.id]);
-
-    // Same attribute (theme=light) replaces theme=dark while keeping density=compact
-    toggleSelectedMode(lightMode.id);
-    expect($validSelectedModeIds.get()).toEqual([compactMode.id, lightMode.id]);
-
-    // Clicking active mode toggles it off
-    toggleSelectedMode(lightMode.id);
-    expect($validSelectedModeIds.get()).toEqual([compactMode.id]);
-
-    // Stale/deleted mode IDs are automatically filtered out
-    $selectedModeIds.set(["deleted-id", compactMode.id]);
-    expect($validSelectedModeIds.get()).toEqual([compactMode.id]);
-    clearSelectedModes();
   });
 
   test("resolves var() preview values safely including cycles", () => {
@@ -355,8 +180,6 @@ test("creating a declaration checks the full source but permits inherited overri
       breakpoints,
       selectedBreakpointId,
       selectedState: undefined,
-      selectedModeIds: [],
-      modes,
     });
   for (const [name, property] of [
     [" backgroundColor ", "background-color"],
@@ -398,8 +221,6 @@ test("select all follows expanded sections, mixed groups and search results", ()
     breakpoints,
     selectedBreakpointId: "base",
     selectedState: undefined,
-    selectedModeIds: [],
-    modes,
   });
   const sections = ({ groupOpen = false, query = "" } = {}) =>
     getDeclarationSections({

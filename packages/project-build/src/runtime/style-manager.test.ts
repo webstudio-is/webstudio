@@ -1,9 +1,5 @@
 import { describe, expect, test } from "vitest";
-import {
-  ROOT_INSTANCE_ID,
-  getStyleDeclKey,
-  getTagStyleId,
-} from "@webstudio-is/sdk";
+import { ROOT_INSTANCE_ID, getStyleDeclKey } from "@webstudio-is/sdk";
 import { applyBuilderPatchTransactions } from "../state/patch";
 import type { BuilderState } from "../state/builder-state";
 import { getStyleManager } from "./style-manager";
@@ -33,6 +29,44 @@ const applyMutation = <T extends Record<string, unknown>>(
 };
 
 describe("styleManager runtime operations and MCP parity", () => {
+  const target = {
+    styleSourceId: "token-btn",
+    property: "--gap",
+    modeIds: ["dark"],
+  };
+  const deletion = { instanceId: "section-1", property: "display" };
+  const selected = { ...deletion, styleSourceId: "token-btn" };
+  const value = { type: "keyword", value: "grid" };
+  test.each([
+    ["styleManager.setDeclaration", { ...target, value: "1px" }],
+    ["styleManager.setVariableType", { ...target, type: "dimension" }],
+    ["styleManager.deleteDeclarations", { declarations: [target] }],
+    [
+      "styles.updateDeclarations",
+      { updates: [{ ...deletion, value }], modeIds: ["dark"] },
+    ],
+    ["styles.deleteDeclarations", { deletions: [deletion], modeIds: ["dark"] }],
+    [
+      "styles.updateSelectedDeclarations",
+      { updates: [{ ...selected, value }], modeIds: ["dark"] },
+    ],
+    [
+      "styles.deleteSelectedDeclarations",
+      { deletions: [selected], modeIds: ["dark"] },
+    ],
+  ] as const)(
+    "%s rejects obsolete conditions instead of editing the base declaration",
+    (id, input) => {
+      expect(() =>
+        executeBuilderRuntimeOperation({
+          id,
+          state: createStyleManagerTestState(),
+          input,
+        })
+      ).toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+    }
+  );
+
   test("editing a local declaration preserves its visibility unless explicitly changed", async () => {
     let state = createStyleManagerTestState();
     const context = createTestContext();
@@ -75,60 +109,6 @@ describe("styleManager runtime operations and MCP parity", () => {
       });
     }
   });
-
-  test.each(["local", "tag"])(
-    "creates the first %s declaration atomically with its mode",
-    async (source) => {
-      const context = createTestContext();
-      const state = createStyleManagerTestState();
-      state.styleManager = {
-        modes: [{ id: "dark", name: "theme", value: "dark" }],
-        collections: [],
-        groups: [],
-        siteModeIds: [],
-      };
-      const update = {
-        instanceId: "section-1",
-        property: "color",
-        value: { type: "keyword", value: "white" },
-        state: ":hover",
-        listed: true,
-      };
-      const tag = getTagStyleId("div");
-      const next = applyMutation(
-        state,
-        await executeBuilderRuntimeOperation({
-          id:
-            source === "local"
-              ? "styles.updateDeclarations"
-              : "styles.updateSelectedDeclarations",
-          state,
-          context,
-          input: {
-            modeIds: ["dark"],
-            updates: [
-              source === "local" ? update : { ...update, styleSourceId: tag },
-            ],
-          },
-        })
-      ).state;
-      const styleSourceId =
-        source === "local"
-          ? next.styleSourceSelections!.get("section-1")!.values[0]
-          : tag;
-      expect(next.styleSources?.get(styleSourceId)?.type).toBe(source);
-      const key = {
-        styleSourceId,
-        breakpointId: "base",
-        property: "color",
-        state: ":hover",
-      } as const;
-      expect(next.styles?.has(getStyleDeclKey(key))).toBe(false);
-      expect(
-        next.styles?.get(getStyleDeclKey({ ...key, modes: ["dark"] }))
-      ).toMatchObject({ listed: true, modes: ["dark"], value: update.value });
-    }
-  );
 
   test("typing and resetting a root variable never modifies attached shared tokens", async () => {
     const context = createTestContext();
@@ -213,6 +193,7 @@ describe("styleManager runtime operations and MCP parity", () => {
     })) as {
       collections: Array<{ id: string; name: string; tokenIds: string[] }>;
     };
+    expect(read).not.toHaveProperty("modes");
     expect(read.collections).toHaveLength(2);
     expect(read.collections[0].tokenIds).toEqual(["token-btn", "token-card"]);
     expect(read.collections[1].tokenIds).toEqual(["token-btn"]);
@@ -328,8 +309,6 @@ describe("styleManager runtime operations and MCP parity", () => {
           properties: ["--size", "height"],
         },
       ],
-      modes: [],
-      siteModeIds: [],
     };
     state = applyMutation(
       state,
@@ -377,160 +356,6 @@ describe("styleManager runtime operations and MCP parity", () => {
     ).state;
     expect.soft(state.styleManager?.groups).toEqual([]);
     expect(state.styleManager?.collections[0].tokenIds).toEqual(["token-btn"]);
-  });
-
-  test("creates, renames, reorders, and guardedly deletes modes with combined declarations", async () => {
-    const context = createTestContext();
-    let state = createStyleManagerTestState();
-
-    const dark = applyMutation(
-      state,
-      await executeBuilderRuntimeOperation({
-        id: "styleManager.createMode",
-        state,
-        input: { name: "Theme", value: "dark" },
-        context,
-      })
-    );
-    state = dark.state;
-    expect(dark.result.attribute).toBe("data-theme");
-
-    const compact = applyMutation(
-      state,
-      await executeBuilderRuntimeOperation({
-        id: "styleManager.createMode",
-        state,
-        input: { name: "density", value: "compact" },
-        context,
-      })
-    );
-    state = compact.state;
-
-    // Set site default modes
-    state = applyMutation(
-      state,
-      await executeBuilderRuntimeOperation({
-        id: "styleManager.setSiteModes",
-        state,
-        input: { modeIds: [dark.result.modeId, compact.result.modeId] },
-        context,
-      })
-    ).state;
-
-    // Set individual declaration on a locked token for single mode and combined modes
-    state = applyMutation(
-      state,
-      await executeBuilderRuntimeOperation({
-        id: "styleManager.setDeclaration",
-        state,
-        input: {
-          styleSourceId: "token-locked",
-          property: "color",
-          value: "#ffffff",
-          modeIds: [dark.result.modeId],
-        },
-        context,
-      })
-    ).state;
-
-    state = applyMutation(
-      state,
-      await executeBuilderRuntimeOperation({
-        id: "styleManager.setDeclaration",
-        state,
-        input: {
-          styleSourceId: "token-locked",
-          property: "color",
-          value: "#cccccc",
-          modeIds: [dark.result.modeId, compact.result.modeId],
-        },
-        context,
-      })
-    ).state;
-
-    // A rename must not silently lose a site default or invalidate combined declarations.
-    expect
-      .soft(() =>
-        executeBuilderRuntimeOperation({
-          id: "styleManager.updateMode",
-          state,
-          context,
-          input: { modeId: dark.result.modeId, name: "density" },
-        })
-      )
-      .toThrow();
-    // Rename rewrites static data-theme props and reports unrewritten custom code
-    state.props?.set("prop-mode", {
-      id: "prop-mode",
-      instanceId: "section-1",
-      name: "data-theme",
-      type: "string",
-      value: "dark",
-    });
-    state.projectSettings = {
-      ...state.projectSettings!,
-      meta: { code: '<script>document.querySelector("[data-theme]")</script>' },
-    };
-
-    const renamed = applyMutation(
-      state,
-      await executeBuilderRuntimeOperation({
-        id: "styleManager.updateMode",
-        state,
-        input: {
-          modeId: dark.result.modeId,
-          name: "color-scheme",
-          value: "midnight",
-        },
-        context,
-      })
-    );
-    state = renamed.state;
-    expect(renamed.result.attribute).toBe("data-color-scheme");
-    expect(renamed.result.rewrittenPropCount).toBe(1);
-    expect(renamed.result.unrewrittenReferences).toHaveLength(1);
-    expect(state.props?.get("prop-mode")).toMatchObject({
-      name: "data-color-scheme",
-      value: "midnight",
-    });
-
-    // Deleting mode without force returns CONFLICT with exact single + combined impact
-    expect(() =>
-      executeBuilderRuntimeOperation({
-        id: "styleManager.deleteMode",
-        state,
-        input: { modeId: dark.result.modeId },
-        context,
-      })
-    ).toThrow(/2 conditional declaration.*1 single-mode, 1 combined/i);
-
-    // Deleting mode with force removes both single and combined declarations, keeps underlying token
-    const deleted = applyMutation(
-      state,
-      await executeBuilderRuntimeOperation({
-        id: "styleManager.deleteMode",
-        state,
-        input: { modeId: dark.result.modeId, force: true },
-        context,
-      })
-    );
-    state = deleted.state;
-    expect.soft(state.props?.has("prop-mode")).toBe(false);
-    expect(deleted.result.removedDeclarationCount).toBe(2);
-    expect(deleted.result.singleDeclarationCount).toBe(1);
-    expect(deleted.result.combinedDeclarationCount).toBe(1);
-    expect(state.styleSources?.has("token-locked")).toBe(true);
-    expect(state.styleManager?.siteModeIds).toEqual([compact.result.modeId]);
-    expect(
-      state.styles?.has(
-        getStyleDeclKey({
-          styleSourceId: "token-locked",
-          breakpointId: "base",
-          modes: [dark.result.modeId as string],
-          property: "color",
-        })
-      )
-    ).toBe(false);
   });
 
   test("sets and clears optional CSS variable type metadata", async () => {

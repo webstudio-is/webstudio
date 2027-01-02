@@ -16,25 +16,6 @@ export const STYLE_MANAGER_COPY = {
     token: "New token",
     collection: "New collection",
     group: "New group",
-    mode: "New mode",
-  },
-  modes: {
-    label: "Modes",
-    manage: "Manage modes",
-    namePlaceholder: "Name",
-    valuePlaceholder: "Value",
-    siteDefault: "Site default",
-    elementScope: "Element mode",
-    inherit: "Inherit",
-    deleteTitle: "Delete mode",
-    deleteBody: (label: string) =>
-      `Are you sure you want to delete "${label}"?`,
-    deleteImpact: (singleCount: number, combinedCount: number) =>
-      `${
-        singleCount + combinedCount
-      } conditional declarations (${singleCount} single, ${combinedCount} combined) will be removed. Tokens will be kept.`,
-    moveUp: "Move up",
-    moveDown: "Move down",
   },
   bulk: {
     selectAll: "Select all",
@@ -56,6 +37,8 @@ export const STYLE_MANAGER_COPY = {
   actions: {
     create: "Create",
     rename: "Rename",
+    moveUp: "Move up",
+    moveDown: "Move down",
     duplicate: "Duplicate",
     delete: "Delete",
     cancel: "Cancel",
@@ -77,14 +60,12 @@ export const STYLE_MANAGER_COPY = {
     exportTitle: "Export DTCG",
     chooseFiles: "Choose JSON files",
     setsLabel: "Sets",
-    importAsModes: "Import modifiers as modes",
     contextLabel: "Context",
     exportScopeLabel: "Scope",
     exportFormatLabel: "Format",
     exportScopes: {
       project: "Project",
       collections: "Collections",
-      modes: "Modes",
     },
     exportFormats: {
       auto: "Auto",
@@ -97,9 +78,19 @@ export const STYLE_MANAGER_COPY = {
     tokens: "No tokens yet.",
     variables: "No CSS variables yet.",
     properties: "No properties yet.",
-    modes: "No modes yet.",
   },
 } as const;
+
+export const STYLE_MANAGER_SEARCH_SCOPES = {
+  all: "All",
+  tokens: STYLE_MANAGER_COPY.sections.allTokens,
+  localStyles: STYLE_MANAGER_COPY.sections.localStyles,
+  properties: STYLE_MANAGER_COPY.sections.properties,
+  variables: STYLE_MANAGER_COPY.sections.variables,
+  values: "Values",
+} as const;
+
+export type StyleManagerSearchScope = keyof typeof STYLE_MANAGER_SEARCH_SCOPES;
 
 export const CSS_VARIABLE_TYPE_LABELS: Readonly<
   Record<CssVariableType, string>
