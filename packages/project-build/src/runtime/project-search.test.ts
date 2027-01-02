@@ -21,6 +21,10 @@ describe("project search", () => {
   test("searches every Builder namespace with stable structured locations", () => {
     const searchableState = {
       ...state,
+      styleManager: {
+        ...state.styleManager,
+        collections: [{ id: "c", name: "Brand collection", tokenIds: [] }],
+      },
       projectSettings: {
         meta: { siteName: "Needle project" },
         compiler: {},
@@ -75,6 +79,7 @@ describe("project search", () => {
       assets: "next.png",
       assetFolders: "Media",
       breakpoints: "Desktop",
+      styleManager: "Brand collection",
       projectSettings: "Needle project",
       marketplaceProduct: "Needle marketplace product",
     } satisfies Record<(typeof builderNamespaces)[number], string>;

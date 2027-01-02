@@ -13,6 +13,8 @@ import { PropertyLabel } from "../../property-label";
 import { useComputedStyleDecl } from "../../shared/model";
 import { ToggleGroupControl } from "../../controls/toggle-group/toggle-group-control";
 
+export const label = "Outline";
+
 export const properties = [
   "outline-style",
   "outline-color",
@@ -25,7 +27,7 @@ export const Section = () => {
   const outlineStyleValue = toValue(outlineStyle.cascadedValue);
 
   return (
-    <StyleSection label="Outline" properties={properties}>
+    <StyleSection label={label} properties={properties}>
       <Grid
         css={{
           paddingInline: theme.panel.paddingInline,

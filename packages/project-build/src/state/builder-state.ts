@@ -7,6 +7,7 @@ import type {
   Pages,
   Props,
   Resources,
+  StyleManagerSettings,
   Styles,
   StyleSources,
   StyleSourceSelections,
@@ -30,6 +31,7 @@ export type BuilderStateValueByNamespace = {
   assets: Assets;
   assetFolders: AssetFolders;
   breakpoints: Breakpoints;
+  styleManager: StyleManagerSettings;
   projectSettings: ProjectSettings;
   marketplaceProduct: MarketplaceProduct;
 };

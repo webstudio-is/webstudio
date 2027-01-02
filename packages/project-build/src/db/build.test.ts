@@ -79,6 +79,7 @@ const buildRow = {
   ]),
   deployment: null,
   marketplaceProduct: JSON.stringify({}),
+  styleManager: "{}",
   projectSettings: JSON.stringify({ meta: {}, compiler: {} }),
 };
 
@@ -115,6 +116,17 @@ describe("loadRawBuildById (msw)", () => {
 // ---------------------------------------------------------------------------
 
 describe("loadBuildById (msw)", () => {
+  test("loads builds before the Style Manager column exists", async () => {
+    server.use(
+      db.get("Build", () => json([{ ...buildRow, styleManager: undefined }]))
+    );
+    const build = await loadBuildById(createContext(), buildRow.id);
+    expect(build.styleManager).toEqual({
+      collections: [],
+      groups: [],
+    });
+  });
+
   test.each(["string", "expression"] as const)(
     "loads legacy CodeText %s content canonically without writing or removing defaults",
     async (type) => {

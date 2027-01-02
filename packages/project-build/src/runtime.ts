@@ -21,6 +21,8 @@ export * from "./runtime/context";
 export * from "./runtime/data";
 export * from "./runtime/variable-descriptions";
 export * from "./runtime/design-token-import";
+export * from "./runtime/dtcg-transfer";
+export * from "./runtime/style-manager";
 export * from "./runtime/errors";
 export * from "./runtime/expression-validation";
 export * from "./runtime/fragment";

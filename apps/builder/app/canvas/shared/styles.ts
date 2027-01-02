@@ -470,7 +470,7 @@ const getEphemeralNonTagStyleSourceIds = (
     ) {
       continue;
     }
-    if (isKeyframesStyleDecl(styleDecl)) {
+    if (styleDecl.modes?.length || isKeyframesStyleDecl(styleDecl)) {
       continue;
     }
     if (
@@ -839,6 +839,7 @@ const computeStylesDiff = ({
   const stylesSet = new Set<StyleDecl>();
   for (const style of styles.values()) {
     if (
+      !style.modes?.length &&
       !isExplicitReducedMotionStyleDecl(style, pureReducedMotionBreakpointIds)
     ) {
       stylesSet.add(style);
@@ -1076,7 +1077,7 @@ export const subscribeStyles = () => {
         if (tag === undefined) {
           continue;
         }
-        if (isKeyframesStyleDecl(styleDecl)) {
+        if (styleDecl.modes?.length || isKeyframesStyleDecl(styleDecl)) {
           continue;
         }
         const targetSheet = isExplicitReducedMotionStyleDecl(
@@ -1231,6 +1232,7 @@ export const subscribeStyles = () => {
             styleDecl,
             pureReducedMotionBreakpointIds
           ) === false ||
+          styleDecl.modes?.length ||
           isKeyframesStyleDecl(styleDecl) ||
           resolveTagFromStyleSourceId(styleDecl.styleSourceId, styleSources) !==
             undefined
@@ -1738,7 +1740,7 @@ const renderStateStyles = ({
   }
   const selector = getInstanceSelector(instanceId);
   for (const styleDecl of styles) {
-    if (isKeyframesStyleDecl(styleDecl)) {
+    if (styleDecl.modes?.length || isKeyframesStyleDecl(styleDecl)) {
       continue;
     }
     const tag = getTagFromStyleId(styleDecl.styleSourceId);
@@ -2005,6 +2007,7 @@ const findPersistedUserStyleDecl = (
       styleDecl.styleSourceId === target.styleSourceId &&
       styleDecl.breakpointId === target.breakpointId &&
       (styleDecl.state ?? "") === targetState &&
+      !styleDecl.modes?.length &&
       isNonKeyframesStyleDecl(styleDecl) &&
       hyphenateProperty(styleDecl.property) === targetProperty
     ) {

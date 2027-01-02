@@ -41,6 +41,7 @@ export const pageCopyNamespaces = [
 
 export const builderNamespaces = [
   ...webstudioDataNamespaces,
+  "styleManager",
   "projectSettings",
   "marketplaceProduct",
 ] as const;

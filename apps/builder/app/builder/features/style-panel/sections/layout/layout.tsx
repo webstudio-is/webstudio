@@ -770,6 +770,8 @@ const orderedDisplayValues = [
   "none",
 ];
 
+export const label = "Layout";
+
 export const properties = [
   "display",
   "flex-direction",
@@ -821,7 +823,7 @@ export const Section = () => {
   }, [displayValue, instanceKey, columnsValue, rowsValue]);
 
   return (
-    <StyleSection label="Layout" properties={properties}>
+    <StyleSection label={label} properties={properties}>
       <Flex
         direction="column"
         gap="2"

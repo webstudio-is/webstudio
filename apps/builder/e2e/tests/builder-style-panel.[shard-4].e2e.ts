@@ -295,7 +295,7 @@ test("Builder style properties, grid, tokens, and custom breakpoints persist", a
     await page
       .getByRole("button", { name: "Breakpoints with custom conditions" })
       .click();
-    await page.getByRole("button", { name: "Edit breakpoints" }).click();
+    await page.getByRole("menuitem", { name: "Edit breakpoints" }).click();
     await page.getByRole("button", { name: "Add breakpoint" }).click();
 
     const nameInput = page.getByPlaceholder("Breakpoint name").first();
@@ -374,7 +374,7 @@ test("Builder style properties, grid, tokens, and custom breakpoints persist", a
     await page
       .getByRole("button", { name: "Breakpoints with custom conditions" })
       .click();
-    await page.getByRole("button", { name: "Edit breakpoints" }).click();
+    await page.getByRole("menuitem", { name: "Edit breakpoints" }).click();
     await page.locator("[data-breakpoint-delete]").first().click({
       force: true,
     });
@@ -387,7 +387,7 @@ test("Builder style properties, grid, tokens, and custom breakpoints persist", a
   await page
     .getByRole("button", { name: "Breakpoints with custom conditions" })
     .click();
-  await page.getByRole("button", { name: "Edit breakpoints" }).waitFor();
+  await page.getByRole("menuitem", { name: "Edit breakpoints" }).waitFor();
   await page.getByText(updatedBreakpointName, { exact: true }).waitFor({
     state: "hidden",
   });

@@ -40,7 +40,7 @@ const transitionLongHandProperties = [
 
 export { transitionLongHandProperties as properties };
 
-const label = "Transitions";
+export const label = "Transitions";
 
 const canAddTransitionToStyleState = (state: undefined | string): boolean =>
   state === undefined || isPseudoElement(state);

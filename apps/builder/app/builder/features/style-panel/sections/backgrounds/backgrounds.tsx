@@ -19,6 +19,8 @@ import {
   repeatedProperties,
 } from "./background-thumbnail";
 
+export const label = "Backgrounds";
+
 export const properties = [
   ...repeatedProperties,
   "background-color",
@@ -30,7 +32,7 @@ export const Section = () => {
 
   return (
     <RepeatedStyleSection
-      label="Backgrounds"
+      label={label}
       description="Add one or more backgrounds to the instance such as a color, image, or gradient."
       properties={properties}
       onAdd={() => {

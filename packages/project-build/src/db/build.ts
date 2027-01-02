@@ -7,6 +7,7 @@ import {
 } from "@webstudio-is/trpc-interface/index.server";
 import { db as authDb } from "@webstudio-is/authorization-token/index.server";
 import {
+  parseStyleManagerSettings,
   createId,
   hasCustomResponseHeaders,
   dataSource,
@@ -126,6 +127,9 @@ const parseCompactBuild = async (
     createdAt: build.createdAt,
     updatedAt: build.updatedAt,
     pages: removeLegacyProjectSettingsFromPages(pages),
+    styleManager: parseStyleManagerSettings(
+      parseConfig<unknown>(build.styleManager ?? "{}")
+    ),
     projectSettings: parsedProjectSettings,
     breakpoints: parseCompactData<Breakpoint>(build.breakpoints),
     styles: parseCompactData<StyleDecl>(build.styles),

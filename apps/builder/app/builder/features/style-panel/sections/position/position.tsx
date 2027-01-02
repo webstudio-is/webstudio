@@ -10,6 +10,8 @@ import {
 } from "../../shared/model";
 import { InsetControl } from "./inset-control";
 
+export const label = "Position";
+
 export const properties = [
   "position",
   "z-index",
@@ -37,7 +39,7 @@ export const Section = () => {
     parentDisplayValue === "inline-grid";
 
   return (
-    <StyleSection label="Position" properties={properties}>
+    <StyleSection label={label} properties={properties}>
       <Grid gap={2} css={{ paddingInline: theme.panel.paddingInline }}>
         <Grid gap={2} css={{ gridTemplateColumns: `1fr ${theme.spacing[23]}` }}>
           <PropertyLabel

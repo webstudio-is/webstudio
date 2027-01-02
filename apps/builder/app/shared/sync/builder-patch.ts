@@ -4,7 +4,11 @@ import type {
   BuilderPatch,
   BuilderPatchChange,
 } from "@webstudio-is/project-build/contracts";
-import { createId, type WebstudioData } from "@webstudio-is/sdk";
+import {
+  createId,
+  type StyleManagerSettings,
+  type WebstudioData,
+} from "@webstudio-is/sdk";
 import type { Transaction } from "@webstudio-is/sync-client";
 import { onTransactionComplete } from "./project-queue";
 import { guardedPageCopyRollbacks, pageCopyGuards } from "./page-copy-guards";
@@ -18,6 +22,7 @@ import { serverSyncStore } from "./sync-stores";
 type BuilderPatchData = WebstudioData & {
   marketplaceProduct?: MarketplaceProduct;
   projectSettings?: ProjectSettings;
+  styleManager?: StyleManagerSettings;
 };
 
 const getNamespaceData = (
@@ -136,10 +141,44 @@ export const createSyncChangesFromBuilderPatchPayload = ({
     namespace: change.namespace,
     patches: change.patches.map(cloneBuilderPatch),
   }));
-  const [, , revisePatches] = produceWithPatches(data, (draft) => {
+  const patchData = data.styleManager
+    ? {
+        ...data,
+        styleManager: builderStatePatch.toStyleManagerPatchState(
+          data.styleManager
+        ),
+      }
+    : data;
+  const [nextData, , revisePatches] = produceWithPatches(patchData, (draft) => {
     applyBuilderPatchPayloadMutable(draft, payloadForReversePatches);
   });
-  return createSyncChangesFromBuilderPatches({ payload, revisePatches });
+  const changes = createSyncChangesFromBuilderPatches({
+    payload,
+    revisePatches,
+  });
+  const settingsChange = changes.find(
+    (change) => change.namespace === "styleManager"
+  );
+  if (
+    settingsChange &&
+    nextData.styleManager &&
+    settingsChange.patches.some(
+      (patch) => patch.path[0] === builderStatePatch.styleManagerPatchKey
+    )
+  ) {
+    const reverse: BuilderPatch[] = [];
+    builderStatePatch.fromStyleManagerPatchState(
+      nextData.styleManager,
+      reverse
+    );
+    settingsChange.revisePatches = [
+      ...settingsChange.revisePatches.filter(
+        (patch) => patch.path[0] !== builderStatePatch.styleManagerPatchKey
+      ),
+      ...reverse,
+    ];
+  }
+  return changes;
 };
 
 export const createTransactionFromBuilderPatchPayload = ({

@@ -55,6 +55,8 @@ const advancedProperties: CssProperty[] = [
   "text-overflow",
 ];
 
+export const label = "Typography";
+
 export const properties = [
   "font-family",
   "font-weight",
@@ -71,7 +73,7 @@ export const properties = [
 
 export const Section = () => {
   return (
-    <StyleSection label="Typography" properties={properties}>
+    <StyleSection label={label} properties={properties}>
       <Flex
         gap="2"
         direction="column"

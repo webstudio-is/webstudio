@@ -1,0 +1,537 @@
+import { useId, useMemo, useRef, useState } from "react";
+import { useStore } from "@nanostores/react";
+import {
+  Box,
+  Button,
+  Checkbox,
+  CheckboxAndLabel,
+  Label,
+  Dialog,
+  DialogActions,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
+  Flex,
+  PanelContent,
+  Select,
+  Text,
+  TextArea,
+  cssVar,
+  theme,
+  toast,
+} from "@webstudio-is/design-system";
+import { CopyIcon, DownloadIcon, UploadIcon } from "@webstudio-is/icons";
+import {
+  BuilderRuntimeError,
+  exportStyleManagerDtcg,
+  inspectDtcgDocument,
+  planStyleManagerDtcgImport,
+  type DtcgDocumentInspection,
+} from "@webstudio-is/project-build/runtime";
+import {
+  $breakpoints,
+  $styleSourceSelections,
+  $styleManager,
+  $styleSources,
+  $styles,
+} from "~/shared/sync/data-stores";
+import { executeRuntimeMutation } from "~/shared/instance-utils/data";
+import { resolveTokenConflicts } from "~/shared/resolve-token-conflicts";
+import { STYLE_MANAGER_COPY } from "./style-manager-copy";
+
+const collisionByResolution = {
+  ours: "skip",
+  theirs: "rename",
+  merge: "overwrite",
+} as const;
+
+const TransferCheckbox = ({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) => {
+  const id = useId();
+  return (
+    <CheckboxAndLabel>
+      <Checkbox
+        id={id}
+        checked={checked}
+        onCheckedChange={(next) => onChange(next === true)}
+      />
+      <Label htmlFor={id}>{label}</Label>
+    </CheckboxAndLabel>
+  );
+};
+
+const TransferOptions = ({
+  options,
+  selected,
+  onChange,
+}: {
+  options: { id: string; name: string }[];
+  selected: string[];
+  onChange: (ids: string[]) => void;
+}) => (
+  <Flex gap="2" wrap="wrap">
+    {options.map(({ id, name }) => (
+      <TransferCheckbox
+        key={id}
+        label={name}
+        checked={selected.includes(id)}
+        onChange={(checked) =>
+          onChange(
+            checked ? [...selected, id] : selected.filter((item) => item !== id)
+          )
+        }
+      />
+    ))}
+  </Flex>
+);
+
+export const DtcgImportDialog = ({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) => {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [rawJson, setRawJson] = useState("");
+  const [externalDocs, setExternalDocs] = useState<Record<string, unknown>>({});
+  const [selectedSets, setSelectedSets] = useState<string[] | undefined>();
+  const [contexts, setContexts] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string>();
+
+  const parsedDoc = useMemo(() => {
+    if (!rawJson.trim()) {
+      return undefined;
+    }
+    try {
+      return JSON.parse(rawJson) as unknown;
+    } catch {
+      return null;
+    }
+  }, [rawJson]);
+
+  const inspection: DtcgDocumentInspection | undefined = useMemo(() => {
+    if (parsedDoc === undefined) {
+      return undefined;
+    }
+    if (parsedDoc === null) {
+      return { kind: "invalid", error: "Invalid JSON syntax" };
+    }
+    return inspectDtcgDocument(parsedDoc, externalDocs);
+  }, [parsedDoc, externalDocs]);
+
+  const revision = useRef(0);
+  const replaceDocument = (text: string) => {
+    revision.current += 1;
+    setError(undefined);
+    setRawJson(text);
+    setExternalDocs({});
+    setSelectedSets(undefined);
+    setContexts({});
+  };
+
+  const handleFilesSelected = async (files: File[]) => {
+    if (files.length === 0) {
+      return;
+    }
+    replaceDocument("");
+    const current = revision.current;
+    const loaded: Array<{ name: string; text: string; parsed: unknown }> = [];
+    for (const file of files) {
+      try {
+        const text = await file.text();
+        if (revision.current !== current) {
+          return;
+        }
+        loaded.push({ name: file.name, text, parsed: JSON.parse(text) });
+      } catch {
+        if (revision.current === current) {
+          setError(`Invalid JSON in ${file.name}`);
+        }
+        return;
+      }
+    }
+    // Prefer a 2025.10 Resolver file as main document when multiple files are selected
+    const mainFile =
+      loaded.find(
+        (item) =>
+          typeof item.parsed === "object" &&
+          item.parsed !== null &&
+          (item.parsed as Record<string, unknown>).version === "2025.10" &&
+          Array.isArray(
+            (item.parsed as Record<string, unknown>).resolutionOrder
+          )
+      ) ?? loaded[0];
+    const extras: Record<string, unknown> = {};
+    for (const item of loaded) {
+      if (item !== mainFile) {
+        extras[item.name] = item.parsed;
+      }
+    }
+    setRawJson(mainFile.text);
+    setExternalDocs(extras);
+  };
+
+  const missingRequiredContexts = useMemo(() => {
+    if (!inspection || inspection.kind === "invalid") {
+      return [];
+    }
+    return inspection.modifiers.filter(
+      (mod) => mod.requiresContext && !contexts[mod.name]
+    );
+  }, [inspection, contexts]);
+
+  const canImport =
+    parsedDoc !== undefined &&
+    parsedDoc !== null &&
+    inspection !== undefined &&
+    inspection.kind !== "invalid" &&
+    (inspection.kind !== "resolver" ||
+      inspection.missingReferences.length === 0) &&
+    missingRequiredContexts.length === 0;
+
+  const handleImport = async () => {
+    if (!canImport) {
+      return;
+    }
+    setError(undefined);
+    try {
+      const state = {
+        breakpoints: $breakpoints.get(),
+        styles: $styles.get(),
+        styleSources: $styleSources.get(),
+        styleSourceSelections: $styleSourceSelections.get(),
+        styleManager: $styleManager.get(),
+      };
+      const baseInput = {
+        document: parsedDoc,
+        documents:
+          Object.keys(externalDocs).length > 0 ? externalDocs : undefined,
+        sets: selectedSets,
+        contexts: Object.keys(contexts).length > 0 ? contexts : undefined,
+      };
+      const plan = planStyleManagerDtcgImport(state, baseInput);
+      const resolution = await resolveTokenConflicts(
+        plan.conflicts.map((conflict) => ({ tokenName: conflict.name }))
+      );
+      if (resolution === "cancel") {
+        return;
+      }
+      const mutation = executeRuntimeMutation({
+        id: "styleManager.importDtcg",
+        input: {
+          ...baseInput,
+          collision: collisionByResolution[resolution],
+        },
+      });
+      if (mutation) {
+        const { importedVariables, importedTokens } = mutation.result.counts;
+        toast.success(
+          `Imported ${importedVariables} variables, ${importedTokens} tokens, 0 modes.`
+        );
+        onOpenChange(false);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not import DTCG.");
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent aria-describedby={undefined} width={560}>
+        <DialogTitle>{STYLE_MANAGER_COPY.dtcg.importTitle}</DialogTitle>
+        <PanelContent as={Flex} direction="column" gap="3">
+          <Flex gap="2" align="center">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              multiple
+              style={{ display: "none" }}
+              onChange={(event) => {
+                const files = Array.from(event.target.files ?? []);
+                event.target.value = "";
+                handleFilesSelected(files);
+              }}
+            />
+            <Button
+              type="button"
+              prefix={<UploadIcon />}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {STYLE_MANAGER_COPY.dtcg.chooseFiles}
+            </Button>
+          </Flex>
+          <TextArea
+            aria-label={STYLE_MANAGER_COPY.dtcg.importTitle}
+            rows={8}
+            value={rawJson}
+            onChange={replaceDocument}
+          />
+          {inspection?.kind === "invalid" && (
+            <Text color="destructive">{inspection.error}</Text>
+          )}
+          {inspection?.kind === "resolver" && (
+            <Flex direction="column" gap="2">
+              {inspection.missingReferences.length > 0 && (
+                <Text color="destructive">
+                  Missing referenced files:{" "}
+                  {inspection.missingReferences.join(", ")}
+                </Text>
+              )}
+              {inspection.sets.length > 0 && (
+                <Flex direction="column" gap="1">
+                  <Text variant="titles">
+                    {STYLE_MANAGER_COPY.dtcg.setsLabel}
+                  </Text>
+                  <TransferOptions
+                    options={inspection.sets.map((name) => ({
+                      id: name,
+                      name,
+                    }))}
+                    selected={selectedSets ?? inspection.sets}
+                    onChange={setSelectedSets}
+                  />
+                </Flex>
+              )}
+            </Flex>
+          )}
+          {inspection &&
+            inspection.kind !== "invalid" &&
+            inspection.modifiers.length > 0 && (
+              <Flex direction="column" gap="2">
+                {inspection.modifiers.map((modifier) => (
+                  <Flex
+                    key={modifier.name}
+                    justify="between"
+                    align="center"
+                    gap="2"
+                  >
+                    <Text>
+                      {modifier.name}
+                      {modifier.requiresContext ? " *" : ""}
+                    </Text>
+                    <Select
+                      aria-label={`${STYLE_MANAGER_COPY.dtcg.contextLabel} ${modifier.name}`}
+                      options={modifier.contexts}
+                      value={contexts[modifier.name] ?? modifier.defaultContext}
+                      placeholder={STYLE_MANAGER_COPY.dtcg.contextLabel}
+                      onChange={(value) =>
+                        setContexts((prev) => ({
+                          ...prev,
+                          [modifier.name]: value,
+                        }))
+                      }
+                    />
+                  </Flex>
+                ))}
+              </Flex>
+            )}
+          {error && <Text color="destructive">{error}</Text>}
+        </PanelContent>
+        <DialogActions>
+          <Button color="primary" disabled={!canImport} onClick={handleImport}>
+            {STYLE_MANAGER_COPY.actions.import}
+          </Button>
+          <DialogClose>
+            <Button color="ghost">{STYLE_MANAGER_COPY.actions.cancel}</Button>
+          </DialogClose>
+        </DialogActions>
+      </DialogContent>
+    </Dialog>
+  );
+};
+
+export const DtcgExportDialog = ({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) => {
+  const settings = useStore($styleManager);
+  const breakpoints = useStore($breakpoints);
+  const styles = useStore($styles);
+  const styleSources = useStore($styleSources);
+  const styleSourceSelections = useStore($styleSourceSelections);
+
+  const [scope, setScope] = useState<"project" | "collections">("project");
+  const [format, setFormat] = useState<"auto" | "format" | "resolver">("auto");
+  const [selectedCollectionIds, setSelectedCollectionIds] = useState<string[]>(
+    []
+  );
+
+  const { result: exportResult, error } = useMemo(() => {
+    if (!open) {
+      return {};
+    }
+    try {
+      return {
+        result: exportStyleManagerDtcg(
+          {
+            breakpoints,
+            styles,
+            styleSources,
+            styleSourceSelections,
+            styleManager: settings,
+          },
+          {
+            scope,
+            format,
+            collectionIds:
+              scope === "collections" && selectedCollectionIds.length > 0
+                ? selectedCollectionIds
+                : undefined,
+          }
+        ),
+      };
+    } catch (error) {
+      if (error instanceof BuilderRuntimeError) {
+        return { error: error.message };
+      }
+      throw error;
+    }
+  }, [
+    open,
+    breakpoints,
+    styles,
+    styleSources,
+    styleSourceSelections,
+    settings,
+    scope,
+    format,
+    selectedCollectionIds,
+  ]);
+
+  const jsonOutput = useMemo(
+    () => (exportResult ? JSON.stringify(exportResult.document, null, 2) : ""),
+    [exportResult]
+  );
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(jsonOutput);
+      toast.success("Copied DTCG JSON.");
+    } catch (error) {
+      toast.error(String(error));
+    }
+  };
+
+  const handleDownload = () => {
+    const filename =
+      exportResult?.format === "resolver"
+        ? "tokens.resolver.json"
+        : "tokens.json";
+    const blob = new Blob([jsonOutput], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent aria-describedby={undefined} width={580}>
+        <DialogTitle>{STYLE_MANAGER_COPY.dtcg.exportTitle}</DialogTitle>
+        <PanelContent as={Flex} direction="column" gap="3">
+          <Flex gap="2">
+            <Flex direction="column" gap="1" grow>
+              <Text variant="titles">
+                {STYLE_MANAGER_COPY.dtcg.exportScopeLabel}
+              </Text>
+              <Select<"project" | "collections">
+                aria-label={STYLE_MANAGER_COPY.dtcg.exportScopeLabel}
+                options={["project", "collections"]}
+                getLabel={(value: typeof scope) =>
+                  STYLE_MANAGER_COPY.dtcg.exportScopes[value]
+                }
+                value={scope}
+                onChange={setScope}
+              />
+            </Flex>
+            <Flex direction="column" gap="1" grow>
+              <Text variant="titles">
+                {STYLE_MANAGER_COPY.dtcg.exportFormatLabel}
+              </Text>
+              <Select<"auto" | "format" | "resolver">
+                aria-label={STYLE_MANAGER_COPY.dtcg.exportFormatLabel}
+                options={["auto", "format", "resolver"]}
+                getLabel={(value: typeof format) =>
+                  STYLE_MANAGER_COPY.dtcg.exportFormats[value]
+                }
+                value={format}
+                onChange={setFormat}
+              />
+            </Flex>
+          </Flex>
+
+          {scope === "collections" && settings.collections.length > 0 && (
+            <TransferOptions
+              options={settings.collections}
+              selected={selectedCollectionIds}
+              onChange={setSelectedCollectionIds}
+            />
+          )}
+
+          {exportResult && exportResult.warnings.length > 0 && (
+            <Box
+              css={{
+                maxHeight: 110,
+                overflowY: "auto",
+                padding: theme.spacing[3],
+                borderRadius: theme.borderRadius[4],
+                border: `1px solid ${cssVar("--border-default")}`,
+              }}
+            >
+              {exportResult.warnings.map((warning, index) => (
+                <Text key={`${warning.property}:${index}`} color="subtle">
+                  {warning.message}
+                </Text>
+              ))}
+            </Box>
+          )}
+
+          {error ? (
+            <Text color="destructive">{error}</Text>
+          ) : (
+            <TextArea
+              aria-label={STYLE_MANAGER_COPY.dtcg.exportTitle}
+              rows={10}
+              readOnly
+              value={jsonOutput}
+            />
+          )}
+        </PanelContent>
+        <DialogActions>
+          <Button
+            color="primary"
+            prefix={<DownloadIcon />}
+            disabled={!exportResult}
+            onClick={handleDownload}
+          >
+            {STYLE_MANAGER_COPY.actions.download}
+          </Button>
+          <Button
+            prefix={<CopyIcon />}
+            disabled={!exportResult}
+            onClick={handleCopy}
+          >
+            {STYLE_MANAGER_COPY.actions.copy}
+          </Button>
+          <DialogClose>
+            <Button color="ghost">{STYLE_MANAGER_COPY.actions.close}</Button>
+          </DialogClose>
+        </DialogActions>
+      </DialogContent>
+    </Dialog>
+  );
+};

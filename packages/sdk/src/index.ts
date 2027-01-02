@@ -15,6 +15,7 @@ export * from "./schema/breakpoints";
 export * from "./schema/style-sources";
 export * from "./schema/style-source-selections";
 export * from "./schema/styles";
+export * from "./schema/style-manager";
 export * from "./schema/deployment";
 export * from "./schema/webstudio";
 export * from "./schema/prop-meta";

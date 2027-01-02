@@ -1802,6 +1802,9 @@ importers:
       '@fontsource/roboto-mono':
         specifier: ^5.0.18
         version: 5.0.18
+      '@lezer/lr':
+        specifier: ^1.4.2
+        version: 1.4.2
       '@radix-ui/colors':
         specifier: ^3.0.0
         version: 3.0.0
@@ -1901,6 +1904,9 @@ importers:
       cmdk:
         specifier: ^1.1.1
         version: 1.1.1(@types/react-dom@18.2.25)(@types/react@18.2.79)(react-dom@18.3.0-canary-14898b6a9-20240318(react@18.3.0-canary-14898b6a9-20240318))(react@18.3.0-canary-14898b6a9-20240318)
+      css-tree:
+        specifier: ^3.2.1
+        version: 3.2.1
       downshift:
         specifier: ^6.1.7
         version: 6.1.7(react@18.3.0-canary-14898b6a9-20240318)
@@ -1926,6 +1932,9 @@ importers:
         specifier: ^0.1.1
         version: 0.1.1
     devDependencies:
+      '@lezer/generator':
+        specifier: ^1.8.0
+        version: 1.8.1
       '@types/react':
         specifier: ^18.2.70
         version: 18.2.79
@@ -1941,9 +1950,6 @@ importers:
       '@webstudio-is/tsconfig':
         specifier: workspace:*
         version: link:../tsconfig
-      css-tree:
-        specifier: ^3.2.1
-        version: 3.2.1
       playwright:
         specifier: 1.50.1
         version: 1.50.1
@@ -5531,6 +5537,10 @@ packages:
 
   '@lezer/css@1.1.11':
     resolution: {integrity: sha512-FuAnusbLBl1SEAtfN8NdShxYJiESKw9LAFysfea1T96jD3ydBn12oYjaSG1a04BQRIUd93/0D8e5CV1cUMkmQg==}
+
+  '@lezer/generator@1.8.1':
+    resolution: {integrity: sha512-7q7szXqT7EPTs6SODBl58Qoz/4OrhNvm5pW4lbu1ZDnG5e0nn7drLzeN9Nxkm8j/1iMs5QZ9j3i4SV+W4Z6SQA==}
+    hasBin: true
 
   '@lezer/go@1.0.1':
     resolution: {integrity: sha512-xToRsYxwsgJNHTgNdStpcvmbVuKxTapV0dM0wey1geMMRc9aggoVyKgzYp41D2/vVOx+Ii4hmE206kvxIXBVXQ==}
@@ -15467,6 +15477,11 @@ snapshots:
     dependencies:
       '@lezer/common': 1.2.3
       '@lezer/highlight': 1.2.1
+      '@lezer/lr': 1.4.2
+
+  '@lezer/generator@1.8.1':
+    dependencies:
+      '@lezer/common': 1.2.3
       '@lezer/lr': 1.4.2
 
   '@lezer/go@1.0.1':

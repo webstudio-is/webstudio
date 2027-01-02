@@ -18,7 +18,7 @@ export const properties = ["backdrop-filter"] satisfies [
   ...CssProperty[],
 ];
 
-const label = "Backdrop filters";
+export const label = "Backdrop filters";
 const initialBackdropFilter = "blur(0px)";
 
 export const Section = () => {

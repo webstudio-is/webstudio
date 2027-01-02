@@ -233,6 +233,7 @@ export type Database = {
           props: string;
           publishStatus: Database["public"]["Enums"]["PublishStatus"];
           resources: string;
+          styleManager: string;
           styles: string;
           styleSources: string;
           styleSourceSelections: string;
@@ -255,6 +256,7 @@ export type Database = {
           props?: string;
           publishStatus?: Database["public"]["Enums"]["PublishStatus"];
           resources?: string;
+          styleManager?: string;
           styles?: string;
           styleSources?: string;
           styleSourceSelections?: string;
@@ -277,6 +279,7 @@ export type Database = {
           props?: string;
           publishStatus?: Database["public"]["Enums"]["PublishStatus"];
           resources?: string;
+          styleManager?: string;
           styles?: string;
           styleSources?: string;
           styleSourceSelections?: string;
@@ -335,6 +338,7 @@ export type Database = {
           domain: string;
           error: string | null;
           id: string;
+          lastStatusCheckAttemptAt: string | null;
           status: Database["public"]["Enums"]["DomainStatus"];
           txtRecord: string | null;
           updatedAt: string;
@@ -344,6 +348,7 @@ export type Database = {
           domain: string;
           error?: string | null;
           id: string;
+          lastStatusCheckAttemptAt?: string | null;
           status?: Database["public"]["Enums"]["DomainStatus"];
           txtRecord?: string | null;
           updatedAt?: string;
@@ -353,6 +358,7 @@ export type Database = {
           domain?: string;
           error?: string | null;
           id?: string;
+          lastStatusCheckAttemptAt?: string | null;
           status?: Database["public"]["Enums"]["DomainStatus"];
           txtRecord?: string | null;
           updatedAt?: string;
@@ -1108,6 +1114,14 @@ export type Database = {
       };
       create_production_build: {
         Args: { deployment: string; project_id: string };
+        Returns: string;
+      };
+      create_production_build_expected: {
+        Args: {
+          deployment: string;
+          expected_version: number;
+          project_id: string;
+        };
         Returns: string;
       };
       database_cleanup: {

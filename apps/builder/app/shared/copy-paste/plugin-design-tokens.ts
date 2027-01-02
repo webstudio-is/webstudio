@@ -1,11 +1,14 @@
 import {
+  WEBSTUDIO_DTCG_EXTENSION_KEY,
   detectDesignTokenSource,
   planDesignTokenImport,
+  planStyleManagerDtcgImport,
 } from "@webstudio-is/project-build/runtime";
 import {
   executeRuntimeMutation,
   getWebstudioData,
 } from "../instance-utils/data";
+import { $styleManager } from "../sync/data-stores";
 import { builderApi } from "../builder-api";
 import { resolveTokenConflicts } from "../resolve-token-conflicts";
 import {
@@ -41,8 +44,73 @@ const designTokenMapping = {
   typography: { target: "design-token", property: "font" },
 } as const;
 
+const hasWebstudioDtcgExtension = (
+  value: unknown
+): value is Record<string, unknown> => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const ext = (value as Record<string, unknown>).$extensions;
+  return (
+    typeof ext === "object" &&
+    ext !== null &&
+    !Array.isArray(ext) &&
+    WEBSTUDIO_DTCG_EXTENSION_KEY in ext
+  );
+};
+
 const handlePasteDesignTokens = async (value: string): Promise<PasteResult> => {
-  const source = detectDesignTokenSource(parseJson(value));
+  const parsed = parseJson(value);
+  if (hasWebstudioDtcgExtension(parsed)) {
+    try {
+      const data = getWebstudioData();
+      const plan = planStyleManagerDtcgImport(
+        {
+          breakpoints: data.breakpoints,
+          styles: data.styles,
+          styleSources: data.styleSources,
+          styleSourceSelections: data.styleSourceSelections,
+          styleManager: $styleManager.get(),
+        },
+        { document: parsed }
+      );
+      const resolution = await resolveTokenConflicts(
+        plan.conflicts.map((conflict) => ({ tokenName: conflict.name }))
+      );
+      if (resolution === "cancel") {
+        return pasteHandled;
+      }
+      const mutation = executeRuntimeMutation({
+        id: "styleManager.importDtcg",
+        input: {
+          document: parsed,
+          collision: collisionByResolution[resolution],
+        },
+      });
+      if (mutation === undefined) {
+        return {
+          success: false,
+          error: "Design tokens cannot be pasted in the current context.",
+        };
+      }
+      const { importedVariables, importedTokens, skipped } =
+        mutation.result.counts;
+      const imported = importedVariables + importedTokens;
+      builderApi.toast.success(
+        `Imported ${imported} ${imported === 1 ? "token" : "tokens"}${skipped === 0 ? "" : `; skipped ${skipped} existing`}.`
+      );
+      return pasteHandled;
+    } catch (error) {
+      return {
+        success: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Could not import design tokens.",
+      };
+    }
+  }
+  const source = detectDesignTokenSource(parsed);
   if (source === undefined) {
     return pasteIgnored;
   }

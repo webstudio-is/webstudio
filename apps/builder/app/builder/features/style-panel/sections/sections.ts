@@ -24,6 +24,7 @@ import type { CssProperty } from "@webstudio-is/css-engine";
 export const sections = new Map<
   string,
   {
+    label: string;
     properties: CssProperty[];
     Section: () => ReactNode;
   }

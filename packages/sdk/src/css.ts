@@ -530,6 +530,9 @@ export const generateCss = ({
   const rootKeyframes: StyleDecl[] = [];
   const rootExplicitReducedMotionKeyframes: StyleDecl[] = [];
   for (const styleDecl of styles.values()) {
+    if (styleDecl.modes?.length) {
+      continue;
+    }
     const styleSource = styleSources.get(styleDecl.styleSourceId);
     const isTagStyleSource = styleSource?.type === "tag";
     const isPureReducedMotionBreakpoint =

@@ -44,6 +44,7 @@ describe("getServerSyncState", () => {
       assets: "assets",
       assetFolders: "assetFolders",
       marketplaceProduct: "marketplaceProduct",
+      styleManager: "styleManager",
       projectSettings: "projectSettings",
     } as unknown as LoadedBuilderData;
 
@@ -64,6 +65,7 @@ describe("getServerSyncState", () => {
         ["assets", "assets"],
         ["assetFolders", "assetFolders"],
         ["projectSettings", "projectSettings"],
+        ["styleManager", "styleManager"],
         ["marketplaceProduct", "marketplaceProduct"],
       ])
     );

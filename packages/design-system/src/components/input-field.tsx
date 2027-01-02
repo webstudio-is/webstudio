@@ -79,6 +79,27 @@ const inputStyle = css({
   },
 });
 
+const overlayStyle = css({
+  display: "grid",
+  flex: 1,
+  minWidth: 0,
+  height: "100%",
+  "& > *": { gridArea: "1 / 1" },
+  "& > input": {
+    boxSizing: "border-box",
+    width: "100%",
+    color: "transparent",
+    caretColor: cssVar("--foreground-primary"),
+  },
+  "& > div": {
+    display: "grid",
+    alignItems: "center",
+    gridTemplateColumns: "minmax(0, 1fr)",
+    pointerEvents: "none",
+    whiteSpace: "pre",
+  },
+});
+
 const containerStyle = css({
   display: "flex",
   boxSizing: "border-box",
@@ -221,6 +242,7 @@ type InputFieldProps = {
   suffix?: ReactNode;
   containerRef?: Ref<HTMLDivElement>;
   inputRef?: Ref<HTMLInputElement>;
+  inputOverlay?: ReactNode;
   variant?: "chromeless";
   size?: "1" | "2";
   type?: (typeof inputFieldTypes)[number];
@@ -239,6 +261,7 @@ export const InputField = forwardRef(
       suffix,
       containerRef,
       inputRef,
+      inputOverlay,
       onFocus,
       onBlur,
       variant,
@@ -275,6 +298,17 @@ export const InputField = forwardRef(
       }
     };
 
+    const input = (
+      <input
+        {...inputProps}
+        ref={inputRef}
+        spellCheck={false}
+        data-input-field-input // to distinguish from potential other inputs in prefix/suffix
+        data-color={color}
+        className={inputStyle({ className, css, text, fieldSizing })}
+        onKeyDown={handleKeyDown}
+      />
+    );
     return (
       <Container
         css={css}
@@ -294,15 +328,16 @@ export const InputField = forwardRef(
           // When managing focus with ArrowFocus, we don't want to focus this element.
           data-no-arrow-focus
         />
-        <input
-          {...inputProps}
-          ref={inputRef}
-          spellCheck={false}
-          data-input-field-input // to distinguish from potential other inputs in prefix/suffix
-          data-color={color}
-          className={inputStyle({ className, css, text, fieldSizing })}
-          onKeyDown={handleKeyDown}
-        />
+        {inputOverlay === undefined ? (
+          input
+        ) : (
+          <div className={overlayStyle()}>
+            {input}
+            <div aria-hidden className={inputStyle({ text })}>
+              {inputOverlay}
+            </div>
+          </div>
+        )}
       </Container>
     );
   }

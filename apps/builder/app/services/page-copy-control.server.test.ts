@@ -77,6 +77,7 @@ const createBuildRow = (current: { id: string; version: number }) => ({
   styles: "[]",
   styleSources: "[]",
   styleSourceSelections: "[]",
+  styleManager: "{}",
   projectSettings: JSON.stringify({ meta: {}, compiler: {} }),
   deployment: null,
   marketplaceProduct: null,

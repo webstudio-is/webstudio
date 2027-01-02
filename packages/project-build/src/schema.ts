@@ -7,6 +7,7 @@ import {
   instance,
   prop,
   resource,
+  styleManagerSettings,
   styleDecl,
   styleSource,
   styleSourceSelection,
@@ -58,6 +59,7 @@ const serializedBuildShape = {
   dataSources: z.array(entry(dataSource)),
   resources: z.array(entry(resource)),
   marketplaceProduct: marketplaceProduct.optional(),
+  styleManager: styleManagerSettings.optional(),
   projectSettings: projectSettings.optional(),
   deployment: deployment.optional(),
 } satisfies SchemaShape<SerializedBuild>;

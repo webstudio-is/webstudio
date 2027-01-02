@@ -3,6 +3,7 @@ import {
   assetQueryWhereExpression,
   assetType,
   compilerSettings,
+  cssVariableType,
   customResponseHeader,
   dataSourceVariableValue,
   documentTypes,
@@ -165,6 +166,7 @@ const declaration = looseObject({
   value: styleValue,
   breakpoint: id,
   state: z.string().optional(),
+  type: cssVariableType.optional(),
   source: z.enum(["local", "token", "tag"]),
 });
 const declarationSummary = declaration.omit({ value: true }).extend({
@@ -805,6 +807,108 @@ export const runtimeOutputSchemas = {
     references: z.array(
       looseObject({ name: z.string(), count: z.number().int().positive() })
     ),
+  }),
+  "styleManager.get": looseObject({
+    collections: z.array(
+      looseObject({
+        id: id,
+        name: z.string(),
+        tokenIds: stringArray,
+      })
+    ),
+    variableGroups: z.array(
+      looseObject({
+        id: id,
+        styleSourceId: id,
+        name: z.string(),
+        variables: stringArray,
+      })
+    ),
+  }),
+  "styleManager.createCollection": looseObject({
+    collectionId: id,
+    collection: looseObject({
+      id: id,
+      name: z.string(),
+      tokenIds: stringArray,
+    }),
+  }),
+  "styleManager.updateCollection": looseObject({
+    collectionId: id,
+    collection: looseObject({
+      id: id,
+      name: z.string(),
+      tokenIds: stringArray,
+    }),
+  }),
+  "styleManager.deleteCollection": looseObject({
+    collectionId: id,
+  }),
+  "styleManager.createVariableGroup": looseObject({
+    groupId: id,
+    group: looseObject({
+      id: id,
+      styleSourceId: id,
+      name: z.string(),
+      variables: stringArray,
+    }),
+  }),
+  "styleManager.updateVariableGroup": looseObject({
+    groupId: id,
+    group: looseObject({
+      id: id,
+      styleSourceId: id,
+      name: z.string(),
+      variables: stringArray,
+    }),
+  }),
+  "styleManager.deleteVariableGroup": looseObject({
+    groupId: id,
+  }),
+  "styleManager.setDeclaration": looseObject({
+    styleKey: z.string(),
+    styleSourceId: id,
+    breakpointId: id,
+    property: z.string(),
+    type: z.string().nullable(),
+  }),
+  "styleManager.deleteDeclarations": looseObject({
+    styleKeys: stringArray,
+  }),
+  "styleManager.setVariableType": looseObject({
+    styleKey: z.string(),
+    type: z.string().nullable(),
+  }),
+  "styleManager.exportDtcg": looseObject({
+    format: z.enum(["format", "resolver"]),
+    document: z.record(z.string(), z.unknown()),
+    warnings: z.array(
+      looseObject({
+        code: z.enum([
+          "non_portable_expression",
+          "uncertain_type",
+          "non_portable_value",
+        ]),
+        property: z.string(),
+        styleSource: z.string(),
+        message: z.string(),
+      })
+    ),
+    counts: looseObject({
+      portableTokens: z.number().int().nonnegative(),
+      nonPortableVariables: z.number().int().nonnegative(),
+      exportedCollections: z.number().int().nonnegative(),
+      exportedWebstudioTokens: z.number().int().nonnegative(),
+    }),
+  }),
+  "styleManager.importDtcg": looseObject({
+    kind: z.enum(["format", "resolver"]),
+    counts: looseObject({
+      importedVariables: z.number().int().nonnegative(),
+      importedTokens: z.number().int().nonnegative(),
+      skipped: z.number().int().nonnegative(),
+      conflicts: z.number().int().nonnegative(),
+    }),
   }),
   "variables.list": looseObject({
     variables: z.array(variable),

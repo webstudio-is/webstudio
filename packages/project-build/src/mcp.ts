@@ -751,7 +751,6 @@ const getOperationInputSchema = (
       : (operation.inputSchema.additionalProperties ??
         (properties === undefined || Object.keys(properties).length === 0));
   return {
-    ...emptyInputSchema,
     ...operation.inputSchema,
     type: "object",
     additionalProperties,

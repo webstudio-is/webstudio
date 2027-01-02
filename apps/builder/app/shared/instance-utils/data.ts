@@ -155,9 +155,8 @@ const getRuntimeMutationContext = () => ({
   projectId: $project.get()?.id,
 });
 
-type RuntimeMutationContext = Pick<
-  BuilderRuntimeContext,
-  "allowLegacyContentModelWarnings"
+type RuntimeMutationContext = Partial<
+  Pick<BuilderRuntimeContext, "allowLegacyContentModelWarnings" | "createId">
 >;
 
 const requireSynchronousResult = <Result>(
@@ -324,6 +323,14 @@ const commitRuntimeMutation = <Mutation extends BuilderRuntimeMutation>(
   }
   publishExternalContentMutation(Array.from(affectedRootKeys));
   return result;
+};
+
+export const executeDataMutation = <Mutation extends BuilderRuntimeMutation>(
+  create: (data: WebstudioData) => Mutation
+) => {
+  if (canCommitWebstudioData()) {
+    return commitRuntimeMutation(create(getWebstudioData()));
+  }
 };
 
 export const executeRuntimeMutation = <

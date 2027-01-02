@@ -159,17 +159,8 @@ test("prints compact mcp tool summaries as json by default", () => {
       inputSchema,
     })
   );
-  // Publish validation and execution occupy about 1.5k characters. The copy
-  // tool adds its focused cross-project inputs to the overall handshake. The
-  // CSS-string update form and insert-fragment/insert-component/insert-html
-  // rootStyleConflictResolution add compact schema fields. Keyframe list,
-  // rename, and deletion add their inputs. Issue fix contributions add an
-  // optional reviewed patch and reproduction details. Shader discovery adds
-  // a parameters source on components.get. Named animation guidance adds
-  // 133 characters to the bind-props description in both payloads.
-  // Built-in Shader parameterOverrides add 99 characters to both payloads.
-  // Timeline updates and component attribute options bring the two payloads
-  // to 239,910 and 238,640 characters. Allow 256 more for attribute guidance.
+  // The 16 Style Manager tools bring the handshake to 221,169 characters
+  // (220,325 without publish validation and logs). Keep the existing limits.
   expect(JSON.stringify(handshakePayload).length).toBeLessThan(240_167);
   expect(
     JSON.stringify(
@@ -217,7 +208,20 @@ test("prints compact mcp tool summaries as json by default", () => {
         ?.inputSchema
     ).length
   ).toBeLessThan(1_000);
-  expect(output.tools).toEqual(
+  const tools = [...output.tools];
+  let cursor: string | null = output.nextCursor;
+  while (cursor !== null) {
+    schema({ topic: "mcp", json: true, limit: 200, cursor });
+    const page = JSON.parse(vi.mocked(console.info).mock.calls.at(-1)?.[0]);
+    expect(page.tools.length).toBeGreaterThan(0);
+    tools.push(...page.tools);
+    expect(tools.length).toBeLessThanOrEqual(expectedTools.length);
+    cursor = page.nextCursor;
+  }
+  expect(tools.map(({ name }: { name: string }) => name)).toEqual(
+    expectedTools.map(({ name }) => name)
+  );
+  expect(tools).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
         name: "meta.index",
@@ -241,14 +245,14 @@ test("prints compact mcp tool summaries as json by default", () => {
       }),
     ])
   );
-  expect(output.tools).not.toEqual(
+  expect(tools).not.toEqual(
     expect.arrayContaining([
       expect.objectContaining({
         name: "append-instance",
       }),
     ])
   );
-  expect(output.tools).not.toEqual(
+  expect(tools).not.toEqual(
     expect.arrayContaining([
       expect.objectContaining({
         inputSchema: expect.any(Object),

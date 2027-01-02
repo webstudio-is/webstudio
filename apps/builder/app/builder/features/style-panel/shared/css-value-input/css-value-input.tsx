@@ -31,7 +31,7 @@ import type {
   VarValue,
 } from "@webstudio-is/css-engine";
 import {
-  type KeyboardEventHandler,
+  type FocusEventHandler,
   type KeyboardEvent,
   type ReactNode,
   useEffect,
@@ -164,6 +164,8 @@ type CssValueInputProps = Pick<
   onReset: (reason?: ChangeCompleteEvent["type"]) => void;
   icon?: ReactNode;
   showSuffix?: boolean;
+  modal?: boolean;
+  commitUnselectedOnBlur?: boolean;
   unitOptions?: UnitOption[];
   defaultUnit?: Unit;
   id?: string;
@@ -264,6 +266,7 @@ export const CssValueInput = ({
   icon,
   prefix,
   showSuffix = true,
+  modal = true,
   styleSource,
   property,
   getOptions = () => [],
@@ -587,7 +590,8 @@ export const CssValueInput = ({
     }
     return inputProps.value;
   };
-  const handleOnBlur: KeyboardEventHandler = (event) => {
+  const optionsContent = useRef<HTMLDivElement>(null);
+  const handleOnBlur: FocusEventHandler = (event) => {
     if (disabled) {
       return;
     }
@@ -602,9 +606,13 @@ export const CssValueInput = ({
       return;
     }
 
-    // If the menu is open and visible we don't want to trigger onChangeComplete
-    // as it will be done by Downshift
-    if (isOpen && menuProps.empty === false) {
+    // Moving focus into the suggestions must let the selected item finish first.
+    if (
+      isOpen &&
+      !menuProps.empty &&
+      (!props.commitUnselectedOnBlur ||
+        optionsContent.current?.contains(event.relatedTarget))
+    ) {
       return;
     }
 
@@ -764,6 +772,14 @@ export const CssValueInput = ({
     };
 
     let focusTime = 0;
+    // Once typing starts, selection changes belong to the edit.
+    inputRef.current.addEventListener(
+      "input",
+      () => {
+        focusTime = 0;
+      },
+      options
+    );
     inputRef.current.addEventListener(
       "selectionchange",
       () => {
@@ -780,7 +796,7 @@ export const CssValueInput = ({
           return;
         }
 
-        focusTime = Date.now();
+        focusTime = inputRef.current.value === "" ? 0 : Date.now();
       },
       options
     );
@@ -835,7 +851,7 @@ export const CssValueInput = ({
     valueEditorButtonElement;
 
   return (
-    <ComboboxRoot open={!disabled && isOpen}>
+    <ComboboxRoot open={!disabled && isOpen} modal={modal}>
       <Box {...getComboboxProps()}>
         <ComboboxAnchor asChild>
           <InputField
@@ -894,6 +910,23 @@ export const CssValueInput = ({
                 });
                 return;
               }
+              // Tabbing can focus the portaled menu before the next field.
+              // Finish the highlighted choice or the typed text first.
+              if (
+                event.key === "Tab" &&
+                props.commitUnselectedOnBlur &&
+                !isUnitsOpen &&
+                isOpen &&
+                !menuProps.empty
+              ) {
+                const choice = items[highlightedIndex];
+                onChangeComplete(
+                  choice
+                    ? { type: "keyword-select", value: choice }
+                    : { type: "tab", value }
+                );
+                return;
+              }
               if (
                 event.key === "Tab" &&
                 !event.shiftKey &&
@@ -924,7 +957,12 @@ export const CssValueInput = ({
           />
         </ComboboxAnchor>
         {!disabled && isOpen && (
-          <ComboboxContent align="start" sideOffset={2} collisionPadding={10}>
+          <ComboboxContent
+            ref={optionsContent}
+            align="start"
+            sideOffset={2}
+            collisionPadding={10}
+          >
             <ComboboxListbox {...menuProps}>
               <ComboboxOptions>
                 {items.map((item, index) => (

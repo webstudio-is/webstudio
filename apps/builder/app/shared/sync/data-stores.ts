@@ -4,6 +4,7 @@
  */
 
 import { atom } from "nanostores";
+import { createEmptyStyleManagerSettings } from "@webstudio-is/sdk";
 import type {
   AssetFolders,
   Assets,
@@ -63,6 +64,7 @@ export const $styles = atom<Styles>(new Map());
 
 export const $marketplaceProduct = atom<undefined | MarketplaceProduct>();
 
+export const $styleManager = atom(createEmptyStyleManagerSettings());
 export const $projectSettings = atom<undefined | ProjectSettings>();
 
 export const $publisherHost = atom<string>("wstd.work");
@@ -80,6 +82,7 @@ export const readBuilderStateStores = () => ({
   styleSourceSelections: $styleSourceSelections.get(),
   styles: $styles.get(),
   marketplaceProduct: $marketplaceProduct.get(),
+  styleManager: $styleManager.get(),
   projectSettings: $projectSettings.get(),
 });
 
@@ -101,6 +104,7 @@ const getInitialDataStoreValues = () => ({
   styleSourceSelections: new Map(),
   styles: new Map(),
   marketplaceProduct: undefined,
+  styleManager: createEmptyStyleManagerSettings(),
   projectSettings: undefined,
   publisherHost: "wstd.work",
 });
@@ -124,6 +128,7 @@ export const resetDataStores = () => {
   $styleSourceSelections.set(initial.styleSourceSelections);
   $styles.set(initial.styles);
   $marketplaceProduct.set(initial.marketplaceProduct);
+  $styleManager.set(initial.styleManager);
   $projectSettings.set(initial.projectSettings);
   $publisherHost.set(initial.publisherHost);
 };

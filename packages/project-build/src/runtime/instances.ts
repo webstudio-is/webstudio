@@ -715,7 +715,11 @@ const getWebstudioDataNamespace = (
   data: WebstudioData,
   namespace: BuilderPatchChange["namespace"]
 ) => {
-  if (namespace === "marketplaceProduct" || namespace === "projectSettings") {
+  if (
+    namespace === "marketplaceProduct" ||
+    namespace === "styleManager" ||
+    namespace === "projectSettings"
+  ) {
     return;
   }
   return data[namespace];

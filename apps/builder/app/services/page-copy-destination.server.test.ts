@@ -2,6 +2,7 @@ import { expect, test, vi } from "vitest";
 import { collectionConfigFilename } from "@webstudio-is/content-engine";
 import {
   getFileNameParts,
+  createEmptyStyleManagerSettings,
   type Asset,
   type AssetFolder,
 } from "@webstudio-is/sdk";
@@ -121,6 +122,7 @@ const fixture = ({
     styles: [],
     dataSources: [],
     resources: [],
+    styleManager: createEmptyStyleManagerSettings(),
     projectSettings: { meta: {}, compiler: {} },
   } as Awaited<ReturnType<typeof loadDevBuildByProjectId>>;
   const rawBuild = {

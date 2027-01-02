@@ -13,6 +13,7 @@ import { numericScrubControl } from "./primitives/numeric-gesture-control";
 const separatorWidth = 1;
 
 const separatorStyle = css({
+  zIndex: 1,
   position: "relative",
   width: separatorWidth,
   height: "100%",
@@ -36,6 +37,7 @@ const separatorStyle = css({
 });
 
 const paneStyle = css({
+  isolation: "isolate",
   display: "grid",
   gridTemplateRows: "minmax(0, 1fr)",
   height: "100%",
@@ -57,15 +59,19 @@ const getPanelSizeBounds = ({
   maximumRatio: number;
 }) => {
   const availableSize = Math.max(0, containerSize - separatorWidth);
-  const startMinimum = Math.max(
-    availableSize * minimumRatio,
-    Math.min(Math.max(0, minimumStartSize), availableSize / 2)
+  const start = Math.max(0, minimumStartSize);
+  const end = Math.max(0, minimumEndSize);
+  // When both panes cannot fit, shrink their minimums proportionally.
+  const scale = Math.min(1, availableSize / Math.max(1, start + end));
+  const maximum = Math.min(
+    availableSize * maximumRatio,
+    Math.max(availableSize * minimumRatio, availableSize - end * scale)
   );
-  const endMinimum = Math.max(
-    availableSize * (1 - maximumRatio),
-    Math.min(Math.max(0, minimumEndSize), availableSize / 2)
+  const minimum = Math.min(
+    maximum,
+    Math.max(availableSize * minimumRatio, start * scale)
   );
-  return { minimum: startMinimum, maximum: availableSize - endMinimum };
+  return { minimum, maximum };
 };
 
 const clampPanelSize = ({
@@ -79,22 +85,28 @@ const clampPanelSize = ({
 export const SplitView = ({
   start,
   end,
+  children,
   separatorLabel,
   defaultSize = { value: 50, unit: "%" },
+  onSizeCommit,
   minimumStartSize = 160,
   minimumEndSize = 160,
   minimumRatio = 0.2,
   maximumRatio = 0.8,
 }: {
-  start: ReactNode;
-  end?: ReactNode;
   separatorLabel: string;
   defaultSize?: { value: number; unit: "%" | "px" };
+  /** User-resized start pane size, in defaultSize units. */
+  onSizeCommit?: (size: number) => void;
   minimumStartSize?: number;
   minimumEndSize?: number;
   minimumRatio?: number;
   maximumRatio?: number;
-}) => {
+} & (
+  | { start: ReactNode; end?: ReactNode; children?: never }
+  // One scrolling surface can align its columns to --split-start-size.
+  | { children: ReactNode; start?: never; end?: never }
+)) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const separatorRef = useRef<HTMLDivElement>(null);
   const normalizedMinimumRatio = Math.min(1, Math.max(0, minimumRatio));
@@ -113,44 +125,59 @@ export const SplitView = ({
   const sizeRef = useRef(initialSize);
   const [size, setSize] = useState(initialSize);
   const [containerSize, setContainerSize] = useState(0);
-  const resizable = end !== undefined;
+  const shared = children !== undefined;
+  const resizable = shared || end !== undefined;
 
-  const getStartSize = useCallback((containerSize: number) => {
-    if (sizeUnitRef.current === "px") {
-      return sizeRef.current;
-    }
-    return (
-      (Math.max(0, containerSize - separatorWidth) * sizeRef.current) / 100
-    );
-  }, []);
-
-  const updateSize = useCallback(
-    (size: number) => {
-      const containerSize =
-        containerRef.current?.getBoundingClientRect().width ?? 0;
-      if (containerSize === 0) {
-        return;
-      }
-      const nextSize = clampPanelSize({
+  const clampSize = useCallback(
+    (size: number, containerSize: number) =>
+      clampPanelSize({
         size,
         containerSize,
         minimumStartSize,
         minimumEndSize,
         minimumRatio: normalizedMinimumRatio,
         maximumRatio: normalizedMaximumRatio,
-      });
+      }),
+    [
+      minimumStartSize,
+      minimumEndSize,
+      normalizedMinimumRatio,
+      normalizedMaximumRatio,
+    ]
+  );
+  const getStartSize = useCallback(
+    (containerSize: number) => {
+      const wanted =
+        sizeUnitRef.current === "px"
+          ? sizeRef.current
+          : (Math.max(0, containerSize - separatorWidth) * sizeRef.current) /
+            100;
+      return clampSize(wanted, containerSize);
+    },
+    [clampSize]
+  );
+
+  const updateSize = useCallback(
+    (size: number, commit = false) => {
+      const containerSize =
+        containerRef.current?.getBoundingClientRect().width ?? 0;
+      if (containerSize === 0) {
+        return;
+      }
+      const nextSize = clampSize(size, containerSize);
+      if (nextSize === getStartSize(containerSize)) {
+        return;
+      }
       sizeRef.current =
         sizeUnitRef.current === "px"
           ? nextSize
           : (nextSize / Math.max(1, containerSize - separatorWidth)) * 100;
       setSize(sizeRef.current);
+      if (commit) {
+        onSizeCommit?.(sizeRef.current);
+      }
     },
-    [
-      minimumEndSize,
-      minimumStartSize,
-      normalizedMaximumRatio,
-      normalizedMinimumRatio,
-    ]
+    [clampSize, getStartSize, onSizeCommit]
   );
 
   useEffect(() => {
@@ -173,31 +200,31 @@ export const SplitView = ({
       return;
     }
 
+    let sizeBeforeDrag = sizeRef.current;
     return numericScrubControl(separator, {
+      onStart: () => {
+        sizeBeforeDrag = sizeRef.current;
+      },
       getInitialValue: () => {
         const width = containerRef.current?.getBoundingClientRect().width ?? 0;
         return getStartSize(width);
       },
       getValue: (state, movement) => state.value + movement,
       onValueInput: (event) => updateSize(event.value),
+      onValueChange: () => {
+        if (sizeRef.current !== sizeBeforeDrag) {
+          onSizeCommit?.(sizeRef.current);
+        }
+      },
     });
-  }, [getStartSize, resizable, updateSize]);
+  }, [getStartSize, onSizeCommit, resizable, updateSize]);
 
-  if (end === undefined) {
+  if (!resizable) {
     return <Box className={paneStyle()}>{start}</Box>;
   }
 
   const renderedStartSize =
-    containerSize === 0
-      ? undefined
-      : clampPanelSize({
-          size: getStartSize(containerSize),
-          containerSize,
-          minimumStartSize,
-          minimumEndSize,
-          minimumRatio: normalizedMinimumRatio,
-          maximumRatio: normalizedMaximumRatio,
-        });
+    containerSize === 0 ? undefined : getStartSize(containerSize);
   const renderedPercentage =
     renderedStartSize === undefined
       ? size
@@ -221,12 +248,19 @@ export const SplitView = ({
     <Box
       ref={containerRef}
       css={{
+        isolation: "isolate",
         display: "grid",
         height: "100%",
         minWidth: 0,
         minHeight: 0,
       }}
       style={{
+        ...(shared && {
+          "--split-start-size":
+            renderedStartSize === undefined
+              ? `${size}${sizeUnitRef.current}`
+              : `${renderedStartSize}px`,
+        }),
         gridTemplateColumns:
           renderedStartSize !== undefined
             ? `minmax(0, ${renderedStartSize}px) ${separatorWidth}px minmax(0, 1fr)`
@@ -237,10 +271,32 @@ export const SplitView = ({
                 }fr)`,
       }}
     >
-      <Box className={paneStyle()}>{start}</Box>
+      {shared ? (
+        <Box
+          css={{
+            gridArea: "1 / 1 / 2 / -1",
+            isolation: "isolate",
+            minHeight: 0,
+            display: "grid",
+          }}
+        >
+          {children}
+        </Box>
+      ) : (
+        <Box className={paneStyle()}>{start}</Box>
+      )}
       <div
         ref={separatorRef}
-        className={separatorStyle()}
+        className={separatorStyle({
+          css: shared
+            ? {
+                gridArea: "1 / 2",
+                "&:not(:hover):not(:focus-visible):not(:active)": {
+                  background: "transparent",
+                },
+              }
+            : undefined,
+        })}
         role="separator"
         aria-label={separatorLabel}
         aria-orientation="vertical"
@@ -270,15 +326,15 @@ export const SplitView = ({
           const step = (width - separatorWidth) * 0.05;
           if (event.key === "ArrowLeft") {
             event.preventDefault();
-            updateSize(getStartSize(width) - step);
+            updateSize(getStartSize(width) - step, true);
           }
           if (event.key === "ArrowRight") {
             event.preventDefault();
-            updateSize(getStartSize(width) + step);
+            updateSize(getStartSize(width) + step, true);
           }
         }}
       />
-      <Box className={paneStyle()}>{end}</Box>
+      {!shared && <Box className={paneStyle()}>{end}</Box>}
     </Box>
   );
 };

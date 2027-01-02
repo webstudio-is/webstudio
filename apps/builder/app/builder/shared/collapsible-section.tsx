@@ -8,7 +8,7 @@ import {
   SectionTitleButton,
   Separator,
   css,
-  cssVar,
+  panelBackground,
   theme,
 } from "@webstudio-is/design-system";
 import {
@@ -31,10 +31,7 @@ const sectionStyle = css({
   variants: {
     background: {
       true: {
-        background: cssVar("--background-primary"),
-        "[data-floating-panel] &": {
-          background: cssVar("--background-floating"),
-        },
+        background: panelBackground,
       },
     },
     sticky: {
@@ -46,10 +43,7 @@ const sectionStyle = css({
           position: "sticky",
           top: 0,
           zIndex: 1,
-          background: cssVar("--background-primary"),
-        },
-        "[data-floating-panel] & > [data-focus-scope-start] + [data-state]": {
-          background: cssVar("--background-floating"),
+          background: panelBackground,
         },
       },
     },

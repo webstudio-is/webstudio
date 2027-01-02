@@ -769,6 +769,16 @@ test("wraps project api trpc calls in named functions", async () => {
       instanceIds: ["instance-id"],
       includeTokens: true,
     });
+    await httpClient.getStyleManager(params);
+    await httpClient.exportStyleManagerDtcg({
+      ...params,
+      scope: "project",
+    });
+    await httpClient.importStyleManagerDtcg({
+      ...params,
+      document: { gap: { $type: "number", $value: 1 } },
+      collision: "skip",
+    });
     await updateStyleDeclarations({
       ...params,
       updates: [
@@ -1121,6 +1131,12 @@ test("wraps project api trpc calls in named functions", async () => {
     expectBodyRequest("/trpc/api.instances.deleteProps", '"deletions"'),
     expectBodyRequest("/trpc/api.instances.bindProps", '"binding"'),
     expectRequest("/trpc/api.styles.getDeclarations"),
+    expectRequest("/trpc/api.styleManager.get"),
+    expectRequest("/trpc/api.styleManager.exportDtcg"),
+    expectBodyRequest(
+      "/trpc/api.styleManager.importDtcg",
+      '"collision":"skip"'
+    ),
     expectBodyRequest(
       "/trpc/api.styles.updateDeclarations",
       '"property":"color"'
@@ -1209,6 +1225,11 @@ test("wraps project api trpc calls in named functions", async () => {
   expect(decodeURIComponent(requests[0]?.search ?? "")).toContain(
     '"version":2'
   );
+  for (const request of requests) {
+    if (request.path === "/trpc/api.styleManager.exportDtcg") {
+      expect(decodeURIComponent(request.search)).toContain('"scope":"project"');
+    }
+  }
   const copyRequest = requests.find(
     (request) => request.path === "/trpc/api.designTokens.copy"
   );

@@ -135,7 +135,8 @@ export const serializeDesignTokens = ({
     )
     .map((styleSource) => {
       const tokenDecls = styleDecls.filter(
-        (style) => style.styleSourceId === styleSource.id
+        (style) =>
+          !style.modes?.length && style.styleSourceId === styleSource.id
       );
       const usageCount = selections.filter((selection) =>
         selection.values.includes(styleSource.id)
@@ -185,6 +186,9 @@ export const listTagStyles = (
   }
   const declarationsBySource = new Map<string, StyleDecl[]>();
   for (const declaration of state.styles.values()) {
+    if (declaration.modes?.length) {
+      continue;
+    }
     const declarations =
       declarationsBySource.get(declaration.styleSourceId) ?? [];
     declarations.push(declaration);
@@ -507,11 +511,11 @@ export const cssStyleUpdateInput = z
   })
   .strict();
 
-export const styleUpdateDeclarationsInput = z.object({
+export const styleUpdateDeclarationsInput = z.strictObject({
   updates: jsonArrayInput(z.union([styleUpdateInput, cssStyleUpdateInput])),
 });
 
-export const styleDeleteDeclarationsInput = z.object({
+export const styleDeleteDeclarationsInput = z.strictObject({
   deletions: jsonArrayInput(styleDeleteInput),
 });
 
@@ -525,11 +529,11 @@ const selectedStyleDeleteInput = styleDeleteInput.extend({
   styleSourceId: z.string(),
 });
 
-export const selectedStyleUpdateDeclarationsInput = z.object({
+export const selectedStyleUpdateDeclarationsInput = z.strictObject({
   updates: jsonArrayInput(selectedStyleUpdateInput),
 });
 
-export const selectedStyleDeleteDeclarationsInput = z.object({
+export const selectedStyleDeleteDeclarationsInput = z.strictObject({
   deletions: jsonArrayInput(selectedStyleDeleteInput),
 });
 
@@ -1625,7 +1629,7 @@ const getGlobalKeyframeState = (
   };
 };
 
-const hasNestedHiddenStyleValue = (value: StyleValue): boolean => {
+export const hasNestedHiddenStyleValue = (value: StyleValue): boolean => {
   let hidden = false;
   traverseStyleValue(value, (item) => {
     if (item !== value && item.hidden === true) {
@@ -1638,7 +1642,7 @@ const hasNestedHiddenStyleValue = (value: StyleValue): boolean => {
 const hasHiddenStyleValue = (value: StyleValue): boolean =>
   value.hidden === true || hasNestedHiddenStyleValue(value);
 
-const stripHiddenFromStyleValue = (value: StyleValue): StyleValue => {
+export const stripHiddenFromStyleValue = (value: StyleValue): StyleValue => {
   const copy = structuredClone(value);
   traverseStyleValue(copy, (item) => {
     if (item.hidden === true) {
@@ -1670,7 +1674,7 @@ export const serializeCssVariables = ({
   filter?: string;
   withUsage?: boolean;
 }) => {
-  const styleList = Array.from(styles);
+  const styleList = Array.from(styles).filter((decl) => !decl.modes?.length);
   const propList = Array.from(props);
   const styleSourceSelectionList = Array.from(styleSourceSelections);
   const instanceIdByStyleSourceId = getInstanceIdByStyleSourceId(
@@ -2919,6 +2923,20 @@ export const renameStyleSourceMutable = ({
   }
 };
 
+const createTokenLockPatch = (
+  id: string,
+  token: Extract<StyleSource, { type: "token" }>,
+  locked: boolean
+): BuilderPatch => {
+  const value = { ...token };
+  if (locked) {
+    value.locked = true;
+  } else {
+    delete value.locked;
+  }
+  return { op: "replace", path: [id], value };
+};
+
 export const setStyleSourceLock = (
   state: Pick<BuilderState, "styleSources">,
   input: z.infer<typeof styleSourceLockInput>
@@ -2933,22 +2951,12 @@ export const setStyleSourceLock = (
   if (styleSource?.type !== "token") {
     return throwBuilderRuntimeError("NOT_FOUND", "Style source not found");
   }
-  const nextStyleSource = { ...styleSource };
-  if (input.locked) {
-    nextStyleSource.locked = true;
-  } else {
-    delete nextStyleSource.locked;
-  }
   return createRuntimeMutation({
     payload: [
       {
         namespace: "styleSources",
         patches: [
-          {
-            op: "replace",
-            path: [input.styleSourceId],
-            value: nextStyleSource,
-          },
+          createTokenLockPatch(input.styleSourceId, styleSource, input.locked),
         ],
       },
     ],
@@ -3016,6 +3024,51 @@ export const reorderStyleSources = (
   });
 };
 
+const getSourceStyleKeys = (styles: Styles, sourceIds: ReadonlySet<string>) => {
+  const keys: string[] = [];
+  for (const [key, declaration] of styles) {
+    if (sourceIds.has(declaration.styleSourceId)) {
+      keys.push(key);
+    }
+  }
+  return keys;
+};
+
+export const updateStyleManagerTokens = (
+  state: { styles: Styles; styleSources: StyleSources },
+  ids: ReadonlySet<string>,
+  action: "lock" | "unlock" | "clearStyles"
+) => {
+  const patches: BuilderPatch[] = [];
+  for (const id of ids) {
+    const token = state.styleSources.get(id);
+    if (token?.type !== "token") {
+      return throwBuilderRuntimeError("NOT_FOUND", "Style source not found");
+    }
+    if (action === "clearStyles") {
+      if (token.locked) {
+        return throwBuilderRuntimeError(
+          "BAD_REQUEST",
+          "Style source is locked"
+        );
+      }
+    } else if (Boolean(token.locked) !== (action === "lock")) {
+      patches.push(createTokenLockPatch(id, token, action === "lock"));
+    }
+  }
+  const payload =
+    action === "clearStyles"
+      ? createStyleRemovePayload(getSourceStyleKeys(state.styles, ids))
+      : patches.length > 0
+        ? [{ namespace: "styleSources" as const, patches }]
+        : [];
+  return createRuntimeMutation({
+    payload,
+    result: {},
+    invalidatesNamespaces: payload.map(({ namespace }) => namespace),
+  });
+};
+
 export const clearStyleSourceStyles = (
   state: Pick<BuilderState, "styles" | "styleSources">,
   input: z.infer<typeof styleSourceClearStylesInput>
@@ -3029,12 +3082,10 @@ export const clearStyleSourceStyles = (
   if (state.styleSources.has(input.styleSourceId) === false) {
     return throwBuilderRuntimeError("NOT_FOUND", "Style source not found");
   }
-  const styleKeys = [];
-  for (const [styleDeclKey, styleDecl] of state.styles) {
-    if (styleDecl.styleSourceId === input.styleSourceId) {
-      styleKeys.push(styleDeclKey);
-    }
-  }
+  const styleKeys = getSourceStyleKeys(
+    state.styles,
+    new Set([input.styleSourceId])
+  );
   return createRuntimeMutation({
     payload: createStyleRemovePayload(styleKeys),
     result: { styleSourceId: input.styleSourceId, styleKeys },

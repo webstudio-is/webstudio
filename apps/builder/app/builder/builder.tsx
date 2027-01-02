@@ -71,6 +71,8 @@ import { DeleteUnusedTokensDialog } from "~/builder/shared/style-source-actions"
 import { DeleteUnusedDataVariablesDialog } from "~/builder/shared/data-variable-utils";
 import { DeleteUnusedCssVariablesDialog } from "~/builder/shared/css-variable-utils";
 import { DeleteUnusedAssetsDialog } from "~/builder/shared/asset-manager/delete-unused-assets";
+import { sections as styleSections } from "~/builder/features/style-panel/sections";
+import { StyleManagerDialog } from "./features/style-manager/style-manager-dialog";
 import { KeyboardShortcutsDialog } from "./features/keyboard-shortcuts-dialog";
 import { TokenConflictDialog } from "~/shared/token-conflict-dialog";
 import { RootStyleConflictDialog } from "~/shared/root-style-conflict-dialog";
@@ -534,6 +536,7 @@ export const Builder = (props: BuilderProps) => {
         <DeleteUnusedDataVariablesDialog />
         <DeleteUnusedCssVariablesDialog />
         <DeleteUnusedAssetsDialog />
+        <StyleManagerDialog styleSections={styleSections} />
         <KeyboardShortcutsDialog />
         <DesignTokenImportDialog />
         <TokenConflictDialog />

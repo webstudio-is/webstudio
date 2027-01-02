@@ -128,6 +128,7 @@ const createBuildImportUpdate = ({
     pages: JSON.stringify(
       serializePages(removeLegacyProjectSettingsFromPages(pages))
     ),
+    styleManager: serializeConfig(data.build.styleManager ?? {}),
     projectSettings: serializeConfig(projectSettings),
     ...(data.build.marketplaceProduct === undefined
       ? {}

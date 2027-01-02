@@ -113,6 +113,7 @@ MCP lets agents work on one configured Webstudio project. Agents can:
 - Move, copy, wrap, unwrap, convert, rename, retag, and delete instances.
 - Update text, rich text, props, bindings, and actions.
 - Create and update local styles, design tokens, style sources, CSS variables, and Global Root `@keyframes`.
+- Organize tokens into overlapping Style Manager collections, group CSS variables inside style sources, manage independent modes with per-declaration overrides, and import/export DTCG 2025.10 Format and Resolver documents with Webstudio's versioned `$extensions["is.webstudio.style-manager"]` payload.
 - Create static data variables and JSON variables.
 - Create HTTP, GraphQL, and system resources.
 - Use system resources for sitemap, current date, and assets.
@@ -1525,6 +1526,30 @@ Notes:
   it. If they decline, stop after focused reads and a static audit. If they opt
   in, verify one familiar viewport inside every distinct Builder breakpoint
   range, then run rendered audit and inspect the screenshots before completion.
+
+## Manage styles, collections, variable groups, modes, and DTCG 2025.10 transfer
+
+Commands:
+
+- MCP tool: get-style-manager {}
+- MCP tool: create-style-collection {"name":"Buttons","tokenIds":["token-1"]}
+- MCP tool: create-variable-group {"styleSourceId":":root","name":"Surface","variables":["--bg","--fg"]}
+- MCP tool: create-style-mode {"name":"theme","value":"dark"}
+- MCP tool: set-style-manager-declaration {"styleSourceId":":root","property":"--bg","value":"#111111","modeIds":["mode-id"],"type":"color"}
+- MCP tool: delete-style-mode {"modeId":"mode-id","force":true}
+- MCP tool: set-site-modes {"modeIds":["mode-id"]}
+- MCP tool: export-dtcg {"scope":"project","format":"auto"}
+- MCP tool: import-dtcg {"document":{},"collision":"overwrite"}
+
+Notes:
+
+- Collections organize tokens in the Style Manager sidebar without affecting CSS cascade; a token may belong to multiple collections.
+- User-defined variable groups organize CSS custom properties inside `:root` or a token; variables may remain ungrouped.
+- Modes derive a validated `data-*` HTML attribute from `name` (for example `theme` -> `data-theme`, `density` -> `data-density`). Independent modes can be active simultaneously site-wide or on a section element; nearer scopes override outer scopes via CSS `@scope`. At equal arity, later mode order wins; an explicit combined condition (`modeIds` with 2+ independent modes) beats single-mode overrides.
+- `delete-style-mode` removes single-mode and combined-mode conditional declarations referencing that mode while keeping underlying tokens. Omit `force` to inspect impact (returns `CONFLICT` when conditional declarations exist); pass `force: true` to proceed.
+- Client-side site mode persistence uses `localStorage` via `window.WebstudioModes` (`@webstudio-is/sdk/mode-runtime`). Server-readable cookie persistence is a separate follow-up (#6830).
+- `export-dtcg` emits valid DTCG 2025.10 Format or Resolver JSON on standard fields and preserves Webstudio-specific data (collections, variable groups, modes, site modes, tokens, ordinary CSS properties, breakpoints, states, CSS calculations such as `calc()`, and `var()` fallbacks) under `$extensions["is.webstudio.style-manager"]` (`version: 1`). Standard fields omit non-portable CSS expressions without replacing calculations with computed snapshots and report structured portability warnings. Routine ordinary CSS properties on tokens are preserved silently in the extension without warnings.
+- `import-dtcg` supports DTCG 2025.10 Format and Resolver documents (with bundled external `documents`), honors `$type` inheritance, leaves Webstudio `type` unset when `$type` is absent or unsupported, requires explicit `contexts` for fixed Resolver modifiers without defaults, preserves `$description`, `$deprecated`, and unknown third-party `$extensions`, restores `$extensions["is.webstudio.style-manager"]` v1, and returns `CONFLICT` when incoming names collide unless `collision` (`"skip"`, `"overwrite"`, or `"rename"`) is provided.
 
 ## Cross-project maintenance
 

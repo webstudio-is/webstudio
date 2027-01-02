@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { Fragment, useRef, type ReactNode } from "react";
 import {
   cssVar,
   Kbd,
@@ -6,11 +6,13 @@ import {
   Text,
   treeActionBoundary,
 } from "@webstudio-is/design-system";
+import { emitCommand } from "~/builder/shared/commands";
 import { useSubscribe, type Publish } from "~/shared/pubsub";
 import {
   $dragAndDropState,
   $isContentMode,
   $isPreviewMode,
+  $isStyleManagerOpen,
 } from "~/shared/nano-states";
 import { Flex } from "@webstudio-is/design-system";
 import { theme } from "@webstudio-is/design-system";
@@ -20,6 +22,7 @@ import {
   ImageIcon,
   NavigatorIcon,
   PageIcon,
+  PaintBrushIcon,
   PlusIcon,
   type IconComponent,
 } from "@webstudio-is/icons";
@@ -50,6 +53,7 @@ import { ComponentsPanel } from "~/builder/features/components";
 import { PagesPanel } from "~/builder/features/pages";
 import { NavigatorPanel } from "~/builder/features/navigator";
 import { AssetsPanel } from "~/builder/features/assets";
+import { STYLE_MANAGER_COPY } from "~/builder/features/style-manager/style-manager-copy";
 import { MarketplacePanel } from "~/builder/features/marketplace";
 import type { SidebarPanelName } from "./types";
 
@@ -194,6 +198,7 @@ export const SidebarLeft = ({ publish }: SidebarLeftProps) => {
   const { Panel } = panels.find((item) => item.name === activePanel) ?? none;
   const isPreviewMode = useStore($isPreviewMode);
   const isContentMode = useStore($isContentMode);
+  const isStyleManagerOpen = useStore($isStyleManagerOpen);
   const selectedPage = useStore($selectedPage);
   const isTextPage = selectedPage?.meta.documentType === "text";
   const tabsWrapperRef = useRef<HTMLDivElement>(null);
@@ -269,18 +274,40 @@ export const SidebarLeft = ({ publish }: SidebarLeftProps) => {
                 .map(({ name, Icon, label, visibility, ariaLabel }) => {
                   const disabled = isPanelDisabled({ visibility }, modes);
                   return (
-                    <SidebarTabsTrigger
-                      key={name}
-                      label={label}
-                      aria-label={ariaLabel}
-                      value={name}
-                      disabled={disabled}
-                      onClick={() => {
-                        toggleActiveSidebarPanel(name);
-                      }}
-                    >
-                      <Icon size={rawTheme.spacing[10]} />
-                    </SidebarTabsTrigger>
+                    <Fragment key={name}>
+                      <SidebarTabsTrigger
+                        label={label}
+                        aria-label={ariaLabel}
+                        value={name}
+                        disabled={disabled}
+                        onClick={() => {
+                          toggleActiveSidebarPanel(name);
+                        }}
+                      >
+                        <Icon size={rawTheme.spacing[10]} />
+                      </SidebarTabsTrigger>
+                      {name === "navigator" && !isContentMode && (
+                        <SidebarTabsTrigger
+                          value="style-manager"
+                          role="button"
+                          aria-controls={undefined}
+                          aria-selected={undefined}
+                          aria-label={STYLE_MANAGER_COPY.panelTitle}
+                          label={
+                            <Text>
+                              {STYLE_MANAGER_COPY.panelTitle}&nbsp;&nbsp;
+                              <Kbd value={["alt", "s"]} color="moreSubtle" />
+                            </Text>
+                          }
+                          aria-haspopup="dialog"
+                          aria-expanded={isStyleManagerOpen}
+                          data-state={isStyleManagerOpen ? "open" : "closed"}
+                          onClick={() => emitCommand("openStyleManager")}
+                        >
+                          <PaintBrushIcon size={rawTheme.spacing[10]} />
+                        </SidebarTabsTrigger>
+                      )}
+                    </Fragment>
                   );
                 })}
             </SidebarTabsList>

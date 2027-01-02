@@ -98,6 +98,7 @@ const serializeProjectBundle = ({
       resources: build.resources.map(getPair),
       instances: build.instances.map(getPair),
       marketplaceProduct: build.marketplaceProduct,
+      styleManager: build.styleManager,
       projectSettings: build.projectSettings,
       deployment: build.deployment,
     },

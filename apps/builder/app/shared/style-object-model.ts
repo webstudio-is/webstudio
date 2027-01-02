@@ -95,6 +95,8 @@ export type StyleObjectModel = {
    */
   matchingStates: Set<string>;
   matchingStatesByInstanceId?: Map<Instance["id"], Set<string>>;
+  /** Resolve the winning value for inherited and nested custom property previews. */
+  preferSelectedDeclaration?: boolean;
 };
 
 export const getPresetStyleDeclKey = ({
@@ -278,6 +280,7 @@ const getCascadedValue = ({
     });
     const styleDecl = nestedStyles?.get(key) ?? styles.get(key);
     const isSelected =
+      model.preferSelectedDeclaration !== false &&
       sourceInstanceId === instanceId &&
       styleSourceId === selectedStyleSourceId &&
       state === selectedState;

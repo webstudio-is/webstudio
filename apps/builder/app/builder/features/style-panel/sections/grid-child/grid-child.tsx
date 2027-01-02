@@ -48,6 +48,8 @@ import { selectInstance } from "~/shared/nano-states";
 import { $isStylePanelGridVisible } from "~/builder/shared/nano-states";
 import { ExternalLinkIcon } from "@webstudio-is/icons";
 
+export const label = "Grid child";
+
 export const properties = [
   "grid-column-start",
   "grid-column-end",
@@ -207,7 +209,7 @@ export const GridChildSection = () => {
 
   return (
     <StyleSection
-      label="Grid child"
+      label={label}
       properties={properties}
       suffix={
         parentInstance && (

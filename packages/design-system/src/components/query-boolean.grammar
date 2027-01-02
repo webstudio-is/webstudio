@@ -1,0 +1,6 @@
+@top Query { Or? }
+
+Or { And ("|" And)* }
+And { Implicit ("&" Implicit)* }
+Implicit { Atom+ }
+Atom { "x" | "(" Or ")" }

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useStore } from "@nanostores/react";
 import { Flex, rawTheme, theme } from "@webstudio-is/design-system";
 import { $breakpoints } from "~/shared/sync/data-stores";
@@ -8,24 +8,34 @@ import {
 } from "~/shared/nano-states";
 import { CanvasSettingsPopover } from "./canvas-settings-popover";
 import { BreakpointsSelector } from "./breakpoints-selector";
-import { BreakpointsMenu } from "./breakpoints-menu";
+import { BreakpointsMenu, compactBreakpoints } from "./breakpoints-menu";
 import { BreakpointsEditor } from "./breakpoints-editor";
 import { ConfirmationDialog } from "./confirmation-dialog";
+import { atom } from "nanostores";
 import { $breakpointsMenuView } from "~/shared/breakpoints";
 import { setCanvasWidth } from "../../shared/calc-canvas-width";
 import type { Breakpoint } from "@webstudio-is/sdk";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 
-const hideOnMobile = {
-  "@media (max-width: 800px)": {
-    display: "none",
-  },
-} as const;
-
-export const BreakpointsContainer = () => {
+export const BreakpointsContainer = ({
+  showCanvasControls = true,
+}: {
+  showCanvasControls?: boolean;
+}) => {
+  const compact = showCanvasControls
+    ? compactBreakpoints.canvas
+    : compactBreakpoints.dialog;
+  const hideWhenCompact = { [compact]: { display: "none" } } as const;
+  const menuTrigger = useRef<HTMLButtonElement>(null);
   const breakpoints = useStore($breakpoints);
   const selectedBreakpoint = useStore($selectedBreakpoint);
-  const breakpointsMenuView = useStore($breakpointsMenuView);
+  // Only the canvas toolbar responds to the global breakpoint command.
+  const [$menuView] = useState(() =>
+    showCanvasControls
+      ? $breakpointsMenuView
+      : atom<ReturnType<typeof $breakpointsMenuView.get>>()
+  );
+  const breakpointsMenuView = useStore($menuView);
   const [breakpointToDelete, setBreakpointToDelete] = useState<
     Breakpoint | undefined
   >();
@@ -52,45 +62,55 @@ export const BreakpointsContainer = () => {
       }
     }
     setBreakpointToDelete(undefined);
-    $breakpointsMenuView.set(undefined);
+    $menuView.set(undefined);
   };
 
   return (
     <Flex align="center">
       <Flex align="center" css={{ gap: theme.spacing[5] }}>
-        <Flex justify="end" css={hideOnMobile}>
-          <CanvasSettingsPopover />
-        </Flex>
-        <Flex align="center" justify="center" css={hideOnMobile}>
+        {showCanvasControls && (
+          <Flex justify="end" css={hideWhenCompact}>
+            <CanvasSettingsPopover />
+          </Flex>
+        )}
+        <Flex align="center" justify="center" css={hideWhenCompact}>
           <BreakpointsSelector />
         </Flex>
         {selectedBreakpoint && (
           <BreakpointsMenu
+            triggerRef={menuTrigger}
+            showCanvasControls={showCanvasControls}
             breakpoints={breakpoints}
             selectedBreakpoint={selectedBreakpoint}
             open={breakpointsMenuView === "initial"}
             triggerOpen={breakpointsMenuView !== undefined}
             onOpenChange={(open) => {
               if (open) {
-                $breakpointsMenuView.set("initial");
+                $menuView.set("initial");
                 return;
               }
-              if ($breakpointsMenuView.get() === "initial") {
-                $breakpointsMenuView.set(undefined);
+              if ($menuView.get() === "initial") {
+                $menuView.set(undefined);
               }
             }}
-            onEditClick={() => $breakpointsMenuView.set("editor")}
+            onEditClick={() => $menuView.set("editor")}
           />
         )}
       </Flex>
       <BreakpointsEditor
+        onCloseAutoFocus={(event) => {
+          if ($menuView.get() === undefined) {
+            event.preventDefault();
+            menuTrigger.current?.focus();
+          }
+        }}
         open={breakpointsMenuView === "editor"}
         onOpenChange={(open) => {
-          $breakpointsMenuView.set(open ? "editor" : undefined);
+          $menuView.set(open ? "editor" : undefined);
         }}
         onDelete={(breakpoint) => {
           setBreakpointToDelete(breakpoint);
-          $breakpointsMenuView.set("confirmation");
+          $menuView.set("confirmation");
         }}
       >
         <div style={{ height: rawTheme.sizes.controlHeight, width: 0 }} />
@@ -101,7 +121,7 @@ export const BreakpointsContainer = () => {
           breakpoint={breakpointToDelete}
           onAbort={() => {
             setBreakpointToDelete(undefined);
-            $breakpointsMenuView.set("editor");
+            $menuView.set("editor");
           }}
           onConfirm={handleDelete}
         />

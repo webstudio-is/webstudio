@@ -233,6 +233,7 @@ model Build {
   resources             String @default("[]")
   instances             String @default("[]")
   marketplaceProduct    String @default("{}")
+  styleManager          String @default("{}")
   projectSettings       String @default("{\"meta\":{},\"compiler\":{}}")
 
   deployment    String?

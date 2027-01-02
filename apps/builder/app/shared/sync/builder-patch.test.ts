@@ -1,4 +1,14 @@
 import { describe, expect, test, vi } from "vitest";
+import {
+  ROOT_INSTANCE_ID,
+  createEmptyStyleManagerSettings,
+} from "@webstudio-is/sdk";
+import {
+  createRuntimeMutationAccumulator,
+  createVariableGroup,
+  updateVariableGroup,
+  deleteVariableGroup,
+} from "@webstudio-is/project-build/runtime";
 import type { Instance, WebstudioData } from "@webstudio-is/sdk";
 import { createDefaultPages } from "@webstudio-is/project-build";
 import type {
@@ -25,6 +35,7 @@ import {
   $instances,
   $marketplaceProduct,
   $pages,
+  $styleManager,
   $projectSettings,
   $props,
   $resources,
@@ -48,6 +59,7 @@ const createInstance = (
 
 type TestData = WebstudioData & {
   marketplaceProduct?: MarketplaceProduct;
+  styleManager: ReturnType<typeof createEmptyStyleManagerSettings>;
   projectSettings: ProjectSettings;
 };
 
@@ -66,6 +78,7 @@ const createData = (): TestData => ({
   styleSources: new Map(),
   styles: new Map(),
   assets: new Map(),
+  styleManager: createEmptyStyleManagerSettings(),
   projectSettings: { meta: {}, compiler: {} },
 });
 
@@ -84,10 +97,119 @@ const setupStores = (data: TestData) => {
   $styles.set(data.styles);
   $assets.set(data.assets);
   $marketplaceProduct.set(data.marketplaceProduct);
+  $styleManager.set(data.styleManager);
   $projectSettings.set(data.projectSettings);
 };
 
 describe("builder patch sync adapter", () => {
+  test("group edit undo and redo follow the group through a remote reorder and deletion", () => {
+    const data = createData();
+    const settings = {
+      ...createEmptyStyleManagerSettings(),
+      groups: ["a", "b", "c"].map((id) => ({
+        id,
+        name: id,
+        styleSourceId: ROOT_INSTANCE_ID,
+        properties: [],
+      })),
+    };
+    data.styleManager = settings;
+    setupStores(data);
+    const local = updateVariableGroup(data, { groupId: "b", name: "Renamed" });
+    createTransactionFromBuilderPatchPayload({ data, payload: local.payload });
+    // These edits were made by a second editor from the same snapshot.
+    const remote = [
+      updateVariableGroup(data, { groupId: "b", index: 0 }),
+      deleteVariableGroup(data, { groupId: "a" }),
+    ];
+    for (const mutation of remote) {
+      const changes = createSyncChangesFromBuilderPatchPayload({
+        data,
+        payload: mutation.payload,
+      });
+      serverSyncStore.addTransaction("remote", changes, "remote");
+    }
+    // Remote edits normally share the history stack. Replay the local undo
+    // transaction independently, as two editors do on the collaboration relay.
+    const localChanges = createSyncChangesFromBuilderPatchPayload({
+      data,
+      payload: local.payload,
+    });
+    serverSyncStore.addTransaction(
+      "remote-undo",
+      localChanges.map((change) => ({
+        ...change,
+        patches: change.revisePatches,
+        revisePatches: change.patches,
+      })),
+      "remote"
+    );
+    const groups = () =>
+      $styleManager.get().groups.map(({ id, name }) => [id, name]);
+    expect(groups()).toEqual([
+      ["b", "b"],
+      ["c", "c"],
+    ]);
+    serverSyncStore.undo();
+    expect(groups()).toEqual([
+      ["b", "Renamed"],
+      ["c", "c"],
+    ]);
+    serverSyncStore.redo();
+    expect(groups()).toEqual([
+      ["b", "b"],
+      ["c", "c"],
+    ]);
+    const current = { ...data, styleManager: $styleManager.get() };
+    const created = createVariableGroup(
+      current,
+      {
+        name: "New",
+        variables: ["color", "--tone"],
+        styleSourceId: ROOT_INSTANCE_ID,
+      },
+      { createId: () => "new" }
+    );
+    createTransactionFromBuilderPatchPayload({
+      data: current,
+      payload: created.payload,
+    });
+    expect(groups()?.at(-1)).toEqual(["new", "New"]);
+    serverSyncStore.undo();
+    expect(groups()).toEqual([
+      ["b", "b"],
+      ["c", "c"],
+    ]);
+  });
+
+  test("undo and redo preserve the order of multiple group moves in one transaction", () => {
+    const data = createData();
+    data.styleManager = {
+      ...createEmptyStyleManagerSettings(),
+      groups: ["a", "b", "c"].map((id) => ({
+        id,
+        name: id,
+        styleSourceId: ROOT_INSTANCE_ID,
+        properties: [],
+      })),
+    };
+    setupStores(data);
+    const staged = createRuntimeMutationAccumulator(data);
+    for (const groupId of ["b", "c"]) {
+      staged.stage(updateVariableGroup(staged.state, { groupId, index: 0 }));
+    }
+    createTransactionFromBuilderPatchPayload({
+      data,
+      payload: staged.complete({}).payload,
+    });
+    const order = () => $styleManager.get().groups.map(({ id }) => id);
+    expect(order()).toEqual(["c", "b", "a"]);
+    serverSyncStore.undo();
+    expect(order()).toEqual(["a", "b", "c"]);
+    serverSyncStore.redo();
+    expect(order()).toEqual(["c", "b", "a"]);
+  });
+
   test("converts builder patches into sync changes with reverse patches", () => {
     const data = createData();
     const added = createInstance("added");

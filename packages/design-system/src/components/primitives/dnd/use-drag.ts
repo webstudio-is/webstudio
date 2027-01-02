@@ -35,7 +35,8 @@ type UseDragProps<DragItemData> = {
 
 type UseDragHandlers = {
   rootRef: (element: HTMLElement | null) => void;
-  cancelCurrentDrag: () => void;
+  /** Returns true when a pending press or active drag was canceled. */
+  cancelCurrentDrag: () => boolean;
 };
 
 export const useDrag = <DragItemData>(
@@ -151,8 +152,8 @@ export const useDrag = <DragItemData>(
         window.addEventListener(
           "click",
           (event) => {
-            // if more than 300ms have passed, we assume this click is unrelated to the drag.
-            if (Date.now() - addedAt > 300) {
+            // Keyboard activation and later pointer clicks are unrelated to the drag.
+            if (event.detail === 0 || Date.now() - addedAt > 300) {
               return;
             }
             event.preventDefault();
@@ -194,7 +195,7 @@ export const useDrag = <DragItemData>(
     () => () => {
       // A component can be disposed of during dragging
       // (e.g., by pressing Escape or closing the components panel while dragging).
-      if (state.current.status === "dragging") {
+      if (state.current.status !== "idle") {
         end(true);
       }
     },
@@ -217,7 +218,11 @@ export const useDrag = <DragItemData>(
         setRootElement(element);
       },
       cancelCurrentDrag() {
+        if (state.current.status === "idle") {
+          return false;
+        }
         end(true);
+        return true;
       },
     };
   }, [end]);

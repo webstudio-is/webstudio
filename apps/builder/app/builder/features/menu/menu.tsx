@@ -116,6 +116,14 @@ export const Menu = ({ defaultOpen }: { defaultOpen?: boolean } = {}) => {
         <DropdownMenuItem onSelect={() => emitCommand("openBreakpointsMenu")}>
           Breakpoints
         </DropdownMenuItem>
+        {isDesignMode && (
+          <DropdownMenuItem onSelect={() => emitCommand("openStyleManager")}>
+            Style manager
+            <DropdownMenuItemRightSlot>
+              <Kbd value={["alt", "s"]} />
+            </DropdownMenuItemRightSlot>
+          </DropdownMenuItem>
+        )}
         <ViewMenuItem />
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => emitCommand("undo")}>

@@ -116,6 +116,7 @@ const devBuildRow = {
   ]),
   deployment: null,
   marketplaceProduct: JSON.stringify({}),
+  styleManager: "{}",
   projectSettings: JSON.stringify({ meta: {}, compiler: {} }),
 };
 

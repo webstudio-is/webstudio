@@ -33,6 +33,7 @@ import {
   $folderIdToDelete,
   $isContentMode,
   $isDesignMode,
+  $isStyleManagerOpen,
   $isPreviewMode,
   $pageIdToDelete,
   $selectedStyleSource,
@@ -823,6 +824,18 @@ export const { emitCommand, subscribeCommands } = createCommandsEmitter({
       defaultHotkeys: ["z"],
       handler: () => {
         toggleActiveSidebarPanel("navigator");
+      },
+      disableOnInputLikeControls: true,
+    },
+    {
+      name: "openStyleManager",
+      description: "Style manager",
+      category: "Panels",
+      defaultHotkeys: ["alt+s"],
+      handler: () => {
+        if ($isDesignMode.get()) {
+          $isStyleManagerOpen.set(true);
+        }
       },
       disableOnInputLikeControls: true,
     },

@@ -65,6 +65,8 @@ const movementMapSpace = {
   ],
 } as const satisfies Record<SpaceStyleProperty, SpaceStyleProperty[]>;
 
+export const label = "Space";
+
 export { spaceProperties as properties };
 
 export const Section = () => {
@@ -154,7 +156,7 @@ export const Section = () => {
   };
 
   return (
-    <StyleSection label="Space" properties={spaceProperties}>
+    <StyleSection label={label} properties={spaceProperties}>
       <Flex
         direction="column"
         gap="2"

@@ -127,10 +127,13 @@ export const SectionTitle = forwardRef(
       suffix,
       suffixPlaceholder,
       inactive = false,
+      arrowFocus = true,
       collapsible = true,
       ...props
     }: ComponentProps<"button"> & {
       inactive?: boolean;
+      /** Let a containing tree manage arrow navigation across sections. */
+      arrowFocus?: boolean;
       collapsible?: boolean;
       /** https://www.radix-ui.com/docs/primitives/components/collapsible#trigger */
       "data-state"?: "open" | "closed";
@@ -159,9 +162,9 @@ export const SectionTitle = forwardRef(
                 color: inactive ? "disabled" : "default",
               })}
               data-state={openState}
-              onKeyDown={handleKeyDown}
+              onKeyDown={arrowFocus ? handleKeyDown : undefined}
             >
-              {collapsible && (
+              {(collapsible || props.onClick) && (
                 <button
                   className={titleButtonStyle()}
                   data-state={openState}
@@ -169,7 +172,9 @@ export const SectionTitle = forwardRef(
                   ref={ref}
                   {...props}
                 >
-                  <ChevronRightIcon className={chevronStyle({ openState })} />
+                  {collapsible && (
+                    <ChevronRightIcon className={chevronStyle({ openState })} />
+                  )}
                 </button>
               )}
               {/*

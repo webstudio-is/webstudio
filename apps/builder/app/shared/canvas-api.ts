@@ -5,6 +5,11 @@ import { createRecursiveProxy } from "@trpc/server/shared";
 import invariant from "tiny-invariant";
 import { $canvasIframeState } from "./nano-states";
 import { detectSupportedFontWeights } from "~/canvas/shared/font-weight-support";
+import {
+  getAllElementsBoundingBox,
+  getVisibleElementsByInstanceSelector,
+  scrollIntoView,
+} from "./dom-utils";
 
 const apiWindowNamespace = "__webstudio__$__canvasApi";
 
@@ -15,6 +20,13 @@ const _canvasApi = {
   preventUnhandled,
   monitorForExternal,
   detectSupportedFontWeights,
+  focusInstance: (selector: string[]) => {
+    window.focus();
+    const elements = getVisibleElementsByInstanceSelector(selector);
+    if (elements.length > 0) {
+      scrollIntoView(elements[0], getAllElementsBoundingBox(elements));
+    }
+  },
 };
 
 declare global {

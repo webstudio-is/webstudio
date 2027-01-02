@@ -7,11 +7,13 @@ import { $selectedInstanceTag } from "../shared/model";
 import { StyleSection } from "../shared/style-section";
 import { PropertyLabel } from "../property-label";
 
+export const label = "List item";
+
 export const properties = ["list-style-type"] satisfies CssProperty[];
 
 const ListItemSection = () => {
   return (
-    <StyleSection label="List item" properties={properties}>
+    <StyleSection label={label} properties={properties}>
       <Grid
         gap={2}
         css={{

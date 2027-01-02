@@ -69,6 +69,7 @@ export type StyleSourceSelector = {
   state?: string;
 };
 
+export const $isStyleManagerOpen = atom(false);
 export const $selectedStyleSources = atom(
   new Map<Instance["id"], StyleSource["id"]>()
 );
