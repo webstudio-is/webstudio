@@ -39,6 +39,7 @@ import {
   type AllowedFileExtension,
 } from "@webstudio-is/sdk";
 import { AssetsShell, useAssets } from "../assets";
+import type { CollectionEntryIssue } from "../assets/use-collection-entry-validation";
 import { AssetThumbnail } from "./asset-thumbnail";
 import { BackThumbnail, FolderThumbnail } from "./asset-folder-thumbnail";
 import { AssetFilters } from "./asset-filters";
@@ -118,10 +119,7 @@ type FolderNavigationProps =
     };
 
 type AssetManagerProps = FolderNavigationProps & {
-  entryIssues?: ReadonlyMap<
-    string,
-    readonly { fieldKey?: string; message: string }[]
-  >;
+  entryIssues?: ReadonlyMap<string, readonly CollectionEntryIssue[]>;
   onChange?: (assetId: Asset["id"]) => void;
   onOpen?: (assetId: Asset["id"]) => void;
   onEntrySettings?: (assetId: Asset["id"]) => void;

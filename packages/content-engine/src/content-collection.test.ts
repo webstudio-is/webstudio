@@ -204,9 +204,16 @@ describe("content collections", () => {
     const value = { slug: "hello", extra: { nested: true } };
     expect(config.validate(value).success).toBe(false);
     expect(value).toEqual({ slug: "hello", extra: { nested: true } });
-    const valid = { ...value, title: "Title" };
+    const valid = {
+      ...value,
+      title: "Title",
+      author: { $ref: "authors/oleg" },
+      featureImage: { $ref: "assets/cover" },
+    };
     expect(config.validate(valid).success).toBe(true);
     expect(valid.extra).toEqual({ nested: true });
+    expect(valid.author).toEqual({ $ref: "authors/oleg" });
+    expect(valid.featureImage).toEqual({ $ref: "assets/cover" });
     expect(config.validate({ ...valid, draft: "false" }).success).toBe(false);
   });
   test("maps missing and invalid values to exact field keys without losing template errors", () => {

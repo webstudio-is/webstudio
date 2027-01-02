@@ -5,7 +5,10 @@ import {
 } from "@webstudio-is/content-engine";
 import type { Asset } from "@webstudio-is/sdk";
 import type { ContentCollection } from "./content-collections";
-import { checkCollectionEntries } from "./use-collection-entry-validation";
+import {
+  checkCollectionEntries,
+  getCollectionEntryValidationSummary,
+} from "./use-collection-entry-validation";
 
 const asset = (id: string, folderId = "posts"): Asset => ({
   id,
@@ -46,7 +49,14 @@ test("checks only direct entries, reuses revisions and clears repaired field err
   };
   const issues = await checkCollectionEntries(input);
   expect([...issues.keys()]).toEqual(["post"]);
-  expect(issues.get("post")?.[0].fieldKey).toBe("title");
+  expect(issues.get("post")?.[0]).toMatchObject({
+    kind: "field",
+    fieldKey: "title",
+  });
+  expect(getCollectionEntryValidationSummary(issues)).toEqual({
+    fieldIssueAssetIds: ["post"],
+    checkFailedAssetIds: [],
+  });
   expect(readFrontmatter).toHaveBeenCalledTimes(1);
   await checkCollectionEntries(input);
   expect(readFrontmatter).toHaveBeenCalledTimes(1);
@@ -78,6 +88,20 @@ test("checks only direct entries, reuses revisions and clears repaired field err
   expect(readFrontmatter).toHaveBeenCalledTimes(2);
 });
 
+test("separates verified field issues from failed checks", () => {
+  const issues = new Map([
+    [
+      "invalid",
+      [{ kind: "field" as const, fieldKey: "title", message: "Invalid" }],
+    ],
+    ["broken", [{ kind: "check-failed" as const, message: "Failed" }]],
+  ]);
+  expect(getCollectionEntryValidationSummary(issues)).toEqual({
+    fieldIssueAssetIds: ["invalid"],
+    checkFailedAssetIds: ["broken"],
+  });
+});
+
 test("keeps a read failure local to its entry and retries it", async () => {
   const readFrontmatter = vi.fn(async (file: Asset) => {
     if (file.id === "broken") {
@@ -92,12 +116,23 @@ test("keeps a read failure local to its entry and retries it", async () => {
     readFrontmatter,
     cancelled: () => false,
   };
-  expect([...(await checkCollectionEntries(input)).keys()]).toEqual(["broken"]);
+  const failed = await checkCollectionEntries(input);
+  expect([...failed.keys()]).toEqual(["broken"]);
+  expect(failed.get("broken")?.[0].kind).toBe("check-failed");
+  expect(getCollectionEntryValidationSummary(failed)).toEqual({
+    fieldIssueAssetIds: [],
+    checkFailedAssetIds: ["broken"],
+  });
   readFrontmatter.mockImplementation(async (file) => ({
     title: "Fixed",
     slug: file.id,
   }));
-  expect((await checkCollectionEntries(input)).size).toBe(0);
+  const retried = await checkCollectionEntries(input);
+  expect(retried.size).toBe(0);
+  expect(getCollectionEntryValidationSummary(retried)).toEqual({
+    fieldIssueAssetIds: [],
+    checkFailedAssetIds: [],
+  });
   expect(readFrontmatter).toHaveBeenCalledTimes(3);
 });
 
