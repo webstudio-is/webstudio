@@ -69,6 +69,7 @@ import {
 import {
   ROOT_INSTANCE_ID,
   cssVariableTypes,
+  getStyleDeclKey,
   type StyleManagerCollection,
   type StyleManagerGroup,
   collectionComponent,
@@ -77,7 +78,6 @@ import {
 } from "@webstudio-is/sdk";
 import {
   hyphenateProperty,
-  isKeyframesProperty,
   toValue,
   type CssProperty,
   type StyleValue,
@@ -140,6 +140,7 @@ import {
   DeleteCssVariableDialog,
   RenameCssVariableDialog,
   deleteCssVariable,
+  renameCssVariable,
 } from "~/builder/shared/css-variable-utils";
 import {
   CollapsibleProvider,
@@ -155,6 +156,7 @@ import {
   comparePropertyNames,
   getSelectionState,
   getLocalStyleTree,
+  isDeclaration,
   getStyledLocalSources,
   getDeclarationSections,
   resolveDeclarationDraft,
@@ -174,11 +176,15 @@ import {
   stripHiddenFromStyleValue,
   updateStyleManagerTokens,
   createDesignTokens,
+  createRuntimeMutation,
+  updateStyleDecl,
+  updateVariableGroup,
   getUniqueNameWithSuffix,
   updateStyleCollection,
   createRuntimeMutationAccumulator,
   builderRuntimeContext,
 } from "@webstudio-is/project-build/runtime";
+import { isValidDeclaration, propertiesData } from "@webstudio-is/css-data";
 import { DtcgExportDialog, DtcgImportDialog } from "./dtcg-transfer-dialogs";
 
 const saveSidebarWidth = (width: number) =>
@@ -485,10 +491,88 @@ export const StyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   ) : null;
 };
 
+const renameDeclaration = (
+  entry: ResolvedStyleManagerEntry,
+  name: string,
+  groupId: string | null
+) => {
+  if (entry.property.startsWith("--")) {
+    return renameCssVariable(entry.property, name) === undefined;
+  }
+  const decl = entry.exactDecl;
+  const property = hyphenateProperty(name);
+  if (
+    !decl ||
+    property.startsWith("--") ||
+    (!Object.hasOwn(propertiesData, property) &&
+      !CSS.supports(property, "initial")) ||
+    !isValidDeclaration(
+      property,
+      toValue(stripHiddenFromStyleValue(decl.value))
+    )
+  ) {
+    return false;
+  }
+  const renamed = updateStyleDecl(decl, { property });
+  const oldKey = getStyleDeclKey(decl);
+  const newKey = getStyleDeclKey(renamed);
+  if ($styles.get().has(newKey) || !$styles.get().has(oldKey)) {
+    return false;
+  }
+  return Boolean(
+    executeDataMutation((data) => {
+      const changes = createRuntimeMutationAccumulator(data);
+      changes.stage(
+        createRuntimeMutation({
+          payload: [
+            {
+              namespace: "styles",
+              patches: [
+                { op: "remove", path: [oldKey] },
+                { op: "add", path: [newKey], value: renamed },
+              ],
+            },
+          ],
+          result: {},
+          invalidatesNamespaces: ["styles"],
+        })
+      );
+      const groups = $styleManager.get().groups;
+      const group = groups.find((item) => item.id === groupId);
+      if (
+        group?.properties.includes(entry.property) &&
+        !groups.some(
+          (item) =>
+            item.styleSourceId === group.styleSourceId &&
+            item.properties.includes(property)
+        )
+      ) {
+        // A different breakpoint or state may still need the old name.
+        const keepOld = $stylesIndex
+          .get()
+          .stylesByStyleSourceId.get(decl.styleSourceId)
+          ?.some(
+            (other) =>
+              other.property === decl.property &&
+              getStyleDeclKey(other) !== oldKey
+          );
+        const variables = [...group.properties];
+        const index = variables.indexOf(entry.property);
+        variables.splice(index, keepOld ? 0 : 1, property);
+        changes.stage(
+          updateVariableGroup(changes.state, { groupId: group.id, variables })
+        );
+      }
+      return changes.complete({});
+    })
+  );
+};
+
 // Bulk selection only changes row checkboxes. Keep the CSS editors mounted
 // without rerendering their comboboxes and labels on every selection change.
 const DeclarationEditor = memo(function DeclarationEditor({
   entry,
+  groupId,
   hasActions,
   resolvedPreview,
   suggestedType,
@@ -497,6 +581,7 @@ const DeclarationEditor = memo(function DeclarationEditor({
   resetDeclarations,
 }: {
   entry: ResolvedStyleManagerEntry;
+  groupId: string | null;
   hasActions: boolean;
   resolvedPreview: StyleValue | undefined;
   suggestedType: CssVariableType | undefined;
@@ -504,6 +589,13 @@ const DeclarationEditor = memo(function DeclarationEditor({
   updateDeclaration: (input: { property: string; value: StyleValue }) => void;
   resetDeclarations: (properties: readonly string[]) => void;
 }) {
+  const [rename, setRename] = useState<"editing" | "invalid">();
+  const beginRename = (event: React.MouseEvent | React.KeyboardEvent) => {
+    if (!event.altKey && (entry.exactDecl || entry.property.startsWith("--"))) {
+      event.preventDefault();
+      setRename("editing");
+    }
+  };
   // Serialized CSS omits hidden layers. A free-text replacement would lose
   // their positions and visibility, which only layer controls can preserve.
   const hiddenChildren = hasNestedHiddenStyleValue(entry.value);
@@ -512,32 +604,70 @@ const DeclarationEditor = memo(function DeclarationEditor({
       ? stripHiddenFromStyleValue(entry.value)
       : entry.value;
   return (
-    <>
+    // ListItem handles presses by focusing the row. Keep native input focus.
+    <Box
+      css={{ display: "contents" }}
+      onPointerDown={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
+    >
       <Flex
         align="center"
         justify="between"
         gap="1"
         css={{ minWidth: 0, "& > :first-child": { minWidth: 0 } }}
       >
-        <ResettableLabel
-          color={entry.sourceColor}
-          onReset={
-            entry.exactDecl !== undefined
-              ? () => resetDeclarations([entry.property])
-              : undefined
-          }
-          content={
-            <Flex direction="column" gap="1">
-              <Text variant="monoBold">{entry.property}</Text>
-              <Text variant="mono" color="moreSubtle">
-                {toValue(value)}
-              </Text>
-              <Text color="subtle">{entry.originLabel}</Text>
-            </Flex>
-          }
-        >
-          {entry.property}
-        </ResettableLabel>
+        {rename ? (
+          <InputField
+            {...getNameFieldProps(STYLE_MANAGER_COPY.actions.rename, (name) => {
+              if (
+                name &&
+                name !== entry.property &&
+                !renameDeclaration(entry, name, groupId)
+              ) {
+                setRename("invalid");
+                return;
+              }
+              setRename(undefined);
+            })}
+            data-create="rename"
+            variant="chromeless"
+            defaultValue={entry.property}
+            aria-invalid={rename === "invalid" || undefined}
+            color={rename === "invalid" ? "error" : undefined}
+            onFocus={(event) => {
+              if (event.target instanceof HTMLInputElement) {
+                event.target.select();
+              }
+            }}
+            onChange={() => setRename("editing")}
+          />
+        ) : (
+          <ResettableLabel
+            onClick={beginRename}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === "F2") {
+                beginRename(event);
+              }
+            }}
+            color={entry.sourceColor}
+            onReset={
+              entry.exactDecl !== undefined
+                ? () => resetDeclarations([entry.property])
+                : undefined
+            }
+            content={
+              <Flex direction="column" gap="1">
+                <Text variant="monoBold">{entry.property}</Text>
+                <Text variant="mono" color="moreSubtle">
+                  {toValue(value)}
+                </Text>
+                <Text color="subtle">{entry.originLabel}</Text>
+              </Flex>
+            }
+          >
+            {entry.property}
+          </ResettableLabel>
+        )}
         {hasActions && (
           <DropdownMenuTrigger asChild>
             <IconButton
@@ -571,16 +701,80 @@ const DeclarationEditor = memo(function DeclarationEditor({
           }
           styleSource={entry.sourceColor}
           aria-label={`Value for ${entry.property}`}
-          getOptions={() => availableVariableOptions}
+          variables={availableVariableOptions}
           onChangeComplete={(nextValue) =>
             updateDeclaration({ property: entry.property, value: nextValue })
           }
           onReset={() => resetDeclarations([entry.property])}
         />
       )}
-    </>
+    </Box>
   );
 });
+
+// Share one observer per dialog. Prefetch a few rows above and below the pane.
+const createEditorObserver = (pane: React.RefObject<HTMLElement | null>) => {
+  const pending = new Map<Element, () => void>();
+  let observer: IntersectionObserver | undefined;
+  return (row: Element, show: () => void) => {
+    observer ??= new IntersectionObserver(
+      (entries) => {
+        for (const { target, isIntersecting } of entries) {
+          if (isIntersecting) {
+            pending.get(target)?.();
+          }
+        }
+      },
+      { root: pane.current, rootMargin: "200px 0px" }
+    );
+    pending.set(row, show);
+    observer.observe(row);
+    row.addEventListener("focusin", show);
+    return () => {
+      pending.delete(row);
+      observer?.unobserve(row);
+      row.removeEventListener("focusin", show);
+    };
+  };
+};
+
+// Keep every row in the keyboard list. Mount the editor once so scrolling
+// away from a draft never discards it.
+const DeferredEditor = ({
+  entry,
+  eager,
+  observe,
+  children,
+}: {
+  entry: ResolvedStyleManagerEntry;
+  eager: boolean;
+  observe: ReturnType<typeof createEditorObserver>;
+  children: () => React.ReactNode;
+}) => {
+  const placeholder = useRef<HTMLDivElement>(null);
+  const [mounted, setMounted] = useState(eager);
+  useEffect(() => {
+    const row = placeholder.current?.parentElement;
+    if (row) {
+      return observe(row, () => setMounted(true));
+    }
+  }, [mounted, observe]);
+  if (mounted) {
+    return children();
+  }
+  return (
+    <>
+      <Text
+        ref={placeholder}
+        truncate
+        css={{ lineHeight: theme.sizes.controlHeight }}
+      >
+        {entry.property}
+      </Text>
+      <Text truncate>{toValue(entry.value)}</Text>
+    </>
+  );
+};
 
 const DeclarationSearch = ({
   value,
@@ -655,12 +849,13 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   const selectedBreakpoint = useStore($selectedBreakpoint);
   const styleSources = useStore($styleSources);
   const styleSourceSelections = useStore($styleSourceSelections);
-  const styles = useStore($styles);
+  const stylesIndex = useStore($stylesIndex);
   const instances = useStore($instances);
   const pages = useStore($pages);
   const styled = useMemo(
-    () => getStyledLocalSources(styles, styleSources),
-    [styles, styleSources]
+    () =>
+      getStyledLocalSources(stylesIndex.stylesByStyleSourceId, styleSources),
+    [stylesIndex, styleSources]
   );
   const [selectedSourceId, setSelectedSourceId] =
     useState<string>(ROOT_INSTANCE_ID);
@@ -922,7 +1117,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
         styleSourceId,
         localSourceIds:
           styleSourceId === activeSourceId ? activeLocal?.sourceIds : undefined,
-        styles,
+        stylesBySource: stylesIndex.stylesByStyleSourceId,
         styleSources,
         styleSourceSelections,
         breakpoints,
@@ -934,14 +1129,17 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     const resolvedEntries = resolve(activeSourceId);
     const allRootAndSourceVariables = new Map(localVariables);
     if (!activeLocal) {
-      if (activeSourceId !== ROOT_INSTANCE_ID) {
-        for (const entry of resolve(ROOT_INSTANCE_ID).variables) {
-          allRootAndSourceVariables.set(entry.property, entry.value);
+      const addVariables = (entries: typeof resolvedEntries) => {
+        for (const [name, entry] of entries) {
+          if (name.startsWith("--")) {
+            allRootAndSourceVariables.set(name, entry.value);
+          }
         }
+      };
+      if (activeSourceId !== ROOT_INSTANCE_ID) {
+        addVariables(resolve(ROOT_INSTANCE_ID));
       }
-      for (const entry of resolvedEntries.variables) {
-        allRootAndSourceVariables.set(entry.property, entry.value);
-      }
+      addVariables(resolvedEntries);
     }
     return {
       resolvedEntries,
@@ -954,7 +1152,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     activeSourceId,
     activeLocal,
     localVariables,
-    styles,
+    stylesIndex,
     styleSources,
     styleSourceSelections,
     breakpoints,
@@ -964,21 +1162,13 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     modes,
   ]);
 
-  const getDeclarationSource = useMemo(() => {
-    const sources = new Map<string, string>();
-    if (activeLocal) {
-      for (const entry of [
-        ...resolvedEntries.variables,
-        ...resolvedEntries.properties,
-      ]) {
-        sources.set(
-          entry.property,
-          (entry.exactDecl ?? entry.winningDecl).styleSourceId
-        );
-      }
-    }
-    return (property: string) => sources.get(property) ?? activeSourceId;
-  }, [resolvedEntries, activeLocal, activeSourceId]);
+  const getDeclarationSource = useCallback(
+    (property: string) =>
+      activeLocal
+        ? (resolvedEntries.get(property)?.styleSourceId ?? activeSourceId)
+        : activeSourceId,
+    [activeLocal, resolvedEntries, activeSourceId]
+  );
 
   const { styleManagerPropertySort } = useStore($settings);
   const projectId = useStore($project)?.id;
@@ -987,7 +1177,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       JSON.stringify([projectId, activeSourceId, groupId]),
     [projectId, activeSourceId]
   );
-  const stylesIndex = useStore($stylesIndex);
   // Keep the initial layout virtual until the first group edit. Include every
   // condition so saving the layout in one mode preserves the others.
   const defaults = useMemo(() => {
@@ -1006,9 +1195,9 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
           ? stylesIndex.stylesByInstanceId.get(ROOT_INSTANCE_ID)
           : stylesIndex.stylesByStyleSourceId.get(styleSourceId);
       const remaining = new Set<string>();
-      for (const { property, value } of declarations ?? []) {
-        if (!isKeyframesProperty(property) && value.type !== "keyframes") {
-          remaining.add(hyphenateProperty(property));
+      for (const decl of declarations ?? []) {
+        if (isDeclaration(decl)) {
+          remaining.add(hyphenateProperty<string>(decl.property));
         }
       }
       const add = (name: string, candidates: readonly string[]) => {
@@ -1087,18 +1276,13 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     [defaults]
   );
   const sourceGroups = useMemo(() => {
-    const visible = new Set<string>(
-      [...resolvedEntries.variables, ...resolvedEntries.properties].map(
-        (entry) => entry.property
-      )
-    );
     return orderedGroups
       .filter(
         (group) =>
           !defaults.includes(group) ||
           group.properties.some(
             (property) =>
-              visible.has(property) &&
+              resolvedEntries.has(property) &&
               getDeclarationSource(property) === group.styleSourceId
           )
       )
@@ -1187,6 +1371,12 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       ),
     ])
   );
+  const observeEditor = useMemo(
+    () => createEditorObserver(declarationPane),
+    []
+  );
+  // Cover the first screen immediately, across group boundaries.
+  const initialEditors = new Set(visibleEntries.slice(0, 24));
   const declarationIds = visibleEntries.map((entry) => entry.property);
   const selectedTokenIds = new Set(
     visibleTokenIds.filter((id) => checkedTokens.has(id))
@@ -1373,11 +1563,22 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     // Radix closes the menu, including when the destination was collapsed.
     const pane = declarationPane.current;
     requestAnimationFrame(() => {
-      pane
-        ?.querySelector<HTMLButtonElement>(
-          `[data-declaration-actions="${CSS.escape(first)}"]`
-        )
-        ?.focus();
+      const row = pane?.querySelector<HTMLElement>(
+        `[data-property="${CSS.escape(first)}"]`
+      );
+      const menu = () =>
+        row?.querySelector<HTMLButtonElement>("[data-declaration-actions]");
+      const trigger = menu();
+      if (trigger) {
+        trigger.focus();
+      } else if (row) {
+        row.focus();
+        requestAnimationFrame(() => {
+          if (document.activeElement === row) {
+            menu()?.focus();
+          }
+        });
+      }
     });
     const key = sortKey(targetGroupId);
     const target =
@@ -1778,7 +1979,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
           modal: false,
           commitUnselectedOnBlur: true,
         }}
-        getOptions={() => availableVariableOptions}
+        variables={availableVariableOptions}
         aria-label={
           draft.variable ? "New CSS variable value" : "New property value"
         }
@@ -1835,9 +2036,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
             beginDeclaration(true, group?.id);
           }}
         >
-          {group
-            ? STYLE_MANAGER_COPY.create.cssVariable
-            : STYLE_MANAGER_COPY.add.variable}
+          {STYLE_MANAGER_COPY.add.variable}
         </DropdownMenuItem>
         <DropdownMenuItem
           onSelect={() => {
@@ -1946,23 +2145,146 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     index: number,
     siblings: ResolvedStyleManagerEntry[]
   ) => {
-    const resolvedPreview = resolveVariablePreviewValue(
-      entry.value,
-      allRootAndSourceVariables
-    );
-    const isVariable = entry.property.startsWith("--");
-    const suggestedType =
-      isVariable && entry.type === undefined
-        ? inferCssVariableTypeFromValue({
-            value: entry.value,
-            resolvedValue: resolvedPreview,
-          })
-        : undefined;
     const isChecked = selectedDeclarations.has(entry.property);
     const destinations =
       groupsBySource.get(getDeclarationSource(entry.property)) ?? [];
-    const hasDeclarationActions = isVariable || entry.exactDecl !== undefined;
+
     const canMove = destinations.length > 0 || siblings.length > 1;
+    const renderEditor = () => {
+      const resolvedPreview = resolveVariablePreviewValue(
+        entry.value,
+        allRootAndSourceVariables
+      );
+      const isVariable = entry.property.startsWith("--");
+      const suggestedType =
+        isVariable && entry.type === undefined
+          ? inferCssVariableTypeFromValue({
+              value: entry.value,
+              resolvedValue: resolvedPreview,
+            })
+          : undefined;
+      const hasDeclarationActions = isVariable || entry.exactDecl !== undefined;
+      return (
+        <DropdownMenu>
+          <DeclarationEditor
+            key={editContext}
+            groupId={currentGroupId}
+            entry={entry}
+            hasActions={hasDeclarationActions || canMove}
+            resolvedPreview={resolvedPreview}
+            suggestedType={suggestedType}
+            availableVariableOptions={availableVariableOptions}
+            updateDeclaration={updateDeclaration}
+            resetDeclarations={resetDeclarations}
+          />
+          <DropdownMenuContent align="end">
+            {isVariable && (
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>
+                  {STYLE_MANAGER_COPY.typeSelector.label}
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent>
+                  <DropdownMenuCheckboxItem
+                    checked={entry.type === undefined}
+                    onSelect={() => setVariableType(entry, null)}
+                  >
+                    {STYLE_MANAGER_COPY.typeSelector.none}
+                  </DropdownMenuCheckboxItem>
+                  {cssVariableTypes.map((type) => (
+                    <DropdownMenuCheckboxItem
+                      key={type}
+                      checked={entry.type === type}
+                      onSelect={() => setVariableType(entry, type)}
+                    >
+                      {type === suggestedType
+                        ? STYLE_MANAGER_COPY.typeSelector.suggested(
+                            CSS_VARIABLE_TYPE_LABELS[type]
+                          )
+                        : CSS_VARIABLE_TYPE_LABELS[type]}
+                    </DropdownMenuCheckboxItem>
+                  ))}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            )}
+            {isVariable && (
+              <DropdownMenuItem
+                onSelect={() => setVarToRename({ property: entry.property })}
+              >
+                {STYLE_MANAGER_COPY.actions.rename}
+              </DropdownMenuItem>
+            )}
+            {entry.exactDecl !== undefined && (
+              <DropdownMenuItem
+                onSelect={() => resetDeclarations([entry.property])}
+              >
+                {STYLE_MANAGER_COPY.actions.reset}
+              </DropdownMenuItem>
+            )}
+            {canMove && (
+              <>
+                {hasDeclarationActions && <DropdownMenuSeparator />}
+                {destinations.map((group) => (
+                  <DropdownMenuCheckboxItem
+                    key={group.id}
+                    checked={currentGroupId === group.id}
+                    onSelect={() =>
+                      moveDeclarationsToGroup([entry.property], group.id)
+                    }
+                  >
+                    {group.name}
+                  </DropdownMenuCheckboxItem>
+                ))}
+                <DropdownMenuItem
+                  disabled={index === 0}
+                  onSelect={() =>
+                    moveDeclarationsToGroup(
+                      [entry.property],
+                      currentGroupId,
+                      siblings[index - 1]?.property
+                    )
+                  }
+                >
+                  {STYLE_MANAGER_COPY.modes.moveUp}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={index === siblings.length - 1}
+                  onSelect={() =>
+                    moveDeclarationsToGroup(
+                      [entry.property],
+                      currentGroupId,
+                      siblings[index + 2]?.property ?? null
+                    )
+                  }
+                >
+                  {STYLE_MANAGER_COPY.modes.moveDown}
+                </DropdownMenuItem>
+                {currentGroupId !== null && (
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      moveDeclarationsToGroup([entry.property], null)
+                    }
+                  >
+                    {STYLE_MANAGER_COPY.bulk.ungroup}
+                  </DropdownMenuItem>
+                )}
+              </>
+            )}
+            {isVariable && (
+              <>
+                {" "}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  destructive
+                  onSelect={() => setVarToDelete({ property: entry.property })}
+                >
+                  {STYLE_MANAGER_COPY.actions.delete}
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      );
+    };
     return (
       <ListItem key={entry.property} index={index} asChild role="listitem">
         <Grid
@@ -1993,125 +2315,13 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
               checkDeclarations([entry], checked === true)
             }
           />
-          <DropdownMenu>
-            <DeclarationEditor
-              key={editContext}
-              entry={entry}
-              hasActions={hasDeclarationActions || canMove}
-              resolvedPreview={resolvedPreview}
-              suggestedType={suggestedType}
-              availableVariableOptions={availableVariableOptions}
-              updateDeclaration={updateDeclaration}
-              resetDeclarations={resetDeclarations}
-            />
-            <DropdownMenuContent align="end">
-              {isVariable && (
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>
-                    {STYLE_MANAGER_COPY.typeSelector.label}
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    <DropdownMenuCheckboxItem
-                      checked={entry.type === undefined}
-                      onSelect={() => setVariableType(entry, null)}
-                    >
-                      {STYLE_MANAGER_COPY.typeSelector.none}
-                    </DropdownMenuCheckboxItem>
-                    {cssVariableTypes.map((type) => (
-                      <DropdownMenuCheckboxItem
-                        key={type}
-                        checked={entry.type === type}
-                        onSelect={() => setVariableType(entry, type)}
-                      >
-                        {type === suggestedType
-                          ? STYLE_MANAGER_COPY.typeSelector.suggested(
-                              CSS_VARIABLE_TYPE_LABELS[type]
-                            )
-                          : CSS_VARIABLE_TYPE_LABELS[type]}
-                      </DropdownMenuCheckboxItem>
-                    ))}
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-              )}
-              {isVariable && (
-                <DropdownMenuItem
-                  onSelect={() => setVarToRename({ property: entry.property })}
-                >
-                  {STYLE_MANAGER_COPY.actions.rename}
-                </DropdownMenuItem>
-              )}
-              {entry.exactDecl !== undefined && (
-                <DropdownMenuItem
-                  onSelect={() => resetDeclarations([entry.property])}
-                >
-                  {STYLE_MANAGER_COPY.actions.reset}
-                </DropdownMenuItem>
-              )}
-              {canMove && (
-                <>
-                  {hasDeclarationActions && <DropdownMenuSeparator />}
-                  {destinations.map((group) => (
-                    <DropdownMenuCheckboxItem
-                      key={group.id}
-                      checked={currentGroupId === group.id}
-                      onSelect={() =>
-                        moveDeclarationsToGroup([entry.property], group.id)
-                      }
-                    >
-                      {group.name}
-                    </DropdownMenuCheckboxItem>
-                  ))}
-                  <DropdownMenuItem
-                    disabled={index === 0}
-                    onSelect={() =>
-                      moveDeclarationsToGroup(
-                        [entry.property],
-                        currentGroupId,
-                        siblings[index - 1]?.property
-                      )
-                    }
-                  >
-                    {STYLE_MANAGER_COPY.modes.moveUp}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    disabled={index === siblings.length - 1}
-                    onSelect={() =>
-                      moveDeclarationsToGroup(
-                        [entry.property],
-                        currentGroupId,
-                        siblings[index + 2]?.property ?? null
-                      )
-                    }
-                  >
-                    {STYLE_MANAGER_COPY.modes.moveDown}
-                  </DropdownMenuItem>
-                  {currentGroupId !== null && (
-                    <DropdownMenuItem
-                      onSelect={() =>
-                        moveDeclarationsToGroup([entry.property], null)
-                      }
-                    >
-                      {STYLE_MANAGER_COPY.bulk.ungroup}
-                    </DropdownMenuItem>
-                  )}
-                </>
-              )}
-              {isVariable && (
-                <>
-                  {" "}
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    destructive
-                    onSelect={() =>
-                      setVarToDelete({ property: entry.property })
-                    }
-                  >
-                    {STYLE_MANAGER_COPY.actions.delete}
-                  </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <DeferredEditor
+            entry={entry}
+            eager={initialEditors.has(entry)}
+            observe={observeEditor}
+          >
+            {renderEditor}
+          </DeferredEditor>
         </Grid>
       </ListItem>
     );
@@ -2553,6 +2763,10 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                 ? event.target.closest<HTMLElement>("[data-create]")?.dataset
                     .create
                 : undefined;
+            if (form === "rename") {
+              event.preventDefault();
+              return;
+            }
             if (form === "token") {
               setCreatingTokenIn(undefined);
             } else if (form === "collection") {
@@ -3072,7 +3286,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                         aria-label={group.name}
                         css={{
                           "@media (hover: hover)": {
-                            "&:not(:hover):not(:focus-within):not(:has([data-state=open][aria-haspopup])) [data-group-action]":
+                            "&:not(:hover):not(:has(:focus-visible, [aria-haspopup][data-state=open])) [data-group-action]":
                               {
                                 opacity: 0,
                               },
@@ -3100,13 +3314,12 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                               }}
                               suffixPlaceholder={
                                 <Flex gap="1">
-                                  <PlusIcon />
                                   <TrashIcon />
+                                  <PlusIcon />
                                 </Flex>
                               }
                               suffix={
                                 <Flex align="center" gap="1" data-group-action>
-                                  {addDeclarationMenu(group)}
                                   <IconButton
                                     aria-label={
                                       STYLE_MANAGER_COPY.actions.delete
@@ -3120,6 +3333,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                                   >
                                     <TrashIcon />
                                   </IconButton>
+                                  {addDeclarationMenu(group)}
                                 </Flex>
                               }
                             >

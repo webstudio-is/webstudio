@@ -772,6 +772,14 @@ export const CssValueInput = ({
     };
 
     let focusTime = 0;
+    // Once typing starts, selection changes belong to the edit.
+    inputRef.current.addEventListener(
+      "input",
+      () => {
+        focusTime = 0;
+      },
+      options
+    );
     inputRef.current.addEventListener(
       "selectionchange",
       () => {

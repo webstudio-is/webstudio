@@ -1,9 +1,11 @@
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { useStore } from "@nanostores/react";
 import {
   Box,
   Button,
   Checkbox,
+  CheckboxAndLabel,
+  Label,
   Dialog,
   DialogActions,
   DialogClose,
@@ -41,6 +43,53 @@ const collisionByResolution = {
   theirs: "rename",
   merge: "overwrite",
 } as const;
+
+const TransferCheckbox = ({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) => {
+  const id = useId();
+  return (
+    <CheckboxAndLabel>
+      <Checkbox
+        id={id}
+        checked={checked}
+        onCheckedChange={(next) => onChange(next === true)}
+      />
+      <Label htmlFor={id}>{label}</Label>
+    </CheckboxAndLabel>
+  );
+};
+
+const TransferOptions = ({
+  options,
+  selected,
+  onChange,
+}: {
+  options: { id: string; name: string }[];
+  selected: string[];
+  onChange: (ids: string[]) => void;
+}) => (
+  <Flex gap="2" wrap="wrap">
+    {options.map(({ id, name }) => (
+      <TransferCheckbox
+        key={id}
+        label={name}
+        checked={selected.includes(id)}
+        onChange={(checked) =>
+          onChange(
+            checked ? [...selected, id] : selected.filter((item) => item !== id)
+          )
+        }
+      />
+    ))}
+  </Flex>
+);
 
 export const DtcgImportDialog = ({
   open,
@@ -149,7 +198,7 @@ export const DtcgImportDialog = ({
         missingRequiredContexts.length === 0));
 
   const handleImport = async () => {
-    if (!canImport || parsedDoc === undefined || parsedDoc === null) {
+    if (!canImport) {
       return;
     }
     setError(undefined);
@@ -198,7 +247,7 @@ export const DtcgImportDialog = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent width={560}>
+      <DialogContent aria-describedby={undefined} width={560}>
         <DialogTitle>{STYLE_MANAGER_COPY.dtcg.importTitle}</DialogTitle>
         <PanelContent as={Flex} direction="column" gap="3">
           <Flex gap="2" align="center">
@@ -244,55 +293,23 @@ export const DtcgImportDialog = ({
                   <Text variant="titles">
                     {STYLE_MANAGER_COPY.dtcg.setsLabel}
                   </Text>
-                  <Flex gap="2" wrap="wrap">
-                    {inspection.sets.map((setName) => {
-                      const activeSets = selectedSets ?? inspection.sets;
-                      const checked = activeSets.includes(setName);
-                      return (
-                        <Flex
-                          as="label"
-                          key={setName}
-                          align="center"
-                          gap="1"
-                          css={{ cursor: "pointer" }}
-                        >
-                          <Checkbox
-                            checked={checked}
-                            onCheckedChange={(nextChecked) => {
-                              const next =
-                                nextChecked === true
-                                  ? Array.from(
-                                      new Set([...activeSets, setName])
-                                    )
-                                  : activeSets.filter(
-                                      (item) => item !== setName
-                                    );
-                              setSelectedSets(next);
-                            }}
-                          />
-                          <Text>{setName}</Text>
-                        </Flex>
-                      );
-                    })}
-                  </Flex>
+                  <TransferOptions
+                    options={inspection.sets.map((name) => ({
+                      id: name,
+                      name,
+                    }))}
+                    selected={selectedSets ?? inspection.sets}
+                    onChange={setSelectedSets}
+                  />
                 </Flex>
               )}
               {inspection.modifiers.length > 0 && (
                 <Flex direction="column" gap="2">
-                  <Flex
-                    as="label"
-                    align="center"
-                    gap="1"
-                    css={{ cursor: "pointer" }}
-                  >
-                    <Checkbox
-                      checked={importModes}
-                      onCheckedChange={(checked) =>
-                        setImportModes(checked === true)
-                      }
-                    />
-                    <Text>{STYLE_MANAGER_COPY.dtcg.importAsModes}</Text>
-                  </Flex>
+                  <TransferCheckbox
+                    label={STYLE_MANAGER_COPY.dtcg.importAsModes}
+                    checked={importModes}
+                    onChange={setImportModes}
+                  />
                   {!importModes &&
                     inspection.modifiers.map((modifier) => (
                       <Flex
@@ -430,7 +447,7 @@ export const DtcgExportDialog = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent width={580}>
+      <DialogContent aria-describedby={undefined} width={580}>
         <DialogTitle>{STYLE_MANAGER_COPY.dtcg.exportTitle}</DialogTitle>
         <PanelContent as={Flex} direction="column" gap="3">
           <Flex gap="2">
@@ -465,57 +482,21 @@ export const DtcgExportDialog = ({
           </Flex>
 
           {scope === "collections" && settings.collections.length > 0 && (
-            <Flex gap="2" wrap="wrap">
-              {settings.collections.map((collection) => (
-                <Flex
-                  as="label"
-                  key={collection.id}
-                  align="center"
-                  gap="1"
-                  css={{ cursor: "pointer" }}
-                >
-                  <Checkbox
-                    checked={selectedCollectionIds.includes(collection.id)}
-                    onCheckedChange={(checked) => {
-                      setSelectedCollectionIds((prev) =>
-                        checked === true
-                          ? [...prev, collection.id]
-                          : prev.filter((id) => id !== collection.id)
-                      );
-                    }}
-                  />
-                  <Text>{collection.name}</Text>
-                </Flex>
-              ))}
-            </Flex>
+            <TransferOptions
+              options={settings.collections}
+              selected={selectedCollectionIds}
+              onChange={setSelectedCollectionIds}
+            />
           )}
-
           {scope === "modes" && settings.modes.length > 0 && (
-            <Flex gap="2" wrap="wrap">
-              {settings.modes.map((mode) => (
-                <Flex
-                  as="label"
-                  key={mode.id}
-                  align="center"
-                  gap="1"
-                  css={{ cursor: "pointer" }}
-                >
-                  <Checkbox
-                    checked={selectedModeIds.includes(mode.id)}
-                    onCheckedChange={(checked) => {
-                      setSelectedModeIds((prev) =>
-                        checked === true
-                          ? [...prev, mode.id]
-                          : prev.filter((id) => id !== mode.id)
-                      );
-                    }}
-                  />
-                  <Text>
-                    {mode.name}={mode.value}
-                  </Text>
-                </Flex>
-              ))}
-            </Flex>
+            <TransferOptions
+              options={settings.modes.map(({ id, name, value }) => ({
+                id,
+                name: name + "=" + value,
+              }))}
+              selected={selectedModeIds}
+              onChange={setSelectedModeIds}
+            />
           )}
 
           {exportResult && exportResult.warnings.length > 0 && (

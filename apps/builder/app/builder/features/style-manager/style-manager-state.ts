@@ -9,7 +9,6 @@ import {
 } from "@webstudio-is/css-engine";
 import {
   ROOT_INSTANCE_ID,
-  canonicalizeModeIds,
   compareModeConditionPrecedence,
   getModeConditionKey,
   type Breakpoints,
@@ -22,7 +21,6 @@ import {
   type StyleManagerGroup,
   type StyleSourceSelections,
   type StyleSources,
-  type Styles,
 } from "@webstudio-is/sdk";
 import {
   getApplicableBreakpointIds,
@@ -52,18 +50,20 @@ type LocalStyleNode = {
   children: LocalStyleNode[];
 };
 
+export const isDeclaration = ({ property, value }: StyleDecl) =>
+  !isKeyframesProperty(property) && value.type !== "keyframes";
+
 export const getStyledLocalSources = (
-  styles: Styles,
+  stylesBySource: ReadonlyMap<string, StyleDecl[]>,
   styleSources: StyleSources
 ) => {
   const styled = new Set<string>();
-  for (const decl of styles.values()) {
+  for (const [id, declarations] of stylesBySource) {
     if (
-      !isKeyframesProperty(decl.property) &&
-      decl.value.type !== "keyframes" &&
-      styleSources.get(decl.styleSourceId)?.type === "local"
+      styleSources.get(id)?.type === "local" &&
+      declarations.some(isDeclaration)
     ) {
-      styled.add(decl.styleSourceId);
+      styled.add(id);
     }
   }
   return styled;
@@ -176,8 +176,7 @@ export type ResolvedStyleManagerEntry = {
   value: StyleValue;
   /** Declaration defined at the exact selected (breakpoint, state, modeIds). */
   exactDecl?: StyleDecl;
-  /** Winning declaration under the selected condition cascade. */
-  winningDecl: StyleDecl;
+  styleSourceId: string;
   /** Source cue consistent with Webstudio Style Panel. */
   sourceColor: StyleValueSourceColor;
   /** Human-readable provenance summary (breakpoint + modes + state). */
@@ -212,25 +211,10 @@ const formatOriginLabel = ({
   return parts.join(" · ");
 };
 
-const isSubsetOf = (
-  subset: readonly string[] | undefined,
-  superset: ReadonlySet<string>
-): boolean => {
-  if (subset === undefined || subset.length === 0) {
-    return true;
-  }
-  return subset.every((id) => superset.has(id));
-};
-
-/**
- * Resolve all CSS variables and ordinary CSS properties for a style source
- * (`:root`, a token or an element's local sources) under the active Global Conditions
- * (breakpoint + independent modeIds + token state).
- */
 export const resolveStyleSourceEntries = ({
   styleSourceId,
   localSourceIds,
-  styles,
+  stylesBySource,
   styleSources,
   styleSourceSelections,
   breakpoints,
@@ -241,7 +225,7 @@ export const resolveStyleSourceEntries = ({
 }: {
   styleSourceId: string;
   localSourceIds?: readonly string[];
-  styles: Styles;
+  stylesBySource: ReadonlyMap<string, StyleDecl[]>;
   styleSources: StyleSources;
   styleSourceSelections: StyleSourceSelections;
   breakpoints: Breakpoints;
@@ -249,19 +233,11 @@ export const resolveStyleSourceEntries = ({
   selectedState: string | undefined;
   selectedModeIds: readonly string[];
   modes: readonly StyleManagerMode[];
-}): {
-  variables: ResolvedStyleManagerEntry[];
-  properties: ResolvedStyleManagerEntry[];
-} => {
-  const targetSourceIds = new Set(
+}) => {
+  const sources =
     styleSourceId === ROOT_INSTANCE_ID
       ? (styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? [])
-      : (localSourceIds ?? [styleSourceId])
-  );
-  if (targetSourceIds.size === 0) {
-    return { variables: [], properties: [] };
-  }
-
+      : (localSourceIds ?? [styleSourceId]);
   const editableId =
     styleSourceId === ROOT_INSTANCE_ID
       ? getLocalStyleSourceId({
@@ -269,9 +245,6 @@ export const resolveStyleSourceEntries = ({
           styleSourceSelection: styleSourceSelections.get(ROOT_INSTANCE_ID),
         })
       : styleSourceId;
-  const sourceRank = new Map(
-    Array.from(targetSourceIds, (id, index) => [id, index])
-  );
   const applicableBreakpoints =
     selectedBreakpointId !== undefined
       ? getApplicableBreakpointIds(breakpoints, selectedBreakpointId)
@@ -279,117 +252,64 @@ export const resolveStyleSourceEntries = ({
   const breakpointRank = new Map(
     applicableBreakpoints.map((id, index) => [id, index])
   );
-  const activeModeSet = new Set(canonicalizeModeIds(selectedModeIds));
+  const activeModes = new Set(selectedModeIds);
   const selectedModeKey = getModeConditionKey(selectedModeIds);
-  const normalizedSelectedState =
-    selectedState === undefined || selectedState === ""
-      ? undefined
-      : selectedState;
   const modesById = new Map(modes.map((mode) => [mode.id, mode]));
 
-  const declsByProperty = new Map<CssProperty, StyleDecl[]>();
-  for (const decl of styles.values()) {
-    if (
-      targetSourceIds.has(decl.styleSourceId) === false ||
-      isKeyframesProperty(decl.property) ||
-      decl.value.type === "keyframes"
-    ) {
-      continue;
-    }
-    const prop = hyphenateProperty(decl.property) as CssProperty;
-    let list = declsByProperty.get(prop);
-    if (list === undefined) {
-      list = [];
-      declsByProperty.set(prop, list);
-    }
-    list.push(decl);
-  }
-
-  const variables: ResolvedStyleManagerEntry[] = [];
-  const properties: ResolvedStyleManagerEntry[] = [];
-
-  for (const [property, decls] of declsByProperty) {
-    const applicable = decls.filter((decl) => {
-      if (breakpointRank.has(decl.breakpointId) === false) {
-        return false;
-      }
-      if (isSubsetOf(decl.modes, activeModeSet) === false) {
-        return false;
-      }
-      const declState =
-        decl.state === undefined || decl.state === "" ? undefined : decl.state;
-      if (declState !== undefined && declState !== normalizedSelectedState) {
-        return false;
-      }
-      return true;
-    });
-
-    // Order applicable declarations in exact CSS cascade order:
-    // state (stateless < selected state) -> breakpoint -> mode precedence
-    applicable.sort((left, right) => {
-      const leftHasState = left.state ? 1 : 0;
-      const rightHasState = right.state ? 1 : 0;
-      if (leftHasState !== rightHasState) {
-        return leftHasState - rightHasState;
-      }
-      const leftBp = breakpointRank.get(left.breakpointId) ?? -1;
-      const rightBp = breakpointRank.get(right.breakpointId) ?? -1;
-      if (leftBp !== rightBp) {
-        return leftBp - rightBp;
-      }
-      return (
-        compareModeConditionPrecedence(left.modes, right.modes, modes) ||
-        (sourceRank.get(left.styleSourceId) ?? 0) -
-          (sourceRank.get(right.styleSourceId) ?? 0)
-      );
-    });
-
-    const exactDecl = applicable.findLast((decl) => {
-      const declState =
-        decl.state === undefined || decl.state === "" ? undefined : decl.state;
-      return (
+  // The index preserves declaration order within each source. A stable sort
+  // keeps later sources last when state, breakpoint and mode all tie.
+  const applicable = [...new Set(sources)]
+    .flatMap((id) => stylesBySource.get(id) ?? [])
+    .filter(
+      (decl) =>
+        isDeclaration(decl) &&
+        breakpointRank.has(decl.breakpointId) &&
+        (!decl.state || decl.state === selectedState) &&
+        !decl.modes?.some((id) => !activeModes.has(id))
+    );
+  const byProperty = mapGroupBy(
+    applicable,
+    (decl) => hyphenateProperty<string>(decl.property) as CssProperty
+  );
+  const entries = new Map<string, ResolvedStyleManagerEntry>();
+  const names = [...byProperty.keys()].sort(
+    (a, b) =>
+      Number(b.startsWith("--")) - Number(a.startsWith("--")) ||
+      comparePropertyNames(a, b)
+  );
+  for (const property of names) {
+    const declarations = byProperty.get(property)!;
+    declarations.sort(
+      (left, right) =>
+        Number(Boolean(left.state)) - Number(Boolean(right.state)) ||
+        breakpointRank.get(left.breakpointId)! -
+          breakpointRank.get(right.breakpointId)! ||
+        compareModeConditionPrecedence(left.modes, right.modes, modes)
+    );
+    const exactDecl = declarations.findLast(
+      (decl) =>
         (localSourceIds !== undefined || decl.styleSourceId === editableId) &&
         decl.breakpointId === selectedBreakpointId &&
-        declState === normalizedSelectedState &&
+        (decl.state || undefined) === (selectedState || undefined) &&
         getModeConditionKey(decl.modes) === selectedModeKey
-      );
-    });
-
-    const winningDecl = applicable.at(-1);
-    if (winningDecl === undefined) {
-      continue;
-    }
-
-    let sourceColor: StyleValueSourceColor = "remote";
-    if (exactDecl !== undefined) {
-      sourceColor = winningDecl === exactDecl ? "local" : "overwritten";
-    }
-
-    const entry: ResolvedStyleManagerEntry = {
+    );
+    const winner = declarations.at(-1)!;
+    const decl = exactDecl ?? winner;
+    entries.set(property, {
       property,
-      value: exactDecl?.value ?? winningDecl.value,
+      value: decl.value,
       exactDecl,
-      winningDecl,
-      sourceColor,
-      originLabel: formatOriginLabel({
-        decl: exactDecl ?? winningDecl,
-        breakpoints,
-        modesById,
-      }),
-      type: (exactDecl ?? winningDecl).type,
-    };
-
-    if (property.startsWith("--")) {
-      variables.push(entry);
-    } else {
-      properties.push(entry);
-    }
+      styleSourceId: decl.styleSourceId,
+      sourceColor: !exactDecl
+        ? "remote"
+        : winner === exactDecl
+          ? "local"
+          : "overwritten",
+      originLabel: formatOriginLabel({ decl, breakpoints, modesById }),
+      type: decl.type,
+    });
   }
-
-  variables.sort((a, b) => comparePropertyNames(a.property, b.property));
-  properties.sort((a, b) => comparePropertyNames(a.property, b.property));
-
-  return { variables, properties };
+  return entries;
 };
 
 export const buildAvailableVariableOptions = (
@@ -440,10 +360,9 @@ export const resolveDeclarationDraft = (
     draft.variable && !name.startsWith("--")
       ? `--${name}`
       : hyphenateProperty(name);
-  const candidates = draft.variable ? entries.variables : entries.properties;
-  const duplicate = candidates.some(
-    (entry) => entry.property === property && entry.exactDecl !== undefined
-  );
+  const duplicate =
+    draft.variable === property.startsWith("--") &&
+    entries.get(property)?.exactDecl !== undefined;
   return { property, duplicate };
 };
 
@@ -470,10 +389,7 @@ export const getDeclarationSections = ({
     !searching ||
     entry.property.toLowerCase().includes(filter) ||
     toValue(entry.value).toLowerCase().includes(filter);
-  const declarations = [...entries.variables, ...entries.properties];
-  const ungrouped = new Map<string, ResolvedStyleManagerEntry>(
-    declarations.map((entry) => [entry.property, entry])
-  );
+  const ungrouped = new Map(entries);
   const order = new Set(ungroupedOrder);
   const sections = groups
     .map((group) => {

@@ -1040,6 +1040,8 @@ test("offscreen declaration rows reserve their height and render when keyboard f
       new Map(declarations.map((decl) => [getStyleDeclKey(decl), decl]))
     )
   );
+  act(() => $isStyleManagerOpen.set(false));
+  act(() => $isStyleManagerOpen.set(true));
   const rows = document.querySelectorAll<HTMLElement>("[data-property]");
   const first = rows[0];
   const last = rows[349];
@@ -1050,13 +1052,31 @@ test("offscreen declaration rows reserve their height and render when keyboard f
   const height = first.getBoundingClientRect().height;
   const scrollHeight = pane.scrollHeight;
   expect(rows).toHaveLength(350);
+  expect(first.querySelector("input")).not.toBeNull();
+  expect(last.querySelector("input")).toBeNull();
   expect(getComputedStyle(last).contentVisibility).toBe("auto");
   await expect.poll(isRendered).toBe(false);
   expect(last.getBoundingClientRect().height).toBe(height);
-  act(() => rows[348].focus());
-  await act(async () => userEvent.keyboard("{ArrowDown}"));
+  const middle = rows[175];
+  expect(middle.querySelector("input")).toBeNull();
+  const waitForScroll = async () => {
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+  };
+  await act(async () => {
+    middle.scrollIntoView({ block: "center" });
+    await waitForScroll();
+  });
+  expect(middle.querySelector("input")).not.toBeNull();
+  expect(last.querySelector("input")).toBeNull();
+  await act(async () => {
+    rows[348].focus();
+    await userEvent.keyboard("{ArrowDown}");
+    await waitForScroll();
+  });
   expect(document.activeElement).toBe(last);
   await expect.poll(isRendered).toBe(true);
+  await expect.poll(() => last.querySelector("input")).not.toBeNull();
   expect(last.getBoundingClientRect().height).toBe(height);
   expect(pane.scrollHeight).toBe(scrollHeight);
   expect(pane.scrollTop).toBeGreaterThan(0);
@@ -1350,6 +1370,29 @@ test.each(["{Enter}", "{Tab}"])(
     await act(async () => state.click());
     await act(async () => userEvent.keyboard("{Tab}"));
     expect(field.value).toBe(":hover");
+  }
+);
+
+test.each([
+  ["duration", "250ms", { type: "unit", value: 250, unit: "ms" }],
+  ["cubicBezier", "ease-in", { type: "keyword", value: "ease-in" }],
+  ["strokeStyle", "dashed", { type: "keyword", value: "dashed" }],
+  ["number", "2", { type: "unit", value: 2, unit: "number" }],
+] as const)(
+  "commits a single %s variable value",
+  async (type, text, expected) => {
+    const declaration: StyleDecl = {
+      ...gapDeclarations(1)[0],
+      type,
+      value: { type: "unparsed", value: "" },
+    };
+    const key = getStyleDeclKey(declaration);
+    act(() => $styles.set(new Map([[key, declaration]])));
+    const input = page.getByLabelText("Value for --gap-0", { exact: true });
+    await act(async () => input.fill(text));
+    expect($styles.get().get(key)).toEqual(declaration);
+    await act(async () => userEvent.keyboard("{Enter}"));
+    expect($styles.get().get(key)?.value).toEqual(expected);
   }
 );
 
@@ -3075,9 +3118,14 @@ test("only the hovered or focused group reveals its header actions", async () =>
   await other.hover();
   act(() => (title.element() as HTMLElement).focus());
   expect(getComputedStyle(actions).opacity).toBe("1");
-  expect(
-    actions.contains(group.getByRole("button", { name: "Delete" }).element())
-  ).toBe(true);
+  expect(actions.firstElementChild).toBe(
+    group.getByRole("button", { name: "Delete" }).element()
+  );
+  expect(actions.lastElementChild).toBe(button.element());
+  await act(async () => other.click());
+  await act(async () => title.click());
+  await other.hover();
+  expect(getComputedStyle(actions).opacity).toBe("0");
   expect(
     page.getByRole("button", { name: "Create Layout" }).elements()
   ).toHaveLength(1);
@@ -3089,7 +3137,7 @@ test("the nonempty group footer adds a focused variable to its list", async () =
   const add = group.getByRole("button", { name: "Create Brand" }).last();
   await act(async () => add.click());
   await act(async () =>
-    page.getByRole("menuitem", { name: "New CSS variable" }).click()
+    page.getByRole("menuitem", { name: "Add variable" }).click()
   );
   const name = page.getByLabelText("New CSS variable name").element();
   await expect.poll(() => document.activeElement === name).toBe(true);
@@ -3485,4 +3533,138 @@ test("canceling a draft in a search result preserves the collapsed group", async
   expect(checkbox("--accent")).toBeNull();
   await click("Brand");
   expect(checkbox("--accent")).not.toBeNull();
+});
+
+test("DTCG import starts with all sets checked and keeps the remaining selection", async () => {
+  await act(async () =>
+    page.getByRole("button", { name: "More actions", exact: true }).click()
+  );
+  await act(async () => page.getByRole("menuitem", { name: "Import" }).click());
+  const doc = {
+    version: "2025.10",
+    sets: {
+      base: { sources: [{ gap: { $type: "number", $value: 1 } }] },
+      extra: { sources: [{ size: { $type: "number", $value: 2 } }] },
+    },
+    resolutionOrder: [{ $ref: "#/sets/base" }, { $ref: "#/sets/extra" }],
+  };
+  await act(async () =>
+    page.getByRole("textbox", { name: "Import DTCG" }).fill(JSON.stringify(doc))
+  );
+  const base = page.getByRole("checkbox", { name: "base" });
+  const extra = page.getByRole("checkbox", { name: "extra" });
+  await expect.element(base).toBeChecked();
+  await act(async () => base.click());
+  expect(base.element()).not.toBeChecked();
+  await expect.element(extra).toBeChecked();
+  await act(async () => page.getByText("base", { exact: true }).click());
+  await expect.element(base).toBeChecked();
+});
+
+const clickName = async (name: string) => {
+  await act(async () => page.getByText(name, { exact: true }).click());
+  const input = document.activeElement;
+  expect(input).toBeInstanceOf(HTMLInputElement);
+  expect((input as HTMLInputElement).value).toBe(name);
+  return input as HTMLInputElement;
+};
+
+test("clicking a property name renames just the active declaration and preserves its group and undo", async () => {
+  const width: StyleDecl = {
+    ...gapDeclarations(1)[0],
+    property: "width",
+    type: undefined,
+    listed: true,
+  };
+  const hover = { ...width, state: ":hover" };
+  const original = new Map([width, hover].map((d) => [getStyleDeclKey(d), d]));
+  act(() => {
+    $styles.set(original);
+    $styleManager.set({
+      ...createEmptyStyleManagerSettings(),
+      groups: [
+        {
+          id: "g",
+          styleSourceId: ROOT_INSTANCE_ID,
+          name: "Custom",
+          properties: ["width"],
+        },
+      ],
+    });
+  });
+  const input = await clickName("width");
+  await act(async () => userEvent.fill(input, "height"));
+  await act(async () => userEvent.keyboard("{Enter}"));
+  const height = { ...width, property: "height" as const };
+  expect($styles.get().get(getStyleDeclKey(height))).toEqual(height);
+  expect($styles.get().get(getStyleDeclKey(hover))).toEqual(hover);
+  expect($styles.get().has(getStyleDeclKey(width))).toBe(false);
+  expect($styleManager.get().groups[0].properties).toContain("height");
+  act(() => serverSyncStore.undo());
+  expect($styles.get()).toEqual(original);
+  expect($styleManager.get().groups[0].properties).toEqual(["width"]);
+});
+
+test("clicking a variable name edits references and Escape cancels without closing", async () => {
+  const ref: StyleDecl = {
+    styleSourceId: "local",
+    breakpointId: "base",
+    property: "width",
+    value: { type: "var", value: "gap-0" },
+  };
+  act(() => $styles.set(new Map($styles.get()).set(getStyleDeclKey(ref), ref)));
+  const input = await clickName("--gap-0");
+  await act(async () => userEvent.fill(input, "--spacing"));
+  await act(async () => userEvent.keyboard("{Escape}"));
+  expect($isStyleManagerOpen.get()).toBe(true);
+  expect(checkbox("--gap-0")).not.toBeNull();
+  const again = await clickName("--gap-0");
+  await act(async () => userEvent.fill(again, "--spacing"));
+  await act(async () => userEvent.keyboard("{Enter}"));
+  expect(checkbox("--spacing")).not.toBeNull();
+  expect($styles.get().get(getStyleDeclKey(ref))?.value).toEqual({
+    type: "var",
+    value: "spacing",
+  });
+});
+
+test("clicking a declaration value allows replacing it by typing", async () => {
+  const input = document.querySelector<HTMLInputElement>(
+    '[data-property="display"] input'
+  )!;
+  await act(async () => userEvent.click(input));
+  expect(document.activeElement).toBe(input);
+  await act(async () => userEvent.keyboard("flex{Enter}"));
+  expect(
+    [...$styles.get().values()].find((d) => d.property === "display")?.value
+  ).toEqual({ type: "keyword", value: "flex" });
+});
+
+test("inline rename rejects collisions and invalid property names without overwriting styles", async () => {
+  const width: StyleDecl = {
+    styleSourceId: "local",
+    breakpointId: "base",
+    property: "width",
+    value: { type: "var", value: "gap-0" },
+  };
+  const height = { ...width, property: "height" as const };
+  const styles = new Map([width, height].map((d) => [getStyleDeclKey(d), d]));
+  act(() => $styles.set(styles));
+  const input = await clickName("width");
+  for (const name of ["height", "bad name"]) {
+    await act(async () => userEvent.fill(input, name));
+    await act(async () => userEvent.keyboard("{Enter}"));
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect($styles.get()).toEqual(styles);
+  }
+});
+
+test("inline rename keeps Alt-click reset", async () => {
+  const label = page.getByText("display", { exact: true }).element();
+  act(() => {
+    label.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true, altKey: true })
+    );
+  });
+  expect(checkbox("display")).toBeNull();
 });

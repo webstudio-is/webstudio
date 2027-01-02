@@ -5,7 +5,6 @@ import {
   type Breakpoint,
   type StyleDecl,
   type StyleManagerMode,
-  type StyleSourceSelection,
 } from "@webstudio-is/sdk";
 import { toValue } from "@webstudio-is/css-engine";
 import {
@@ -68,9 +67,7 @@ describe("Style Manager condition cascade and source cues", () => {
     ];
     const entries = resolveStyleSourceEntries({
       styleSourceId: "card",
-      styles: new Map(
-        declarations.map((decl) => [getStyleDeclKey(decl), decl])
-      ),
+      stylesBySource: new Map([["card", declarations]]),
       styleSources: new Map(),
       styleSourceSelections: new Map(),
       breakpoints,
@@ -80,7 +77,7 @@ describe("Style Manager condition cascade and source cues", () => {
       modes,
     });
     expect(
-      entries.variables.map(({ property, type }) => [property, type])
+      Array.from(entries.values(), ({ property, type }) => [property, type])
     ).toEqual([["--gap", undefined]]);
   });
 
@@ -122,69 +119,77 @@ describe("Style Manager condition cascade and source cues", () => {
         value: { type: "keyword", value: "yellow" },
       },
     ];
-    const styles = new Map(decls.map((d) => [getStyleDeclKey(d), d]));
-    const selections = new Map<string, StyleSourceSelection>();
+    const resolveColor = (
+      selectedBreakpointId: string,
+      selectedModeIds: string[],
+      selectedState?: string
+    ) =>
+      resolveStyleSourceEntries({
+        styleSourceId: "tok-card",
+        stylesBySource: new Map([["tok-card", decls]]),
+        styleSources: new Map(),
+        styleSourceSelections: new Map(),
+        breakpoints,
+        selectedBreakpointId,
+        selectedState,
+        selectedModeIds,
+        modes,
+      }).get("color")!;
 
-    // Base + dark -> exact match -> local
-    const darkView = resolveStyleSourceEntries({
-      styleSourceId: "tok-card",
-      styles,
-      styleSources: new Map(),
-      styleSourceSelections: selections,
+    const darkView = resolveColor("base", [darkMode.id]);
+    expect(darkView.sourceColor).toBe("local");
+    expect(toValue(darkView.value)).toBe("navy");
+    expect(darkView.originLabel).toBe("Base · theme=dark");
+
+    const combinedView = resolveColor("base", [darkMode.id, compactMode.id]);
+    expect(combinedView.sourceColor).toBe("local");
+    expect(toValue(combinedView.value)).toBe("purple");
+
+    const hoverView = resolveColor("mobile", [darkMode.id], ":hover");
+    expect(hoverView.sourceColor).toBe("local");
+    expect(toValue(hoverView.value)).toBe("yellow");
+
+    const mobileDarkView = resolveColor("mobile", [darkMode.id]);
+    expect(mobileDarkView.sourceColor).toBe("remote");
+    expect(toValue(mobileDarkView.value)).toBe("navy");
+  });
+
+  test("Global root breaks ties by source order even when the style index is reversed", () => {
+    const local: StyleDecl = {
+      styleSourceId: "local",
+      breakpointId: "base",
+      property: "color",
+      value: { type: "keyword", value: "red" },
+    };
+    const token: StyleDecl = {
+      ...local,
+      styleSourceId: "token",
+      value: { type: "keyword", value: "blue" },
+    };
+    const entries = resolveStyleSourceEntries({
+      styleSourceId: ROOT_INSTANCE_ID,
+      stylesBySource: new Map([
+        ["token", [token]],
+        ["local", [local]],
+      ]),
+      styleSources: new Map([["local", { type: "local", id: "local" }]]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["local", "token"] },
+        ],
+      ]),
       breakpoints,
       selectedBreakpointId: "base",
       selectedState: undefined,
-      selectedModeIds: [darkMode.id],
+      selectedModeIds: [],
       modes,
     });
-    expect(darkView.properties[0].sourceColor).toBe("local");
-    expect(toValue(darkView.properties[0].value)).toBe("navy");
-    expect(darkView.properties[0].originLabel).toBe("Base · theme=dark");
-
-    // Base + dark + compact -> combined beats both singles -> local purple
-    const combinedView = resolveStyleSourceEntries({
-      styleSourceId: "tok-card",
-      styles,
-      styleSources: new Map(),
-      styleSourceSelections: selections,
-      breakpoints,
-      selectedBreakpointId: "base",
-      selectedState: undefined,
-      selectedModeIds: [darkMode.id, compactMode.id],
-      modes,
+    expect(entries.get("color")).toMatchObject({
+      sourceColor: "overwritten",
+      exactDecl: local,
+      value: local.value,
     });
-    expect(combinedView.properties[0].sourceColor).toBe("local");
-    expect(toValue(combinedView.properties[0].value)).toBe("purple");
-
-    // Mobile + dark + :hover -> exact match -> local yellow
-    const hoverView = resolveStyleSourceEntries({
-      styleSourceId: "tok-card",
-      styles,
-      styleSources: new Map(),
-      styleSourceSelections: selections,
-      breakpoints,
-      selectedBreakpointId: "mobile",
-      selectedState: ":hover",
-      selectedModeIds: [darkMode.id],
-      modes,
-    });
-    expect(hoverView.properties[0].sourceColor).toBe("local");
-    expect(toValue(hoverView.properties[0].value)).toBe("yellow");
-
-    // Mobile + dark (no :hover) -> cascades from Base dark -> remote navy
-    const mobileDarkView = resolveStyleSourceEntries({
-      styleSourceId: "tok-card",
-      styles,
-      styleSources: new Map(),
-      styleSourceSelections: selections,
-      breakpoints,
-      selectedBreakpointId: "mobile",
-      selectedState: undefined,
-      selectedModeIds: [darkMode.id],
-      modes,
-    });
-    expect(mobileDarkView.properties[0].sourceColor).toBe("remote");
-    expect(toValue(mobileDarkView.properties[0].value)).toBe("navy");
   });
 
   test("StyleObjectModel respects nested section mode overrides, equal-arity order, and combined precedence", () => {
@@ -344,9 +349,7 @@ test("creating a declaration checks the full source but permits inherited overri
   const entries = (selectedBreakpointId: string) =>
     resolveStyleSourceEntries({
       styleSourceId: "card",
-      styles: new Map(
-        declarations.map((decl) => [getStyleDeclKey(decl), decl])
-      ),
+      stylesBySource: new Map([["card", declarations]]),
       styleSources: new Map(),
       styleSourceSelections: new Map(),
       breakpoints,
@@ -387,7 +390,7 @@ test("select all follows expanded sections, mixed groups and search results", ()
   }));
   const entries = resolveStyleSourceEntries({
     styleSourceId: "card",
-    styles: new Map(declarations.map((decl) => [getStyleDeclKey(decl), decl])),
+    stylesBySource: new Map([["card", declarations]]),
     styleSources: new Map(),
     styleSourceSelections: new Map(),
     breakpoints,
