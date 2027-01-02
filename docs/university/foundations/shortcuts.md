@@ -26,6 +26,7 @@ icon: command
     - Wrap In Box
     - Wrap In Link
 - Hide UI: `⌘ + \`
+- Drag a number field with `shift` to move ten steps at a time. Hold `alt` to move by a tenth of a step when the field allows finer values.
 
 ## **Sidebar Left**
 

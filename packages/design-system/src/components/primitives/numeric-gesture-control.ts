@@ -81,7 +81,8 @@ export type NumericScrubOptions = {
   getValue?: (
     state: NumericScrubState,
     movement: number,
-    options: NumericScrubOptions
+    options: NumericScrubOptions,
+    event: PointerEvent
   ) => number;
   direction?: NumericScrubDirection;
   nativeHoverCursor?: boolean;
