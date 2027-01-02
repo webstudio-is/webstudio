@@ -1,64 +1,6 @@
 import type { ImageLoader } from "@webstudio-is/image";
 import type { PageMeta } from "@webstudio-is/sdk";
-import { useEffect, useState } from "react";
-
-type MetaProps = {
-  property?: string;
-  name?: string;
-  content: string;
-};
-
-// Not documented
-export const isElementRenderedWithReact = (element: Element) => {
-  return Object.keys(element).some((key) => key.startsWith("__react"));
-};
-
-const isServer = typeof window === "undefined";
-
-/**
- * Meta tags are deduplicated on the server using the HTMLRewriter interface.
- * This is not full deduplication. We simply skip rendering Page Setting meta
- * if it has already been rendered using HeadSlot/HeadMeta.
- * To prevent React on the client from re-adding the removed meta tags, we skip rendering them client-side.
- * This approach works because React retains server-rendered meta tags as long as they are not re-rendered by the client.
- *
- * The following component behavior ensures this:
- * 1. On the server: Render meta tags as usual.
- * 2. On the client: Before rendering, remove any meta tags with the same `name` or `property` that were not rendered by Client React,
- *    and then proceed with rendering as usual.
- */
-const Meta = (props: MetaProps) => {
-  const [localProps, setLocalProps] = useState<MetaProps | undefined>();
-
-  useEffect(() => {
-    const selector = `meta[${props.name ? `name="${props.name}"` : `property="${props.property}"`}]`;
-    let allMetas = document.querySelectorAll(selector);
-
-    for (const meta of allMetas) {
-      if (!isElementRenderedWithReact(meta)) {
-        meta.remove();
-      }
-    }
-
-    allMetas = document.querySelectorAll(selector);
-
-    if (allMetas.length === 0) {
-      setLocalProps(props);
-    }
-  }, [props]);
-
-  if (isServer) {
-    return <meta {...props} />;
-  }
-
-  if (localProps === undefined) {
-    // This method also works during hydration because React retains server-rendered tags
-    // as long as they are not re-rendered by the client.
-    return;
-  }
-
-  return <meta {...localProps} />;
-};
+import { type MetaTag, PageSettingsHead } from "./page-settings-head";
 
 export const PageSettingsMeta = ({
   url,
@@ -75,89 +17,50 @@ export const PageSettingsMeta = ({
   imageLoader: ImageLoader;
   assetBaseUrl: string;
 }) => {
-  const metas: // | { title: string }
-  { property?: string; name?: string; content: string }[] = [];
+  const { title, description, socialImageAssetName, socialImageUrl, custom } =
+    pageMeta;
+  const customProperties = new Set(custom.map((meta) => meta.property));
+  const metas: MetaTag[] = [];
+  const addDefault = (property: string, content: string | undefined) => {
+    if (content !== undefined && !customProperties.has(property)) {
+      metas.push({ property, content });
+    }
+  };
 
-  if (url !== undefined) {
-    metas.push({
-      property: "og:url",
-      content: url,
-    });
-  }
-
-  if (pageMeta.title) {
-    metas.push({
-      property: "og:title",
-      content: pageMeta.title,
-    });
-  }
-
-  metas.push({ property: "og:type", content: "website" });
-
-  if (siteName) {
-    metas.push({
-      property: "og:site_name",
-      content: siteName,
-    });
-  }
+  addDefault("og:url", url);
+  addDefault("og:title", title || undefined);
+  addDefault("og:type", "website");
+  addDefault("og:site_name", siteName || undefined);
 
   if (pageMeta.excludePageFromSearch) {
-    metas.push({
-      name: "robots",
-      content: "noindex, nofollow",
-    });
+    metas.push({ name: "robots", content: "noindex, nofollow" });
+  }
+  if (description) {
+    metas.push({ name: "description", content: description });
+    addDefault("og:description", description);
   }
 
-  if (pageMeta.description) {
-    metas.push({
-      name: "description",
-      content: pageMeta.description,
-    });
-    metas.push({
-      property: "og:description",
-      content: pageMeta.description,
-    });
-  }
-
-  if (pageMeta.socialImageAssetName) {
+  if (socialImageAssetName && !customProperties.has("og:image")) {
     const origin = host ? `https://${host}` : "";
-    metas.push({
-      property: "og:image",
-      content: `${origin}${imageLoader({
-        src: `${assetBaseUrl}${pageMeta.socialImageAssetName}`,
-        // Do not transform social image (not enough information do we need to do this)
-        format: "raw",
-      })}`,
+    const src = imageLoader({
+      src: `${assetBaseUrl}${socialImageAssetName}`,
+      format: "raw",
     });
-  } else if (pageMeta.socialImageUrl) {
-    metas.push({
-      property: "og:image",
-      content: pageMeta.socialImageUrl,
-    });
+    metas.push({ property: "og:image", content: origin + src });
+  } else {
+    addDefault("og:image", socialImageUrl || undefined);
   }
 
-  const customProperties = new Set(
-    pageMeta.custom.map((meta) => meta.property)
-  );
-  const pageMetas = metas.filter(
-    (meta) =>
-      meta.property === undefined || !customProperties.has(meta.property)
-  );
-  pageMetas.push(...pageMeta.custom);
-
-  const isTwitterCardSizeDefined = pageMeta.custom.some(
-    (meta) => meta.property === "twitter:card"
-  );
-  if (
-    (pageMeta.socialImageAssetName !== undefined ||
-      pageMeta.socialImageUrl !== undefined) &&
-    isTwitterCardSizeDefined === false
-  ) {
-    pageMetas.push({
-      property: "twitter:card",
-      content: "summary_large_image",
-    });
+  metas.push(...custom);
+  if (socialImageAssetName !== undefined || socialImageUrl !== undefined) {
+    addDefault("twitter:card", "summary_large_image");
   }
 
-  return pageMetas.map((meta, index) => <Meta key={index} {...meta} />);
+  return metas.map((meta, index) => (
+    <PageSettingsHead
+      key={`${meta.name ?? meta.property}:${index}`}
+      tag="meta"
+      {...meta}
+    />
+  ));
 };
