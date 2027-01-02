@@ -238,9 +238,28 @@ const openSharedLocalStyles = (expand = true) => {
   return { styles, selections, sources };
 };
 
-test("opening Style Manager focuses sidebar search", async () => {
+test("search scope control is centered within the search field", () => {
+  const search = page.getByPlaceholder("Search...").element();
+  const field = search.parentElement!;
+  const button = field.querySelector<HTMLButtonElement>(
+    "button[aria-haspopup=menu]"
+  )!;
+  expect(button.querySelector("svg")).not.toBeNull();
+  const fieldRect = field.getBoundingClientRect();
+  const buttonRect = button.getBoundingClientRect();
+  expect(buttonRect.top + buttonRect.height / 2).toBeCloseTo(
+    fieldRect.top + fieldRect.height / 2,
+    0
+  );
+});
+
+test("opening Style Manager focuses the shared search above both panes", async () => {
   expect(page.getByPlaceholder("Search...").elements()).toHaveLength(1);
-  const search = page.getByRole("complementary").getByPlaceholder("Search...");
+  const search = page.getByPlaceholder("Search...");
+  const divider = page.getByRole("separator", { name: "Style manager" });
+  expect(search.element().getBoundingClientRect().bottom).toBeLessThan(
+    divider.element().getBoundingClientRect().top
+  );
   expect(document.activeElement).toBe(search.element());
   await act(async () => userEvent.keyboard("styles"));
   expect((search.element() as HTMLInputElement).value).toBe("styles");
@@ -482,7 +501,7 @@ test("Local styles starts collapsed and restores its manual state after search",
     exact: true,
   });
   const link = sidebar.getByRole("button", { name: "Link", exact: true });
-  const search = sidebar.getByPlaceholder("Search...");
+  const search = page.getByPlaceholder("Search...");
   expect(section.element().getAttribute("aria-expanded")).toBe("false");
   expect(globalRoot.elements()).toHaveLength(1);
   expect(link.elements()).toHaveLength(0);
@@ -535,7 +554,7 @@ test("Option-click, Option+arrows and Option+Space expand local branches recursi
   await act(async () => userEvent.keyboard("{Alt>}{ArrowRight}{/Alt}"));
   expect(row("Link").elements()).toHaveLength(1);
   expect(document.activeElement).toBe(home.element());
-  const search = sidebar.getByPlaceholder("Search...");
+  const search = page.getByPlaceholder("Search...");
   await act(async () => userEvent.keyboard("{Alt>} {/Alt}"));
   await act(async () => search.fill("link"));
   expect(row("Link").elements()).toHaveLength(3);
@@ -1335,8 +1354,7 @@ test.each(["tokens", "declarations"] as const)(
     const styles = $styles.get();
     const sources = $styleSources.get();
     const token = page.getByRole("button", { name: "A", exact: true });
-    const sidebar = page.getByRole("complementary");
-    const search = sidebar.getByPlaceholder("Search...");
+    const search = page.getByPlaceholder("Search...");
     await act(async () => token.click());
     await act(async () => search.fill("--gap"));
     act(() => checkbox("Select token A").click());
@@ -1566,7 +1584,7 @@ test("collapsing or searching tokens hides the selected row while preserving its
   );
   const sidebar = page.getByRole("complementary");
   const token = sidebar.getByRole("button", { name: "A", exact: true });
-  const search = sidebar.getByPlaceholder("Search...");
+  const search = page.getByPlaceholder("Search...");
   await act(async () => token.click());
   const toggle = (expanded: boolean) =>
     sidebar.getByRole("button", { name: "Tokens", exact: true, expanded });
@@ -1597,7 +1615,7 @@ test("All searches declarations in the active breakpoint and skips group labels"
     $styles.set(new Map($styles.get()).set(getStyleDeclKey(mobile), mobile))
   );
   const sidebar = page.getByRole("complementary");
-  const search = sidebar.getByPlaceholder("Search...");
+  const search = page.getByPlaceholder("Search...");
   const root = sidebar.getByRole("button", {
     name: "Global root",
     exact: true,
@@ -1614,15 +1632,57 @@ test("All searches declarations in the active breakpoint and skips group labels"
   expect(checkbox("--accent")).toBeNull();
 });
 
-const changeSearchScope = async (from: string, to: string) => {
-  const sidebar = page.getByRole("complementary");
-  await act(async () =>
-    sidebar.getByRole("button", { name: from, exact: true }).click()
-  );
-  await act(async () =>
-    page.getByRole("menuitemradio", { name: to, exact: true }).click()
-  );
+const scopeButton = page.getByRole("search").getByRole("button").first();
+const scopeOption = (name: string) =>
+  page.getByRole("menuitemcheckbox", { name, exact: true });
+
+const toggleSearchScopes = async (...names: string[]) => {
+  await act(async () => scopeButton.click());
+  for (const name of names) {
+    await act(async () => scopeOption(name).click());
+  }
+  await act(async () => userEvent.keyboard("{Escape}"));
 };
+
+test("All toggles every scope and the menu keeps partial selections", async () => {
+  const search = page.getByPlaceholder("Search...");
+  const trigger = scopeButton.element();
+  await act(async () => search.fill("grid"));
+  const checked = () =>
+    page
+      .getByRole("menuitemcheckbox", { checked: true })
+      .elements()
+      .map((item) => item.textContent);
+  await act(async () => scopeButton.click());
+  const all = [
+    "All",
+    "Tokens",
+    "Local styles",
+    "Properties",
+    "Variables",
+    "Values",
+  ];
+  expect(checked()).toEqual(all);
+  await act(async () => scopeOption("All").click());
+  expect(checked()).toEqual([]);
+  expect(trigger.textContent).toBe("None");
+  expect(checkbox("display")).toBeNull();
+  await act(async () => scopeOption("Tokens").click());
+  await act(async () => scopeOption("Values").click());
+  expect(checkbox("display")).not.toBeNull();
+  await act(async () => userEvent.keyboard("{Escape}"));
+  expect(trigger.textContent).toBe("Custom (2)");
+  expect(document.activeElement).toBe(trigger);
+  await act(async () => scopeButton.click());
+  expect(checked()).toEqual(["Tokens", "Values"]);
+  await act(async () => scopeOption("Variables").click());
+  expect(trigger.textContent).toBe("Custom (3)");
+  await act(async () => scopeOption("All").click());
+  expect(checked()).toEqual(all);
+  await act(async () => userEvent.keyboard("{Escape}"));
+  expect(trigger.textContent).toBe("All");
+  expect((search.element() as HTMLInputElement).value).toBe("grid");
+});
 
 test("search scopes distinguish variable definitions, references, properties and values", async () => {
   const styles = new Map($styles.get());
@@ -1645,16 +1705,20 @@ test("search scopes distinguish variable definitions, references, properties and
   }
   act(() => $styles.set(styles));
   const sidebar = page.getByRole("complementary");
-  const search = sidebar.getByPlaceholder("Search...");
+  const search = page.getByPlaceholder("Search...");
   const row = (name: string) =>
     sidebar.getByRole("button", { name, exact: true });
   await act(async () => search.fill("accent"));
   expect(row("Global root").elements()).toHaveLength(1);
   expect(row("A").elements()).toHaveLength(1);
-  await changeSearchScope("All", "Variables");
+  await toggleSearchScopes("All", "Variables");
+  expect(scopeButton.element().textContent).toBe("Variables");
   expect(row("Global root").elements()).toHaveLength(1);
   expect(row("A").elements()).toHaveLength(0);
-  await changeSearchScope("Variables", "Values");
+  await toggleSearchScopes("Values");
+  expect(row("Global root").elements()).toHaveLength(1);
+  expect(row("A").elements()).toHaveLength(1);
+  await toggleSearchScopes("Variables");
   expect(row("Global root").elements()).toHaveLength(0);
   await act(async () => row("A").click());
   expect((search.element() as HTMLInputElement).value).toBe("accent");
@@ -1663,13 +1727,13 @@ test("search scopes distinguish variable definitions, references, properties and
   await act(async () => search.fill("grid"));
   expect(checkbox("display")).not.toBeNull();
   expect(checkbox("color")).toBeNull();
-  await changeSearchScope("Values", "Properties");
+  await toggleSearchScopes("Values", "Properties");
   expect(row("A").elements()).toHaveLength(0);
   await act(async () => search.fill("display"));
   expect(row("A").elements()).toHaveLength(1);
   expect(checkbox("display")).not.toBeNull();
   expect(checkbox("color")).toBeNull();
-  await changeSearchScope("Properties", "Tokens");
+  await toggleSearchScopes("Properties", "Tokens");
   await act(async () => search.fill("A"));
   expect(row("Global root").elements()).toHaveLength(0);
   expect(row("A").elements()).toHaveLength(1);
@@ -1680,14 +1744,14 @@ test("search scopes distinguish variable definitions, references, properties and
 test("local search shows matching paths and finds declarations on shared instances", async () => {
   openSharedLocalStyles(false);
   const sidebar = page.getByRole("complementary");
-  const search = sidebar.getByPlaceholder("Search...");
+  const search = page.getByPlaceholder("Search...");
   const row = (name: string) =>
     sidebar.getByRole("button", { name, exact: true });
   await act(async () => search.fill("a"));
-  await changeSearchScope("All", "Local styles");
+  await toggleSearchScopes("All", "Local styles");
   expect(row("About").elements()).toHaveLength(1);
   expect(row("A").elements()).toHaveLength(0);
-  await changeSearchScope("Local styles", "All");
+  await toggleSearchScopes("All");
   await act(async () => search.fill("--space"));
   expect(row("Link").elements()).toHaveLength(3);
   expect(row("A").elements()).toHaveLength(0);
@@ -1710,7 +1774,7 @@ test("matching a collection keeps its tokens editable alongside value matches", 
     });
   });
   const sidebar = page.getByRole("complementary");
-  await act(async () => sidebar.getByPlaceholder("Search...").fill("grid"));
+  await act(async () => page.getByPlaceholder("Search...").fill("grid"));
   expect(checkbox("display")).not.toBeNull();
   await act(async () =>
     sidebar.getByRole("button", { name: "A", exact: true }).click()
@@ -1722,7 +1786,7 @@ test("matching a collection keeps its tokens editable alongside value matches", 
   expect(emptyCreate.elements()).toHaveLength(1);
 });
 
-test("sidebar search preserves collection and instance paths and restores collapsed branches", async () => {
+test("search preserves collection and instance paths and restores collapsed branches", async () => {
   openSharedLocalStyles();
   act(() =>
     $styleManager.set({
@@ -1734,7 +1798,7 @@ test("sidebar search preserves collection and instance paths and restores collap
     })
   );
   const sidebar = page.getByRole("complementary");
-  const search = sidebar.getByPlaceholder("Search...");
+  const search = page.getByPlaceholder("Search...");
   const find = (query: string) => act(async () => search.fill(query));
   const row = (name: string) =>
     sidebar.getByRole("button", { name, exact: true });
@@ -1992,7 +2056,7 @@ test("new token commits on blur and discards empty or cancelled names", async ()
   const sidebar = page.getByRole("complementary");
   const add = sidebar.getByRole("button", { name: "New token" });
   const input = sidebar.getByRole("textbox", { name: "New token" });
-  const search = sidebar.getByPlaceholder("Search...");
+  const search = page.getByPlaceholder("Search...");
   await act(async () => add.click());
   await act(async () => input.fill("  Ink  "));
   await act(async () => search.click());
@@ -2106,14 +2170,10 @@ test("the breakpoint buttons are centered together and the ellipsis is centered 
     .getByLabelText("Breakpoints", { exact: true })
     .element();
   const menu = conditionsMenu().element();
-  const left = page
-    .getByRole("complementary")
-    .element()
-    .getBoundingClientRect().right;
-  const right = page
+  const { left, right } = page
     .getByRole("dialog")
     .element()
-    .getBoundingClientRect().right;
+    .getBoundingClientRect();
   const button = menu.getBoundingClientRect();
   const icon = menu.querySelector("svg")!.getBoundingClientRect();
   expect(
@@ -2127,7 +2187,7 @@ test("the breakpoint buttons are centered together and the ellipsis is centered 
   ).toBeLessThan(1);
 });
 
-test("viewport widths, conditions, and state share one row in that order", () => {
+test("search, viewport widths, conditions, and state share one row in that order", () => {
   setConditions();
   const state = page
     .getByRole("textbox", { name: "State" })
@@ -2135,6 +2195,7 @@ test("viewport widths, conditions, and state share one row in that order", () =>
     .getBoundingClientRect();
   let right = 0;
   for (const control of [
+    page.getByPlaceholder("Search..."),
     page.getByLabelText("Breakpoints", { exact: true }),
     conditionsMenu(),
     page.getByRole("textbox", { name: "State" }),
@@ -2178,6 +2239,14 @@ test("the closed menu identifies the active breakpoint when the viewport shrinks
       page.getByRole("menuitemcheckbox", { name: "Mobile" }).click()
     );
     const trigger = conditionsMenu().element();
+    const search = page
+      .getByPlaceholder("Search...")
+      .element()
+      .getBoundingClientRect();
+    expect(search.bottom).toBeLessThan(trigger.getBoundingClientRect().top);
+    expect(search.width).toBeGreaterThan(
+      dialog.getBoundingClientRect().width / 2
+    );
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(trigger.getAttribute("aria-description")).toBe("Mobile");
     expect((trigger as HTMLElement).innerText).toBe("Mobile");
@@ -2194,6 +2263,68 @@ test("the closed menu identifies the active breakpoint when the viewport shrinks
     );
   } finally {
     await act(async () => page.viewport(1200, 700));
+  }
+});
+
+test("the toolbar keeps Base and eight editable breakpoints reachable with a long condition", async () => {
+  setConditions();
+  const breakpoints = new Map($breakpoints.get());
+  for (const width of [1280, 1440, 1920, 2560]) {
+    const id = String(width);
+    breakpoints.set(id, { id, label: id, minWidth: width });
+  }
+  const label = "A custom condition with a very long label";
+  breakpoints.set("reduce", { ...breakpoints.get("reduce")!, label });
+  act(() => {
+    $breakpoints.set(breakpoints);
+    $selectedBreakpointId.set("reduce");
+  });
+  const dialog = page.getByRole("dialog").element() as HTMLElement;
+  const search = page.getByRole("search").element();
+  const state = page.getByRole("textbox", { name: "State" }).element();
+  const menu = conditionsMenu().element();
+  expect(menu.getAttribute("aria-description")).toBe(label);
+  const checkHitTarget = (element: Element) => {
+    const bounds = element.getBoundingClientRect();
+    expect(
+      element.contains(
+        document.elementFromPoint(
+          bounds.left + bounds.width / 2,
+          bounds.top + bounds.height / 2
+        )
+      )
+    ).toBe(true);
+  };
+  for (const width of [730, 800, 920, 930, 1024]) {
+    dialog.style.width = `${width}px`;
+    checkHitTarget(search);
+    checkHitTarget(menu);
+    checkHitTarget(state);
+    const buttons = page.getByRole("radio").elements();
+    expect(buttons).toHaveLength(width >= 930 ? 8 : 0);
+    for (const button of buttons) {
+      expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(
+        menu.getBoundingClientRect().left
+      );
+      checkHitTarget(button);
+    }
+  }
+  dialog.style.width = "730px";
+  await act(async () => conditionsMenu().click());
+  await act(async () =>
+    page.getByRole("menuitemcheckbox", { name: "Mobile" }).click()
+  );
+  expect((menu as HTMLElement).innerText).toBe("Mobile");
+  dialog.style.width = "1024px";
+  await act(async () => userEvent.keyboard("{Shift>}{Tab}{/Shift}"));
+  for (const [key, name] of [
+    ["Home", "2560"],
+    ["End", "479"],
+  ]) {
+    await act(async () => userEvent.keyboard(`{${key}}`));
+    const button = page.getByRole("radio", { name, exact: true }).element();
+    await expect.poll(() => document.activeElement === button).toBe(true);
+    checkHitTarget(button);
   }
 });
 
@@ -3157,9 +3288,7 @@ test.each(["group", "collection"] as const)(
       row.getBoundingClientRect().width
     );
     await act(async () => field.fill("  Example  "));
-    const search = page
-      .getByRole("complementary")
-      .getByPlaceholder("Search...");
+    const search = page.getByPlaceholder("Search...");
     await act(async () => search.click());
     expect(document.activeElement).toBe(search.element());
     expect(field.elements()).toHaveLength(0);
@@ -3513,6 +3642,8 @@ test("dragging a search result reveals missing destinations only during the drag
   expect(brand.elements()).toHaveLength(0);
   expect(properties()?.contains(checkbox("display"))).toBe(true);
   expect(search.value).toBe("display");
+  // The drop removes its target before Chromium can fire the trailing click.
+  window.dispatchEvent(new MouseEvent("click"));
 });
 
 const pressGrip = (

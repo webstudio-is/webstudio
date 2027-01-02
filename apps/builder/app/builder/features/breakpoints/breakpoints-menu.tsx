@@ -19,7 +19,8 @@ import { setCanvasWidth } from "../../shared/calc-canvas-width";
 
 export const compactBreakpoints = {
   canvas: "@media (max-width: 800px)",
-  dialog: "@container (max-width: 700px)",
+  // Leave room for search and State on either side of the centered buttons.
+  dialog: "@container (max-width: 900px)",
 } as const;
 
 type BreakpointsMenuProps = {

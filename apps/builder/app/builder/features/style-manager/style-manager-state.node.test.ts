@@ -6,6 +6,7 @@ import {
 } from "@webstudio-is/sdk";
 import { toValue } from "@webstudio-is/css-engine";
 import {
+  createDeclarationSearchMatcher,
   getSelectionState,
   getDeclarationSections,
   resolveDeclarationDraft,
@@ -146,6 +147,30 @@ describe("Style Manager condition cascade and source cues", () => {
       )
     ).toBe("blue");
   });
+});
+
+test("declaration search combines only checked name and value scopes", () => {
+  const matches = createDeclarationSearchMatcher(
+    " Color ",
+    new Set(["variables", "values"])
+  );
+  const entry = {
+    property: "color",
+    styleSourceId: "card",
+    value: { type: "keyword", value: "red" },
+    sourceColor: "local",
+    originLabel: "Base",
+  } as const;
+  expect(matches(entry)).toBe(false);
+  expect(matches({ ...entry, property: "--color" })).toBe(true);
+  expect(
+    matches({
+      ...entry,
+      property: "background-color",
+      value: { type: "var", value: "color" },
+    })
+  ).toBe(true);
+  expect(matches({ ...entry, property: "--space" })).toBe(false);
 });
 
 test("select all reflects only the current results, including partial selections", () => {

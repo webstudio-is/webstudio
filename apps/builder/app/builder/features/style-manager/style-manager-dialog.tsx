@@ -20,8 +20,6 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -59,6 +57,7 @@ import {
   useDrop,
 } from "@webstudio-is/design-system";
 import {
+  ChevronDownIcon,
   DragHandleIcon,
   EllipsesIcon,
   LockIcon,
@@ -148,9 +147,9 @@ import {
   CSS_VARIABLE_TYPE_LABELS,
   STYLE_MANAGER_COPY,
   STYLE_MANAGER_SEARCH_SCOPES,
-  type StyleManagerSearchScope,
 } from "./style-manager-copy";
 import {
+  allSearchScopes,
   buildAvailableVariableOptions,
   comparePropertyNames,
   createDeclarationSearchMatcher,
@@ -193,7 +192,11 @@ const savePropertyWidth = (width: number) =>
 const saveSidebarWidth = (width: number) =>
   setSetting("styleManagerSidebarWidth", width);
 
-const updateMembership = <T,>(current: Set<T>, ids: T[], include: boolean) => {
+const updateMembership = <T,>(
+  current: ReadonlySet<T>,
+  ids: T[],
+  include: boolean
+) => {
   const next = new Set(current);
   for (const id of ids) {
     if (include) {
@@ -824,12 +827,20 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   );
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [searchScope, setSearchScope] =
-    useState<StyleManagerSearchScope>("all");
-  const updateSearch = (value: string, scope = searchScope) => {
+  const [searchScopes, setSearchScopes] = useState(allSearchScopes);
+  const searchAll = searchScopes.size === allSearchScopes.size;
+  const [firstScope] = searchScopes;
+  const scopeLabel = searchAll
+    ? STYLE_MANAGER_COPY.searchAll
+    : searchScopes.size > 1
+      ? STYLE_MANAGER_COPY.searchCustom(searchScopes.size)
+      : firstScope
+        ? STYLE_MANAGER_SEARCH_SCOPES[firstScope]
+        : STYLE_MANAGER_COPY.typeSelector.none;
+  const updateSearch = (value: string, scopes = searchScopes) => {
     setSearchQuery(value);
-    setSearchScope(scope);
-    if (scope !== searchScope && value === searchQuery && !value.trim()) {
+    setSearchScopes(scopes);
+    if (scopes !== searchScopes && value === searchQuery && !value.trim()) {
       return;
     }
     setCollapsedSearchGroups(new Set());
@@ -888,7 +899,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   const [tokenToRename, setTokenToRename] = useState<
     { id: string; name: string } | undefined
   >();
-  const sidebarSearchInput = useRef<HTMLInputElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const bulkSelectionBox = useRef<HTMLButtonElement>(null);
   const bulkActionButton = useRef<HTMLButtonElement | null>(null);
   const confirmationCancelButton = useRef<HTMLButtonElement>(null);
@@ -1076,7 +1087,10 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const isSearching = normalizedQuery.length > 0;
   const searchDeclarations =
-    isSearching && searchScope !== "tokens" && searchScope !== "localStyles";
+    isSearching &&
+    (searchScopes.has("properties") ||
+      searchScopes.has("variables") ||
+      searchScopes.has("values"));
   const searchableEntries = useMemo(() => {
     const entries = new Map<string, ResolvedStyleManagerEntry[]>();
     if (!searchDeclarations) {
@@ -1113,7 +1127,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   const declarationMatches = useMemo(() => {
     const matches = createDeclarationSearchMatcher(
       normalizedQuery,
-      searchScope
+      searchScopes
     );
     const ids = new Set<string>();
     for (const [id, entries] of searchableEntries) {
@@ -1122,19 +1136,25 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       }
     }
     return ids;
-  }, [normalizedQuery, searchScope, searchableEntries]);
+  }, [normalizedQuery, searchScopes, searchableEntries]);
   const tokenNameMatches = useMemo(
     () =>
       new Set(
-        (searchScope === "all" || searchScope === "tokens") && isSearching
+        searchScopes.has("tokens") && isSearching
           ? allTokens.flatMap(({ id, name }) => {
-              const label =
-                searchScope === "tokens" ? name : tokenLabels.get(id)!;
+              const label = searchAll ? tokenLabels.get(id)! : name;
               return label.toLowerCase().includes(normalizedQuery) ? [id] : [];
             })
           : []
       ),
-    [allTokens, isSearching, normalizedQuery, searchScope, tokenLabels]
+    [
+      allTokens,
+      isSearching,
+      normalizedQuery,
+      searchAll,
+      searchScopes,
+      tokenLabels,
+    ]
   );
   const filteredTokens = useMemo(
     () =>
@@ -1149,8 +1169,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     const matches = new Set(filteredTokens.map((token) => token.id));
     return settings.collections.flatMap((collection) => {
       const matchName =
-        searchScope === "all" &&
-        collection.name.toLowerCase().includes(normalizedQuery);
+        searchAll && collection.name.toLowerCase().includes(normalizedQuery);
       const tokens = collection.tokenIds.flatMap((id) => {
         const token = tokenById.get(id);
         return token && (!isSearching || matchName || matches.has(id))
@@ -1166,11 +1185,11 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     filteredTokens,
     isSearching,
     normalizedQuery,
-    searchScope,
+    searchAll,
     tokenById,
   ]);
   const rootNameMatches =
-    searchScope === "all" &&
+    searchAll &&
     STYLE_MANAGER_COPY.sections.globalRoot
       .toLowerCase()
       .includes(normalizedQuery);
@@ -1179,8 +1198,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   const showAllTokens = !isSearching || filteredTokens.length > 0;
   const expandAllTokens =
     openCollectionIds.has(allTokensSection) || isSearching;
-  const searchLocalNames =
-    searchScope === "all" || searchScope === "localStyles";
+  const searchLocalNames = searchScopes.has("localStyles");
   const localNodes = useMemo(() => {
     const roots = localTree.roots;
     const filter = (nodes: typeof roots): typeof roots =>
@@ -1408,7 +1426,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     ungroupedOrder: styleManagerPropertySort[sortKey(null)]?.order,
     draftGroupId: draft?.groupId,
     query: searchQuery,
-    scope: searchScope,
+    scopes: searchScopes,
     showAllEntries:
       Boolean(selectedNameMatches) ||
       (sidebarHasResults && declarationMatches.size === 0),
@@ -2730,7 +2748,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
         <DialogContent
           onOpenAutoFocus={(event) => {
             event.preventDefault();
-            sidebarSearchInput.current?.focus();
+            searchInput.current?.focus();
           }}
           onInteractOutside={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => {
@@ -2749,7 +2767,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
               event.preventDefault();
               return;
             }
-            if (event.target === sidebarSearchInput.current) {
+            if (event.target === searchInput.current) {
               // Radix handles Escape before the search field receives it.
               event.preventDefault();
               event.stopPropagation();
@@ -2831,6 +2849,139 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
             {STYLE_MANAGER_COPY.panelTitle}
           </DialogTitle>
 
+          <Grid
+            align="center"
+            gap="2"
+            css={{
+              gridTemplateColumns: `minmax(${theme.spacing[26]}, 1fr) auto minmax(max-content, 1fr)`,
+              paddingInline: theme.panel.paddingInline,
+              minHeight: theme.spacing[15],
+              containerType: "inline-size",
+              flexShrink: 0,
+              overflowX: "auto",
+              "@media (max-width: 600px)": {
+                paddingBlock: theme.panel.paddingBlock,
+                gridTemplateColumns:
+                  "minmax(0, 1fr) auto minmax(max-content, 1fr)",
+                "& > :first-child": { gridColumn: "1 / -1", maxWidth: "none" },
+                "& > :nth-child(2)": { gridColumn: 2 },
+              },
+            }}
+          >
+            <Box role="search" css={{ maxWidth: theme.spacing[33] }}>
+              <SearchField
+                inputRef={searchInput}
+                value={searchQuery}
+                placeholder={STYLE_MANAGER_COPY.searchPlaceholder}
+                aria-label={STYLE_MANAGER_COPY.searchPlaceholder}
+                onChange={(event) => updateSearch(event.target.value)}
+                onAbort={() => updateSearch("")}
+                prefix={
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        title={scopeLabel}
+                        suffix={<ChevronDownIcon aria-hidden="true" />}
+                        css={{
+                          display: "grid",
+                          gap: 0,
+                          height: theme.spacing[10],
+                          px: theme.spacing[1],
+                        }}
+                      >
+                        {scopeLabel}
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start">
+                      <DropdownMenuCheckboxItem
+                        checked={searchAll}
+                        onSelect={(event) => event.preventDefault()}
+                        onCheckedChange={(checked) =>
+                          updateSearch(
+                            searchQuery,
+                            checked ? allSearchScopes : new Set()
+                          )
+                        }
+                      >
+                        {STYLE_MANAGER_COPY.searchAll}
+                      </DropdownMenuCheckboxItem>
+                      <DropdownMenuSeparator />
+                      {Array.from(allSearchScopes, (scope) => (
+                        <DropdownMenuCheckboxItem
+                          key={scope}
+                          checked={searchScopes.has(scope)}
+                          onSelect={(event) => event.preventDefault()}
+                          onCheckedChange={(checked) =>
+                            updateSearch(
+                              searchQuery,
+                              updateMembership(searchScopes, [scope], checked)
+                            )
+                          }
+                        >
+                          {STYLE_MANAGER_SEARCH_SCOPES[scope]}
+                        </DropdownMenuCheckboxItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                }
+              />
+            </Box>
+            <BreakpointsContainer showCanvasControls={false} />
+            <Flex align="center" justify="end" gap="2" css={{ gridColumn: 3 }}>
+              <Text
+                as="label"
+                id="style-manager-state-label"
+                htmlFor="style-manager-state"
+                css={{
+                  "@container (max-width: 440px)": { display: "none" },
+                }}
+                color="subtle"
+              >
+                {STYLE_MANAGER_COPY.state.label}
+              </Text>
+              <Box
+                css={{
+                  width: theme.spacing[22],
+                  "@container (max-width: 440px)": {
+                    width: theme.spacing[20],
+                  },
+                  "@container (max-width: 340px)": {
+                    width: theme.spacing[19],
+                  },
+                }}
+                onKeyDown={(event) => {
+                  if (
+                    event.key === "Enter" &&
+                    customStateInput !== undefined &&
+                    !event.defaultPrevented
+                  ) {
+                    commitState(customStateInput);
+                  }
+                }}
+              >
+                <Combobox<string>
+                  labelId="style-manager-state-label"
+                  inputId="style-manager-state"
+                  placeholder={STYLE_MANAGER_COPY.state.none}
+                  getItems={() =>
+                    COMMON_STATES.map(
+                      (state) => state || STYLE_MANAGER_COPY.state.none
+                    )
+                  }
+                  itemToString={(state) => state ?? ""}
+                  value={customStateInput ?? selectedState}
+                  onChange={setCustomStateInput}
+                  onItemSelect={commitState}
+                  onBlur={() => {
+                    if (customStateInput !== undefined) {
+                      commitState(customStateInput);
+                    }
+                  }}
+                />
+              </Box>
+            </Flex>
+          </Grid>
+          <Separator />
           <SplitView
             separatorLabel={STYLE_MANAGER_COPY.panelTitle}
             defaultSize={{
@@ -2851,69 +3002,9 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                   [treeActionBoundary]: "100%",
                 }}
               >
-                <PanelContent
-                  as={Flex}
-                  direction="column"
-                  gap="2"
-                  css={{ containerType: "inline-size" }}
-                >
-                  <SearchField
-                    inputRef={sidebarSearchInput}
-                    value={searchQuery}
-                    placeholder={STYLE_MANAGER_COPY.searchPlaceholder}
-                    aria-label={STYLE_MANAGER_COPY.searchPlaceholder}
-                    onChange={(event) => updateSearch(event.target.value)}
-                    onAbort={() => updateSearch("")}
-                    prefix={
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            title={STYLE_MANAGER_SEARCH_SCOPES[searchScope]}
-                            css={{
-                              height: theme.spacing[10],
-                              maxWidth: theme.spacing[20],
-                              px: theme.spacing[1],
-                              "@container (max-width: 124px)": {
-                                maxWidth: theme.spacing[13],
-                              },
-                            }}
-                          >
-                            {STYLE_MANAGER_SEARCH_SCOPES[searchScope]}
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="start">
-                          <DropdownMenuRadioGroup
-                            value={searchScope}
-                            onValueChange={(scope) =>
-                              updateSearch(
-                                searchQuery,
-                                scope as StyleManagerSearchScope
-                              )
-                            }
-                          >
-                            {Object.entries(STYLE_MANAGER_SEARCH_SCOPES).map(
-                              ([scope, label]) => (
-                                <DropdownMenuRadioItem
-                                  key={scope}
-                                  value={scope}
-                                  css={{
-                                    "&[aria-checked=true]": {
-                                      backgroundColor: selectedItemBackground,
-                                    },
-                                  }}
-                                >
-                                  {label}
-                                </DropdownMenuRadioItem>
-                              )
-                            )}
-                          </DropdownMenuRadioGroup>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    }
-                  />
-                  {/* Token bulk selection bar */}
-                  {selectedTokenIds.size > 0 && (
-                    <Flex align="center" wrap="wrap" gap="1">
+                {selectedTokenIds.size > 0 && (
+                  <>
+                    <PanelContent as={Flex} align="center" wrap="wrap" gap="1">
                       <SelectAll
                         ids={visibleTokenIds}
                         selected={selectedTokenIds}
@@ -3001,10 +3092,10 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                         pane={tokenPane}
                         onChange={setSelectedTokenIds}
                       />
-                    </Flex>
-                  )}
-                </PanelContent>
-                <Separator />
+                    </PanelContent>
+                    <Separator />
+                  </>
+                )}
 
                 <Box ref={tokenPane} css={{ flex: 1, overflowY: "auto" }}>
                   {showGlobalRoot && (
@@ -3126,83 +3217,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
             }
             end={
               <Flex direction="column" css={{ minWidth: 0, minHeight: 0 }}>
-                <Grid
-                  align="center"
-                  gap="2"
-                  css={{
-                    gridTemplateColumns:
-                      "minmax(0, 1fr) auto minmax(max-content, 1fr)",
-                    paddingInline: theme.panel.paddingInline,
-                    minHeight: theme.spacing[15],
-                    containerType: "inline-size",
-                    overflowX: "auto",
-                    "& > :first-child": { gridColumn: 2 },
-                    "@media (max-width: 600px)": {
-                      gap: theme.spacing[3],
-                    },
-                  }}
-                >
-                  <BreakpointsContainer showCanvasControls={false} />
-                  <Flex
-                    align="center"
-                    justify="end"
-                    gap="2"
-                    css={{ gridColumn: 3 }}
-                  >
-                    <Text
-                      as="label"
-                      id="style-manager-state-label"
-                      htmlFor="style-manager-state"
-                      css={{
-                        "@container (max-width: 440px)": { display: "none" },
-                      }}
-                      color="subtle"
-                    >
-                      {STYLE_MANAGER_COPY.state.label}
-                    </Text>
-                    <Box
-                      css={{
-                        width: theme.spacing[22],
-                        "@container (max-width: 440px)": {
-                          width: theme.spacing[20],
-                        },
-                        "@container (max-width: 340px)": {
-                          width: theme.spacing[19],
-                        },
-                      }}
-                      onKeyDown={(event) => {
-                        if (
-                          event.key === "Enter" &&
-                          customStateInput !== undefined &&
-                          !event.defaultPrevented
-                        ) {
-                          commitState(customStateInput);
-                        }
-                      }}
-                    >
-                      <Combobox<string>
-                        labelId="style-manager-state-label"
-                        inputId="style-manager-state"
-                        placeholder={STYLE_MANAGER_COPY.state.none}
-                        getItems={() =>
-                          COMMON_STATES.map(
-                            (state) => state || STYLE_MANAGER_COPY.state.none
-                          )
-                        }
-                        itemToString={(state) => state ?? ""}
-                        value={customStateInput ?? selectedState}
-                        onChange={setCustomStateInput}
-                        onItemSelect={commitState}
-                        onBlur={() => {
-                          if (customStateInput !== undefined) {
-                            commitState(customStateInput);
-                          }
-                        }}
-                      />
-                    </Box>
-                  </Flex>
-                </Grid>
-                <Separator />
                 <PanelContent
                   as={Flex}
                   direction="column"
@@ -3621,7 +3635,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
             if (opener?.isConnected && !opener.disabled) {
               opener.focus();
             } else {
-              (bulkSelectionBox.current ?? sidebarSearchInput.current)?.focus();
+              (bulkSelectionBox.current ?? searchInput.current)?.focus();
             }
           }}
           onOpenAutoFocus={(event) => {

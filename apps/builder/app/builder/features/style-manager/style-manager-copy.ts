@@ -4,6 +4,8 @@ export const STYLE_MANAGER_COPY = {
   groupAlreadyExists: "group already exists",
   panelTitle: "Style manager",
   searchPlaceholder: "Search...",
+  searchAll: "All",
+  searchCustom: (count: number) => `Custom (${count})`,
   sections: {
     collections: "Collections",
     allTokens: "Tokens",
@@ -82,7 +84,6 @@ export const STYLE_MANAGER_COPY = {
 } as const;
 
 export const STYLE_MANAGER_SEARCH_SCOPES = {
-  all: "All",
   tokens: STYLE_MANAGER_COPY.sections.allTokens,
   localStyles: STYLE_MANAGER_COPY.sections.localStyles,
   properties: STYLE_MANAGER_COPY.sections.properties,

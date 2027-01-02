@@ -28,6 +28,7 @@ import { getInstanceKey } from "~/shared/nano-states/instances";
 import { mapGroupBy } from "~/shared/shim";
 import {
   STYLE_MANAGER_COPY,
+  STYLE_MANAGER_SEARCH_SCOPES,
   type StyleManagerSearchScope,
 } from "./style-manager-copy";
 
@@ -343,18 +344,19 @@ export const resolveDeclarationDraft = (
   };
 };
 
+export const allSearchScopes: ReadonlySet<StyleManagerSearchScope> = new Set(
+  Object.keys(STYLE_MANAGER_SEARCH_SCOPES) as StyleManagerSearchScope[]
+);
+
 export const createDeclarationSearchMatcher = (
   query: string,
-  scope: StyleManagerSearchScope
+  scopes: ReadonlySet<StyleManagerSearchScope>
 ) => {
   const filter = query.trim().toLowerCase();
   return ({ property, value }: ResolvedStyleManagerEntry) =>
-    ((scope === "all" ||
-      (scope === "properties" && !property.startsWith("--")) ||
-      (scope === "variables" && property.startsWith("--"))) &&
+    (scopes.has(property.startsWith("--") ? "variables" : "properties") &&
       property.toLowerCase().includes(filter)) ||
-    ((scope === "all" || scope === "values") &&
-      toValue(value).toLowerCase().includes(filter));
+    (scopes.has("values") && toValue(value).toLowerCase().includes(filter));
 };
 
 export const getDeclarationSections = ({
@@ -363,7 +365,7 @@ export const getDeclarationSections = ({
   ungroupedOrder,
   draftGroupId,
   query,
-  scope = "all",
+  scopes = allSearchScopes,
   showAllEntries = false,
   collapsedGroups,
   collapsedSearchGroups,
@@ -373,7 +375,7 @@ export const getDeclarationSections = ({
   ungroupedOrder?: readonly string[];
   draftGroupId?: string;
   query: string;
-  scope?: StyleManagerSearchScope;
+  scopes?: ReadonlySet<StyleManagerSearchScope>;
   showAllEntries?: boolean;
   collapsedGroups: ReadonlySet<string>;
   collapsedSearchGroups?: ReadonlySet<string>;
@@ -381,7 +383,7 @@ export const getDeclarationSections = ({
   const searching = query.trim().length > 0;
   const filtering = searching && !showAllEntries;
   const matches = filtering
-    ? createDeclarationSearchMatcher(query, scope)
+    ? createDeclarationSearchMatcher(query, scopes)
     : () => true;
   const ungrouped = new Map(entries);
   const order = new Set(ungroupedOrder);
