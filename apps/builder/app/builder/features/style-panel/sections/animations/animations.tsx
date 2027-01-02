@@ -45,7 +45,7 @@ import { AnimationContent } from "./animation-content";
 
 export const properties = ANIMATION_LONGHAND_PROPERTIES;
 
-const label = "Animations";
+export const label = "Animations";
 
 const formatAnimationItemSummary = (
   nameLayer: LayerValueItem | undefined,

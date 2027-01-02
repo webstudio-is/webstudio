@@ -18,6 +18,8 @@ import {
   properties as borderColorProperties,
 } from "./border-color";
 
+export const label = "Borders";
+
 export const properties = [
   ...borderColorProperties,
   ...borderRadiusProperties,
@@ -27,7 +29,7 @@ export const properties = [
 
 export const Section = () => {
   return (
-    <StyleSection label="Borders" properties={properties}>
+    <StyleSection label={label} properties={properties}>
       <Flex
         direction="column"
         gap="2"

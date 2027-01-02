@@ -679,6 +679,9 @@ export const createVariableGroup = (
       createStyleManagerSettingsPatch(settings, {
         ...settings,
         groups: [...cleanedGroups, group],
+        emptyGroupSourceIds: settings.emptyGroupSourceIds?.filter(
+          (id) => id !== group.styleSourceId
+        ),
       }),
     ],
     result: { groupId: group.id, group: toRuntimeGroup(group) },
@@ -793,8 +796,8 @@ export const deleteVariableGroup = (
   input: z.infer<typeof variableGroupDeleteInput>
 ) => {
   const settings = getStyleManagerSettings(state);
-  const exists = settings.groups.some((item) => item.id === input.groupId);
-  if (exists === false) {
+  const removed = settings.groups.find((item) => item.id === input.groupId);
+  if (!removed) {
     return throwBuilderRuntimeError(
       "NOT_FOUND",
       `Variable group "${input.groupId}" not found`
@@ -803,7 +806,18 @@ export const deleteVariableGroup = (
   const groups = settings.groups.filter((item) => item.id !== input.groupId);
   return createRuntimeMutation({
     payload: [
-      createStyleManagerSettingsPatch(settings, { ...settings, groups }),
+      createStyleManagerSettingsPatch(settings, {
+        ...settings,
+        groups,
+        ...(!groups.some(
+          (group) => group.styleSourceId === removed.styleSourceId
+        ) && {
+          emptyGroupSourceIds: [
+            ...(settings.emptyGroupSourceIds ?? []),
+            removed.styleSourceId,
+          ],
+        }),
+      }),
     ],
     result: { groupId: input.groupId },
     invalidatesNamespaces: ["projectSettings"],
@@ -1613,6 +1627,12 @@ export const syncStyleManagerMembership = <
     return collection;
   });
 
+  const emptyGroupSourceIds = current.emptyGroupSourceIds?.filter(
+    (id) => !deletedTokenSet.has(id)
+  );
+  if (emptyGroupSourceIds?.length !== current.emptyGroupSourceIds?.length) {
+    changed = true;
+  }
   const groups = current.groups
     .filter((group) => {
       if (deletedTokenSet.has(group.styleSourceId)) {
@@ -1649,6 +1669,7 @@ export const syncStyleManagerMembership = <
         ...current,
         collections,
         groups,
+        emptyGroupSourceIds,
       }),
     ],
     result: mutation.result,

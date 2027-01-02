@@ -62,6 +62,7 @@ export const STYLE_MANAGER_COPY = {
   actions: {
     create: "Create",
     rename: "Rename",
+    duplicate: "Duplicate",
     delete: "Delete",
     cancel: "Cancel",
     close: "Close",

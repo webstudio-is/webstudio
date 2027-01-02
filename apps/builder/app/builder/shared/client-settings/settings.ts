@@ -15,6 +15,17 @@ const userSettings = z.object({
   showPresetStyles: z.boolean().default(false),
   showGlobalVariables: z.boolean().default(false),
   showGlobalKeyframes: z.boolean().default(false),
+  // Named groups already store their order in the project. Only loose rows
+  // need an explicit order here. Missing entries use alphabetical sorting.
+  styleManagerPropertySort: z
+    .record(
+      z.string(),
+      z.object({
+        mode: z.literal("manual"),
+        order: z.array(z.string()).optional(),
+      })
+    )
+    .default({}),
   styleManagerSidebarWidth: z.number().positive().default(288),
   sidebarPanelWidths: z
     .partialRecord(z.enum(sidebarPanelNames), z.number())

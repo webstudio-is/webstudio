@@ -72,7 +72,7 @@ import { RotatePanelContent } from "./transform-rotate";
 import { SkewPanelContent } from "./transform-skew";
 import { TransformAndPerspectiveOrigin } from "./transform-and-perspective-origin";
 
-const label = "Transforms";
+export const label = "Transforms";
 
 const transformUnavailableTooltip =
   "Transforms don't work on display: inline. Change display to inline-block or block.";

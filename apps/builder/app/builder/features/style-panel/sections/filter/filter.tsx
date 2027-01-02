@@ -15,7 +15,7 @@ import { useComputedStyleDecl } from "../../shared/model";
 
 export const properties = ["filter"] satisfies [CssProperty, ...CssProperty[]];
 
-const label = "Filters";
+export const label = "Filters";
 const initialFilter = "blur(0px)";
 
 export const Section = () => {

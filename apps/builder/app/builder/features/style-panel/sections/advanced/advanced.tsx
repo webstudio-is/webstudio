@@ -86,6 +86,8 @@ import { $settings, setSetting } from "~/builder/shared/client-settings";
 import type { ComputedStyleDecl } from "~/shared/style-object-model";
 
 // Only here to keep the same section module interface
+export const label = "Advanced";
+
 export const properties = [];
 
 const sourceVisibilityOptions = [
@@ -442,7 +444,7 @@ export const Section = () => {
   return (
     <>
       <AdvancedStyleSection
-        label="Advanced"
+        label={label}
         sticky={settings.stickyAdvancedSection}
         properties={blockDeclarationProperties}
         suffixPlaceholder={<SectionTitleButton prefix={<EllipsesIcon />} />}

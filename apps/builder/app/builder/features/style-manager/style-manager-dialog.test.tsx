@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { page, userEvent } from "@vitest/browser/context";
 import { beforeAll, beforeEach, expect, test } from "vitest";
+import { parseCssValue } from "@webstudio-is/css-data";
 import { createDefaultPages } from "@webstudio-is/project-build";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import "@webstudio-is/design-system/global.css";
@@ -34,6 +35,7 @@ import { registerContainers, serverSyncStore } from "~/shared/sync/sync-stores";
 import { setStyleSourceLocked } from "~/builder/shared/style-source-actions";
 import { getSetting, setSetting } from "~/builder/shared/client-settings";
 import { BreakpointsContainer } from "../breakpoints/breakpoints-container";
+import { sections as styleSections } from "~/builder/features/style-panel/sections";
 import { StyleManagerDialog } from "./style-manager-dialog";
 
 const gapDeclarations = (length: number): StyleDecl[] =>
@@ -115,7 +117,7 @@ beforeEach(async () => {
   await act(async () =>
     root.render(
       <TooltipProvider>
-        <StyleManagerDialog />
+        <StyleManagerDialog styleSections={styleSections} />
       </TooltipProvider>
     )
   );
@@ -236,6 +238,13 @@ const openSharedLocalStyles = (expand = true) => {
   }
   return { styles, selections, sources };
 };
+
+test("opening Style Manager focuses sidebar search", async () => {
+  const search = page.getByRole("complementary").getByPlaceholder("Search...");
+  expect(document.activeElement).toBe(search.element());
+  await act(async () => userEvent.keyboard("styles"));
+  expect((search.element() as HTMLInputElement).value).toBe("styles");
+});
 
 test("the canvas stays interactive while Style Manager is open", async () => {
   const canvas = document.querySelector<HTMLElement>("[data-dialog-boundary]")!;
@@ -756,13 +765,16 @@ test("a local group belongs to its declaration source and survives unrelated res
     )
   );
   await act(async () => userEvent.keyboard("{Enter}"));
-  const groups = () => $projectSettings.get()?.styleManager?.groups;
-  expect.soft(groups()?.[0]?.styleSourceId).toBe("earlier");
+  const spacing = () =>
+    $projectSettings
+      .get()
+      ?.styleManager?.groups.find((group) => group.name === "Spacing");
+  expect.soft(spacing()?.styleSourceId).toBe("earlier");
   act(() => checkbox("--space").click());
   await act(async () =>
     page.getByRole("button", { name: "Reset value", exact: true }).click()
   );
-  expect(groups()?.[0]?.properties).toEqual(["--gap-0"]);
+  expect(spacing()?.properties).toEqual(["--gap-0"]);
   expect(
     page
       .getByRole("group", { name: "Spacing" })
@@ -1042,7 +1054,7 @@ test("offscreen declaration rows reserve their height and render when keyboard f
   const lastControl = checkbox("--gap-349");
   const isRendered = () =>
     lastControl.checkVisibility({ contentVisibilityAuto: true });
-  const pane = last.closest("[data-ungrouped]")!.parentElement!;
+  const pane = last.closest("[data-group-id]")!.parentElement!;
   const height = first.getBoundingClientRect().height;
   const scrollHeight = pane.scrollHeight;
   expect(rows).toHaveLength(350);
@@ -1108,6 +1120,59 @@ test("scrolling past a long Variables section reveals the Properties rows", () =
       )
     )
   ).toBe(true);
+});
+
+test("value fields size to their content and stay aligned within the pane", async () => {
+  const styles = new Map($styles.get());
+  const shadow = "0px 2px 5px 0px rgb(0 0 0 / 0.2)";
+  for (const [property, cssProperty, css] of [
+    ["outlineOffset", "outline-offset", "1px"],
+    [
+      "backgroundImage",
+      "background-image",
+      "radial-gradient(ellipse at 75% 40%, red, transparent)",
+    ],
+    ["boxShadow", "box-shadow", shadow + ", " + shadow],
+    ["textShadow", "text-shadow", Array(10).fill("2px 3px 4px red").join(", ")],
+  ] as const) {
+    const declaration: StyleDecl = {
+      styleSourceId: "local",
+      breakpointId: "base",
+      property,
+      value: parseCssValue(cssProperty, css),
+    };
+    styles.set(getStyleDeclKey(declaration), declaration);
+  }
+  act(() => $styles.set(styles));
+  const field = (name: string) =>
+    document.querySelector<HTMLInputElement>(
+      `input[aria-label="Value for ${name}"]`
+    )!;
+  const number = field("outline-offset");
+  expect(number.value).toBe("1");
+  expect(number.parentElement!.getBoundingClientRect().width).toBeLessThan(80);
+  const x = number.getBoundingClientRect().left;
+  for (const property of ["background-image", "box-shadow", "text-shadow"]) {
+    const input = field(property);
+    const row = input.closest("[data-property]")!;
+    expect(input.getBoundingClientRect().left).toBe(x);
+    expect(input.clientWidth).toBeGreaterThan(192);
+    expect(row.scrollWidth).toBe(row.clientWidth);
+    if (property !== "text-shadow") {
+      await userEvent.hover(input);
+      expect(input.scrollWidth).toBeLessThanOrEqual(input.clientWidth + 1);
+    }
+  }
+  const dialog = page.getByRole("dialog").element() as HTMLElement;
+  dialog.style.width = "640px";
+  for (const property of ["background-image", "box-shadow", "text-shadow"]) {
+    const input = field(property);
+    const row = input.closest("[data-property]")!;
+    expect(input.getBoundingClientRect().left).toBe(
+      number.getBoundingClientRect().left
+    );
+    expect(row.scrollWidth).toBe(row.clientWidth);
+  }
 });
 
 test("declaration menus follow each name and keep short and long values aligned", async () => {
@@ -1355,6 +1420,42 @@ test.each(["tokens", "declarations"] as const)(
     expect($styleSources.get()).toBe(sources);
   }
 );
+
+test("group checkboxes select matching rows and preserve other groups", async () => {
+  const variables = () => checkbox("Select all Variables");
+  const checked = (name: string) => checkbox(name).getAttribute("aria-checked");
+  expect(variables()).not.toBeNull();
+  expect(variables().getBoundingClientRect().left).toBe(
+    checkbox("--accent").getBoundingClientRect().left
+  );
+  act(() => checkbox("display").click());
+  act(() => checkbox("--accent").click());
+  expect(checked("Select all Variables")).toBe("mixed");
+  const batchLeft = checkbox("Select all").getBoundingClientRect().left;
+  expect(variables().getBoundingClientRect().left).toBe(batchLeft);
+  expect(checkbox("display").getBoundingClientRect().left).toBe(batchLeft);
+  await act(async () => userEvent.click(variables()));
+  expect(checked("--gap-0")).toBe("true");
+  expect(checked("Select all")).toBe("true");
+  await act(async () => userEvent.click(variables()));
+  expect(checked("--accent")).toBe("false");
+  expect(checked("display")).toBe("true");
+  const title = page.getByRole("button", { name: "Variables", exact: true });
+  await act(async () => title.click());
+  expect(checkbox("--accent")).toBeNull();
+  act(() => variables().focus());
+  await act(async () => userEvent.keyboard(" "));
+  expect(checked("--accent")).toBe("true");
+  const search = page.getByLabelText("Search...", { exact: true });
+  await act(async () => search.fill("accent"));
+  await act(async () => userEvent.click(variables()));
+  expect(checked("--accent")).toBe("true");
+  expect(checkbox("--gap-0")).toBeNull();
+  expect(checked("Select all")).toBe("true");
+  setDeclarationGroups();
+  await act(async () => search.fill(""));
+  expect(checkbox("Select all Layout")).toBeNull();
+});
 
 test("each list reveals all checkboxes and tracks partial selection", () => {
   for (const [first, other, master] of [
@@ -1645,6 +1746,29 @@ const setBrandCollection = () =>
     })
   );
 
+test("duplicate collections share tokens and have independent names and membership", async () => {
+  setBrandCollection();
+  const sources = $styleSources.get();
+  for (const name of ["Brand 2", "Brand 3"]) {
+    await act(async () =>
+      page
+        .getByRole("button", { name: "More actions Brand", exact: true })
+        .click()
+    );
+    const duplicate = page.getByRole("menuitem", { name: "Duplicate" });
+    expect(duplicate.elements()).toHaveLength(1);
+    await act(async () => duplicate.click());
+    const copy = $projectSettings.get()?.styleManager?.collections.at(-1);
+    expect(copy).toMatchObject({ name, tokenIds: ["a"] });
+    expect(copy?.id).not.toBe("brand");
+  }
+  expect($styleSources.get()).toBe(sources);
+  act(() => serverSyncStore.undo());
+  expect(
+    $projectSettings.get()?.styleManager?.collections.map(({ name }) => name)
+  ).toEqual(["Brand", "Brand 2"]);
+});
+
 test("collection actions precede add and rename or delete only the collection", async () => {
   setBrandCollection();
   const sidebar = page.getByRole("complementary");
@@ -1664,7 +1788,7 @@ test("collection actions precede add and rename or delete only the collection", 
         .getByRole("menuitem")
         .elements()
         .map((item) => item.textContent)
-    ).toEqual(["Rename", "Delete"]);
+    ).toEqual(["Rename", "Duplicate", "Delete"]);
   };
   const rename = async () => {
     await openMenu("Brand");
@@ -2236,12 +2360,12 @@ test.each([
   ["Add variable", "New CSS variable name"],
   ["Add property", "New property name"],
 ])(
-  "adding with %s appends a focused draft in the same list",
+  "adding with %s inserts a focused draft outside existing groups",
   async (action, field) => {
     await addDeclaration(action);
     const input = page.getByLabelText(field).element();
-    const list = checkbox("display").closest("[role=list]")!;
-    expect(list.contains(checkbox("--accent"))).toBe(true);
+    const list = document.querySelector("[data-ungrouped] [role=list]")!;
+    expect(list.contains(checkbox("--accent"))).toBe(false);
     const row = list.querySelector("[data-create=declaration]")!;
     expect(row.contains(input)).toBe(true);
     expect(document.activeElement).toBe(input);
@@ -2249,8 +2373,11 @@ test.each([
     expect(
       page.getByRole("button", { name: "Cancel", exact: true }).elements()
     ).toHaveLength(0);
-    expect(getComputedStyle(row).gridTemplateColumns).toBe(
-      getComputedStyle(checkbox("display").parentElement!).gridTemplateColumns
+    const draftValue = row.querySelector("input[name]")!;
+    const existingValue =
+      checkbox("display").parentElement!.querySelector("input[name]")!;
+    expect(draftValue.getBoundingClientRect().left).toBe(
+      existingValue.getBoundingClientRect().left
     );
   }
 );
@@ -2693,6 +2820,104 @@ test("collapsed collections exclude hidden tokens from bulk deletion", async () 
   expect(checkbox("Select token A").getAttribute("aria-checked")).toBe("false");
 });
 
+test("default groups use panel order, keep other conditions and undo as one edit", async () => {
+  const styles = new Map($styles.get());
+  for (const property of [
+    "cursor",
+    "width",
+    "paddingLeft",
+    "alignSelf",
+    "height",
+  ] as const) {
+    const declaration: StyleDecl = {
+      styleSourceId: "local",
+      breakpointId: property === "height" ? "mobile" : "base",
+      property,
+      value: { type: "keyword", value: "inherit" },
+    };
+    styles.set(getStyleDeclKey(declaration), declaration);
+  }
+  act(() => {
+    $projectSettings.set({ meta: {}, compiler: {} });
+    $styles.set(styles);
+  });
+  const groups = () =>
+    Array.from(
+      document.querySelectorAll("[data-group-id]"),
+      (el) => el.ariaLabel
+    );
+  expect(groups()).toEqual([
+    "Variables",
+    "Layout",
+    "Flex child",
+    "Space",
+    "Size",
+    "Advanced",
+  ]);
+  expect(
+    document.querySelectorAll('[data-property="align-self"]')
+  ).toHaveLength(1);
+  const title = page.getByRole("button", { name: "Size", exact: true });
+  act(() => (title.element() as HTMLElement).focus());
+  await act(async () => userEvent.keyboard("{F2}"));
+  await act(async () =>
+    page.getByRole("textbox", { name: "Rename" }).fill("Dimensions")
+  );
+  await act(async () => userEvent.keyboard("{Enter}"));
+  const saved = () => $projectSettings.get()?.styleManager?.groups ?? [];
+  expect(
+    saved().find((group) => group.name === "Dimensions")?.properties
+  ).toEqual(["height", "width"]);
+  act(() => serverSyncStore.undo());
+  expect(saved()).toEqual([]);
+  expect(groups()).toContain("Size");
+});
+
+test("default groups follow the panel and stay editable after reopening", async () => {
+  act(() => $projectSettings.set({ meta: {}, compiler: {} }));
+  const initial = $projectSettings.get();
+  const names = () =>
+    Array.from(
+      document.querySelectorAll("[data-group-id]"),
+      (el) => el.ariaLabel
+    );
+  const reopen = () => {
+    act(() => $isStyleManagerOpen.set(false));
+    act(() => $isStyleManagerOpen.set(true));
+  };
+  expect(names()).toEqual(["Variables", "Layout"]);
+  expect($projectSettings.get()).toBe(initial);
+  const group = (name: string) =>
+    page.getByRole("group", { name, exact: true });
+  expect(group("Layout").element().contains(checkbox("display"))).toBe(true);
+  const move = page.getByRole("button", { name: "Move Layout" });
+  act(() => (move.element() as HTMLElement).focus());
+  await act(async () => userEvent.keyboard("{ArrowUp}"));
+  reopen();
+  expect(names()).toEqual(["Layout", "Variables"]);
+  await act(async () =>
+    group("Layout")
+      .getByRole("button", { name: "Layout", exact: true })
+      .dblClick()
+  );
+  await act(async () =>
+    page.getByRole("textbox", { name: "Rename" }).fill("Structure")
+  );
+  await act(async () => userEvent.keyboard("{Enter}"));
+  reopen();
+  expect(names()).toEqual(["Structure", "Variables"]);
+  for (const name of names()) {
+    await act(async () =>
+      group(name!).getByRole("button", { name: "Delete" }).click()
+    );
+  }
+  reopen();
+  expect(names()).toEqual([]);
+  expect(checkbox("display")).toBeTruthy();
+  act(() => serverSyncStore.undo());
+  expect(names()).toEqual(["Variables"]);
+});
+
 const setDeclarationGroups = () =>
   act(() => {
     $projectSettings.set({
@@ -2857,6 +3082,39 @@ test("only the hovered or focused group reveals its header actions", async () =>
   expect(getComputedStyle(actions).opacity).toBe("0");
   await title.hover();
   expect(getComputedStyle(actions).opacity).toBe("1");
+  const move = group.getByRole("button", { name: "Move Brand" });
+  const grip = move.element();
+  const propertyGrip = group
+    .element()
+    .querySelector("[data-declaration-handle]")!;
+  const centerX = (handle: Element) => {
+    const rect = handle.querySelector("svg")!.getBoundingClientRect();
+    return rect.left + rect.width / 2;
+  };
+  expect(centerX(grip)).toBe(centerX(propertyGrip));
+  const row = propertyGrip.closest("[data-property]")!;
+  const bounds = row.getBoundingClientRect();
+  const inset = Number.parseFloat(getComputedStyle(row).paddingInlineStart);
+  expect(checkbox("--accent").getBoundingClientRect().left).toBe(
+    bounds.left + inset
+  );
+  expect(centerX(propertyGrip)).toBe(bounds.left + inset / 2);
+  expect(
+    propertyGrip.getBoundingClientRect().top +
+      propertyGrip.getBoundingClientRect().height / 2
+  ).toBe(bounds.top + bounds.height / 2);
+  expect(grip.getBoundingClientRect().right).toBeLessThanOrEqual(
+    checkbox("Select all Brand").getBoundingClientRect().left
+  );
+  const background = getComputedStyle(grip).backgroundColor;
+  await move.hover();
+  expect(getComputedStyle(grip).backgroundColor).toBe(background);
+  expect(getComputedStyle(grip).color).toBe(
+    getComputedStyle(propertyGrip).color
+  );
+  expect(
+    title.element().querySelector("svg")!.getBoundingClientRect().left
+  ).toBeGreaterThanOrEqual(grip.getBoundingClientRect().right);
   await other.hover();
   act(() => (title.element() as HTMLElement).focus());
   expect(getComputedStyle(actions).opacity).toBe("1");
@@ -2894,11 +3152,37 @@ test("the nonempty group footer adds a focused variable to its list", async () =
 });
 
 test("an inherited property offers actions only when it can move into a group", async () => {
+  act(() =>
+    $projectSettings.set({
+      meta: {},
+      compiler: {},
+      styleManager: {
+        groups: [],
+        collections: [],
+        modes: [],
+        siteModeIds: [],
+        emptyGroupSourceIds: [ROOT_INSTANCE_ID],
+      },
+    })
+  );
   const actions = page.getByRole("button", { name: "More actions display" });
   expect(actions.elements()).toHaveLength(1);
   act(() => {
     $selectedBreakpointId.set("mobile");
   });
+  // Multiple loose rows can now be reordered without a named group.
+  await act(async () => actions.click());
+  expect(
+    page.getByRole("menuitem", { name: "Move up" }).elements()
+  ).toHaveLength(1);
+  await act(async () => userEvent.keyboard("{Escape}"));
+  act(() =>
+    $styles.set(
+      new Map(
+        [...$styles.get()].filter(([, decl]) => decl.property === "display")
+      )
+    )
+  );
   expect(actions.elements()).toHaveLength(0);
   setDeclarationGroups();
   await act(async () => actions.click());
@@ -2965,6 +3249,57 @@ test("matching groups can collapse independently during search", async () => {
   await act(async () => search.fill(""));
   expect(checkbox("--accent")).not.toBeNull();
 });
+
+test.each([true, false])(
+  "the first property drag starts alphabetical and persists manual order (grouped %s)",
+  async (grouped) => {
+    setDeclarationGroups();
+    const settings = $projectSettings.get()!;
+    const manager = settings.styleManager!;
+    const previous = getSetting("styleManagerPropertySort");
+    try {
+      act(() =>
+        $projectSettings.set({
+          ...settings,
+          styleManager: {
+            ...manager,
+            groups: grouped
+              ? [
+                  {
+                    ...manager.groups[0],
+                    properties: ["display", "--gap-0", "--accent"],
+                  },
+                ]
+              : [],
+            emptyGroupSourceIds: grouped ? [] : [ROOT_INSTANCE_ID],
+          },
+        })
+      );
+      const order = () =>
+        Array.from(
+          document.querySelectorAll<HTMLElement>("[data-property]"),
+          (row) => row.dataset.property
+        );
+      expect(order()).toEqual(["--accent", "--gap-0", "display"]);
+      const grip = checkbox(
+        "display"
+      ).parentElement!.querySelector<HTMLElement>("[data-declaration-handle]")!;
+      await act(async () =>
+        userEvent.dragAndDrop(grip, checkbox("--gap-0").parentElement!, {
+          targetPosition: { x: 40, y: 1 },
+        })
+      );
+      expect(order()).toEqual(["--accent", "display", "--gap-0"]);
+      expect(getSetting("styleManagerPropertySort")).not.toEqual(previous);
+      act(() => $isStyleManagerOpen.set(false));
+      act(() => $isStyleManagerOpen.set(true));
+      expect(order()).toEqual(["--accent", "display", "--gap-0"]);
+    } finally {
+      window.dispatchEvent(new MouseEvent("click"));
+      act(() => setSetting("styleManagerPropertySort", previous));
+    }
+  }
+);
 
 test("dragging from the grip moves declarations into closed groups and back without editing styles", async () => {
   setDeclarationGroups();

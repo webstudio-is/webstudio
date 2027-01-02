@@ -25,6 +25,7 @@ import {
   $editingTemplateId,
   $folderIdToDelete,
   $builderMode,
+  $isStyleManagerOpen,
   $pageIdToDelete,
   $registeredComponentMetas,
   $selectedPageId,
@@ -2645,6 +2646,40 @@ describe("getDeletablePageActionTarget", () => {
 
     expect(getDeletablePageActionTarget()).toBeUndefined();
   });
+});
+
+test("Option+S opens Style Manager in design mode and allows typing in inputs", () => {
+  resetDataStores();
+  const unsubscribe = subscribeCommands();
+  const input = document.createElement("input");
+  document.body.appendChild(input);
+  const press = (key: string, target: HTMLElement = document.body) =>
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key,
+        code: "KeyS",
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+    );
+  try {
+    expect(press("ß", input)).toBe(true);
+    expect($isStyleManagerOpen.get()).toBe(false);
+    for (const key of ["ß", "s"]) {
+      expect(press(key)).toBe(false);
+      expect($isStyleManagerOpen.get()).toBe(true);
+      $isStyleManagerOpen.set(false);
+    }
+    $builderMode.set("content");
+    press("s");
+    expect($isStyleManagerOpen.get()).toBe(false);
+  } finally {
+    input.remove();
+    unsubscribe();
+    $builderMode.set("design");
+    $isStyleManagerOpen.set(false);
+  }
 });
 
 describe("instanceMoveCommandMetas", () => {

@@ -6,6 +6,7 @@ import {
   Text,
   treeActionBoundary,
 } from "@webstudio-is/design-system";
+import { emitCommand } from "~/builder/shared/commands";
 import { useSubscribe, type Publish } from "~/shared/pubsub";
 import {
   $dragAndDropState,
@@ -291,11 +292,17 @@ export const SidebarLeft = ({ publish }: SidebarLeftProps) => {
                           role="button"
                           aria-controls={undefined}
                           aria-selected={undefined}
-                          label={STYLE_MANAGER_COPY.panelTitle}
+                          aria-label={STYLE_MANAGER_COPY.panelTitle}
+                          label={
+                            <Text>
+                              {STYLE_MANAGER_COPY.panelTitle}&nbsp;&nbsp;
+                              <Kbd value={["alt", "s"]} color="moreSubtle" />
+                            </Text>
+                          }
                           aria-haspopup="dialog"
                           aria-expanded={isStyleManagerOpen}
                           data-state={isStyleManagerOpen ? "open" : "closed"}
-                          onClick={() => $isStyleManagerOpen.set(true)}
+                          onClick={() => emitCommand("openStyleManager")}
                         >
                           <PaintBrushIcon size={rawTheme.spacing[10]} />
                         </SidebarTabsTrigger>

@@ -69,12 +69,14 @@ import {
   ROOT_INSTANCE_ID,
   cssVariableTypes,
   type StyleManagerCollection,
+  type StyleManagerGroup,
   collectionComponent,
   type CssVariableType,
   type StyleSourceToken,
 } from "@webstudio-is/sdk";
 import {
   hyphenateProperty,
+  isKeyframesProperty,
   toValue,
   type CssProperty,
   type StyleValue,
@@ -97,13 +99,18 @@ import {
 } from "~/shared/nano-states";
 import {
   $breakpoints,
+  $project,
   $instances,
   $pages,
   $styleSourceSelections,
   $styleSources,
   $styles,
 } from "~/shared/sync/data-stores";
-import { getSetting, setSetting } from "~/builder/shared/client-settings";
+import {
+  $settings,
+  getSetting,
+  setSetting,
+} from "~/builder/shared/client-settings";
 import { canvasApi } from "~/shared/canvas-api";
 import { mapGroupBy } from "~/shared/shim";
 import {
@@ -144,6 +151,7 @@ import {
 } from "./style-manager-copy";
 import {
   buildAvailableVariableOptions,
+  comparePropertyNames,
   getSelectionState,
   getLocalStyleTree,
   getStyledLocalSources,
@@ -165,6 +173,7 @@ import {
   stripHiddenFromStyleValue,
   updateStyleManagerTokens,
   createDesignTokens,
+  getUniqueNameWithSuffix,
   updateStyleCollection,
   createRuntimeMutationAccumulator,
   builderRuntimeContext,
@@ -229,7 +238,9 @@ const cancelBatchSelection = (
   setSelection: (selection: Set<string>) => void
 ) => {
   pane
-    ?.querySelector<HTMLButtonElement>('[role="checkbox"][aria-checked="true"]')
+    ?.querySelector<HTMLButtonElement>(
+      '[role="listitem"] > [role="checkbox"][aria-checked="true"]'
+    )
     ?.focus();
   setSelection(new Set());
 };
@@ -408,10 +419,17 @@ const SidebarTokenRow = ({
   );
 };
 
-export const StyleManagerDialog = () => {
+type StyleManagerProps = {
+  styleSections: ReadonlyMap<
+    string,
+    { label: string; properties: readonly CssProperty[] }
+  >;
+};
+
+export const StyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   return useStore($isStyleManagerOpen) ? (
     <CollapsibleProvider stickyHeaders>
-      <OpenStyleManagerDialog />
+      <OpenStyleManagerDialog styleSections={styleSections} />
     </CollapsibleProvider>
   ) : null;
 };
@@ -484,6 +502,7 @@ const DeclarationEditor = memo(function DeclarationEditor({
       {hiddenChildren ? (
         <InputField
           readOnly
+          fieldSizing="content"
           variant="chromeless"
           aria-label={`Value for ${entry.property}`}
           value={toValue(value)}
@@ -575,7 +594,7 @@ const DeclarationSearch = ({
   );
 };
 
-const OpenStyleManagerDialog = () => {
+const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   const [opener] = useState(() => document.activeElement);
   const canvasTarget = useRef<string[]>();
   const settings = useStore($styleManagerSettings);
@@ -686,7 +705,9 @@ const OpenStyleManagerDialog = () => {
     groupId?: string;
     name: string;
   }>();
-  const [groupForm, setGroupForm] = useState<"opening" | "open">();
+  const [groupForm, setGroupForm] = useState<
+    "opening" | "open" | { id: string }
+  >();
   const [groupError, setGroupError] = useState<string>();
   const groupNameInput = useRef<HTMLInputElement>(null);
 
@@ -925,22 +946,135 @@ const OpenStyleManagerDialog = () => {
     return (property: string) => sources.get(property) ?? activeSourceId;
   }, [resolvedEntries, activeLocal, activeSourceId]);
 
-  const sourceGroups = useMemo(
+  const { styleManagerPropertySort } = useStore($settings);
+  const projectId = useStore($project)?.id;
+  const sortKey = useCallback(
+    (groupId: string | null) =>
+      JSON.stringify([projectId, activeSourceId, groupId]),
+    [projectId, activeSourceId]
+  );
+  const stylesIndex = useStore($stylesIndex);
+  // Keep the initial layout virtual until the first group edit. Include every
+  // condition so saving the layout in one mode preserves the others.
+  const defaults = useMemo(() => {
+    const groups: StyleManagerGroup[] = [];
+    for (const styleSourceId of activeLocal?.sourceIds ?? [activeSourceId]) {
+      if (
+        settings.groups.some(
+          (group) => group.styleSourceId === styleSourceId
+        ) ||
+        settings.emptyGroupSourceIds?.includes(styleSourceId)
+      ) {
+        continue;
+      }
+      const declarations =
+        styleSourceId === ROOT_INSTANCE_ID
+          ? stylesIndex.stylesByInstanceId.get(ROOT_INSTANCE_ID)
+          : stylesIndex.stylesByStyleSourceId.get(styleSourceId);
+      const remaining = new Set<string>();
+      for (const { property, value } of declarations ?? []) {
+        if (!isKeyframesProperty(property) && value.type !== "keyframes") {
+          remaining.add(hyphenateProperty(property));
+        }
+      }
+      const add = (name: string, candidates: readonly string[]) => {
+        const properties = candidates.filter((property) =>
+          remaining.delete(property)
+        );
+        if (properties.length) {
+          groups.push({
+            id: JSON.stringify([styleSourceId, name]),
+            styleSourceId,
+            name,
+            properties: properties.sort(comparePropertyNames),
+          });
+        }
+      };
+      add(
+        STYLE_MANAGER_COPY.sections.variables,
+        [...remaining].filter((property) => property.startsWith("--"))
+      );
+      for (const [key, { label, properties }] of styleSections) {
+        add(label, key === "advanced" ? [...remaining] : properties);
+      }
+    }
+    return groups;
+  }, [
+    styleSections,
+    stylesIndex,
+    settings.groups,
+    settings.emptyGroupSourceIds,
+    activeLocal,
+    activeSourceId,
+  ]);
+  const allGroups = useMemo(
+    () => [...settings.groups, ...defaults],
+    [settings.groups, defaults]
+  );
+  const orderedGroups = useMemo(
     () =>
-      settings.groups
+      allGroups
         .filter((group) =>
           activeLocal
             ? activeLocal.sourceIds.includes(group.styleSourceId)
             : group.styleSourceId === activeSourceId
         )
-        .map((group) => ({
-          ...group,
-          properties: group.properties.filter(
-            (property) => getDeclarationSource(property) === group.styleSourceId
-          ),
-        })),
-    [settings.groups, activeSourceId, activeLocal, getDeclarationSource]
+        .map((group) => {
+          if (
+            defaults.includes(group) ||
+            styleManagerPropertySort[sortKey(group.id)]
+          ) {
+            return group;
+          }
+          return {
+            ...group,
+            properties: [...group.properties].sort(comparePropertyNames),
+          };
+        }),
+    [
+      allGroups,
+      defaults,
+      activeLocal,
+      activeSourceId,
+      styleManagerPropertySort,
+      sortKey,
+    ]
   );
+  const editGroups = useCallback(
+    (...operations: RuntimeMutationOperation[]) =>
+      executeRuntimeMutationSequence([
+        ...defaults.map(({ id, name, styleSourceId, properties }) => ({
+          id: "styleManager.createVariableGroup" as const,
+          input: { name, styleSourceId, variables: properties },
+          context: { createId: () => id },
+        })),
+        ...operations,
+      ]),
+    [defaults]
+  );
+  const sourceGroups = useMemo(() => {
+    const visible = new Set<string>(
+      [...resolvedEntries.variables, ...resolvedEntries.properties].map(
+        (entry) => entry.property
+      )
+    );
+    return orderedGroups
+      .filter(
+        (group) =>
+          !defaults.includes(group) ||
+          group.properties.some(
+            (property) =>
+              visible.has(property) &&
+              getDeclarationSource(property) === group.styleSourceId
+          )
+      )
+      .map((group) => ({
+        ...group,
+        properties: group.properties.filter(
+          (property) => getDeclarationSource(property) === group.styleSourceId
+        ),
+      }));
+  }, [orderedGroups, defaults, resolvedEntries, getDeclarationSource]);
   const groupsBySource = mapGroupBy(
     sourceGroups,
     (group) => group.styleSourceId
@@ -983,15 +1117,22 @@ const OpenStyleManagerDialog = () => {
     }
     return true;
   };
-  const { ungroupedEntries, sections, visibleEntries, searching, noResults } =
-    getDeclarationSections({
-      entries: resolvedEntries,
-      groups: sourceGroups,
-      draftGroupId: draft?.groupId,
-      query: declarationQuery,
-      collapsedGroups,
-      collapsedSearchGroups,
-    });
+  const {
+    ungroupedEntries,
+    ungroupedNames,
+    sections,
+    visibleEntries,
+    searching,
+    noResults,
+  } = getDeclarationSections({
+    entries: resolvedEntries,
+    groups: sourceGroups,
+    ungroupedOrder: styleManagerPropertySort[sortKey(null)]?.order,
+    draftGroupId: draft?.groupId,
+    query: declarationQuery,
+    collapsedGroups,
+    collapsedSearchGroups,
+  });
   const collapsedGroupIds = searching ? collapsedSearchGroups : collapsedGroups;
   const setCollapsedGroupIds = searching
     ? setCollapsedSearchGroups
@@ -1098,7 +1239,9 @@ const OpenStyleManagerDialog = () => {
             input: { groupId, addVariables: [hyphenateProperty(property)] },
           });
         }
-        return executeRuntimeMutationSequence(operations);
+        return groupId
+          ? editGroups(...operations)
+          : executeRuntimeMutationSequence(operations);
       } catch (error) {
         toast.error(
           error instanceof Error
@@ -1109,6 +1252,7 @@ const OpenStyleManagerDialog = () => {
     },
     [
       sourceGroups,
+      editGroups,
       getDeclarationSource,
       selectedBreakpoint?.id,
       selectedState,
@@ -1209,50 +1353,70 @@ const OpenStyleManagerDialog = () => {
         )
         ?.focus();
     });
-    if (targetGroupId !== null) {
-      const target = settings.groups.find(({ id }) => id === targetGroupId);
-      if (!target) {
-        return;
-      }
-      if (before === undefined) {
-        executeRuntimeMutation({
-          id: "styleManager.updateVariableGroup",
-          input: { groupId: targetGroupId, addVariables: [...properties] },
-        });
-        return;
-      }
-      const members = target.properties.filter(
-        (name) => !properties.includes(name)
-      );
-      const index = before === null ? -1 : members.indexOf(before);
-      members.splice(index === -1 ? members.length : index, 0, ...properties);
-      executeRuntimeMutation({
-        id: "styleManager.updateVariableGroup",
-        input: { groupId: targetGroupId, variables: members },
-      });
+    const key = sortKey(targetGroupId);
+    const target =
+      targetGroupId === null
+        ? undefined
+        : orderedGroups.find(({ id }) => id === targetGroupId);
+    if (targetGroupId !== null && !target) {
       return;
     }
-    // Ungroup: remove from whichever group currently holds each property
-    for (const group of sourceGroups) {
-      const toRemove = properties.filter((property) =>
-        group.properties.includes(property)
-      );
-      if (toRemove.length > 0) {
-        executeRuntimeMutation({
-          id: "styleManager.updateVariableGroup",
-          input: {
-            groupId: group.id,
-            removeVariables: toRemove,
-          },
-        });
+    let members: string[] | undefined;
+    if (before !== undefined) {
+      const ordered = target?.properties ?? ungroupedNames;
+      members = ordered.filter((name) => !properties.includes(name));
+      const index = before === null ? -1 : members.indexOf(before);
+      members.splice(index === -1 ? members.length : index, 0, ...properties);
+      if (
+        ordered.length === members.length &&
+        ordered.every((name, i) => name === members?.[i])
+      ) {
+        return;
       }
+    }
+    const updates: RuntimeMutationOperation[] = [];
+    if (target) {
+      updates.push({
+        id: "styleManager.updateVariableGroup",
+        input: {
+          groupId: target.id,
+          ...(members
+            ? { variables: members }
+            : { addVariables: [...properties] }),
+        },
+      });
+    } else {
+      // Ungroup: remove from whichever group currently holds each property
+      for (const group of sourceGroups) {
+        const toRemove = properties.filter((property) =>
+          group.properties.includes(property)
+        );
+        if (toRemove.length > 0) {
+          updates.push({
+            id: "styleManager.updateVariableGroup",
+            input: {
+              groupId: group.id,
+              removeVariables: toRemove,
+            },
+          });
+        }
+      }
+    }
+    if (updates.length && !editGroups(...updates)) {
+      return;
+    }
+    if (members && (!target || !styleManagerPropertySort[key])) {
+      setSetting("styleManagerPropertySort", {
+        ...styleManagerPropertySort,
+        [key]: { mode: "manual", ...(!target && { order: members }) },
+      });
     }
   };
 
   const moveGroup = (groupId: string, targetId: string) => {
-    const index = settings.groups.findIndex((group) => group.id === targetId);
+    const index = allGroups.findIndex((group) => group.id === targetId);
     if (index >= 0 && groupId !== targetId) {
-      executeRuntimeMutation({
+      editGroups({
         id: "styleManager.updateVariableGroup",
         input: { groupId, index },
       });
@@ -1263,7 +1427,10 @@ const OpenStyleManagerDialog = () => {
     if (element === declarationPane.current) {
       return element.querySelectorAll<HTMLElement>(":scope > [data-group-id]");
     }
-    if (element.hasAttribute("data-order-group")) {
+    if (
+      element.hasAttribute("data-order-group") ||
+      element.hasAttribute("data-ungrouped")
+    ) {
       return element.querySelectorAll<HTMLElement>("[data-property]");
     }
   };
@@ -1302,9 +1469,7 @@ const OpenStyleManagerDialog = () => {
             ?.some((group) => group.id === groupId) ?? false
         );
       }
-      return (
-        element.hasAttribute("data-ungrouped") && current.source !== element
-      );
+      return element.hasAttribute("data-ungrouped");
     },
     swapDropTarget: (target) => target,
     getValidChildren: (element) => Array.from(orderedRows(element) ?? []),
@@ -1390,7 +1555,7 @@ const OpenStyleManagerDialog = () => {
           [current.property],
           target.element.getAttribute("data-order-group") ??
             target.element.getAttribute("data-group-id"),
-          target.before
+          target.before ?? null
         );
       }
     },
@@ -1461,7 +1626,8 @@ const OpenStyleManagerDialog = () => {
 
   const saveCollectionName = (
     name: string,
-    collection?: StyleManagerCollection
+    collection?: StyleManagerCollection,
+    tokenIds = Array.from(selectedTokenIds)
   ) => {
     if (!name || name === collection?.name) {
       setCollectionForm(undefined);
@@ -1480,7 +1646,7 @@ const OpenStyleManagerDialog = () => {
         id: "styleManager.createCollection",
         input: {
           name,
-          tokenIds: Array.from(selectedTokenIds),
+          tokenIds,
         },
       });
       if (mutation?.result.collectionId) {
@@ -1509,18 +1675,26 @@ const OpenStyleManagerDialog = () => {
     (draft?.variable || !property.startsWith("--")) &&
     !candidate?.duplicate
   );
+  const dragHandleStyle = {
+    position: "absolute",
+    insetInlineStart: 0,
+    top: "50%",
+    translate: "0 -50%",
+    width: theme.panel.paddingInline,
+    minWidth: 0,
+    height: theme.sizes.controlHeight,
+    "& > svg": { flexShrink: 0 },
+    cursor: "grab",
+    touchAction: "none",
+    userSelect: "none",
+    color: cssVar("--foreground-secondary"),
+  } as const;
   const declarationRowStyle = {
-    gridTemplateColumns: `${
-      sourceGroups.length ? theme.spacing[8] : ""
-    } ${theme.spacing[8]} [name] minmax(0, ${theme.spacing[26]}) minmax(0, ${
-      theme.spacing[27]
-    })`,
+    position: "relative",
+    gridTemplateColumns: `${theme.spacing[8]} [name] min(45%, ${theme.spacing[26]}) minmax(0, max-content)`,
     paddingBlock: theme.spacing[2],
     paddingInline: theme.panel.paddingInline,
-    ...(sourceGroups.length > 0 && {
-      paddingInlineStart: theme.spacing[5],
-    }),
-  };
+  } as const;
   const draftRow = draft && (
     <Grid
       role="listitem"
@@ -1656,20 +1830,27 @@ const OpenStyleManagerDialog = () => {
     </DropdownMenu>
   );
 
-  const handleCreateGroup = (name: string) => {
-    if (!name || groupSourceId === undefined) {
+  const saveGroup = (name: string) => {
+    if (!name) {
       setGroupForm(undefined);
       return;
     }
     try {
-      executeRuntimeMutation({
-        id: "styleManager.createVariableGroup",
-        input: {
-          styleSourceId: groupSourceId,
-          name,
-          variables: Array.from(selectedDeclarations),
-        },
-      });
+      if (typeof groupForm === "object") {
+        editGroups({
+          id: "styleManager.updateVariableGroup",
+          input: { groupId: groupForm.id, name },
+        });
+      } else if (groupSourceId !== undefined) {
+        editGroups({
+          id: "styleManager.createVariableGroup",
+          input: {
+            styleSourceId: groupSourceId,
+            name,
+            variables: Array.from(selectedDeclarations),
+          },
+        });
+      }
       setGroupForm(undefined);
       setSelectedDeclarations(new Set());
     } catch (error) {
@@ -1682,6 +1863,56 @@ const OpenStyleManagerDialog = () => {
       }
       groupNameInput.current?.focus();
     }
+  };
+
+  const beginGroupRename = (id: string) => {
+    setGroupError(undefined);
+    setGroupForm({ id });
+  };
+  const groupNameField = (name?: string) => (
+    <Box data-create="group" css={{ pointerEvents: "auto", flex: 1 }}>
+      <InputErrorsTooltip
+        side="bottom"
+        errors={groupError ? [groupError] : undefined}
+      >
+        <InputField
+          {...getNameFieldProps(
+            name
+              ? STYLE_MANAGER_COPY.actions.rename
+              : STYLE_MANAGER_COPY.create.group,
+            saveGroup
+          )}
+          inputRef={groupNameInput}
+          defaultValue={name}
+          onFocus={(event) => {
+            if (event.target instanceof HTMLInputElement) {
+              event.target.select();
+            }
+          }}
+          aria-description={groupError}
+          color={groupError ? "error" : undefined}
+          aria-invalid={Boolean(groupError)}
+          onChange={() => setGroupError(undefined)}
+        />
+      </InputErrorsTooltip>
+    </Box>
+  );
+
+  const checkDeclarations = (
+    entries: ResolvedStyleManagerEntry[],
+    checked: boolean
+  ) => {
+    setSelectedDeclarations((previous) => {
+      const next = new Set(previous);
+      for (const { property } of entries) {
+        if (checked) {
+          next.add(property);
+        } else {
+          next.delete(property);
+        }
+      }
+      return next;
+    });
   };
 
   const renderDeclarationRow = (
@@ -1706,6 +1937,7 @@ const OpenStyleManagerDialog = () => {
     const destinations =
       groupsBySource.get(getDeclarationSource(entry.property)) ?? [];
     const hasDeclarationActions = isVariable || entry.exactDecl !== undefined;
+    const canMove = destinations.length > 0 || siblings.length > 1;
     return (
       <ListItem key={entry.property} index={index} asChild role="listitem">
         <Grid
@@ -1717,47 +1949,30 @@ const OpenStyleManagerDialog = () => {
             ...declarationRowStyle,
           }}
         >
-          {sourceGroups.length > 0 &&
-            (destinations.length > 0 ? (
-              <Flex
-                align="center"
-                justify="center"
-                data-row-action
-                data-declaration-handle={entry.property}
-                aria-hidden="true"
-                css={{
-                  "& > svg": { flexShrink: 0 },
-                  cursor: "grab",
-                  touchAction: "none",
-                  userSelect: "none",
-                  color: cssVar("--foreground-secondary"),
-                }}
-              >
-                <DragHandleIcon />
-              </Flex>
-            ) : (
-              <Box />
-            ))}
+          {canMove && (
+            <Flex
+              align="center"
+              justify="center"
+              data-row-action
+              data-declaration-handle={entry.property}
+              aria-hidden="true"
+              css={dragHandleStyle}
+            >
+              <DragHandleIcon />
+            </Flex>
+          )}
           <Checkbox
             aria-label={entry.property}
             checked={isChecked}
-            onCheckedChange={(checked) => {
-              setSelectedDeclarations((prev) => {
-                const next = new Set(prev);
-                if (checked === true) {
-                  next.add(entry.property);
-                } else {
-                  next.delete(entry.property);
-                }
-                return next;
-              });
-            }}
+            onCheckedChange={(checked) =>
+              checkDeclarations([entry], checked === true)
+            }
           />
           <DropdownMenu>
             <DeclarationEditor
               key={editContext}
               entry={entry}
-              hasActions={hasDeclarationActions || destinations.length > 0}
+              hasActions={hasDeclarationActions || canMove}
               resolvedPreview={resolvedPreview}
               suggestedType={suggestedType}
               availableVariableOptions={availableVariableOptions}
@@ -1807,7 +2022,7 @@ const OpenStyleManagerDialog = () => {
                   {STYLE_MANAGER_COPY.actions.reset}
                 </DropdownMenuItem>
               )}
-              {destinations.length > 0 && (
+              {canMove && (
                 <>
                   {hasDeclarationActions && <DropdownMenuSeparator />}
                   {destinations.map((group) => (
@@ -1821,40 +2036,38 @@ const OpenStyleManagerDialog = () => {
                       {group.name}
                     </DropdownMenuCheckboxItem>
                   ))}
+                  <DropdownMenuItem
+                    disabled={index === 0}
+                    onSelect={() =>
+                      moveDeclarationsToGroup(
+                        [entry.property],
+                        currentGroupId,
+                        siblings[index - 1]?.property
+                      )
+                    }
+                  >
+                    {STYLE_MANAGER_COPY.modes.moveUp}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={index === siblings.length - 1}
+                    onSelect={() =>
+                      moveDeclarationsToGroup(
+                        [entry.property],
+                        currentGroupId,
+                        siblings[index + 2]?.property ?? null
+                      )
+                    }
+                  >
+                    {STYLE_MANAGER_COPY.modes.moveDown}
+                  </DropdownMenuItem>
                   {currentGroupId !== null && (
-                    <>
-                      <DropdownMenuItem
-                        disabled={index === 0}
-                        onSelect={() =>
-                          moveDeclarationsToGroup(
-                            [entry.property],
-                            currentGroupId,
-                            siblings[index - 1]?.property
-                          )
-                        }
-                      >
-                        {STYLE_MANAGER_COPY.modes.moveUp}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        disabled={index === siblings.length - 1}
-                        onSelect={() =>
-                          moveDeclarationsToGroup(
-                            [entry.property],
-                            currentGroupId,
-                            siblings[index + 2]?.property ?? null
-                          )
-                        }
-                      >
-                        {STYLE_MANAGER_COPY.modes.moveDown}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onSelect={() =>
-                          moveDeclarationsToGroup([entry.property], null)
-                        }
-                      >
-                        {STYLE_MANAGER_COPY.bulk.ungroup}
-                      </DropdownMenuItem>
-                    </>
+                    <DropdownMenuItem
+                      onSelect={() =>
+                        moveDeclarationsToGroup([entry.property], null)
+                      }
+                    >
+                      {STYLE_MANAGER_COPY.bulk.ungroup}
+                    </DropdownMenuItem>
                   )}
                 </>
               )}
@@ -2049,6 +2262,25 @@ const OpenStyleManagerDialog = () => {
                           }
                         >
                           {STYLE_MANAGER_COPY.actions.rename}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onSelect={() => {
+                            const base = collection.name.toLowerCase();
+                            const name = getUniqueNameWithSuffix(
+                              base,
+                              settings.collections.map(({ name }) =>
+                                name.trim().toLowerCase()
+                              ),
+                              { separator: " ", start: 2 }
+                            );
+                            saveCollectionName(
+                              collection.name + name.slice(base.length),
+                              undefined,
+                              collection.tokenIds
+                            );
+                          }}
+                        >
+                          {STYLE_MANAGER_COPY.actions.duplicate}
                         </DropdownMenuItem>
                         <DropdownMenuItem
                           destructive
@@ -2273,6 +2505,10 @@ const OpenStyleManagerDialog = () => {
         }}
       >
         <DialogContent
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            sidebarSearchInput.current?.focus();
+          }}
           onInteractOutside={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => {
             if (canvasTarget.current) {
@@ -2723,26 +2959,7 @@ const OpenStyleManagerDialog = () => {
                   gap="2"
                   css={{ "&:empty": { display: "none" } }}
                 >
-                  {groupForm === "open" && (
-                    <Box data-create="group">
-                      <InputErrorsTooltip
-                        side="bottom"
-                        errors={groupError ? [groupError] : undefined}
-                      >
-                        <InputField
-                          {...getNameFieldProps(
-                            STYLE_MANAGER_COPY.create.group,
-                            handleCreateGroup
-                          )}
-                          inputRef={groupNameInput}
-                          aria-description={groupError}
-                          color={groupError ? "error" : undefined}
-                          aria-invalid={Boolean(groupError)}
-                          onChange={() => setGroupError(undefined)}
-                        />
-                      </InputErrorsTooltip>
-                    </Box>
-                  )}
+                  {groupForm === "open" && groupNameField()}
 
                   {noResults && !draft && (
                     <Text color="subtle">
@@ -2907,6 +3124,18 @@ const OpenStyleManagerDialog = () => {
                           onOpenChange={(open) => setGroupOpen(group.id, open)}
                           trigger={
                             <SectionTitle
+                              onDoubleClick={() => beginGroupRename(group.id)}
+                              onKeyDown={(event) => {
+                                if (event.key === "F2") {
+                                  event.preventDefault();
+                                  beginGroupRename(group.id);
+                                }
+                              }}
+                              css={{
+                                "& > button": {
+                                  paddingInlineStart: theme.spacing[16],
+                                },
+                              }}
                               suffixPlaceholder={
                                 <Flex gap="1">
                                   <PlusIcon />
@@ -2921,7 +3150,7 @@ const OpenStyleManagerDialog = () => {
                                       STYLE_MANAGER_COPY.actions.delete
                                     }
                                     onClick={() => {
-                                      executeRuntimeMutation({
+                                      editGroups({
                                         id: "styleManager.deleteVariableGroup",
                                         input: { groupId: group.id },
                                       });
@@ -2932,42 +3161,85 @@ const OpenStyleManagerDialog = () => {
                                 </Flex>
                               }
                             >
-                              {sections.length > 1 && (
-                                <IconButton
-                                  data-group-action
-                                  data-group-handle={group.id}
-                                  aria-label={`${STYLE_MANAGER_COPY.bulk.move} ${group.name}`}
-                                  css={{
-                                    pointerEvents: "auto",
-                                    cursor: "grab",
-                                    touchAction: "none",
-                                  }}
-                                  onKeyDown={(event) => {
-                                    if (
-                                      event.key === "ArrowUp" ||
-                                      event.key === "ArrowDown"
-                                    ) {
-                                      event.preventDefault();
-                                      const target =
-                                        sections[
-                                          index +
-                                            (event.key === "ArrowUp" ? -1 : 1)
-                                        ];
-                                      if (target) {
-                                        moveGroup(group.id, target.group.id);
-                                      }
-                                    }
-                                  }}
-                                >
-                                  <DragHandleIcon />
-                                </IconButton>
-                              )}
-                              <SectionTitleLabel
-                                tag="label"
-                                style={{ pointerEvents: "none" }}
+                              <Flex
+                                align="center"
+                                css={{
+                                  width: theme.spacing[12],
+                                  flexShrink: 0,
+                                }}
                               >
-                                {group.name}
-                              </SectionTitleLabel>
+                                {sections.length > 1 && (
+                                  <IconButton
+                                    data-group-action
+                                    data-group-handle={group.id}
+                                    aria-label={`${STYLE_MANAGER_COPY.bulk.move} ${group.name}`}
+                                    css={{
+                                      ...dragHandleStyle,
+                                      pointerEvents: "auto",
+                                      "&:hover, &:active": {
+                                        backgroundColor: "transparent",
+                                      },
+                                    }}
+                                    onKeyDown={(event) => {
+                                      if (
+                                        event.key === "ArrowUp" ||
+                                        event.key === "ArrowDown"
+                                      ) {
+                                        event.preventDefault();
+                                        const target =
+                                          sections[
+                                            index +
+                                              (event.key === "ArrowUp" ? -1 : 1)
+                                          ];
+                                        if (target) {
+                                          moveGroup(group.id, target.group.id);
+                                        }
+                                      }
+                                    }}
+                                  >
+                                    <DragHandleIcon />
+                                  </IconButton>
+                                )}
+                                {groupEntries.length > 0 && (
+                                  <Checkbox
+                                    data-group-action={
+                                      selectedDeclarations.size === 0
+                                        ? true
+                                        : undefined
+                                    }
+                                    css={{
+                                      pointerEvents: "auto",
+                                    }}
+                                    aria-label={`${STYLE_MANAGER_COPY.bulk.selectAll} ${group.name}`}
+                                    checked={getSelectionState(
+                                      groupEntries.map(
+                                        (entry) => entry.property
+                                      ),
+                                      selectedDeclarations
+                                    )}
+                                    onCheckedChange={(checked) => {
+                                      if (checked === true) {
+                                        revealGroup(group.id);
+                                      }
+                                      checkDeclarations(
+                                        groupEntries,
+                                        checked === true
+                                      );
+                                    }}
+                                  />
+                                )}
+                              </Flex>
+                              {typeof groupForm === "object" &&
+                              groupForm.id === group.id ? (
+                                groupNameField(group.name)
+                              ) : (
+                                <SectionTitleLabel
+                                  tag="label"
+                                  style={{ pointerEvents: "none" }}
+                                >
+                                  {group.name}
+                                </SectionTitleLabel>
+                              )}
                             </SectionTitle>
                           }
                         >

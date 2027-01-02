@@ -26,6 +26,7 @@ import {
   $styles,
 } from "~/shared/sync/data-stores";
 import { registerContainers } from "~/shared/sync/sync-stores";
+import { sections as styleSections } from "~/builder/features/style-panel/sections";
 import { StyleManagerDialog } from "./style-manager-dialog";
 
 export default { title: "Style Manager", component: StyleManagerDialog };
@@ -187,7 +188,7 @@ export const Sidebar = ({
   }, [extraVariables]);
   return (
     <TooltipProvider>
-      <StyleManagerDialog />
+      <StyleManagerDialog styleSections={styleSections} />
     </TooltipProvider>
   );
 };

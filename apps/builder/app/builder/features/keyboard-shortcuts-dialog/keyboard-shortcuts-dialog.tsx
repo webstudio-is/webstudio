@@ -195,6 +195,7 @@ export const KeyboardShortcutsDialog = () => {
     Panels: [
       "toggleComponentsPanel",
       "toggleNavigatorPanel",
+      "openStyleManager",
       "openStylePanel",
       "selectAllAssets",
       "openSettingsPanel",

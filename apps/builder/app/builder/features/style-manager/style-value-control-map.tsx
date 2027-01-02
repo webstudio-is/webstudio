@@ -164,6 +164,7 @@ const GenericStyleValueControl = ({
   const effectiveProperty = property ?? defaultProperty;
   return (
     <CssValueInputContainer
+      fieldSizing="content"
       {...inputProps}
       variant="chromeless"
       prefix={colorPreview && <ColorThumb color={colorPreview} />}

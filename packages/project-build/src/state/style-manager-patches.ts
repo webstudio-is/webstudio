@@ -18,6 +18,7 @@ type EntryEdit<T extends Entry> =
 type SettingsEdit = {
   collections?: EntryEdit<StyleManagerCollection>[];
   groups?: EntryEdit<StyleManagerGroup>[];
+  emptyGroupSourceIds?: string[];
   modes?: StyleManagerSettings["modes"];
   siteModeIds?: string[];
 };
@@ -82,6 +83,9 @@ const createEdit = (
   return {
     ...(collections.length && { collections }),
     ...(groups.length && { groups }),
+    ...(!equal(previous.emptyGroupSourceIds, next.emptyGroupSourceIds) && {
+      emptyGroupSourceIds: next.emptyGroupSourceIds ?? [],
+    }),
     ...(!equal(previous.modes, next.modes) && { modes: next.modes }),
     ...(!equal(previous.siteModeIds, next.siteModeIds) && {
       siteModeIds: next.siteModeIds,
@@ -160,7 +164,10 @@ export const fromProjectSettingsPatchState = (
   }
   let current = parseStyleManagerSettings(settings.styleManager);
   for (const edit of edits) {
+    const emptyGroupSourceIds =
+      edit.emptyGroupSourceIds ?? current.emptyGroupSourceIds;
     const next = parseStyleManagerSettings({
+      ...(emptyGroupSourceIds?.length && { emptyGroupSourceIds }),
       collections: applyEntries(current.collections, edit.collections),
       groups: applyEntries(current.groups, edit.groups),
       modes: edit.modes ?? current.modes,

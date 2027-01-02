@@ -155,9 +155,8 @@ const getRuntimeMutationContext = () => ({
   projectId: $project.get()?.id,
 });
 
-type RuntimeMutationContext = Pick<
-  BuilderRuntimeContext,
-  "allowLegacyContentModelWarnings"
+type RuntimeMutationContext = Partial<
+  Pick<BuilderRuntimeContext, "allowLegacyContentModelWarnings" | "createId">
 >;
 
 const requireSynchronousResult = <Result>(

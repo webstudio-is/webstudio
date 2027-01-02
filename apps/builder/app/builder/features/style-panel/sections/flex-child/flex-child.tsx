@@ -36,6 +36,8 @@ import { OrderControl } from "../shared/order";
 import { $selectedInstancePath } from "~/shared/nano-states";
 import { selectInstance } from "~/shared/nano-states";
 
+export const label = "Flex child";
+
 export const properties = [
   "flex-shrink",
   "flex-grow",
@@ -51,7 +53,7 @@ export const FlexChildSection = () => {
 
   return (
     <StyleSection
-      label="Flex child"
+      label={label}
       properties={properties}
       suffix={
         parentInstance && (

@@ -73,6 +73,8 @@ const ObjectPosition = () => {
   );
 };
 
+export const label = "Size";
+
 export const properties = [
   "width",
   "height",
@@ -95,7 +97,7 @@ const SectionLayout = styled(Grid, {
 
 export const Section = () => {
   return (
-    <StyleSection label="Size" properties={properties}>
+    <StyleSection label={label} properties={properties}>
       <Flex direction="column" gap="2" css={{ paddingInline: 0 }}>
         <SectionLayout columns={2}>
           <SizeProperty property="width" />

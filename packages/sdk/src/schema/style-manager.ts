@@ -44,6 +44,8 @@ export const styleManagerSettings = z
   .object({
     collections: z.array(styleManagerCollection).default([]),
     groups: z.array(styleManagerGroup).default([]),
+    // Distinguish an intentionally empty layout from a source with no saved layout.
+    emptyGroupSourceIds: z.array(z.string().min(1)).optional(),
     modes: z.array(styleManagerMode).default([]),
     siteModeIds: z.array(styleManagerModeId).default([]),
   })

@@ -33,6 +33,10 @@ import { getInstanceKey } from "~/shared/nano-states/instances";
 import { mapGroupBy } from "~/shared/shim";
 import { STYLE_MANAGER_COPY } from "./style-manager-copy";
 
+export const comparePropertyNames = new Intl.Collator(undefined, {
+  numeric: true,
+}).compare;
+
 export type TokenInstanceTarget = {
   pageId?: string;
   selector: string[];
@@ -382,9 +386,8 @@ export const resolveStyleSourceEntries = ({
     }
   }
 
-  const collator = new Intl.Collator(undefined, { numeric: true });
-  variables.sort((a, b) => collator.compare(a.property, b.property));
-  properties.sort((a, b) => collator.compare(a.property, b.property));
+  variables.sort((a, b) => comparePropertyNames(a.property, b.property));
+  properties.sort((a, b) => comparePropertyNames(a.property, b.property));
 
   return { variables, properties };
 };
@@ -447,6 +450,7 @@ export const resolveDeclarationDraft = (
 export const getDeclarationSections = ({
   entries,
   groups,
+  ungroupedOrder,
   draftGroupId,
   query,
   collapsedGroups,
@@ -454,6 +458,7 @@ export const getDeclarationSections = ({
 }: {
   entries: ReturnType<typeof resolveStyleSourceEntries>;
   groups: readonly StyleManagerGroup[];
+  ungroupedOrder?: readonly string[];
   draftGroupId?: string;
   query: string;
   collapsedGroups: ReadonlySet<string>;
@@ -465,19 +470,21 @@ export const getDeclarationSections = ({
     !searching ||
     entry.property.toLowerCase().includes(filter) ||
     toValue(entry.value).toLowerCase().includes(filter);
-  const matching = [...entries.variables, ...entries.properties].filter(
-    matches
-  );
+  const declarations = [...entries.variables, ...entries.properties];
   const ungrouped = new Map<string, ResolvedStyleManagerEntry>(
-    matching.map((entry) => [entry.property, entry])
+    declarations.map((entry) => [entry.property, entry])
   );
+  const order = new Set(ungroupedOrder);
   const sections = groups
     .map((group) => {
       const groupEntries: ResolvedStyleManagerEntry[] = [];
       for (const property of group.properties) {
+        order.delete(property);
         const entry = ungrouped.get(property);
         if (entry) {
-          groupEntries.push(entry);
+          if (matches(entry)) {
+            groupEntries.push(entry);
+          }
           ungrouped.delete(property);
         }
       }
@@ -495,7 +502,16 @@ export const getDeclarationSections = ({
         section.group.id === draftGroupId ||
         section.groupEntries.length > 0
     );
-  const ungroupedEntries = Array.from(ungrouped.values());
+  for (const name of ungrouped.keys()) {
+    order.add(name);
+  }
+  const ungroupedEntries: ResolvedStyleManagerEntry[] = [];
+  for (const name of order) {
+    const entry = ungrouped.get(name);
+    if (entry && matches(entry)) {
+      ungroupedEntries.push(entry);
+    }
+  }
   const visibleEntries = [
     ...ungroupedEntries,
     ...sections.flatMap((section) =>
@@ -504,9 +520,13 @@ export const getDeclarationSections = ({
   ];
   return {
     ungroupedEntries,
+    ungroupedNames: [...order],
     sections,
     visibleEntries,
     searching,
-    noResults: searching && matching.length === 0,
+    noResults:
+      searching &&
+      ungroupedEntries.length === 0 &&
+      !sections.some((section) => section.groupEntries.length > 0),
   };
 };

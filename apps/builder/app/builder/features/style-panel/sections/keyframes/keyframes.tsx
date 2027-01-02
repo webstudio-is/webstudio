@@ -93,7 +93,7 @@ import {
 
 export const properties = [] satisfies CssProperty[];
 
-const label = "Keyframes";
+export const label = "Keyframes";
 const keyframesPageSize = 20;
 const emptyStringSet: ReadonlySet<string> = new Set();
 

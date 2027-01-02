@@ -27,7 +27,6 @@ import {
   $authToken,
   $authTokenPermissions,
   $isDesignMode,
-  $isStyleManagerOpen,
   $purchases,
 } from "~/shared/nano-states";
 import { emitCommand } from "~/builder/shared/commands";
@@ -118,12 +117,11 @@ export const Menu = ({ defaultOpen }: { defaultOpen?: boolean } = {}) => {
           Breakpoints
         </DropdownMenuItem>
         {isDesignMode && (
-          <DropdownMenuItem
-            onSelect={() => {
-              $isStyleManagerOpen.set(true);
-            }}
-          >
+          <DropdownMenuItem onSelect={() => emitCommand("openStyleManager")}>
             Style manager
+            <DropdownMenuItemRightSlot>
+              <Kbd value={["alt", "s"]} />
+            </DropdownMenuItemRightSlot>
           </DropdownMenuItem>
         )}
         <ViewMenuItem />
