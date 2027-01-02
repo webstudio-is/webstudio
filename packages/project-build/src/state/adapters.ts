@@ -21,6 +21,7 @@ import {
   type Pages,
   type Prop,
   type Resource,
+  type StyleManagerSettings,
   type StyleDecl,
   type StyleSource,
   type StyleSourceSelection,
@@ -62,6 +63,7 @@ export type BuilderBuildDataSnapshot = Partial<{
   assetFolders: AssetFolder[];
   breakpoints: Breakpoint[];
   marketplaceProduct: MarketplaceProduct;
+  styleManager: StyleManagerSettings;
   projectSettings: ProjectSettings;
 }>;
 
@@ -80,6 +82,7 @@ export type BuilderCompactBuildDataSnapshot = Pick<
 > & {
   assets?: Asset[];
   assetFolders?: AssetFolder[];
+  styleManager?: StyleManagerSettings;
   projectSettings?: ProjectSettings;
 };
 
@@ -127,7 +130,11 @@ const setClonedBuilderStateValue = <Namespace extends BuilderNamespace>(
     state.pages = migratePages(serializePages(value as Pages));
     return;
   }
-  if (namespace === "marketplaceProduct" || namespace === "projectSettings") {
+  if (
+    namespace === "marketplaceProduct" ||
+    namespace === "styleManager" ||
+    namespace === "projectSettings"
+  ) {
     (state as Record<string, unknown>)[namespace] = structuredClone(value);
     return;
   }
@@ -238,6 +245,9 @@ export const createBuilderStateFromBuildData = (
   if (build.marketplaceProduct !== undefined) {
     snapshot.marketplaceProduct = build.marketplaceProduct;
   }
+  if (build.styleManager !== undefined) {
+    snapshot.styleManager = build.styleManager;
+  }
   if (build.projectSettings !== undefined) {
     snapshot.projectSettings = build.projectSettings;
   }
@@ -260,6 +270,7 @@ export const createBuilderStateFromCompactBuild = (
     instances: build.instances,
     assets: build.assets,
     assetFolders: build.assetFolders,
+    styleManager: build.styleManager,
     marketplaceProduct: build.marketplaceProduct,
     projectSettings:
       build.projectSettings ?? createProjectSettingsFromPages(build.pages),
@@ -277,6 +288,7 @@ export const createBuilderBuildDataSnapshotFromState = (
     }
     if (
       namespace === "pages" ||
+      namespace === "styleManager" ||
       namespace === "projectSettings" ||
       namespace === "marketplaceProduct"
     ) {
@@ -304,6 +316,7 @@ export const createBuilderStateSnapshotFromState = (
     }
     if (
       namespace === "pages" ||
+      namespace === "styleManager" ||
       namespace === "projectSettings" ||
       namespace === "marketplaceProduct"
     ) {
@@ -352,6 +365,7 @@ export const createSerializedBuilderBuildDataFromState = (
     dataSources: toMutableEntries(snapshot.dataSources),
     resources: toMutableEntries(snapshot.resources),
     marketplaceProduct: snapshot.marketplaceProduct,
+    styleManager: snapshot.styleManager,
     projectSettings: snapshot.projectSettings,
   };
 };

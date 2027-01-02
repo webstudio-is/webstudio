@@ -6,7 +6,6 @@ import {
   type StyleManagerSettings,
 } from "@webstudio-is/sdk";
 import type { BuilderPatch } from "../contracts/patch";
-import type { ProjectSettings } from "../shared/project-settings";
 
 type Entry = StyleManagerCollection | StyleManagerGroup;
 type Position = { before?: string; after?: string };
@@ -26,8 +25,10 @@ type SettingsEdit = {
 // A transient queue keeps accumulated operations in the order they were authored.
 // It exists only while applying ordinary add patches and never enters saved settings.
 export const styleManagerPatchKey = "styleManagerEdits";
-type PatchState = ProjectSettings & { [styleManagerPatchKey]?: SettingsEdit[] };
-export const toProjectSettingsPatchState = (settings: ProjectSettings) => ({
+type PatchState = StyleManagerSettings & {
+  [styleManagerPatchKey]?: SettingsEdit[];
+};
+export const toStyleManagerPatchState = (settings: StyleManagerSettings) => ({
   ...settings,
   [styleManagerPatchKey]: [] as SettingsEdit[],
 });
@@ -154,15 +155,15 @@ const applyEntries = <T extends Entry>(
   return order.map((id) => entries.get(id)!);
 };
 
-export const fromProjectSettingsPatchState = (
+export const fromStyleManagerPatchState = (
   state: PatchState,
   reverse?: BuilderPatch[]
-): ProjectSettings => {
+): StyleManagerSettings => {
   const { [styleManagerPatchKey]: edits, ...settings } = state;
   if (!edits?.length) {
     return settings;
   }
-  let current = parseStyleManagerSettings(settings.styleManager);
+  let current = parseStyleManagerSettings(settings);
   for (const edit of edits) {
     const emptyGroupSourceIds =
       edit.emptyGroupSourceIds ?? current.emptyGroupSourceIds;
@@ -187,5 +188,5 @@ export const fromProjectSettingsPatchState = (
     }
     current = next;
   }
-  return { ...settings, styleManager: current };
+  return current;
 };

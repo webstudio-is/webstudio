@@ -1,6 +1,7 @@
 import {
   getStyleDeclKey,
   type AssetFolders,
+  type StyleManagerSettings,
   type WebstudioData,
 } from "@webstudio-is/sdk";
 import { migratePages } from "@webstudio-is/project-migrations/pages";
@@ -17,6 +18,7 @@ import { nativeClient } from "~/shared/trpc/trpc-client";
 export type BuilderData = Omit<WebstudioData, "assetFolders"> & {
   assetFolders: AssetFolders;
   marketplaceProduct: undefined | MarketplaceProduct;
+  styleManager?: StyleManagerSettings;
   projectSettings: ProjectSettings;
   project: Project;
 };
@@ -92,6 +94,7 @@ export const loadBuilderData = async ({
       ),
       styles: hydrateMap(data.styles, (item) => getStyleDeclKey(item)),
       marketplaceProduct: data.marketplaceProduct,
+      styleManager: data.styleManager,
       projectSettings: data.projectSettings,
     };
   } catch (error) {

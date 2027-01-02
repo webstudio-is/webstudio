@@ -1,4 +1,5 @@
 import {
+  createEmptyStyleManagerSettings,
   ROOT_INSTANCE_ID,
   type Breakpoint,
   type Instance,
@@ -49,6 +50,7 @@ export const createStyleManagerTestState = (): BuilderState => {
       [ROOT_INSTANCE_ID, { instanceId: ROOT_INSTANCE_ID, values: [] }],
     ]),
     styles: new Map(),
+    styleManager: createEmptyStyleManagerSettings(),
     projectSettings: {
       meta: {},
       compiler: {},

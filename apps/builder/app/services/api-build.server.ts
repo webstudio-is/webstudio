@@ -155,6 +155,7 @@ export const createBuildSnapshot = ({
     add("pages", pages.pages);
     add("folders", pages.folders);
   }
+  add("styleManager", build.styleManager);
   add("projectSettings", build.projectSettings);
   add("instances", build.instances);
   add("props", build.props);

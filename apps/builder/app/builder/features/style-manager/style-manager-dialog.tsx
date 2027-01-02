@@ -92,7 +92,6 @@ import {
   $registeredComponentMetas,
   $virtualInstances,
   $styleManagerModes,
-  $styleManagerSettings,
   $stylesIndex,
   $validSelectedModeIds,
   getInstanceKey,
@@ -103,6 +102,7 @@ import {
   $instances,
   $pages,
   $styleSourceSelections,
+  $styleManager,
   $styleSources,
   $styles,
 } from "~/shared/sync/data-stores";
@@ -597,7 +597,7 @@ const DeclarationSearch = ({
 const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   const [opener] = useState(() => document.activeElement);
   const canvasTarget = useRef<string[]>();
-  const settings = useStore($styleManagerSettings);
+  const settings = useStore($styleManager);
   const modes = useStore($styleManagerModes);
   const selectedModeIds = useStore($validSelectedModeIds);
   const breakpoints = useStore($breakpoints);

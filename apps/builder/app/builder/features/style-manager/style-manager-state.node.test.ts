@@ -18,7 +18,7 @@ import {
   clearSelectedModes,
   toggleSelectedMode,
 } from "~/shared/nano-states/modes";
-import { $projectSettings } from "~/shared/sync/data-stores";
+import { $styleManager } from "~/shared/sync/data-stores";
 import {
   getSelectionState,
   getDeclarationSections,
@@ -265,15 +265,11 @@ describe("Style Manager condition cascade and source cues", () => {
   });
 
   test("toggles independent modes together while switching mutually exclusive values on the same attribute", () => {
-    $projectSettings.set({
-      meta: {},
-      compiler: {},
-      styleManager: {
-        collections: [],
-        groups: [],
-        modes,
-        siteModeIds: [],
-      },
+    $styleManager.set({
+      collections: [],
+      groups: [],
+      modes,
+      siteModeIds: [],
     });
     clearSelectedModes();
 

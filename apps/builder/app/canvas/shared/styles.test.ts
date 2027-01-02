@@ -27,7 +27,7 @@ import {
 import { $allSelectedInstanceSelectors } from "~/shared/nano-states/instance-selection";
 import {
   $breakpoints,
-  $projectSettings,
+  $styleManager,
   $instances,
   $styles,
   $styleSources,
@@ -135,17 +135,13 @@ const createStylesMap = (decls: readonly StyleDecl[]) =>
 
 describe("renderStateStyles", () => {
   test("keeps dark-only hover previews inside the dark mode boundary", () => {
-    const restore = saveStore($projectSettings);
+    const restore = saveStore($styleManager);
     try {
-      $projectSettings.set({
-        meta: {},
-        compiler: {},
-        styleManager: {
-          modes: [{ id: "dark", name: "theme", value: "dark" }],
-          collections: [],
-          groups: [],
-          siteModeIds: [],
-        },
+      $styleManager.set({
+        modes: [{ id: "dark", name: "theme", value: "dark" }],
+        collections: [],
+        groups: [],
+        siteModeIds: [],
       });
       const sheet = createTestSheet();
       renderStateStyles({

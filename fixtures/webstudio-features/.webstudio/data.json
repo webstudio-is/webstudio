@@ -1,5 +1,5 @@
 {
-  "bundleVersion": "bundle-4iqefz",
+  "bundleVersion": "bundle-10afv4a",
   "build": {
     "id": "1b66ee06-8ea5-4420-9a0e-e0d3a67aca32",
     "projectId": "cddc1d44-af37-4cb6-a430-d300cf6f932d",
@@ -6886,6 +6886,12 @@
         }
       ]
     ],
+    "styleManager": {
+      "collections": [],
+      "groups": [],
+      "modes": [],
+      "siteModeIds": []
+    },
     "projectSettings": {
       "meta": {
         "siteName": "KittyGuardedZone",

@@ -20,7 +20,7 @@ import {
   $breakpoints,
   $instances,
   $pages,
-  $projectSettings,
+  $styleManager,
   $styleSourceSelections,
   $styleSources,
   $styles,
@@ -165,22 +165,18 @@ export const Sidebar = ({
           ])
         )
       ),
-      setForStory($projectSettings, {
-        meta: {},
-        compiler: {},
-        styleManager: {
-          collections: [{ id: "brand", name: "Brand", tokenIds: ["ink"] }],
-          groups: [
-            {
-              id: "shape",
-              name: "Shape",
-              styleSourceId: ROOT_INSTANCE_ID,
-              properties: ["border-bottom-right-radius", "--corner"],
-            },
-          ],
-          modes: [],
-          siteModeIds: [],
-        },
+      setForStory($styleManager, {
+        collections: [{ id: "brand", name: "Brand", tokenIds: ["ink"] }],
+        groups: [
+          {
+            id: "shape",
+            name: "Shape",
+            styleSourceId: ROOT_INSTANCE_ID,
+            properties: ["border-bottom-right-radius", "--corner"],
+          },
+        ],
+        modes: [],
+        siteModeIds: [],
       }),
       setForStory($isStyleManagerOpen, true),
     ];

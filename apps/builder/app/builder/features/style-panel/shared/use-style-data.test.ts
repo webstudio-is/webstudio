@@ -12,7 +12,7 @@ import {
 import { createDefaultPages } from "@webstudio-is/project-build";
 import { $breakpoints, $pages } from "~/shared/sync/data-stores";
 import {
-  $projectSettings,
+  $styleManager,
   $assets,
   $dataSources,
   $instances,
@@ -187,16 +187,12 @@ describe("use-style-data", () => {
     $styleSourceSelections.set(new Map());
     $selectedStyleSources.set(new Map());
     $styles.set(new Map());
-    const previous = $projectSettings.get();
-    $projectSettings.set({
-      meta: {},
-      compiler: {},
-      styleManager: {
-        modes: [{ id: "dark", name: "theme", value: "dark" }],
-        collections: [],
-        groups: [],
-        siteModeIds: [],
-      },
+    const previous = $styleManager.get();
+    $styleManager.set({
+      modes: [{ id: "dark", name: "theme", value: "dark" }],
+      collections: [],
+      groups: [],
+      siteModeIds: [],
     });
     $selectedModeIds.set(["dark"]);
     const batch = createBatchUpdate();
@@ -206,7 +202,7 @@ describe("use-style-data", () => {
     batch.setProperty("color")({ type: "keyword", value: "white" });
     batch.publish();
     clearSelectedModes();
-    $projectSettings.set(previous);
+    $styleManager.set(previous);
     const [styleSourceId] = $styleSourceSelections.get().get("body")!.values;
     const key = {
       styleSourceId,

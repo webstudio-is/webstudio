@@ -1,8 +1,8 @@
 import { applyPatches, produce, type Patch } from "immer";
-import type { ProjectSettings } from "../shared/project-settings";
+import type { StyleManagerSettings } from "@webstudio-is/sdk";
 import {
-  fromProjectSettingsPatchState,
-  toProjectSettingsPatchState,
+  fromStyleManagerPatchState,
+  toStyleManagerPatchState,
   styleManagerPatchKey,
 } from "./style-manager-patches";
 import { enableImmerPatchPlugins } from "./immer";
@@ -193,11 +193,11 @@ export const applyBuilderNamespacePatches = <State>(
   namespace?: string
 ): State => {
   if (
-    namespace === "projectSettings" &&
+    namespace === "styleManager" &&
     patches.some((patch) => patch.path[0] === styleManagerPatchKey)
   ) {
-    const view = toProjectSettingsPatchState(state as ProjectSettings);
-    return fromProjectSettingsPatchState(
+    const view = toStyleManagerPatchState(state as StyleManagerSettings);
+    return fromStyleManagerPatchState(
       applyBuilderNamespacePatches(view, patches)
     ) as State;
   }
@@ -216,7 +216,7 @@ export const applyBuilderPatchPayloadMutable = (
   for (const change of payload) {
     const namespaceData = getNamespaceData(change.namespace);
     if (
-      change.namespace === "projectSettings" &&
+      change.namespace === "styleManager" &&
       typeof namespaceData === "object" &&
       namespaceData !== null &&
       !Object.hasOwn(namespaceData, styleManagerPatchKey) &&

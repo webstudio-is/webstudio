@@ -8,7 +8,7 @@ import {
   executeRuntimeMutation,
   getWebstudioData,
 } from "../instance-utils/data";
-import { $projectSettings } from "../sync/data-stores";
+import { $styleManager } from "../sync/data-stores";
 import { builderApi } from "../builder-api";
 import { resolveTokenConflicts } from "../resolve-token-conflicts";
 import {
@@ -70,7 +70,7 @@ const handlePasteDesignTokens = async (value: string): Promise<PasteResult> => {
           styles: data.styles,
           styleSources: data.styleSources,
           styleSourceSelections: data.styleSourceSelections,
-          projectSettings: $projectSettings.get() ?? { meta: {}, compiler: {} },
+          styleManager: $styleManager.get(),
         },
         { document: parsed, importModes: true }
       );

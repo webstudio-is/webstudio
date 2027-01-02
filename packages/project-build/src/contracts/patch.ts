@@ -90,6 +90,7 @@ const generatedRecordNamespaces = new Set<BuilderNamespace>(
     (namespace) =>
       namespace !== "pages" &&
       namespace !== "projectSettings" &&
+      namespace !== "styleManager" &&
       namespace !== "marketplaceProduct"
   )
 );

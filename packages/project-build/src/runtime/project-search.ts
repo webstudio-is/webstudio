@@ -786,7 +786,7 @@ const getAffectedPages = ({
     }
     return { pageIds: allPageIds };
   }
-  if (namespace === "projectSettings") {
+  if (namespace === "styleManager" || namespace === "projectSettings") {
     return { pageIds: allPageIds };
   }
   if (namespace === "marketplaceProduct") {

@@ -239,15 +239,15 @@ const toRuntimeGroup = ({ properties, ...group }: StyleManagerGroup) => ({
 });
 
 export const getStyleManagerSettings = (
-  state: Pick<BuilderState, "projectSettings">
+  state: Pick<BuilderState, "styleManager">
 ): StyleManagerSettings => {
-  if (state.projectSettings === undefined) {
+  if (state.styleManager === undefined) {
     return throwBuilderRuntimeError(
       "BAD_REQUEST",
-      "Project settings namespace is missing"
+      "Style Manager namespace is missing"
     );
   }
-  return parseStyleManagerSettings(state.projectSettings.styleManager);
+  return parseStyleManagerSettings(state.styleManager);
 };
 
 const createStyleManagerSettingsPatch = (
@@ -255,7 +255,7 @@ const createStyleManagerSettingsPatch = (
   next: StyleManagerSettings,
   movedGroupId?: string
 ): BuilderPatchChange => ({
-  namespace: "projectSettings",
+  namespace: "styleManager",
   patches: createStyleManagerPatches(
     previous,
     parseStyleManagerSettings(next),
@@ -392,7 +392,7 @@ export type StyleModeDeleteImpact = {
 };
 
 export const getStyleModeDeleteImpact = (
-  state: Pick<BuilderState, "projectSettings" | "styles">,
+  state: Pick<BuilderState, "styleManager" | "styles">,
   modeId: string
 ): StyleModeDeleteImpact => {
   const settings = getStyleManagerSettings(state);
@@ -442,7 +442,7 @@ export const getStyleModeDeleteImpact = (
 // ---------------------------------------------------------------------------
 
 export const getStyleManager = (
-  state: Pick<BuilderState, "projectSettings" | "styles" | "styleSources">
+  state: Pick<BuilderState, "styleManager" | "styles" | "styleSources">
 ) => {
   const settings = getStyleManagerSettings(state);
   const existingTokenIds = new Set(
@@ -489,7 +489,7 @@ export const styleCollectionCreateInput = z.object({
 });
 
 export const createStyleCollection = (
-  state: Pick<BuilderState, "projectSettings" | "styleSources">,
+  state: Pick<BuilderState, "styleManager" | "styleSources">,
   input: z.infer<typeof styleCollectionCreateInput>,
   context: BuilderRuntimeContext
 ) => {
@@ -520,7 +520,7 @@ export const createStyleCollection = (
   return createRuntimeMutation({
     payload: [createStyleManagerSettingsPatch(settings, next)],
     result: { collectionId: collection.id, collection },
-    invalidatesNamespaces: ["projectSettings"],
+    invalidatesNamespaces: ["styleManager"],
   });
 };
 
@@ -533,7 +533,7 @@ export const styleCollectionUpdateInput = z.object({
 });
 
 export const updateStyleCollection = (
-  state: Pick<BuilderState, "projectSettings" | "styleSources">,
+  state: Pick<BuilderState, "styleManager" | "styleSources">,
   input: z.infer<typeof styleCollectionUpdateInput>
 ) => {
   const settings = getStyleManagerSettings(state);
@@ -584,7 +584,7 @@ export const updateStyleCollection = (
       createStyleManagerSettingsPatch(settings, { ...settings, collections }),
     ],
     result: { collectionId: updated.id, collection: updated },
-    invalidatesNamespaces: ["projectSettings"],
+    invalidatesNamespaces: ["styleManager"],
   });
 };
 
@@ -593,7 +593,7 @@ export const styleCollectionDeleteInput = z.object({
 });
 
 export const deleteStyleCollection = (
-  state: Pick<BuilderState, "projectSettings">,
+  state: Pick<BuilderState, "styleManager">,
   input: z.infer<typeof styleCollectionDeleteInput>
 ) => {
   const settings = getStyleManagerSettings(state);
@@ -614,7 +614,7 @@ export const deleteStyleCollection = (
       createStyleManagerSettingsPatch(settings, { ...settings, collections }),
     ],
     result: { collectionId: input.collectionId },
-    invalidatesNamespaces: ["projectSettings"],
+    invalidatesNamespaces: ["styleManager"],
   });
 };
 
@@ -635,7 +635,7 @@ export const variableGroupCreateInput = z.object({
 });
 
 export const createVariableGroup = (
-  state: Pick<BuilderState, "projectSettings" | "styleSources">,
+  state: Pick<BuilderState, "styleManager" | "styleSources">,
   input: z.infer<typeof variableGroupCreateInput>,
   context: BuilderRuntimeContext
 ) => {
@@ -685,7 +685,7 @@ export const createVariableGroup = (
       }),
     ],
     result: { groupId: group.id, group: toRuntimeGroup(group) },
-    invalidatesNamespaces: ["projectSettings"],
+    invalidatesNamespaces: ["styleManager"],
   });
 };
 
@@ -699,7 +699,7 @@ export const variableGroupUpdateInput = z.object({
 });
 
 export const updateVariableGroup = (
-  state: Pick<BuilderState, "projectSettings">,
+  state: Pick<BuilderState, "styleManager">,
   input: z.infer<typeof variableGroupUpdateInput>
 ) => {
   const settings = getStyleManagerSettings(state);
@@ -783,7 +783,7 @@ export const updateVariableGroup = (
       ),
     ],
     result: { groupId: updatedGroup.id, group: toRuntimeGroup(updatedGroup) },
-    invalidatesNamespaces: ["projectSettings"],
+    invalidatesNamespaces: ["styleManager"],
   });
 };
 
@@ -792,7 +792,7 @@ export const variableGroupDeleteInput = z.object({
 });
 
 export const deleteVariableGroup = (
-  state: Pick<BuilderState, "projectSettings">,
+  state: Pick<BuilderState, "styleManager">,
   input: z.infer<typeof variableGroupDeleteInput>
 ) => {
   const settings = getStyleManagerSettings(state);
@@ -820,7 +820,7 @@ export const deleteVariableGroup = (
       }),
     ],
     result: { groupId: input.groupId },
-    invalidatesNamespaces: ["projectSettings"],
+    invalidatesNamespaces: ["styleManager"],
   });
 };
 
@@ -835,7 +835,7 @@ export const styleModeCreateInput = z.object({
 });
 
 export const createStyleMode = (
-  state: Pick<BuilderState, "projectSettings">,
+  state: Pick<BuilderState, "styleManager">,
   input: z.infer<typeof styleModeCreateInput>,
   context: BuilderRuntimeContext
 ) => {
@@ -883,7 +883,7 @@ export const createStyleMode = (
       createStyleManagerSettingsPatch(settings, { ...settings, modes }),
     ],
     result: { modeId: mode.id, mode, attribute },
-    invalidatesNamespaces: ["projectSettings"],
+    invalidatesNamespaces: ["styleManager"],
   });
 };
 
@@ -959,7 +959,7 @@ const collectUnrewrittenModeReferences = ({
 export const updateStyleMode = (
   state: Pick<
     BuilderState,
-    "projectSettings" | "props" | "dataSources" | "styles"
+    "styleManager" | "projectSettings" | "props" | "dataSources" | "styles"
   >,
   input: z.infer<typeof styleModeUpdateInput>
 ) => {
@@ -1091,9 +1091,7 @@ export const updateStyleMode = (
       unrewrittenReferences,
     },
     invalidatesNamespaces:
-      propPatches.length > 0
-        ? ["projectSettings", "props"]
-        : ["projectSettings"],
+      propPatches.length > 0 ? ["styleManager", "props"] : ["styleManager"],
   });
 };
 
@@ -1108,7 +1106,7 @@ export const styleModeDeleteInput = z.object({
 });
 
 export const deleteStyleMode = (
-  state: Pick<BuilderState, "projectSettings" | "styles" | "props">,
+  state: Pick<BuilderState, "styleManager" | "styles" | "props">,
   input: z.infer<typeof styleModeDeleteInput>
 ) => {
   const settings = getStyleManagerSettings(state);
@@ -1168,7 +1166,7 @@ export const siteModesSetInput = z.object({
 });
 
 export const setSiteModes = (
-  state: Pick<BuilderState, "projectSettings">,
+  state: Pick<BuilderState, "styleManager">,
   input: z.infer<typeof siteModesSetInput>
 ) => {
   const settings = getStyleManagerSettings(state);
@@ -1185,7 +1183,7 @@ export const setSiteModes = (
       }),
     ],
     result: { siteModeIds: nextSiteModeIds },
-    invalidatesNamespaces: ["projectSettings"],
+    invalidatesNamespaces: ["styleManager"],
   });
 };
 
@@ -1235,7 +1233,7 @@ export const setStyleManagerDeclaration = (
     | "styles"
     | "styleSources"
     | "styleSourceSelections"
-    | "projectSettings"
+    | "styleManager"
   >,
   input: z.infer<typeof styleManagerSetDeclarationInput>,
   context: BuilderRuntimeContext
@@ -1418,7 +1416,7 @@ export const deleteStyleManagerDeclarations = (
     | "styles"
     | "styleSources"
     | "styleSourceSelections"
-    | "projectSettings"
+    | "styleManager"
   >,
   input: z.infer<typeof styleManagerDeleteDeclarationsInput>
 ) => {
@@ -1517,7 +1515,7 @@ export const deleteStyleManagerDeclarations = (
     payload,
     result: { styleKeys: removedKeys },
     invalidatesNamespaces: groupsChanged
-      ? ["styles", "projectSettings"]
+      ? ["styles", "styleManager"]
       : ["styles"],
   });
 };
@@ -1538,7 +1536,7 @@ export const setCssVariableType = (
     | "styles"
     | "styleSources"
     | "styleSourceSelections"
-    | "projectSettings"
+    | "styleManager"
   >,
   input: z.infer<typeof cssVariableTypeSetInput>
 ) => {
@@ -1596,7 +1594,7 @@ export const setCssVariableType = (
 export const syncStyleManagerMembership = <
   Result extends Record<string, unknown>,
 >(
-  state: Pick<BuilderState, "projectSettings">,
+  state: Pick<BuilderState, "styleManager">,
   mutation: BuilderRuntimeMutation<Result>,
   {
     deletedTokenIds = [],
@@ -1608,7 +1606,7 @@ export const syncStyleManagerMembership = <
     renamedVariable?: { oldName: string; newName: string };
   }
 ) => {
-  if (state.projectSettings?.styleManager === undefined || mutation.noop) {
+  if (state.styleManager === undefined || mutation.noop) {
     return mutation;
   }
   const current = getStyleManagerSettings(state);
@@ -1673,9 +1671,6 @@ export const syncStyleManagerMembership = <
       }),
     ],
     result: mutation.result,
-    invalidatesNamespaces: [
-      ...mutation.invalidatesNamespaces,
-      "projectSettings",
-    ],
+    invalidatesNamespaces: [...mutation.invalidatesNamespaces, "styleManager"],
   });
 };

@@ -169,6 +169,7 @@ describe("builder patch contracts", () => {
     const generatedRecordNamespaceChanges = builderNamespaces.flatMap(
       (namespace) =>
         namespace === "pages" ||
+        namespace === "styleManager" ||
         namespace === "projectSettings" ||
         namespace === "marketplaceProduct"
           ? []
@@ -370,6 +371,7 @@ describe("builder patch contracts", () => {
     const generatedRecordNamespaceChanges = builderNamespaces.flatMap(
       (namespace) =>
         namespace === "pages" ||
+        namespace === "styleManager" ||
         namespace === "projectSettings" ||
         namespace === "marketplaceProduct"
           ? []

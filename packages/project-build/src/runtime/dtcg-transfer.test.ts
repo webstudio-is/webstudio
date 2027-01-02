@@ -105,7 +105,7 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
         input: { document, importModes: false, contexts: { theme: "dark" } },
       })
     ).state;
-    expect.soft(next.projectSettings?.styleManager?.modes ?? []).toEqual([]);
+    expect.soft(next.styleManager?.modes ?? []).toEqual([]);
     const token = Array.from(next.styleSources!.values()).find(
       (source) => source.type === "token" && source.name === "test"
     );
@@ -425,7 +425,7 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
             styleSourceId: nextRootId,
             breakpointId: "base",
             property: "--brand",
-            modes: [nextState.projectSettings!.styleManager!.modes[0].id],
+            modes: [nextState.styleManager!.modes[0].id],
           })
         )
       )
@@ -453,9 +453,10 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
     );
     expect(toValue(fluidDecl!.value)).toBe("calc(1rem + 4px)");
 
-    expect(
-      nextState.projectSettings?.styleManager?.collections.map((c) => c.name)
-    ).toEqual(["Actions", "Core"]);
+    expect(nextState.styleManager?.collections.map((c) => c.name)).toEqual([
+      "Actions",
+      "Core",
+    ]);
     const button = Array.from(nextState.styleSources!.values()).find(
       (source) => source.type === "token" && source.name === "button"
     );
@@ -468,7 +469,7 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
       ["paddingTop", "4px"],
       ["--gap", "4px"],
     ]);
-    expect(nextState.projectSettings?.styleManager?.groups).toMatchObject([
+    expect(nextState.styleManager?.groups).toMatchObject([
       {
         name: "Palette",
         styleSourceId: ROOT_INSTANCE_ID,
@@ -481,9 +482,7 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
       },
     ]);
     expect(
-      nextState.projectSettings?.styleManager?.modes.map(
-        (m) => `${m.name}=${m.value}`
-      )
+      nextState.styleManager?.modes.map((m) => `${m.name}=${m.value}`)
     ).toEqual(["theme=dark", "density=compact"]);
   });
 
@@ -671,9 +670,7 @@ describe("DTCG 2025.10 import/export with Webstudio extensions", () => {
     );
     expect(toValue(accent!.value)).toBe("var(--brand-1)");
     expect(
-      renamed.state.projectSettings?.styleManager?.groups.map(
-        (group) => group.properties
-      )
+      renamed.state.styleManager?.groups.map((group) => group.properties)
     ).toEqual([["--brand-1"], ["--brand"]]);
   });
 });

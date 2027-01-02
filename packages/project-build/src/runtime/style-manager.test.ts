@@ -81,7 +81,7 @@ describe("styleManager runtime operations and MCP parity", () => {
     async (source) => {
       const context = createTestContext();
       const state = createStyleManagerTestState();
-      state.projectSettings!.styleManager = {
+      state.styleManager = {
         modes: [{ id: "dark", name: "theme", value: "dark" }],
         collections: [],
         groups: [],
@@ -230,7 +230,7 @@ describe("styleManager runtime operations and MCP parity", () => {
     state = deleted.state;
     expect(state.styleSources?.has("token-btn")).toBe(true);
     expect(state.styleSources?.has("token-card")).toBe(true);
-    expect(state.projectSettings?.styleManager?.collections).toHaveLength(1);
+    expect(state.styleManager?.collections).toHaveLength(1);
   });
 
   test("moves CSS properties and variables together between groups", async () => {
@@ -273,7 +273,7 @@ describe("styleManager runtime operations and MCP parity", () => {
     );
     state = grp2.state;
 
-    const groups = state.projectSettings?.styleManager?.groups ?? [];
+    const groups = state.styleManager?.groups ?? [];
     expect(
       groups.find((g) => g.id === grp1.result.groupId)?.properties
     ).toEqual(["--bg"]);
@@ -292,29 +292,26 @@ describe("styleManager runtime operations and MCP parity", () => {
       })
     );
     state = removed.state;
-    expect(state.projectSettings?.styleManager?.groups).toHaveLength(1);
+    expect(state.styleManager?.groups).toHaveLength(1);
   });
 
   test("keeps groups and collections in sync with ordinary Builder operations", async () => {
     const context = createTestContext();
     let state = createStyleManagerTestState();
-    state.projectSettings = {
-      ...state.projectSettings!,
-      styleManager: {
-        collections: [
-          { id: "c", name: "Cards", tokenIds: ["token-card", "token-btn"] },
-        ],
-        groups: [
-          {
-            id: "g",
-            name: "Card",
-            styleSourceId: "token-card",
-            properties: ["--size", "height"],
-          },
-        ],
-        modes: [],
-        siteModeIds: [],
-      },
+    state.styleManager = {
+      collections: [
+        { id: "c", name: "Cards", tokenIds: ["token-card", "token-btn"] },
+      ],
+      groups: [
+        {
+          id: "g",
+          name: "Card",
+          styleSourceId: "token-card",
+          properties: ["--size", "height"],
+        },
+      ],
+      modes: [],
+      siteModeIds: [],
     };
     state = applyMutation(
       state,
@@ -339,7 +336,7 @@ describe("styleManager runtime operations and MCP parity", () => {
       })
     ).state;
     expect
-      .soft(state.projectSettings?.styleManager?.groups[0].properties)
+      .soft(state.styleManager?.groups[0].properties)
       .toEqual(["--card-size", "height"]);
     state = applyMutation(
       state,
@@ -350,9 +347,7 @@ describe("styleManager runtime operations and MCP parity", () => {
         input: { names: ["--card-size"], force: true },
       })
     ).state;
-    expect
-      .soft(state.projectSettings?.styleManager?.groups[0].properties)
-      .toEqual(["height"]);
+    expect.soft(state.styleManager?.groups[0].properties).toEqual(["height"]);
     state = applyMutation(
       state,
       await executeBuilderRuntimeOperation({
@@ -362,10 +357,8 @@ describe("styleManager runtime operations and MCP parity", () => {
         input: { styleSourceIds: ["token-card"] },
       })
     ).state;
-    expect.soft(state.projectSettings?.styleManager?.groups).toEqual([]);
-    expect(
-      state.projectSettings?.styleManager?.collections[0].tokenIds
-    ).toEqual(["token-btn"]);
+    expect.soft(state.styleManager?.groups).toEqual([]);
+    expect(state.styleManager?.collections[0].tokenIds).toEqual(["token-btn"]);
   });
 
   test("creates, renames, reorders, and guardedly deletes modes with combined declarations", async () => {
@@ -509,9 +502,7 @@ describe("styleManager runtime operations and MCP parity", () => {
     expect(deleted.result.singleDeclarationCount).toBe(1);
     expect(deleted.result.combinedDeclarationCount).toBe(1);
     expect(state.styleSources?.has("token-locked")).toBe(true);
-    expect(state.projectSettings?.styleManager?.siteModeIds).toEqual([
-      compact.result.modeId,
-    ]);
+    expect(state.styleManager?.siteModeIds).toEqual([compact.result.modeId]);
     expect(
       state.styles?.has(
         getStyleDeclKey({

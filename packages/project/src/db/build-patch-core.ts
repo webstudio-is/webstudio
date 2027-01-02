@@ -33,6 +33,8 @@ import {
   type StyleSource,
   type Styles,
   type StyleDecl,
+  type StyleManagerSettings,
+  parseStyleManagerSettings,
   getHomePage,
 } from "@webstudio-is/sdk";
 import {
@@ -69,6 +71,7 @@ import type { Database } from "@webstudio-is/postgrest/index.server";
 
 export const buildPatchNamespaceColumns = {
   pages: ["pages", "instances", "props"],
+  styleManager: ["styleManager"],
   projectSettings: ["projectSettings"],
   breakpoints: ["breakpoints"],
   instances: ["pages", "instances", "props"],
@@ -226,6 +229,7 @@ export const createBuildPatchUpdate = async ({
     styleSourceSelections?: StyleSourceSelections;
     styles?: Styles;
     marketplaceProduct?: MarketplaceProduct;
+    styleManager?: StyleManagerSettings;
     projectSettings?: ProjectSettings;
   } = {};
 
@@ -309,6 +313,18 @@ export const createBuildPatchUpdate = async ({
         if (currentSocialImageAssetId !== newSocialImageAssetId) {
           previewImageAssetId = newSocialImageAssetId || null;
         }
+        continue;
+      }
+
+      if (namespace === "styleManager") {
+        const current =
+          buildData.styleManager ??
+          parseStyleManagerSettings(parseConfig<unknown>(build.styleManager));
+        buildData.styleManager = applyBuildNamespacePatches(
+          namespace,
+          current,
+          patches
+        );
         continue;
       }
 
@@ -694,6 +710,12 @@ export const createBuildPatchUpdate = async ({
         : serializeConfig<MarketplaceProduct>(
             marketplaceProduct.parse(buildData.marketplaceProduct)
           );
+  }
+
+  if (buildData.styleManager) {
+    update.styleManager = serializeConfig(
+      parseStyleManagerSettings(buildData.styleManager)
+    );
   }
 
   if (buildData.projectSettings) {

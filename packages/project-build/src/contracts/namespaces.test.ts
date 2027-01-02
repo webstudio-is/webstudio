@@ -31,6 +31,7 @@ test("defines the shared builder namespace catalog", () => {
     "assets",
     "assetFolders",
     "breakpoints",
+    "styleManager",
     "projectSettings",
     "marketplaceProduct",
   ]);

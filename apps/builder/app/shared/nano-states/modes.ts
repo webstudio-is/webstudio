@@ -2,27 +2,19 @@ import { atom, computed } from "nanostores";
 import {
   canonicalizeModeIds,
   deriveModeAttributeName,
-  parseStyleManagerSettings,
   type StyleManagerMode,
-  type StyleManagerSettings,
 } from "@webstudio-is/sdk";
-import { $projectSettings } from "../sync/data-stores";
-
-export const $styleManagerSettings = computed(
-  $projectSettings,
-  (projectSettings): StyleManagerSettings =>
-    parseStyleManagerSettings(projectSettings?.styleManager)
-);
+import { $styleManager } from "../sync/data-stores";
 
 export const $styleManagerModes = computed(
-  $styleManagerSettings,
+  $styleManager,
   (settings): StyleManagerMode[] => settings.modes
 );
 
 /**
  * Client-side editing context for active global modes (shared across Topbar,
  * Canvas preview, Style Panel, and Style Manager). Changing this does NOT
- * mutate persisted `projectSettings.styleManager.siteModeIds`.
+ * mutate persisted `styleManager.siteModeIds`.
  */
 export const $selectedModeIds = atom<string[]>([]);
 

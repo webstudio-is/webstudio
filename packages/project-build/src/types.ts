@@ -9,6 +9,7 @@ import type {
   StyleDecl,
   StyleDeclKey,
   StyleSource,
+  StyleManagerSettings,
   StyleSourceSelection,
 } from "@webstudio-is/sdk";
 import type { MarketplaceProduct } from "./shared/marketplace";
@@ -31,6 +32,7 @@ export type Build = {
   resources: [Resource["id"], Resource][];
   deployment?: Deployment | undefined;
   marketplaceProduct?: MarketplaceProduct;
+  styleManager?: StyleManagerSettings;
   projectSettings: ProjectSettings;
 };
 
@@ -51,5 +53,6 @@ export type CompactBuild = {
   instances: Instance[];
   deployment?: Deployment;
   marketplaceProduct?: MarketplaceProduct;
+  styleManager?: StyleManagerSettings;
   projectSettings: ProjectSettings;
 };

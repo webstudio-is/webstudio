@@ -1,3 +1,4 @@
+import { createEmptyStyleManagerSettings } from "@webstudio-is/sdk";
 import { createRoot } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { page, userEvent } from "@vitest/browser/context";
@@ -25,7 +26,7 @@ import {
   $breakpoints,
   $instances,
   $pages,
-  $projectSettings,
+  $styleManager,
   $props,
   $styles,
   $styleSourceSelections,
@@ -73,7 +74,7 @@ beforeEach(async () => {
   const sources = $styleSources.get();
   const selections = $styleSourceSelections.get();
   const styles = $styles.get();
-  const settings = $projectSettings.get();
+  const settings = $styleManager.get();
   const props = $props.get();
   const pages = $pages.get();
   const instances = $instances.get();
@@ -130,7 +131,7 @@ beforeEach(async () => {
     $instances.set(instances);
     $selectedPageId.set(pageId);
     selectInstances(selected);
-    $projectSettings.set(settings);
+    $styleManager.set(settings);
     $props.set(props);
     $styleSources.set(sources);
     $styleSourceSelections.set(selections);
@@ -189,15 +190,11 @@ const openSharedLocalStyles = (expand = true) => {
   selections.set("orphan", { instanceId: "orphan", values: ["orphan"] });
   act(() => {
     $isStyleManagerOpen.set(false);
-    $projectSettings.set({
-      meta: {},
-      compiler: {},
-      styleManager: {
-        collections: [],
-        groups: [],
-        modes: [],
-        siteModeIds: [],
-      },
+    $styleManager.set({
+      collections: [],
+      groups: [],
+      modes: [],
+      siteModeIds: [],
     });
     $pages.set(pages);
     $instances.set(
@@ -580,14 +577,11 @@ test("the Local styles header expands or collapses every page only with Option",
 
 test("Global root is the first section and selects root declarations from the keyboard", async () => {
   openSharedLocalStyles(false);
-  const settings = $projectSettings.get()!;
+  const settings = $styleManager.get();
   act(() =>
-    $projectSettings.set({
+    $styleManager.set({
       ...settings,
-      styleManager: {
-        ...settings.styleManager!,
-        collections: [{ id: "brand", name: "Brand", tokenIds: ["a"] }],
-      },
+      collections: [{ id: "brand", name: "Brand", tokenIds: ["a"] }],
     })
   );
   const sidebar = page.getByRole("complementary");
@@ -766,9 +760,7 @@ test("a local group belongs to its declaration source and survives unrelated res
   );
   await act(async () => userEvent.keyboard("{Enter}"));
   const spacing = () =>
-    $projectSettings
-      .get()
-      ?.styleManager?.groups.find((group) => group.name === "Spacing");
+    $styleManager.get().groups.find((group) => group.name === "Spacing");
   expect.soft(spacing()?.styleSourceId).toBe("earlier");
   act(() => checkbox("--space").click());
   await act(async () =>
@@ -785,7 +777,7 @@ test("a local group belongs to its declaration source and survives unrelated res
 
 test("local groups only accept moves and new declarations on their source", async () => {
   openSharedLocalStyles();
-  const settings = $projectSettings.get()!;
+  const settings = $styleManager.get();
   const groups = [
     {
       id: "spacing",
@@ -795,12 +787,7 @@ test("local groups only accept moves and new declarations on their source", asyn
     },
     { id: "layout", name: "Layout", styleSourceId: "later", properties: [] },
   ];
-  act(() =>
-    $projectSettings.set({
-      ...settings,
-      styleManager: { ...settings.styleManager!, groups },
-    })
-  );
+  act(() => $styleManager.set({ ...settings, groups }));
   const grip = checkbox("--gap-0").parentElement!.querySelector<HTMLElement>(
     "[data-declaration-handle]"
   )!;
@@ -809,7 +796,7 @@ test("local groups only accept moves and new declarations on their source", asyn
   await act(async () =>
     userEvent.dragAndDrop(grip, button("Layout").element())
   );
-  expect($projectSettings.get()?.styleManager?.groups).toEqual(groups);
+  expect($styleManager.get().groups).toEqual(groups);
   act(() => checkbox("--gap-0").click());
   act(() => checkbox("--space").click());
   expect((button("Group").element() as HTMLButtonElement).disabled).toBe(true);
@@ -838,7 +825,7 @@ test("local groups only accept moves and new declarations on their source", asyn
     )
   );
   await act(async () => userEvent.keyboard("{Enter}"));
-  expect($projectSettings.get()?.styleManager?.groups[0].properties).toEqual([
+  expect($styleManager.get().groups[0].properties).toEqual([
     "--gap-0",
     "display",
   ]);
@@ -907,7 +894,7 @@ test("local variable previews use the shared occurrence's attached token and anc
 
 test("local references preview the winning section mode while editing the base value", () => {
   const { styles } = openSharedLocalStyles();
-  const settings = $projectSettings.get()!;
+  const settings = $styleManager.get();
   const accent: StyleDecl = {
     styleSourceId: "later",
     breakpointId: "base",
@@ -937,12 +924,9 @@ test("local references preview the winning section mode while editing the base v
     next.set(getStyleDeclKey(decl), decl);
   }
   act(() => {
-    $projectSettings.set({
+    $styleManager.set({
       ...settings,
-      styleManager: {
-        ...settings.styleManager!,
-        modes: [{ id: "dark", name: "Theme", value: "dark" }],
-      },
+      modes: [{ id: "dark", name: "Theme", value: "dark" }],
     });
     $props.set(
       new Map($props.get()).set("theme", {
@@ -1244,15 +1228,11 @@ test("selection skips unchanged CSS editors while conditions and value edits upd
     value: { type: "unit", unit: "px", value: 33 },
   };
   act(() => {
-    $projectSettings.set({
-      meta: {},
-      compiler: {},
-      styleManager: {
-        collections: [],
-        groups: [],
-        modes: [{ id: "compact", name: "density", value: "compact" }],
-        siteModeIds: [],
-      },
+    $styleManager.set({
+      collections: [],
+      groups: [],
+      modes: [{ id: "compact", name: "density", value: "compact" }],
+      siteModeIds: [],
     });
     $styles.set(
       new Map(
@@ -1584,15 +1564,11 @@ test("opening a long sidebar and selecting a token in a collection preserves the
     }
     sources.set("last", { id: "last", name: "Zebra", type: "token" });
     $styleSources.set(sources);
-    $projectSettings.set({
-      meta: {},
-      compiler: {},
-      styleManager: {
-        collections: [{ id: "cards", name: "Cards", tokenIds: ["last"] }],
-        groups: [],
-        modes: [],
-        siteModeIds: [],
-      },
+    $styleManager.set({
+      collections: [{ id: "cards", name: "Cards", tokenIds: ["last"] }],
+      groups: [],
+      modes: [],
+      siteModeIds: [],
     });
   });
   act(() => $isStyleManagerOpen.set(true));
@@ -1648,18 +1624,14 @@ test("collapsing or searching tokens hides the selected row while preserving its
 test("sidebar search preserves collection and instance paths and restores collapsed branches", async () => {
   openSharedLocalStyles();
   act(() =>
-    $projectSettings.set({
-      meta: {},
-      compiler: {},
-      styleManager: {
-        modes: [],
-        siteModeIds: [],
-        groups: [],
-        collections: [
-          { id: "cards", name: "Cards", tokenIds: ["b"] },
-          { id: "empty", name: "Empty cards", tokenIds: [] },
-        ],
-      },
+    $styleManager.set({
+      modes: [],
+      siteModeIds: [],
+      groups: [],
+      collections: [
+        { id: "cards", name: "Cards", tokenIds: ["b"] },
+        { id: "empty", name: "Empty cards", tokenIds: [] },
+      ],
     })
   );
   const sidebar = page.getByRole("complementary");
@@ -1734,15 +1706,11 @@ test("sidebar search preserves collection and instance paths and restores collap
 
 const setBrandCollection = () =>
   act(() =>
-    $projectSettings.set({
-      meta: {},
-      compiler: {},
-      styleManager: {
-        collections: [{ id: "brand", name: "Brand", tokenIds: ["a"] }],
-        groups: [],
-        modes: [],
-        siteModeIds: [],
-      },
+    $styleManager.set({
+      collections: [{ id: "brand", name: "Brand", tokenIds: ["a"] }],
+      groups: [],
+      modes: [],
+      siteModeIds: [],
     })
   );
 
@@ -1758,21 +1726,22 @@ test("duplicate collections share tokens and have independent names and membersh
     const duplicate = page.getByRole("menuitem", { name: "Duplicate" });
     expect(duplicate.elements()).toHaveLength(1);
     await act(async () => duplicate.click());
-    const copy = $projectSettings.get()?.styleManager?.collections.at(-1);
+    const copy = $styleManager.get().collections.at(-1);
     expect(copy).toMatchObject({ name, tokenIds: ["a"] });
     expect(copy?.id).not.toBe("brand");
   }
   expect($styleSources.get()).toBe(sources);
   act(() => serverSyncStore.undo());
-  expect(
-    $projectSettings.get()?.styleManager?.collections.map(({ name }) => name)
-  ).toEqual(["Brand", "Brand 2"]);
+  expect($styleManager.get().collections.map(({ name }) => name)).toEqual([
+    "Brand",
+    "Brand 2",
+  ]);
 });
 
 test("collection actions precede add and rename or delete only the collection", async () => {
   setBrandCollection();
   const sidebar = page.getByRole("complementary");
-  const collection = () => $projectSettings.get()?.styleManager?.collections;
+  const collection = () => $styleManager.get().collections;
   const openMenu = async (label: string) => {
     const menu = sidebar.getByRole("button", {
       name: `More actions ${label}`,
@@ -1881,9 +1850,10 @@ test("named collections use the Tokens header and create tokens in that collecti
     (token) => token.type === "token" && token.name === "Brand color"
   );
   expect(created).toBeDefined();
-  expect($projectSettings.get()?.styleManager?.collections[0].tokenIds).toEqual(
-    ["a", created!.id]
-  );
+  expect($styleManager.get().collections[0].tokenIds).toEqual([
+    "a",
+    created!.id,
+  ]);
   expect(
     sidebar
       .getByRole("list", { name: "Tokens", exact: true })
@@ -1892,9 +1862,7 @@ test("named collections use the Tokens header and create tokens in that collecti
   ).toHaveLength(1);
   act(() => serverSyncStore.undo());
   expect($styleSources.get().has(created!.id)).toBe(false);
-  expect($projectSettings.get()?.styleManager?.collections[0].tokenIds).toEqual(
-    ["a"]
-  );
+  expect($styleManager.get().collections[0].tokenIds).toEqual(["a"]);
 });
 test("the Tokens header creates a token even when collapsed", async () => {
   const sidebar = page.getByRole("complementary");
@@ -1920,9 +1888,7 @@ test("the Tokens header creates a token even when collapsed", async () => {
       .element()
       .getAttribute("aria-selected")
   ).toBe("true");
-  expect($projectSettings.get()?.styleManager?.collections ?? []).toHaveLength(
-    0
-  );
+  expect($styleManager.get().collections ?? []).toHaveLength(0);
 });
 
 test("new token commits on blur and discards empty or cancelled names", async () => {
@@ -1972,15 +1938,11 @@ const setConditions = (theme = "Theme") => {
           maxWidth: 767,
         })
     );
-    $projectSettings.set({
-      meta: {},
-      compiler: {},
-      styleManager: {
-        collections: [],
-        groups: [],
-        modes: [{ id: "dark", name: theme, value: "dark" }],
-        siteModeIds: [],
-      },
+    $styleManager.set({
+      collections: [],
+      groups: [],
+      modes: [{ id: "dark", name: theme, value: "dark" }],
+      siteModeIds: [],
     });
     $selectedModeIds.set(["dark"]);
   });
@@ -2021,7 +1983,7 @@ test.each(["light", "dark"])(
 );
 
 test("the header menu opens and focuses the new collection field", async () => {
-  act(() => $projectSettings.set({ meta: {}, compiler: {} }));
+  act(() => $styleManager.set(createEmptyStyleManagerSettings()));
   await act(async () =>
     page.getByRole("button", { name: "More actions", exact: true }).click()
   );
@@ -2034,9 +1996,7 @@ test("the header menu opens and focuses the new collection field", async () => {
     .toBe(true);
   await act(async () => field.fill("Brand"));
   await act(async () => userEvent.keyboard("{Enter}"));
-  expect($projectSettings.get()?.styleManager?.collections[0]?.name).toBe(
-    "Brand"
-  );
+  expect($styleManager.get().collections[0]?.name).toBe("Brand");
 });
 
 test("the breakpoint buttons are centered together and the ellipsis is centered in its button", () => {
@@ -2270,9 +2230,10 @@ test("the breakpoint menu separates viewport widths, custom conditions and indep
   await act(async () => page.getByLabelText("New mode name").fill("Density"));
   await act(async () => page.getByLabelText("New mode value").fill("Compact"));
   await act(async () => userEvent.keyboard("{Enter}"));
-  expect(
-    $projectSettings.get()?.styleManager?.modes.map((mode) => mode.name)
-  ).toEqual(["Theme", "Density"]);
+  expect($styleManager.get().modes.map((mode) => mode.name)).toEqual([
+    "Theme",
+    "Density",
+  ]);
   await act(async () => userEvent.keyboard("{Escape}"));
   expect($isStyleManagerOpen.get()).toBe(true);
 });
@@ -2637,15 +2598,11 @@ test("collapsing a custom group drops its selection, and search reveals its matc
 
 test("tree keyboard navigation moves from collections through tokens", async () => {
   act(() => {
-    $projectSettings.set({
-      meta: {},
-      compiler: {},
-      styleManager: {
-        collections: [{ id: "one", name: "Cards", tokenIds: ["a"] }],
-        groups: [],
-        modes: [],
-        siteModeIds: [],
-      },
+    $styleManager.set({
+      collections: [{ id: "one", name: "Cards", tokenIds: ["a"] }],
+      groups: [],
+      modes: [],
+      siteModeIds: [],
     });
   });
   const collection = page
@@ -2794,15 +2751,11 @@ test("the sidebar locks, unlocks and clears checked tokens in one undo step per 
 
 test("collapsed collections exclude hidden tokens from bulk deletion", async () => {
   act(() => {
-    $projectSettings.set({
-      meta: {},
-      compiler: {},
-      styleManager: {
-        collections: [{ id: "one", name: "Cards", tokenIds: ["a"] }],
-        groups: [],
-        modes: [],
-        siteModeIds: [],
-      },
+    $styleManager.set({
+      collections: [{ id: "one", name: "Cards", tokenIds: ["a"] }],
+      groups: [],
+      modes: [],
+      siteModeIds: [],
     });
   });
   await act(async () =>
@@ -2838,7 +2791,7 @@ test("default groups use panel order, keep other conditions and undo as one edit
     styles.set(getStyleDeclKey(declaration), declaration);
   }
   act(() => {
-    $projectSettings.set({ meta: {}, compiler: {} });
+    $styleManager.set(createEmptyStyleManagerSettings());
     $styles.set(styles);
   });
   const groups = () =>
@@ -2864,7 +2817,7 @@ test("default groups use panel order, keep other conditions and undo as one edit
     page.getByRole("textbox", { name: "Rename" }).fill("Dimensions")
   );
   await act(async () => userEvent.keyboard("{Enter}"));
-  const saved = () => $projectSettings.get()?.styleManager?.groups ?? [];
+  const saved = () => $styleManager.get().groups ?? [];
   expect(
     saved().find((group) => group.name === "Dimensions")?.properties
   ).toEqual(["height", "width"]);
@@ -2874,8 +2827,8 @@ test("default groups use panel order, keep other conditions and undo as one edit
 });
 
 test("default groups follow the panel and stay editable after reopening", async () => {
-  act(() => $projectSettings.set({ meta: {}, compiler: {} }));
-  const initial = $projectSettings.get();
+  act(() => $styleManager.set(createEmptyStyleManagerSettings()));
+  const initial = $styleManager.get();
   const names = () =>
     Array.from(
       document.querySelectorAll("[data-group-id]"),
@@ -2886,7 +2839,7 @@ test("default groups follow the panel and stay editable after reopening", async 
     act(() => $isStyleManagerOpen.set(true));
   };
   expect(names()).toEqual(["Variables", "Layout"]);
-  expect($projectSettings.get()).toBe(initial);
+  expect($styleManager.get()).toBe(initial);
   const group = (name: string) =>
     page.getByRole("group", { name, exact: true });
   expect(group("Layout").element().contains(checkbox("display"))).toBe(true);
@@ -2920,28 +2873,24 @@ test("default groups follow the panel and stay editable after reopening", async 
 
 const setDeclarationGroups = () =>
   act(() => {
-    $projectSettings.set({
-      meta: {},
-      compiler: {},
-      styleManager: {
-        collections: [],
-        groups: [
-          {
-            id: "brand",
-            name: "Brand",
-            styleSourceId: ROOT_INSTANCE_ID,
-            properties: ["--accent"],
-          },
-          {
-            id: "layout",
-            name: "Layout",
-            styleSourceId: ROOT_INSTANCE_ID,
-            properties: [],
-          },
-        ],
-        modes: [],
-        siteModeIds: [],
-      },
+    $styleManager.set({
+      collections: [],
+      groups: [
+        {
+          id: "brand",
+          name: "Brand",
+          styleSourceId: ROOT_INSTANCE_ID,
+          properties: ["--accent"],
+        },
+        {
+          id: "layout",
+          name: "Layout",
+          styleSourceId: ROOT_INSTANCE_ID,
+          properties: [],
+        },
+      ],
+      modes: [],
+      siteModeIds: [],
     });
   });
 
@@ -2992,7 +2941,7 @@ test.each(["Enter", "blur"])(
 test.each(["group", "collection"] as const)(
   "a new %s uses one full-width name field, cancels and saves on blur",
   async (kind) => {
-    act(() => $projectSettings.set({ meta: {}, compiler: {} }));
+    act(() => $styleManager.set(createEmptyStyleManagerSettings()));
     const field = page.getByRole("textbox", { name: `New ${kind}` });
     const open = async () => {
       if (kind === "group") {
@@ -3012,7 +2961,7 @@ test.each(["group", "collection"] as const)(
         .toBe(true);
       expect((field.element() as HTMLInputElement).value).toBe("");
     };
-    const settings = $projectSettings.get();
+    const settings = $styleManager.get();
     for (const [value, key] of [
       ["Draft", "{Escape}"],
       ["  ", "{Enter}"],
@@ -3022,7 +2971,7 @@ test.each(["group", "collection"] as const)(
       await act(async () => field.fill(value));
       await act(async () => userEvent.keyboard(key));
       expect(field.elements()).toHaveLength(0);
-      expect($projectSettings.get()).toEqual(settings);
+      expect($styleManager.get()).toEqual(settings);
     }
     await open();
     const row = field.element().closest("[data-create]")!;
@@ -3037,7 +2986,7 @@ test.each(["group", "collection"] as const)(
     await act(async () => search.click());
     expect(document.activeElement).toBe(search.element());
     expect(field.elements()).toHaveLength(0);
-    const manager = $projectSettings.get()?.styleManager;
+    const manager = $styleManager.get();
     const entries = kind === "group" ? manager?.groups : manager?.collections;
     expect(entries?.filter((entry) => entry.name === "Example")).toHaveLength(
       1
@@ -3153,16 +3102,12 @@ test("the nonempty group footer adds a focused variable to its list", async () =
 
 test("an inherited property offers actions only when it can move into a group", async () => {
   act(() =>
-    $projectSettings.set({
-      meta: {},
-      compiler: {},
-      styleManager: {
-        groups: [],
-        collections: [],
-        modes: [],
-        siteModeIds: [],
-        emptyGroupSourceIds: [ROOT_INSTANCE_ID],
-      },
+    $styleManager.set({
+      groups: [],
+      collections: [],
+      modes: [],
+      siteModeIds: [],
+      emptyGroupSourceIds: [ROOT_INSTANCE_ID],
     })
   );
   const actions = page.getByRole("button", { name: "More actions display" });
@@ -3208,7 +3153,7 @@ test("declaration search shows only matching rows and their groups", async () =>
 
 test("dragging a collapsed group moves its contents and preserves its open state", async () => {
   setDeclarationGroups();
-  const original = $projectSettings.get()!.styleManager!.groups;
+  const original = $styleManager.get().groups;
   const styles = $styles.get();
   const title = page.getByRole("button", { name: "Brand", exact: true });
   await act(async () => title.click());
@@ -3222,20 +3167,16 @@ test("dragging a collapsed group moves its contents and preserves its open state
       targetPosition: { x: 40, y: layout.getBoundingClientRect().height - 2 },
     })
   );
-  expect($projectSettings.get()?.styleManager?.groups).toEqual(
-    [...original].reverse()
-  );
+  expect($styleManager.get().groups).toEqual([...original].reverse());
   expect(title.element().getAttribute("aria-expanded")).toBe("false");
   expect($styles.get()).toBe(styles);
   act(() => serverSyncStore.undo());
   const move = page.getByRole("button", { name: "Move Brand" });
   act(() => (move.element() as HTMLElement).focus());
   await act(async () => userEvent.keyboard("{ArrowDown}"));
-  expect($projectSettings.get()?.styleManager?.groups).toEqual(
-    [...original].reverse()
-  );
+  expect($styleManager.get().groups).toEqual([...original].reverse());
   await act(async () => userEvent.keyboard("{ArrowUp}"));
-  expect($projectSettings.get()?.styleManager?.groups).toEqual(original);
+  expect($styleManager.get().groups).toEqual(original);
 });
 
 test("matching groups can collapse independently during search", async () => {
@@ -3254,25 +3195,21 @@ test.each([true, false])(
   "the first property drag starts alphabetical and persists manual order (grouped %s)",
   async (grouped) => {
     setDeclarationGroups();
-    const settings = $projectSettings.get()!;
-    const manager = settings.styleManager!;
+    const manager = $styleManager.get();
     const previous = getSetting("styleManagerPropertySort");
     try {
       act(() =>
-        $projectSettings.set({
-          ...settings,
-          styleManager: {
-            ...manager,
-            groups: grouped
-              ? [
-                  {
-                    ...manager.groups[0],
-                    properties: ["display", "--gap-0", "--accent"],
-                  },
-                ]
-              : [],
-            emptyGroupSourceIds: grouped ? [] : [ROOT_INSTANCE_ID],
-          },
+        $styleManager.set({
+          ...manager,
+          groups: grouped
+            ? [
+                {
+                  ...manager.groups[0],
+                  properties: ["display", "--gap-0", "--accent"],
+                },
+              ]
+            : [],
+          emptyGroupSourceIds: grouped ? [] : [ROOT_INSTANCE_ID],
         })
       );
       const order = () =>
@@ -3316,9 +3253,7 @@ test("dragging from the grip moves declarations into closed groups and back with
     );
   };
   const members = () =>
-    $projectSettings
-      .get()
-      ?.styleManager?.groups.map((group) => group.properties);
+    $styleManager.get().groups.map((group) => group.properties);
   await move("--accent", "Layout", false);
   expect(members()).toEqual([[], ["--accent"]]);
   expect(title("Layout", true).elements()).toHaveLength(1);
@@ -3434,9 +3369,7 @@ test("Escape cancels a pressed grip before movement and keeps the dialog open", 
   expect($isStyleManagerOpen.get()).toBe(true);
   pointer("pointermove");
   pointer("pointerup");
-  expect($projectSettings.get()?.styleManager?.groups[1].properties).toEqual(
-    []
-  );
+  expect($styleManager.get().groups[1].properties).toEqual([]);
   await act(async () => userEvent.keyboard("{Escape}"));
   await expect.poll(() => $isStyleManagerOpen.get()).toBe(false);
 });
@@ -3463,9 +3396,7 @@ test("dropping a removed declaration cannot add stale group membership", () => {
   // Complete the pointer sequence so the drag's click guard is released.
   window.dispatchEvent(new MouseEvent("click"));
   expect(target.hasAttribute("data-drop-target")).toBe(false);
-  expect($projectSettings.get()?.styleManager?.groups[1].properties).toEqual(
-    []
-  );
+  expect($styleManager.get().groups[1].properties).toEqual([]);
 });
 
 test("a keyboard move reveals the destination and focuses the moved declaration", async () => {

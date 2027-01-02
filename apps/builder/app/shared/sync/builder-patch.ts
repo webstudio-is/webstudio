@@ -4,7 +4,11 @@ import type {
   BuilderPatch,
   BuilderPatchChange,
 } from "@webstudio-is/project-build/contracts";
-import { createId, type WebstudioData } from "@webstudio-is/sdk";
+import {
+  createId,
+  type StyleManagerSettings,
+  type WebstudioData,
+} from "@webstudio-is/sdk";
 import type { Transaction } from "@webstudio-is/sync-client";
 import { onTransactionComplete } from "./project-queue";
 import { guardedPageCopyRollbacks, pageCopyGuards } from "./page-copy-guards";
@@ -18,6 +22,7 @@ import { serverSyncStore } from "./sync-stores";
 type BuilderPatchData = WebstudioData & {
   marketplaceProduct?: MarketplaceProduct;
   projectSettings?: ProjectSettings;
+  styleManager?: StyleManagerSettings;
 };
 
 const getNamespaceData = (
@@ -136,11 +141,11 @@ export const createSyncChangesFromBuilderPatchPayload = ({
     namespace: change.namespace,
     patches: change.patches.map(cloneBuilderPatch),
   }));
-  const patchData = data.projectSettings
+  const patchData = data.styleManager
     ? {
         ...data,
-        projectSettings: builderStatePatch.toProjectSettingsPatchState(
-          data.projectSettings
+        styleManager: builderStatePatch.toStyleManagerPatchState(
+          data.styleManager
         ),
       }
     : data;
@@ -152,18 +157,18 @@ export const createSyncChangesFromBuilderPatchPayload = ({
     revisePatches,
   });
   const settingsChange = changes.find(
-    (change) => change.namespace === "projectSettings"
+    (change) => change.namespace === "styleManager"
   );
   if (
     settingsChange &&
-    nextData.projectSettings &&
+    nextData.styleManager &&
     settingsChange.patches.some(
       (patch) => patch.path[0] === builderStatePatch.styleManagerPatchKey
     )
   ) {
     const reverse: BuilderPatch[] = [];
-    builderStatePatch.fromProjectSettingsPatchState(
-      nextData.projectSettings,
+    builderStatePatch.fromStyleManagerPatchState(
+      nextData.styleManager,
       reverse
     );
     settingsChange.revisePatches = [

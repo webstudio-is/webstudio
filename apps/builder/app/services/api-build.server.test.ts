@@ -153,6 +153,9 @@ const createBuildRow = (overrides: Record<string, unknown> = {}) => ({
   ]),
   deployment: null,
   marketplaceProduct: JSON.stringify({}),
+  styleManager: JSON.stringify({
+    collections: [{ id: "c", name: "Brand", tokenIds: [] }],
+  }),
   projectSettings: JSON.stringify({ meta: {}, compiler: {} }),
   ...overrides,
 });
@@ -171,6 +174,7 @@ describe("api build loading", () => {
       id: "build-1",
       projectId: "project-1",
       version: 3,
+      styleManager: { collections: [{ id: "c", name: "Brand", tokenIds: [] }] },
     });
   });
 

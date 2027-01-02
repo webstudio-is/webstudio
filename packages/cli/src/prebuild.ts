@@ -1806,11 +1806,8 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
         `[${JSON.stringify(name)}]:${JSON.stringify(variants)}`
     )
     .join(",");
-  const styleManagerModes =
-    siteData.build.projectSettings?.styleManager?.modes ?? [];
-  const siteModeAttributes = getSiteModeAttributes(
-    siteData.build.projectSettings?.styleManager
-  );
+  const styleManagerModes = siteData.build.styleManager?.modes ?? [];
+  const siteModeAttributes = getSiteModeAttributes(siteData.build.styleManager);
   const cssConfig = {
     instances: publishedInstances,
     props: publishedProps,

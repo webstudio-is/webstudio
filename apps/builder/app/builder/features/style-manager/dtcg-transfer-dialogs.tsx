@@ -27,12 +27,11 @@ import {
 } from "@webstudio-is/project-build/runtime";
 import {
   $breakpoints,
-  $projectSettings,
   $styleSourceSelections,
+  $styleManager,
   $styleSources,
   $styles,
 } from "~/shared/sync/data-stores";
-import { $styleManagerSettings } from "~/shared/nano-states";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import { resolveTokenConflicts } from "~/shared/resolve-token-conflicts";
 import { STYLE_MANAGER_COPY } from "./style-manager-copy";
@@ -160,7 +159,7 @@ export const DtcgImportDialog = ({
         styles: $styles.get(),
         styleSources: $styleSources.get(),
         styleSourceSelections: $styleSourceSelections.get(),
-        projectSettings: $projectSettings.get() ?? { meta: {}, compiler: {} },
+        styleManager: $styleManager.get(),
       };
       const baseInput = {
         document: parsedDoc,
@@ -348,12 +347,11 @@ export const DtcgExportDialog = ({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) => {
-  const settings = useStore($styleManagerSettings);
+  const settings = useStore($styleManager);
   const breakpoints = useStore($breakpoints);
   const styles = useStore($styles);
   const styleSources = useStore($styleSources);
   const styleSourceSelections = useStore($styleSourceSelections);
-  const projectSettings = useStore($projectSettings);
 
   const [scope, setScope] = useState<"project" | "collections" | "modes">(
     "project"
@@ -374,7 +372,7 @@ export const DtcgExportDialog = ({
         styles,
         styleSources,
         styleSourceSelections,
-        projectSettings: projectSettings ?? { meta: {}, compiler: {} },
+        styleManager: settings,
       },
       {
         scope,
@@ -395,7 +393,7 @@ export const DtcgExportDialog = ({
     styles,
     styleSources,
     styleSourceSelections,
-    projectSettings,
+    settings,
     scope,
     format,
     selectedCollectionIds,

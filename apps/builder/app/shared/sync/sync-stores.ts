@@ -1,6 +1,6 @@
 import {
-  fromProjectSettingsPatchState,
-  toProjectSettingsPatchState,
+  fromStyleManagerPatchState,
+  toStyleManagerPatchState,
 } from "@webstudio-is/project-build/state";
 import { pageCopyGuards } from "./page-copy-guards";
 import { Store, type Change } from "immerhin";
@@ -50,6 +50,7 @@ import {
 } from "~/shared/nano-states";
 import {
   $marketplaceProduct,
+  $styleManager,
   $projectSettings,
 } from "~/shared/sync/data-stores";
 import { $ephemeralStyles } from "~/canvas/stores";
@@ -119,13 +120,12 @@ export const subscribeServerSyncReverts = (
   return () => serverSyncRevertListeners.delete(listener);
 };
 
-const projectSettingsSyncContainer = {
-  get(): ReturnType<typeof $projectSettings.get> {
-    const settings = $projectSettings.get();
-    return settings && toProjectSettingsPatchState(settings);
+const styleManagerSyncContainer = {
+  get(): ReturnType<typeof $styleManager.get> {
+    return toStyleManagerPatchState($styleManager.get());
   },
-  set(value: ReturnType<typeof $projectSettings.get>) {
-    $projectSettings.set(value && fromProjectSettingsPatchState(value));
+  set(value: ReturnType<typeof $styleManager.get>) {
+    $styleManager.set(fromStyleManagerPatchState(value));
   },
 };
 
@@ -141,7 +141,8 @@ const serverSyncStores = {
   resources: $resources,
   assets: $assets,
   assetFolders: $assetFolders,
-  projectSettings: projectSettingsSyncContainer,
+  projectSettings: $projectSettings,
+  styleManager: styleManagerSyncContainer,
   marketplaceProduct: $marketplaceProduct,
 } as const;
 

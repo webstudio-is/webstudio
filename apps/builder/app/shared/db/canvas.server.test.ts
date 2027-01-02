@@ -2,6 +2,7 @@ import { expect, test, vi } from "vitest";
 import {
   createAssetResourceRequest,
   createStructuredAssetQueryResourceBody,
+  createEmptyStyleManagerSettings,
   type Asset,
 } from "@webstudio-is/sdk";
 import { loadResource } from "@webstudio-is/sdk/runtime";
@@ -52,13 +53,20 @@ const createBundleBuild = (
       email: "author@example.com",
       description: "Description",
     },
+    styleManager: createEmptyStyleManagerSettings(),
     projectSettings: { meta: {}, compiler: {} },
     ...overrides,
   };
 };
 
 test("serializes dev builds into project bundles without requiring deployment", () => {
-  const build = createBundleBuild();
+  const build = createBundleBuild({
+    styleManager: {
+      ...createEmptyStyleManagerSettings(),
+      modes: [{ id: "dark", name: "theme", value: "dark" }],
+      siteModeIds: ["dark"],
+    },
+  });
   const imageAsset = createImageAssetFixture({ projectId: build.projectId });
   const videoAsset: Asset = {
     ...imageAsset,
@@ -74,6 +82,7 @@ test("serializes dev builds into project bundles without requiring deployment", 
   });
 
   expect(bundle.build.id).toBe(build.id);
+  expect(bundle.build.styleManager).toEqual(build.styleManager);
   expect(bundle.build.deployment).toBeUndefined();
   expect(bundle.page.path).toBe("");
   expect(bundle.assets).toEqual([imageAsset, videoAsset]);

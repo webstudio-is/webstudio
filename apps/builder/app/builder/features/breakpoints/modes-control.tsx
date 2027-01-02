@@ -46,11 +46,10 @@ import {
 import {
   $selectedInstance,
   $styleManagerModes,
-  $styleManagerSettings,
   $validSelectedModeIds,
   toggleSelectedMode,
 } from "~/shared/nano-states";
-import { $projectSettings, $props, $styles } from "~/shared/sync/data-stores";
+import { $styleManager, $props, $styles } from "~/shared/sync/data-stores";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import { STYLE_MANAGER_COPY } from "../style-manager/style-manager-copy";
 
@@ -265,7 +264,7 @@ export const ModesControl = ({
 }: {
   showElementScope?: boolean;
 }) => {
-  const settings = useStore($styleManagerSettings);
+  const settings = useStore($styleManager);
   const modes = useStore($styleManagerModes);
   const selectedModeIds = useStore($validSelectedModeIds);
   const selectedInstance = useStore($selectedInstance);
@@ -394,7 +393,7 @@ export const ModesControl = ({
 };
 
 export const ManageModes = () => {
-  const settings = useStore($styleManagerSettings);
+  const settings = useStore($styleManager);
   const modes = useStore($styleManagerModes);
   const [manageOpen, setManageOpen] = useState(false);
   const [newName, setNewName] = useState("");
@@ -454,12 +453,8 @@ export const ManageModes = () => {
   };
 
   const handleRequestDelete = (modeId: string) => {
-    const projectSettings = $projectSettings.get();
-    if (!projectSettings) {
-      return;
-    }
     const impact = getStyleModeDeleteImpact(
-      { projectSettings, styles: $styles.get() },
+      { styleManager: settings, styles: $styles.get() },
       modeId
     );
     setDeleteImpact(impact);

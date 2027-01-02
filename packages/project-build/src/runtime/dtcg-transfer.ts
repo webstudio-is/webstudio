@@ -727,7 +727,7 @@ export const exportStyleManagerDtcg = (
     | "styles"
     | "styleSources"
     | "styleSourceSelections"
-    | "projectSettings"
+    | "styleManager"
   >,
   rawInput: z.input<typeof dtcgExportInput> = {}
 ): DtcgExportResult => {
@@ -1841,7 +1841,7 @@ export const planStyleManagerDtcgImport = (
     | "styles"
     | "styleSources"
     | "styleSourceSelections"
-    | "projectSettings"
+    | "styleManager"
   >,
   rawInput: z.input<typeof dtcgImportInput>
 ): DtcgImportPlan => {
@@ -2118,7 +2118,7 @@ export const importStyleManagerDtcg = (
     | "styles"
     | "styleSources"
     | "styleSourceSelections"
-    | "projectSettings"
+    | "styleManager"
   >,
   rawInput: z.input<typeof dtcgImportInput>,
   context: BuilderRuntimeContext

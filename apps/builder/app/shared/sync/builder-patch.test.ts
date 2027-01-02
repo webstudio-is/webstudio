@@ -35,6 +35,7 @@ import {
   $instances,
   $marketplaceProduct,
   $pages,
+  $styleManager,
   $projectSettings,
   $props,
   $resources,
@@ -58,6 +59,7 @@ const createInstance = (
 
 type TestData = WebstudioData & {
   marketplaceProduct?: MarketplaceProduct;
+  styleManager: ReturnType<typeof createEmptyStyleManagerSettings>;
   projectSettings: ProjectSettings;
 };
 
@@ -76,6 +78,7 @@ const createData = (): TestData => ({
   styleSources: new Map(),
   styles: new Map(),
   assets: new Map(),
+  styleManager: createEmptyStyleManagerSettings(),
   projectSettings: { meta: {}, compiler: {} },
 });
 
@@ -94,6 +97,7 @@ const setupStores = (data: TestData) => {
   $styles.set(data.styles);
   $assets.set(data.assets);
   $marketplaceProduct.set(data.marketplaceProduct);
+  $styleManager.set(data.styleManager);
   $projectSettings.set(data.projectSettings);
 };
 
@@ -109,7 +113,7 @@ describe("builder patch sync adapter", () => {
         properties: [],
       })),
     };
-    data.projectSettings.styleManager = settings;
+    data.styleManager = settings;
     setupStores(data);
     const local = updateVariableGroup(data, { groupId: "b", name: "Renamed" });
     createTransactionFromBuilderPatchPayload({ data, payload: local.payload });
@@ -141,9 +145,7 @@ describe("builder patch sync adapter", () => {
       "remote"
     );
     const groups = () =>
-      $projectSettings
-        .get()
-        ?.styleManager?.groups.map(({ id, name }) => [id, name]);
+      $styleManager.get().groups.map(({ id, name }) => [id, name]);
     expect(groups()).toEqual([
       ["b", "b"],
       ["c", "c"],
@@ -158,7 +160,7 @@ describe("builder patch sync adapter", () => {
       ["b", "b"],
       ["c", "c"],
     ]);
-    const current = { ...data, projectSettings: $projectSettings.get()! };
+    const current = { ...data, styleManager: $styleManager.get() };
     const created = createVariableGroup(
       current,
       {
@@ -182,7 +184,7 @@ describe("builder patch sync adapter", () => {
 
   test("undo and redo preserve the order of multiple group moves in one transaction", () => {
     const data = createData();
-    data.projectSettings.styleManager = {
+    data.styleManager = {
       ...createEmptyStyleManagerSettings(),
       groups: ["a", "b", "c"].map((id) => ({
         id,
@@ -200,8 +202,7 @@ describe("builder patch sync adapter", () => {
       data,
       payload: staged.complete({}).payload,
     });
-    const order = () =>
-      $projectSettings.get()?.styleManager?.groups.map(({ id }) => id);
+    const order = () => $styleManager.get().groups.map(({ id }) => id);
     expect(order()).toEqual(["c", "b", "a"]);
     serverSyncStore.undo();
     expect(order()).toEqual(["a", "b", "c"]);

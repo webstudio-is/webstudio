@@ -1,3 +1,4 @@
+import { createEmptyStyleManagerSettings } from "@webstudio-is/sdk";
 import { expect } from "vitest";
 import type { BuilderRuntimeContext } from "./context";
 import type { BuilderState } from "../state/builder-state";
@@ -91,6 +92,7 @@ export const state = {
       ],
     ]),
   },
+  styleManager: createEmptyStyleManagerSettings(),
   projectSettings: { meta: {}, compiler: {} },
   instances: new Map([
     [

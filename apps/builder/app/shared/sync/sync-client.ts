@@ -1,3 +1,4 @@
+import { createEmptyStyleManagerSettings } from "@webstudio-is/sdk";
 import { draftPersistence } from "./draft-persistence";
 import type { Project } from "@webstudio-is/project";
 import type { AuthPermit } from "@webstudio-is/trpc-interface/index.server";
@@ -28,6 +29,7 @@ import {
   $styleSourceSelections,
   $styles,
   $marketplaceProduct,
+  $styleManager,
   $projectSettings,
   $publisherHost,
   resetDataStores,
@@ -87,6 +89,7 @@ const applyBuilderData = (data: LoadedBuilderData) => {
   $styleSourceSelections.set(data.styleSourceSelections);
   $styles.set(data.styles);
   $marketplaceProduct.set(data.marketplaceProduct);
+  $styleManager.set(data.styleManager ?? createEmptyStyleManagerSettings());
   $projectSettings.set(data.projectSettings);
   publishExternalContentTemplateMutation(
     Array.from(getExternalContentRoots())
