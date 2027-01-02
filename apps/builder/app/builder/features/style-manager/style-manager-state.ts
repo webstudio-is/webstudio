@@ -22,6 +22,8 @@ import {
 import {
   getApplicableBreakpointIds,
   getLocalStyleSourceId,
+  hasNestedHiddenStyleValue,
+  stripHiddenFromStyleValue,
 } from "@webstudio-is/project-build/runtime";
 import type { StyleValueSourceColor } from "~/shared/style-object-model";
 import { getInstanceKey } from "~/shared/nano-states/instances";
@@ -42,7 +44,7 @@ export type TokenInstanceTarget = {
   label: string;
 };
 
-type LocalStyleNode = {
+export type LocalStyleNode = {
   key: string;
   name: string;
   instance?: Instance;
@@ -93,7 +95,7 @@ export const getLocalStyleTree = ({
   tokenInstanceIds?: ReadonlySet<string>;
   getLabel: (instance: Instance) => string;
 }) => {
-  const targets = new Map<string, LocalStyleNode>();
+  const targets = new Map<string, LocalStyleNode & { label: string }>();
   const tokenTargets: TokenInstanceTarget[] = [];
   const visit = (
     pageId: string,
@@ -139,7 +141,7 @@ export const getLocalStyleTree = ({
       children,
     };
     if (selectable) {
-      targets.set(key, node);
+      targets.set(key, { ...node, label: labels.join(" / ") });
     }
     return [node];
   };
@@ -161,14 +163,16 @@ export const getLocalStyleTree = ({
       label: STYLE_MANAGER_COPY.sections.globalRoot,
     });
   }
-  for (const matches of mapGroupBy(
-    tokenTargets,
-    (target) => target.label
-  ).values()) {
-    if (matches.length > 1) {
-      matches.forEach((target, index) => {
-        target.label += ` (${index + 1})`;
-      });
+  for (const items of [tokenTargets, Array.from(targets.values())]) {
+    for (const matches of mapGroupBy<{ label: string }, string>(
+      items,
+      (target) => target.label
+    ).values()) {
+      if (matches.length > 1) {
+        matches.forEach((target, index) => {
+          target.label += ` (${index + 1})`;
+        });
+      }
     }
   }
   return { roots, targets, tokenTargets };
@@ -348,6 +352,16 @@ export const allSearchScopes: ReadonlySet<StyleManagerSearchScope> = new Set(
   Object.keys(STYLE_MANAGER_SEARCH_SCOPES) as StyleManagerSearchScope[]
 );
 
+// Search and deferred rows show the same stored layers as the value control.
+export const getDeclarationDisplay = (value: StyleValue) => {
+  const hiddenChildren = hasNestedHiddenStyleValue(value);
+  return {
+    hiddenChildren,
+    value:
+      hiddenChildren || value.hidden ? stripHiddenFromStyleValue(value) : value,
+  };
+};
+
 export const createDeclarationSearchMatcher = (
   query: string,
   scopes: ReadonlySet<StyleManagerSearchScope>
@@ -356,7 +370,10 @@ export const createDeclarationSearchMatcher = (
   return ({ property, value }: ResolvedStyleManagerEntry) =>
     (scopes.has(property.startsWith("--") ? "variables" : "properties") &&
       property.toLowerCase().includes(filter)) ||
-    (scopes.has("values") && toValue(value).toLowerCase().includes(filter));
+    (scopes.has("values") &&
+      toValue(getDeclarationDisplay(value).value)
+        .toLowerCase()
+        .includes(filter));
 };
 
 export const getDeclarationSections = ({

@@ -956,6 +956,15 @@ test("hidden declarations show stored values and a mixed hidden layer list canno
   expect.soft(input("animation-duration").value).toBe("1s, 2s");
   expect.soft(input("animation-duration").readOnly).toBe(true);
   expect.soft(input("display").value).toBe("grid");
+  const search = page.getByPlaceholder("Search...");
+  await toggleSearchScopes("All", "Values");
+  await act(async () => search.fill("1s"));
+  expect.soft(input("animation-duration")?.value).toBe("1s, 2s");
+  expect(input("display")).toBeNull();
+  await act(async () => search.fill("grid"));
+  expect.soft(input("display")?.value).toBe("grid");
+  expect(input("animation-duration")).toBeNull();
+  await act(async () => search.fill(""));
   await act(async () => userEvent.fill(input("display"), "block"));
   await act(async () => userEvent.keyboard("{Enter}"));
   expect(input("display").value).toBe("block");
@@ -1005,7 +1014,7 @@ test("offscreen declaration rows reserve their height and render when keyboard f
   const lastControl = checkbox("--gap-349");
   const isRendered = () =>
     lastControl.checkVisibility({ contentVisibilityAuto: true });
-  const pane = last.closest("[data-group-id]")!.parentElement!;
+  const pane = last.closest("[data-declaration-pane]")!;
   const height = first.getBoundingClientRect().height;
   const scrollHeight = pane.scrollHeight;
   expect(rows).toHaveLength(350);
@@ -1358,7 +1367,10 @@ test.each(["tokens", "declarations"] as const)(
     await act(async () => token.click());
     await act(async () => search.fill("--gap"));
     act(() => checkbox("Select token A").click());
-    act(() => checkbox("--gap-0").click());
+    const gap = sourceResult("A")
+      .getByRole("checkbox", { name: "--gap-0", exact: true })
+      .element() as HTMLButtonElement;
+    act(() => gap.click());
     const isToken = kind === "tokens";
     const masterName = isToken ? "Select all tokens" : "Select all";
     const header = checkbox(masterName).closest("label")!.parentElement!;
@@ -1370,13 +1382,11 @@ test.each(["tokens", "declarations"] as const)(
     act(() => (cancel as HTMLElement).focus());
     await act(async () => userEvent.keyboard("{Enter}"));
     expect(checkbox(masterName)).toBeNull();
-    const deselected = checkbox(isToken ? "Select token A" : "--gap-0");
+    const deselected = isToken ? checkbox("Select token A") : gap;
     expect(deselected.getAttribute("aria-checked")).toBe("false");
     expect(document.activeElement).toBe(deselected);
     expect(
-      checkbox(isToken ? "--gap-0" : "Select token A").getAttribute(
-        "aria-checked"
-      )
+      (isToken ? gap : checkbox("Select token A")).getAttribute("aria-checked")
     ).toBe("true");
     expect(token.element().getAttribute("aria-selected")).toBe("true");
     expect((search.element() as HTMLInputElement).value).toBe("--gap");
@@ -1571,7 +1581,7 @@ test("opening a long sidebar and selecting a token in a collection preserves the
   expect(row.element().getAttribute("aria-selected")).toBe("true");
 });
 
-test("collapsing or searching tokens hides the selected row while preserving its declarations", async () => {
+test("search hides unrelated declarations and restores the collapsed selection when cleared", async () => {
   const declaration = {
     ...gapDeclarations(1)[0],
     styleSourceId: "a",
@@ -1596,11 +1606,162 @@ test("collapsing or searching tokens hides the selected row while preserving its
   expect(
     sidebar.getByRole("button", { name: "B", exact: true }).elements()
   ).toHaveLength(1);
-  expect(checkbox("--only-a")).not.toBeNull();
+  expect(checkbox("--only-a")).toBeNull();
+  expect(
+    page.getByRole("region", { name: "B", exact: true }).elements()
+  ).toHaveLength(1);
   await act(async () => search.fill(""));
+  expect(checkbox("--only-a")).not.toBeNull();
   expect(token.elements()).toHaveLength(0);
   await act(async () => toggle(false).click());
   expect(token.element().getAttribute("aria-selected")).toBe("true");
+});
+
+const sourceResult = (name: string) =>
+  page.getByRole("region", { name, exact: true });
+
+test("project search groups matches once per source and keeps bulk reset within its source", async () => {
+  const declaration = { ...gapDeclarations(1)[0], styleSourceId: "a" };
+  const initial = $styles.get();
+  act(() => {
+    $styles.set(
+      new Map(initial).set(getStyleDeclKey(declaration), declaration)
+    );
+    $styleManager.set({
+      groups: [],
+      collections: [{ id: "cards", name: "Cards", tokenIds: ["a"] }],
+    });
+  });
+  const search = page.getByPlaceholder("Search...");
+  await act(async () => search.fill("--gap"));
+  const root = sourceResult("Global root");
+  const token = sourceResult("A");
+  expect(token.elements()).toHaveLength(1);
+  for (const result of [root, token]) {
+    expect(
+      result.element().querySelector('input[aria-label="Value for --gap-0"]')
+    ).not.toBeNull();
+  }
+  expect(checkbox("--accent")).toBeNull();
+  const select = (name: string) =>
+    sourceResult(name).getByRole("checkbox", { name: "--gap-0", exact: true });
+  await act(async () => select("Global root").click());
+  await act(async () => select("A").click());
+  expect(select("Global root").element().getAttribute("aria-checked")).toBe(
+    "false"
+  );
+  expect(checkbox("Select all").getAttribute("aria-checked")).toBe("true");
+  await act(async () =>
+    page.getByRole("button", { name: "Reset value", exact: true }).click()
+  );
+  expect($styles.get()).toEqual(initial);
+  expect(token.elements()).toHaveLength(0);
+  expect(checkbox("Select all")).toBeNull();
+  expect((search.element() as HTMLInputElement).value).toBe("--gap");
+});
+
+test("project search keeps duplicate token names distinct and navigates to a result from the keyboard", async () => {
+  const sources = new Map($styleSources.get());
+  const styles = new Map($styles.get());
+  for (const id of ["a", "b"]) {
+    sources.set(id, { id, type: "token", name: "Card" });
+    for (const decl of gapDeclarations(35)) {
+      const owned = { ...decl, styleSourceId: id };
+      styles.set(getStyleDeclKey(owned), owned);
+    }
+  }
+  act(() => {
+    $styleSources.set(sources);
+    $styles.set(styles);
+  });
+  const search = page.getByPlaceholder("Search...");
+  await act(async () => search.fill("Card"));
+  const first = sourceResult("Card · a");
+  const second = sourceResult("Card · b");
+  expect(
+    first.getByRole("checkbox", { name: "--gap-34" }).elements()
+  ).toHaveLength(1);
+  expect(second.element().querySelector("input")).toBeNull();
+  const target = page
+    .getByRole("complementary")
+    .getByRole("button", { name: "Card · b", exact: true })
+    .element() as HTMLElement;
+  act(() => target.focus());
+  await act(async () => userEvent.keyboard("{Enter}"));
+  await expect
+    .poll(() => second.element().querySelector("input"))
+    .not.toBeNull();
+  expect(second.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    search.element().getBoundingClientRect().bottom
+  );
+  expect((search.element() as HTMLInputElement).value).toBe("Card");
+  expect(first.elements()).toHaveLength(1);
+  await act(async () => search.fill(""));
+  expect(target.getAttribute("aria-selected")).toBe("true");
+  expect(checkbox("--accent")).toBeNull();
+});
+
+test("project search edits the matching local occurrence and condition without editing root", async () => {
+  const { styles } = openSharedLocalStyles(false);
+  const search = page.getByPlaceholder("Search...");
+  await act(async () => search.fill("--gap"));
+  const result = sourceResult("About / Body / Slot / Link");
+  expect(sourceResult("Home / Body / Slot / Link").elements()).toHaveLength(1);
+  expect(result.elements()).toHaveLength(1);
+  expect(sourceResult("Article / Body / Slot / Link").elements()).toHaveLength(
+    1
+  );
+  act(() => $selectedBreakpointId.set("mobile"));
+  await act(async () => page.getByRole("textbox", { name: "State" }).click());
+  await act(async () => userEvent.keyboard("{ArrowDown}"));
+  await act(async () => page.getByRole("option", { name: ":hover" }).click());
+  const input = result
+    .element()
+    .querySelector<HTMLInputElement>('input[aria-label="Value for --gap-0"]')!;
+  await act(async () => userEvent.fill(input, "32"));
+  await act(async () => userEvent.keyboard("{Enter}"));
+  const override = {
+    property: "--gap-0",
+    styleSourceId: "earlier",
+    breakpointId: "mobile",
+    state: ":hover",
+    value: { type: "unit", value: 32, unit: "px" },
+  } as const;
+  expect($styles.get()).toEqual(
+    new Map(styles).set(getStyleDeclKey(override), override)
+  );
+  await act(async () => search.fill(""));
+  expect(checkbox("--space")).not.toBeNull();
+  expect(checkbox("--accent")).toBeNull();
+});
+
+test("project search keeps new declarations with the matching token and preserves its filter", async () => {
+  const search = page.getByPlaceholder("Search...");
+  await toggleSearchScopes("All", "Tokens");
+  await act(async () => search.fill("A"));
+  const token = sourceResult("A");
+  const create = token
+    .getByRole("button", { name: "Create", exact: true })
+    .element() as HTMLButtonElement;
+  act(() => create.click());
+  expect(token.getByLabelText("New property name").element()).toBe(
+    document.activeElement
+  );
+  await act(async () => userEvent.keyboard("width{Tab}16{Enter}"));
+  expect(
+    $styles.get().get(
+      getStyleDeclKey({
+        styleSourceId: "a",
+        breakpointId: "base",
+        property: "width",
+      })
+    )?.value
+  ).toEqual({ type: "unit", value: 16, unit: "px" });
+  expect((search.element() as HTMLInputElement).value).toBe("A");
+  expect(
+    token.getByRole("checkbox", { name: "width" }).elements()
+  ).toHaveLength(1);
+  expect(scopeButton.element().textContent).toBe("Tokens");
 });
 
 test("All searches declarations in the active breakpoint and skips group labels", async () => {
@@ -1643,6 +1804,17 @@ const toggleSearchScopes = async (...names: string[]) => {
   }
   await act(async () => userEvent.keyboard("{Escape}"));
 };
+
+test("changing scopes before typing keeps both bulk selections", async () => {
+  act(() => checkbox("Select token A").click());
+  act(() => checkbox("display").click());
+  await toggleSearchScopes("All", "Values");
+  expect(checkbox("Select token A").getAttribute("aria-checked")).toBe("true");
+  expect(checkbox("display").getAttribute("aria-checked")).toBe("true");
+  await act(async () => page.getByPlaceholder("Search...").fill("grid"));
+  expect(checkbox("Select all tokens")).toBeNull();
+  expect(checkbox("Select all")).toBeNull();
+});
 
 test("All toggles every scope and the menu keeps partial selections", async () => {
   const search = page.getByPlaceholder("Search...");
@@ -2189,6 +2361,9 @@ test("the breakpoint buttons are centered together and the ellipsis is centered 
 
 test("search, viewport widths, conditions, and state share one row in that order", () => {
   setConditions();
+  expect(
+    page.getByRole("search").element().getBoundingClientRect().width
+  ).toBeLessThanOrEqual(224);
   const state = page
     .getByRole("textbox", { name: "State" })
     .element()
@@ -2244,9 +2419,10 @@ test("the closed menu identifies the active breakpoint when the viewport shrinks
       .element()
       .getBoundingClientRect();
     expect(search.bottom).toBeLessThan(trigger.getBoundingClientRect().top);
-    expect(search.width).toBeGreaterThan(
-      dialog.getBoundingClientRect().width / 2
-    );
+    expect(
+      page.getByRole("search").element().getBoundingClientRect().width
+    ).toBeLessThanOrEqual(224);
+    expect(search.width).toBeGreaterThan(100);
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(trigger.getAttribute("aria-description")).toBe("Mobile");
     expect((trigger as HTMLElement).innerText).toBe("Mobile");
@@ -3625,12 +3801,16 @@ test("dragging a search result reveals missing destinations only during the drag
       "[data-declaration-handle]"
     )!;
     const section = grip.closest("[data-ungrouped], [role=group]")!;
+    const pane = section.closest("[data-declaration-pane]")!;
     // The first missing destination appears just below the only result.
     await act(async () =>
-      userEvent.dragAndDrop(grip, section.parentElement!, {
+      userEvent.dragAndDrop(grip, pane, {
         targetPosition: {
           x: 40,
-          y: section.getBoundingClientRect().height + 10,
+          y:
+            section.getBoundingClientRect().bottom -
+            pane.getBoundingClientRect().top +
+            10,
         },
       })
     );

@@ -1,6 +1,14 @@
 import type { ComponentProps } from "react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import {
+  memo,
+  useImperativeHandle,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { createPortal, flushSync } from "react-dom";
 import { useStore } from "@nanostores/react";
 import { atom, computed } from "nanostores";
 import {
@@ -33,6 +41,7 @@ import {
   List,
   ListItem,
   ListPositionIndicator,
+  panelBackground,
   PanelContent,
   ResettableLabel,
   SearchField,
@@ -157,11 +166,13 @@ import {
   getLocalStyleTree,
   isDeclaration,
   getStyledLocalSources,
+  getDeclarationDisplay,
   getDeclarationSections,
   resolveDeclarationDraft,
   resolveStyleSourceEntries,
   resolveVariablePreviewValue,
   type ResolvedStyleManagerEntry,
+  type LocalStyleNode,
   type TokenInstanceTarget,
 } from "./style-manager-state";
 import { StyleManagerValueControl } from "./style-value-control-map";
@@ -170,7 +181,6 @@ import {
   areInstanceSelectorsEqual,
   getApplicableBreakpointIds,
   getInstancePath,
-  hasNestedHiddenStyleValue,
   inferCssVariableTypeFromValue,
   stripHiddenFromStyleValue,
   updateStyleManagerTokens,
@@ -604,11 +614,7 @@ const DeclarationEditor = memo(function DeclarationEditor({
   };
   // Serialized CSS omits hidden layers. A free-text replacement would lose
   // their positions and visibility, which only layer controls can preserve.
-  const hiddenChildren = hasNestedHiddenStyleValue(entry.value);
-  const value =
-    hiddenChildren || entry.value.hidden
-      ? stripHiddenFromStyleValue(entry.value)
-      : entry.value;
+  const { hiddenChildren, value } = getDeclarationDisplay(entry.value);
   return (
     // ListItem handles presses by focusing the row. Keep native input focus.
     <Box
@@ -777,197 +783,94 @@ const DeferredEditor = ({
       >
         {entry.property}
       </Text>
-      <Text truncate>{toValue(entry.value)}</Text>
+      <Text truncate>{toValue(getDeclarationDisplay(entry.value).value)}</Text>
     </>
   );
 };
 
-const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
-  const [opener] = useState(() => document.activeElement);
-  const canvasTarget = useRef<string[]>();
+type SourceActions = {
+  cancelCurrentDrag: () => boolean;
+  handleScroll: () => void;
+};
+
+type DeclarationDraft = { groupId?: string; name: string };
+
+const SourceDeclarations = ({
+  styleSections,
+  savedGroups,
+  activeSourceId,
+  activeLocal,
+  selectedState,
+  selected,
+  actions,
+  toolbar,
+  observeEditor,
+  eager,
+  resolvedEntries,
+  rootEntries,
+  searchQuery,
+  searchScopes,
+  showAllEntries,
+  collapsedGroups,
+  setCollapsedGroups,
+  draft,
+  setDraft,
+}: StyleManagerProps & {
+  savedGroups: ReadonlyMap<string, StyleManagerGroup[]>;
+  activeSourceId: string;
+  activeLocal?: LocalStyleNode;
+  selectedState: string;
+  selected: boolean;
+  actions: React.RefObject<SourceActions>;
+  toolbar: React.RefObject<HTMLElement>;
+  observeEditor: ReturnType<typeof createEditorObserver>;
+  eager: boolean;
+  resolvedEntries: ReturnType<typeof resolveStyleSourceEntries>;
+  rootEntries: ReturnType<typeof resolveStyleSourceEntries>;
+  searchQuery: string;
+  searchScopes: typeof allSearchScopes;
+  showAllEntries: boolean;
+  collapsedGroups: Set<string>;
+  setCollapsedGroups: React.Dispatch<React.SetStateAction<Set<string>>>;
+  draft?: DeclarationDraft;
+  setDraft: (draft?: DeclarationDraft) => void;
+}) => {
   const settings = useStore($styleManager);
   const breakpoints = useStore($breakpoints);
   const selectedBreakpoint = useStore($selectedBreakpoint);
   const styleSources = useStore($styleSources);
-  const styleSourceSelections = useStore($styleSourceSelections);
   const stylesIndex = useStore($stylesIndex);
   const instances = useStore($instances);
-  const pages = useStore($pages);
-  const styled = useMemo(
-    () =>
-      getStyledLocalSources(stylesIndex.stylesByStyleSourceId, styleSources),
-    [stylesIndex, styleSources]
-  );
-  const [selectedSourceId, setSelectedSourceId] =
-    useState<string>(ROOT_INSTANCE_ID);
-  const usages = useStore($styleSourceUsages);
-  const [menuTokenId, setMenuTokenId] = useState<string>();
-  const tokenInstanceIds = menuTokenId ? usages.get(menuTokenId) : undefined;
-  const localTree = useMemo(
-    () =>
-      getLocalStyleTree({
-        pages,
-        instances,
-        styleSources,
-        styleSourceSelections,
-        styled,
-        selectedKey: selectedSourceId,
-        tokenInstanceIds,
-        getLabel: getInstanceLabel,
-      }),
-    [
-      pages,
-      instances,
-      styleSources,
-      styleSourceSelections,
-      styled,
-      selectedSourceId,
-      tokenInstanceIds,
-    ]
-  );
-
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchScopes, setSearchScopes] = useState(allSearchScopes);
-  const searchAll = searchScopes.size === allSearchScopes.size;
-  const [firstScope] = searchScopes;
-  const scopeLabel = searchAll
-    ? STYLE_MANAGER_COPY.searchAll
-    : searchScopes.size > 1
-      ? STYLE_MANAGER_COPY.searchCustom(searchScopes.size)
-      : firstScope
-        ? STYLE_MANAGER_SEARCH_SCOPES[firstScope]
-        : STYLE_MANAGER_COPY.typeSelector.none;
-  const updateSearch = (value: string, scopes = searchScopes) => {
-    setSearchQuery(value);
-    setSearchScopes(scopes);
-    if (scopes !== searchScopes && value === searchQuery && !value.trim()) {
-      return;
-    }
-    setCollapsedSearchGroups(new Set());
-    setSelectedTokenIds(new Set());
-    setSelectedDeclarations(new Set());
-  };
-  const activeLocal = localTree.targets.get(selectedSourceId);
-  const [selectedState, setSelectedState] = useState<string>("");
-  const [customStateInput, setCustomStateInput] = useState<string>();
-  const commitState = (state: string) => {
-    setSelectedState(
-      state === STYLE_MANAGER_COPY.state.none ? "" : state.trimEnd()
-    );
-    setCustomStateInput(undefined);
-  };
-  const [openCollectionIds, setOpenCollectionIds] = useState<
-    Set<TokenSectionId>
-  >(() => new Set([allTokensSection]));
-  const setCollectionOpen = (id: TokenSectionId, open: boolean) => {
-    setOpenCollectionIds((ids) => updateMembership(ids, [id], open));
-  };
-  const [localStylesOpen, setLocalStylesOpen] = useState(false);
-  const [checkedTokens, setSelectedTokenIds] = useState<Set<string>>(
-    () => new Set()
-  );
   const [checkedDeclarations, setSelectedDeclarations] = useState<Set<string>>(
     () => new Set()
-  );
-  const [collapsedGroups, setCollapsedGroups] = useState(
-    () => new Set<string>()
   );
   const [collapsedSearchGroups, setCollapsedSearchGroups] = useState(
     () => new Set<string>()
   );
   const declarationPane = useRef<HTMLDivElement | null>(null);
-
-  // Creation / inline dialogs
-  const [creatingTokenIn, setCreatingTokenIn] = useState<TokenSectionId>();
-  const [collectionForm, setCollectionForm] = useState<
-    "opening" | "open" | { id: string }
-  >();
   const draftInput = useRef<HTMLInputElement>(null);
   const draftValueInput = useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = useState<{
-    groupId?: string;
-    name: string;
-  }>();
   const [groupForm, setGroupForm] = useState<"open" | { id: string }>();
   const [groupError, setGroupError] = useState<string>();
   const groupNameInput = useRef<HTMLInputElement>(null);
-
-  // Reused confirmation/rename dialogs & DTCG dialogs
-  const [tokenToDelete, setTokenToDelete] = useState<
-    { id: string; name: string } | undefined
-  >();
-  const [tokenToRename, setTokenToRename] = useState<
-    { id: string; name: string } | undefined
-  >();
-  const searchInput = useRef<HTMLInputElement>(null);
-  const bulkSelectionBox = useRef<HTMLButtonElement>(null);
-  const bulkActionButton = useRef<HTMLButtonElement | null>(null);
   const confirmationCancelButton = useRef<HTMLButtonElement>(null);
-  const [bulkTokenAction, setBulkTokenAction] = useState<
-    "delete" | "clearStyles"
-  >();
   const [varToDelete, setVarToDelete] = useState<
     { property: string } | undefined
   >();
   const [varToRename, setVarToRename] = useState<
     { property: string } | undefined
   >();
-  const [importOpen, setImportOpen] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
 
-  const allTokens = useMemo(() => {
-    const tokens: StyleSourceToken[] = [];
-    for (const source of styleSources.values()) {
-      if (source.type === "token") {
-        tokens.push(source);
-      }
+  const [visible, setVisible] = useState(eager);
+  useEffect(() => {
+    if (!visible && declarationPane.current) {
+      return observeEditor(declarationPane.current, () => setVisible(true));
     }
-    return tokens.sort((a, b) => a.name.localeCompare(b.name));
-  }, [styleSources]);
-
-  const tokenById = useMemo(
-    () => new Map(allTokens.map((token) => [token.id, token])),
-    [allTokens]
-  );
-
-  const tokenLabels = useMemo(() => {
-    const labels = new Map<string, string>();
-    const tokensByName = mapGroupBy(allTokens, (token) => token.name);
-    for (const tokens of tokensByName.values()) {
-      if (tokens.length === 1) {
-        labels.set(tokens[0].id, tokens[0].name);
-        continue;
-      }
-      const byContext = mapGroupBy(tokens, (token) => {
-        const ownerId = usages.get(token.id)?.values().next().value;
-        const owner = ownerId && instances.get(ownerId);
-        const collection = settings.collections.find((item) =>
-          item.tokenIds.includes(token.id)
-        );
-        return (
-          collection?.name ?? (owner ? getInstanceLabel(owner) : undefined)
-        );
-      });
-      for (const [context, matches] of byContext) {
-        for (const token of matches) {
-          const detail = context && matches.length === 1 ? context : token.id;
-          labels.set(
-            token.id,
-            detail === token.name ? token.name : `${token.name} · ${detail}`
-          );
-        }
-      }
-    }
-    return labels;
-  }, [allTokens, usages, instances, settings.collections]);
-
-  const activeSourceId =
-    activeLocal?.sourceIds.at(-1) ??
-    (tokenById.has(selectedSourceId) ? selectedSourceId : ROOT_INSTANCE_ID);
-
+  }, [visible, observeEditor]);
   const virtualInstances = useStore($virtualInstances);
   const $localVariables = useMemo(() => {
     const instancePath =
+      visible &&
       activeLocal?.selector &&
       getInstancePath(
         [...activeLocal.selector, ROOT_INSTANCE_ID],
@@ -1022,6 +925,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       }
     );
   }, [
+    visible,
     activeLocal,
     instances,
     virtualInstances,
@@ -1031,210 +935,36 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   ]);
   const localVariables = useStore($localVariables);
 
-  const resolveEntries = useCallback(
-    (styleSourceId: string, localSourceIds?: readonly string[]) =>
-      resolveStyleSourceEntries({
-        styleSourceId,
-        localSourceIds,
-        stylesBySource: stylesIndex.stylesByStyleSourceId,
-        styleSources,
-        styleSourceSelections,
-        breakpoints,
-        selectedBreakpointId: selectedBreakpoint?.id,
-        selectedState: selectedState || undefined,
-      }),
-    [
-      stylesIndex,
-      styleSources,
-      styleSourceSelections,
-      breakpoints,
-      selectedBreakpoint?.id,
-      selectedState,
-    ]
-  );
-  const {
-    resolvedEntries,
-    allRootAndSourceVariables,
-    availableVariableOptions,
-  } = useMemo(() => {
-    const resolvedEntries = resolveEntries(
-      activeSourceId,
-      activeLocal?.sourceIds
-    );
-    const allRootAndSourceVariables = new Map(localVariables);
-    if (!activeLocal) {
-      const addVariables = (entries: typeof resolvedEntries) => {
-        for (const [name, entry] of entries) {
-          if (name.startsWith("--")) {
-            allRootAndSourceVariables.set(name, entry.value);
+  const { allRootAndSourceVariables, availableVariableOptions } =
+    useMemo(() => {
+      const allRootAndSourceVariables = new Map(localVariables);
+      if (visible && !activeLocal) {
+        const addVariables = (entries: typeof resolvedEntries) => {
+          for (const [name, entry] of entries) {
+            if (name.startsWith("--")) {
+              allRootAndSourceVariables.set(name, entry.value);
+            }
           }
+        };
+        if (activeSourceId !== ROOT_INSTANCE_ID) {
+          addVariables(rootEntries);
         }
+        addVariables(resolvedEntries);
+      }
+      return {
+        allRootAndSourceVariables,
+        availableVariableOptions: buildAvailableVariableOptions(
+          allRootAndSourceVariables
+        ),
       };
-      if (activeSourceId !== ROOT_INSTANCE_ID) {
-        addVariables(resolveEntries(ROOT_INSTANCE_ID));
-      }
-      addVariables(resolvedEntries);
-    }
-    return {
+    }, [
+      activeSourceId,
+      activeLocal,
+      localVariables,
+      visible,
       resolvedEntries,
-      allRootAndSourceVariables,
-      availableVariableOptions: buildAvailableVariableOptions(
-        allRootAndSourceVariables
-      ),
-    };
-  }, [activeSourceId, activeLocal, localVariables, resolveEntries]);
-
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-  const isSearching = normalizedQuery.length > 0;
-  const searchDeclarations =
-    isSearching &&
-    (searchScopes.has("properties") ||
-      searchScopes.has("variables") ||
-      searchScopes.has("values"));
-  const searchableEntries = useMemo(() => {
-    const entries = new Map<string, ResolvedStyleManagerEntry[]>();
-    if (!searchDeclarations) {
-      return entries;
-    }
-    // Resolve once per active condition. Typing only matches the displayed
-    // declarations, including on legacy instances with multiple local sources.
-    const resolve = (id: string, localSourceIds?: string[]) =>
-      Array.from(resolveEntries(id, localSourceIds).values());
-    entries.set(ROOT_INSTANCE_ID, resolve(ROOT_INSTANCE_ID));
-    for (const { id } of allTokens) {
-      if (stylesIndex.stylesByStyleSourceId.has(id)) {
-        entries.set(id, resolve(id));
-      }
-    }
-    const byLocalSources = new Map<string, ResolvedStyleManagerEntry[]>();
-    for (const [key, { sourceIds }] of localTree.targets) {
-      const sourceKey = JSON.stringify(sourceIds);
-      let declarations = byLocalSources.get(sourceKey);
-      if (declarations === undefined) {
-        declarations = resolve(sourceIds.at(-1)!, sourceIds);
-        byLocalSources.set(sourceKey, declarations);
-      }
-      entries.set(key, declarations);
-    }
-    return entries;
-  }, [
-    searchDeclarations,
-    allTokens,
-    localTree.targets,
-    resolveEntries,
-    stylesIndex,
-  ]);
-  const declarationMatches = useMemo(() => {
-    const matches = createDeclarationSearchMatcher(
-      normalizedQuery,
-      searchScopes
-    );
-    const ids = new Set<string>();
-    for (const [id, entries] of searchableEntries) {
-      if (entries.some(matches)) {
-        ids.add(id);
-      }
-    }
-    return ids;
-  }, [normalizedQuery, searchScopes, searchableEntries]);
-  const tokenNameMatches = useMemo(
-    () =>
-      new Set(
-        searchScopes.has("tokens") && isSearching
-          ? allTokens.flatMap(({ id, name }) => {
-              const label = searchAll ? tokenLabels.get(id)! : name;
-              return label.toLowerCase().includes(normalizedQuery) ? [id] : [];
-            })
-          : []
-      ),
-    [
-      allTokens,
-      isSearching,
-      normalizedQuery,
-      searchAll,
-      searchScopes,
-      tokenLabels,
-    ]
-  );
-  const filteredTokens = useMemo(
-    () =>
-      isSearching
-        ? allTokens.filter(
-            ({ id }) => tokenNameMatches.has(id) || declarationMatches.has(id)
-          )
-        : allTokens,
-    [allTokens, declarationMatches, isSearching, tokenNameMatches]
-  );
-  const collections = useMemo(() => {
-    const matches = new Set(filteredTokens.map((token) => token.id));
-    return settings.collections.flatMap((collection) => {
-      const matchName =
-        searchAll && collection.name.toLowerCase().includes(normalizedQuery);
-      const tokens = collection.tokenIds.flatMap((id) => {
-        const token = tokenById.get(id);
-        return token && (!isSearching || matchName || matches.has(id))
-          ? [token]
-          : [];
-      });
-      return !isSearching || tokens.length
-        ? [{ collection, tokens, matchName }]
-        : [];
-    });
-  }, [
-    settings.collections,
-    filteredTokens,
-    isSearching,
-    normalizedQuery,
-    searchAll,
-    tokenById,
-  ]);
-  const rootNameMatches =
-    searchAll &&
-    STYLE_MANAGER_COPY.sections.globalRoot
-      .toLowerCase()
-      .includes(normalizedQuery);
-  const showGlobalRoot =
-    !isSearching || rootNameMatches || declarationMatches.has(ROOT_INSTANCE_ID);
-  const showAllTokens = !isSearching || filteredTokens.length > 0;
-  const expandAllTokens =
-    openCollectionIds.has(allTokensSection) || isSearching;
-  const searchLocalNames = searchScopes.has("localStyles");
-  const localNodes = useMemo(() => {
-    const roots = localTree.roots;
-    const filter = (nodes: typeof roots): typeof roots =>
-      nodes.flatMap((node) => {
-        const children = filter(node.children);
-        return children.length ||
-          declarationMatches.has(node.key) ||
-          (searchLocalNames &&
-            node.name.toLowerCase().includes(normalizedQuery))
-          ? [{ ...node, children }]
-          : [];
-      });
-    return isSearching ? filter(roots) : roots;
-  }, [
-    localTree.roots,
-    normalizedQuery,
-    isSearching,
-    searchLocalNames,
-    declarationMatches,
-  ]);
-  const sidebarHasResults =
-    showGlobalRoot ||
-    showAllTokens ||
-    collections.length > 0 ||
-    localNodes.length > 0;
-  const selectedNameMatches =
-    selectedSourceId === ROOT_INSTANCE_ID
-      ? rootNameMatches
-      : tokenNameMatches.has(selectedSourceId) ||
-        collections.some(
-          ({ collection, matchName }) =>
-            matchName && collection.tokenIds.includes(selectedSourceId)
-        ) ||
-        (searchLocalNames &&
-          activeLocal?.name.toLowerCase().includes(normalizedQuery));
-
+      rootEntries,
+    ]);
   const getDeclarationSource = useCallback(
     (property: string) =>
       activeLocal
@@ -1255,12 +985,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   const defaults = useMemo(() => {
     const groups: StyleManagerGroup[] = [];
     for (const styleSourceId of activeLocal?.sourceIds ?? [activeSourceId]) {
-      if (
-        settings.groups.some(
-          (group) => group.styleSourceId === styleSourceId
-        ) ||
-        settings.emptyGroupSourceIds?.includes(styleSourceId)
-      ) {
+      if (savedGroups.has(styleSourceId)) {
         continue;
       }
       const declarations =
@@ -1295,47 +1020,36 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       }
     }
     return groups;
+  }, [styleSections, stylesIndex, savedGroups, activeLocal, activeSourceId]);
+  const orderedGroups = useMemo(() => {
+    // Only legacy multi-local instances can interleave groups across sources.
+    const saved =
+      activeLocal && activeLocal.sourceIds.length > 1
+        ? settings.groups.filter((group) =>
+            activeLocal.sourceIds.includes(group.styleSourceId)
+          )
+        : (savedGroups.get(activeSourceId) ?? []);
+    return [...saved, ...defaults].map((group) => {
+      if (
+        defaults.includes(group) ||
+        styleManagerPropertySort[sortKey(group.id)]
+      ) {
+        return group;
+      }
+      return {
+        ...group,
+        properties: [...group.properties].sort(comparePropertyNames),
+      };
+    });
   }, [
-    styleSections,
-    stylesIndex,
+    savedGroups,
     settings.groups,
-    settings.emptyGroupSourceIds,
+    defaults,
     activeLocal,
     activeSourceId,
+    styleManagerPropertySort,
+    sortKey,
   ]);
-  const allGroups = useMemo(
-    () => [...settings.groups, ...defaults],
-    [settings.groups, defaults]
-  );
-  const orderedGroups = useMemo(
-    () =>
-      allGroups
-        .filter((group) =>
-          activeLocal
-            ? activeLocal.sourceIds.includes(group.styleSourceId)
-            : group.styleSourceId === activeSourceId
-        )
-        .map((group) => {
-          if (
-            defaults.includes(group) ||
-            styleManagerPropertySort[sortKey(group.id)]
-          ) {
-            return group;
-          }
-          return {
-            ...group,
-            properties: [...group.properties].sort(comparePropertyNames),
-          };
-        }),
-    [
-      allGroups,
-      defaults,
-      activeLocal,
-      activeSourceId,
-      styleManagerPropertySort,
-      sortKey,
-    ]
-  );
   const editGroups = useCallback(
     (...operations: RuntimeMutationOperation[]) =>
       executeRuntimeMutationSequence([
@@ -1400,19 +1114,17 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     (group) => group.styleSourceId
   );
 
-  const editContext = JSON.stringify([
-    selectedSourceId,
-    activeSourceId,
-    selectedBreakpoint?.id,
-    selectedState,
-  ]);
-  const [selectionContext, setSelectionContext] = useState(editContext);
-  if (selectionContext !== editContext) {
-    setSelectionContext(editContext);
-    setDeleteGroupId(undefined);
-    setSelectedDeclarations(new Set());
-    setDraft(undefined);
-    setGroupForm(undefined);
+  const isSearching = searchQuery.trim().length > 0;
+  const [previousSearch, setPreviousSearch] = useState({
+    searchQuery,
+    searchScopes,
+  });
+  const changedSearch =
+    previousSearch.searchQuery !== searchQuery ||
+    (isSearching && previousSearch.searchScopes !== searchScopes);
+  if (changedSearch) {
+    setPreviousSearch({ searchQuery, searchScopes });
+    setCollapsedSearchGroups(new Set());
   }
   const {
     ungroupedEntries,
@@ -1427,9 +1139,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     draftGroupId: draft?.groupId,
     query: searchQuery,
     scopes: searchScopes,
-    showAllEntries:
-      Boolean(selectedNameMatches) ||
-      (sidebarHasResults && declarationMatches.size === 0),
+    showAllEntries,
     collapsedGroups,
     collapsedSearchGroups,
   });
@@ -1439,53 +1149,25 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   const setCollapsedGroupIds = isSearching
     ? setCollapsedSearchGroups
     : setCollapsedGroups;
-  if (
-    draft?.groupId !== undefined &&
-    !sections.some(({ group }) => group.id === draft.groupId)
-  ) {
-    setDraft(undefined);
-  }
-  const visibleTokenIds = Array.from(
-    new Set([
-      ...(expandAllTokens ? filteredTokens.map((token) => token.id) : []),
-      ...collections.flatMap(({ collection, tokens }) =>
-        isSearching || openCollectionIds.has(collection.id)
-          ? tokens.map((token) => token.id)
-          : []
-      ),
-    ])
-  );
-  const observeEditor = useMemo(
-    () => createEditorObserver(declarationPane),
-    []
-  );
+
+  useEffect(() => {
+    if (
+      draft?.groupId !== undefined &&
+      !sections.some(({ group }) => group.id === draft.groupId)
+    ) {
+      setDraft(undefined);
+    }
+  }, [draft, sections, setDraft]);
   // Cover the first screen immediately, across group boundaries.
-  const initialEditors = new Set(visibleEntries.slice(0, 24));
+  const initialEditors = new Set(eager ? visibleEntries.slice(0, 24) : []);
   const declarationIds = visibleEntries.map((entry) => entry.property);
-  const selectedTokenIds = new Set(
-    visibleTokenIds.filter((id) => checkedTokens.has(id))
-  );
-  const clearingTokenStyles = bulkTokenAction === "clearStyles";
-  const selectedTokens = Array.from(
-    selectedTokenIds,
-    (id) => tokenById.get(id)!
-  );
-  const canClearTokenStyles =
-    !selectedTokens.some((token) => token.locked) &&
-    selectedTokens.some(({ id }) =>
-      $stylesIndex.get().stylesByStyleSourceId.has(id)
-    );
   const selectedDeclarations = new Set<string>(
     declarationIds.filter((id) => checkedDeclarations.has(id))
   );
   // Reopening a section must not restore a previously hidden selection.
-  if (selectedTokenIds.size !== checkedTokens.size) {
-    setSelectedTokenIds(selectedTokenIds);
-  }
-  if (
-    selectionContext === editContext &&
-    selectedDeclarations.size !== checkedDeclarations.size
-  ) {
+  if ((!selected || changedSearch) && checkedDeclarations.size > 0) {
+    setSelectedDeclarations(new Set());
+  } else if (selectedDeclarations.size !== checkedDeclarations.size) {
     setSelectedDeclarations(selectedDeclarations);
   }
   const selectedLocal = visibleEntries.filter(
@@ -1716,7 +1398,9 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   };
 
   const moveGroup = (groupId: string, targetId: string) => {
-    const index = allGroups.findIndex((group) => group.id === targetId);
+    const index = [...settings.groups, ...defaults].findIndex(
+      (group) => group.id === targetId
+    );
     if (index >= 0 && groupId !== targetId) {
       editGroups({
         id: "styleManager.updateVariableGroup",
@@ -1741,7 +1425,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   const drag = useRef<{
     property?: string;
     groupId?: string;
-    context: string;
     source: Element;
     handle: HTMLElement;
   }>();
@@ -1813,7 +1496,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       const source = handle?.closest("[data-group-id], [data-ungrouped]");
       const groupId = handle?.dataset.groupHandle;
       return handle && (property || groupId) && source
-        ? { property, groupId, source, handle, context: editContext }
+        ? { property, groupId, source, handle }
         : false;
     },
     onStart({ data }) {
@@ -1839,7 +1522,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       drop.handleEnd({ isCanceled });
       if (
         !isCanceled &&
-        current?.context === editContext &&
+        current &&
         current.handle.isConnected &&
         current.source.contains(current.handle) &&
         current.handle.dataset.declarationHandle === current.property &&
@@ -1874,101 +1557,19 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       declarationPane.current = element;
       dragHandlers.rootRef(element);
       drop.rootRef(element);
-      scroll.targetRef(element);
+      scroll.targetRef(element?.closest("[data-declaration-pane]") ?? null);
     },
     [dragHandlers, drop, scroll]
   );
 
-  const focusSelectedToken = () =>
-    requestAnimationFrame(() =>
-      tokenPane.current
-        ?.querySelector<HTMLElement>('[data-list-item][aria-selected="true"]')
-        ?.focus()
-    );
-
-  const handleCreateToken = (
-    name: string,
-    sectionId: TokenSectionId,
-    focusCreatedToken = false
-  ) => {
-    if (!name) {
-      setCreatingTokenIn(undefined);
-      return;
-    }
-    try {
-      const mutation = executeDataMutation((data) => {
-        const created = createDesignTokens(
-          data,
-          { tokens: [{ name }] },
-          builderRuntimeContext
-        );
-        if (sectionId === allTokensSection) {
-          return created;
-        }
-        const changes = createRuntimeMutationAccumulator(data);
-        const result = changes.stage(created);
-        changes.stage(
-          updateStyleCollection(changes.state, {
-            collectionId: sectionId,
-            addTokenIds: result.tokenIds,
-          })
-        );
-        return changes.complete(result);
-      });
-      const tokenId = mutation?.result.tokenIds[0];
-      if (tokenId) {
-        updateSearch("");
-        setCollectionOpen(sectionId, true);
-        setSelectedSourceId(tokenId);
-        if (focusCreatedToken) {
-          focusSelectedToken();
-        }
-      }
-      setCreatingTokenIn(undefined);
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Could not create token."
-      );
-    }
-  };
-
-  const saveCollectionName = (
-    name: string,
-    collection?: StyleManagerCollection,
-    tokenIds = Array.from(selectedTokenIds)
-  ) => {
-    if (!name || name === collection?.name) {
-      setCollectionForm(undefined);
-      return;
-    }
-    try {
-      if (collection) {
-        executeRuntimeMutation({
-          id: "styleManager.updateCollection",
-          input: { collectionId: collection.id, name },
-        });
-        setCollectionForm(undefined);
-        return;
-      }
-      const mutation = executeRuntimeMutation({
-        id: "styleManager.createCollection",
-        input: {
-          name,
-          tokenIds,
-        },
-      });
-      if (mutation?.result.collectionId) {
-        setCollectionOpen(mutation.result.collectionId, true);
-      }
-      updateSearch("");
-      setCollectionForm(undefined);
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Could not create collection."
-      );
-    }
-  };
-
+  useImperativeHandle(
+    selected ? actions : null,
+    () => ({
+      cancelCurrentDrag: dragHandlers.cancelCurrentDrag,
+      handleScroll: drop.handleScroll,
+    }),
+    [dragHandlers, drop]
+  );
   const candidate =
     draft && resolveDeclarationDraft(draft.name, resolvedEntries);
   const property = candidate?.property;
@@ -2061,7 +1662,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
             })
           ) {
             setDraft(undefined);
-            updateSearch("");
           }
         }}
       />
@@ -2191,7 +1791,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       return (
         <DropdownMenu>
           <DeclarationEditor
-            key={editContext}
             groupId={currentGroupId}
             entry={entry}
             hasActions={hasDeclarationActions || canMove}
@@ -2371,6 +1970,897 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     );
   };
 
+  // Append missing destinations so the results stay under the pointer.
+  const searchDropTargets: { name: string; groupId?: string }[] = [];
+  if (dragging && drag.current?.property) {
+    if (ungroupedEntries.length === 0) {
+      searchDropTargets.push({
+        name: STYLE_MANAGER_COPY.bulk.ungroup,
+      });
+    }
+    const visibleGroups = new Set(sections.map(({ group }) => group.id));
+    const destinations =
+      groupsBySource.get(getDeclarationSource(drag.current.property)) ?? [];
+    for (const group of destinations) {
+      if (!visibleGroups.has(group.id)) {
+        searchDropTargets.push({ name: group.name, groupId: group.id });
+      }
+    }
+  }
+
+  return (
+    <>
+      {toolbar.current &&
+        (groupForm === "open" || selectedDeclarations.size > 0) &&
+        createPortal(
+          <>
+            {groupForm === "open" && groupNameField()}
+            {/* Bulk declaration selection bar */}
+            {selectedDeclarations.size > 0 && (
+              <Flex align="center" justify="between" gap="2" wrap="wrap">
+                <SelectAll
+                  ids={declarationIds}
+                  selected={selectedDeclarations}
+                  onChange={setSelectedDeclarations}
+                />
+                <Flex gap="1" align="center" wrap="wrap">
+                  <Button
+                    color="ghost"
+                    disabled={groupSourceId === undefined}
+                    onClick={() => {
+                      setGroupError(undefined);
+                      setGroupForm("open");
+                    }}
+                  >
+                    {STYLE_MANAGER_COPY.bulk.group}
+                  </Button>
+                  {(groupDestinations.length > 0 || canUngroup) && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button color="ghost">
+                          {STYLE_MANAGER_COPY.bulk.move}
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        {groupDestinations.map((group) => (
+                          <DropdownMenuItem
+                            key={group.id}
+                            onSelect={() => {
+                              moveDeclarationsToGroup(
+                                Array.from(selectedDeclarations),
+                                group.id
+                              );
+                              setSelectedDeclarations(new Set());
+                            }}
+                          >
+                            {group.name}
+                          </DropdownMenuItem>
+                        ))}
+                        {groupDestinations.length > 0 && canUngroup && (
+                          <DropdownMenuSeparator />
+                        )}
+                        {canUngroup && (
+                          <DropdownMenuItem
+                            onSelect={() => {
+                              moveDeclarationsToGroup(
+                                Array.from(selectedDeclarations),
+                                null
+                              );
+                              setSelectedDeclarations(new Set());
+                            }}
+                          >
+                            {STYLE_MANAGER_COPY.bulk.ungroup}
+                          </DropdownMenuItem>
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                  <Button
+                    color="destructive"
+                    disabled={selectedLocal.length === 0}
+                    onClick={() => {
+                      resetDeclarations(
+                        selectedLocal.map((entry) => entry.property)
+                      );
+                      setSelectedDeclarations(new Set());
+                    }}
+                  >
+                    {STYLE_MANAGER_COPY.actions.reset}
+                  </Button>
+                  <CancelSelection
+                    pane={declarationPane}
+                    onChange={setSelectedDeclarations}
+                  />
+                </Flex>
+              </Flex>
+            )}
+          </>,
+          toolbar.current
+        )}
+      <Box ref={setDeclarationPane} css={{ position: "relative" }}>
+        {dropLine !== undefined && (
+          <ListPositionIndicator x={0} y={dropLine} length="100%" />
+        )}
+        <Box data-ungrouped>
+          {!noResults &&
+            !draft &&
+            groupForm !== "open" &&
+            sourceGroups.length === 0 &&
+            resolvedEntries.size === 0 && (
+              <Box css={{ paddingInline: theme.panel.paddingInline }}>
+                {addDeclarationButton()}
+              </Box>
+            )}
+          {renderDeclarationList(ungroupedEntries)}
+        </Box>
+        {sections.map(({ group, groupEntries, isGroupOpen }, index) => (
+          <Box
+            key={group.id}
+            data-group-id={group.id}
+            role="group"
+            aria-label={group.name}
+            css={{
+              "@media (hover: hover)": {
+                "&:not(:hover):not(:has(:focus-visible, [aria-haspopup][data-state=open])) [data-group-action]":
+                  {
+                    opacity: 0,
+                  },
+              },
+            }}
+          >
+            <CollapsibleSectionRoot
+              fullWidth
+              collapsible={draft?.groupId !== group.id}
+              isOpen={isGroupOpen}
+              onOpenChange={(open) => setGroupOpen(group.id, open)}
+              trigger={
+                <SectionTitle
+                  onDoubleClick={() => beginGroupRename(group.id)}
+                  onKeyDown={(event) => {
+                    if (event.key === "F2") {
+                      event.preventDefault();
+                      beginGroupRename(group.id);
+                    }
+                  }}
+                  css={{
+                    "& > button": {
+                      paddingInlineStart: theme.spacing[16],
+                    },
+                  }}
+                  suffixPlaceholder={
+                    <Flex gap="1">
+                      <TrashIcon />
+                      <PlusIcon />
+                    </Flex>
+                  }
+                  suffix={
+                    <Flex align="center" gap="1" data-group-action>
+                      <IconButton
+                        aria-label={STYLE_MANAGER_COPY.actions.delete}
+                        onClick={() => setDeleteGroupId(group.id)}
+                      >
+                        <TrashIcon />
+                      </IconButton>
+                      {addDeclarationButton(group)}
+                    </Flex>
+                  }
+                >
+                  <Flex
+                    align="center"
+                    css={{
+                      width: theme.spacing[12],
+                      flexShrink: 0,
+                    }}
+                  >
+                    {sections.length > 1 && (
+                      <IconButton
+                        data-group-action
+                        data-group-handle={group.id}
+                        aria-label={`${STYLE_MANAGER_COPY.bulk.move} ${group.name}`}
+                        css={{
+                          ...dragHandleStyle,
+                          pointerEvents: "auto",
+                          "&:hover, &:active": {
+                            backgroundColor: "transparent",
+                          },
+                        }}
+                        onKeyDown={(event) => {
+                          if (
+                            event.key === "ArrowUp" ||
+                            event.key === "ArrowDown"
+                          ) {
+                            event.preventDefault();
+                            const target =
+                              sections[
+                                index + (event.key === "ArrowUp" ? -1 : 1)
+                              ];
+                            if (target) {
+                              moveGroup(group.id, target.group.id);
+                            }
+                          }
+                        }}
+                      >
+                        <DragHandleIcon />
+                      </IconButton>
+                    )}
+                    {groupEntries.length > 0 && (
+                      <Checkbox
+                        data-group-action={
+                          selectedDeclarations.size === 0 ? true : undefined
+                        }
+                        css={{
+                          pointerEvents: "auto",
+                        }}
+                        aria-label={`${STYLE_MANAGER_COPY.bulk.selectAll} ${group.name}`}
+                        checked={getSelectionState(
+                          groupEntries.map((entry) => entry.property),
+                          selectedDeclarations
+                        )}
+                        onCheckedChange={(checked) => {
+                          if (checked === true) {
+                            revealGroup(group.id);
+                          }
+                          checkDeclarations(groupEntries, checked === true);
+                        }}
+                      />
+                    )}
+                  </Flex>
+                  {typeof groupForm === "object" &&
+                  groupForm.id === group.id ? (
+                    groupNameField(group.name)
+                  ) : (
+                    <SectionTitleLabel
+                      tag="label"
+                      style={{ pointerEvents: "none" }}
+                    >
+                      {group.name}
+                    </SectionTitleLabel>
+                  )}
+                </SectionTitle>
+              }
+            >
+              {renderDeclarationList(groupEntries, group)}
+              {groupEntries.length > 0 && (
+                <Box
+                  data-group-action
+                  css={{
+                    paddingInline: theme.panel.paddingInline,
+                  }}
+                >
+                  {addDeclarationButton(group)}
+                </Box>
+              )}
+            </CollapsibleSectionRoot>
+          </Box>
+        ))}
+        {searchDropTargets.map(({ name, groupId }) => (
+          <Box
+            key={groupId ?? "ungroup"}
+            role="group"
+            aria-label={name}
+            data-group-id={groupId}
+            data-ungrouped={groupId === undefined ? true : undefined}
+          >
+            <SectionTitle collapsible={false}>
+              <SectionTitleLabel tag="label">{name}</SectionTitleLabel>
+            </SectionTitle>
+          </Box>
+        ))}
+      </Box>
+      <DeleteCssVariableDialog
+        cssVariable={varToDelete}
+        onClose={() => setVarToDelete(undefined)}
+        onConfirm={(property) => deleteCssVariable(property)}
+      />
+      <RenameCssVariableDialog
+        cssVariable={varToRename}
+        onClose={() => setVarToRename(undefined)}
+        onConfirm={() => setVarToRename(undefined)}
+      />
+
+      {groupToDelete && (
+        <Dialog open onOpenChange={() => setDeleteGroupId(undefined)}>
+          <DialogContent
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              confirmationCancelButton.current?.focus();
+            }}
+          >
+            <DialogTitle>Delete group?</DialogTitle>
+            <PanelContent>
+              <DialogDescription asChild>
+                <Text css={{ overflowWrap: "anywhere" }}>
+                  This will delete “{groupToDelete.name}” and its{" "}
+                  {declarationsToDelete.length}{" "}
+                  {declarationsToDelete.length === 1
+                    ? "declaration"
+                    : "declarations"}{" "}
+                  across all breakpoints, modes, and states.
+                </Text>
+              </DialogDescription>
+            </PanelContent>
+            <DialogActions>
+              <Button
+                color="destructive"
+                onClick={() => {
+                  const operations: RuntimeMutationOperation[] = [
+                    {
+                      id: "styleManager.deleteVariableGroup",
+                      input: { groupId: groupToDelete.id },
+                    },
+                  ];
+                  if (declarationsToDelete.length) {
+                    operations.push({
+                      id: "styleManager.deleteDeclarations",
+                      input: { declarations: declarationsToDelete },
+                    });
+                  }
+                  editGroups(...operations);
+                  setDeleteGroupId(undefined);
+                }}
+              >
+                Delete group
+              </Button>
+              <DialogClose>
+                <Button ref={confirmationCancelButton} color="ghost">
+                  {STYLE_MANAGER_COPY.actions.cancel}
+                </Button>
+              </DialogClose>
+            </DialogActions>
+          </DialogContent>
+        </Dialog>
+      )}
+    </>
+  );
+};
+const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
+  const [opener] = useState(() => document.activeElement);
+  const canvasTarget = useRef<string[]>();
+  const settings = useStore($styleManager);
+  const breakpoints = useStore($breakpoints);
+  const selectedBreakpoint = useStore($selectedBreakpoint);
+  const styleSources = useStore($styleSources);
+  const styleSourceSelections = useStore($styleSourceSelections);
+  const stylesIndex = useStore($stylesIndex);
+  const instances = useStore($instances);
+  const pages = useStore($pages);
+  const styled = useMemo(
+    () =>
+      getStyledLocalSources(stylesIndex.stylesByStyleSourceId, styleSources),
+    [stylesIndex, styleSources]
+  );
+  const [selectedSourceId, setSelectedSourceId] =
+    useState<string>(ROOT_INSTANCE_ID);
+  const usages = useStore($styleSourceUsages);
+  const [menuTokenId, setMenuTokenId] = useState<string>();
+  const tokenInstanceIds = menuTokenId ? usages.get(menuTokenId) : undefined;
+  const localTree = useMemo(
+    () =>
+      getLocalStyleTree({
+        pages,
+        instances,
+        styleSources,
+        styleSourceSelections,
+        styled,
+        selectedKey: selectedSourceId,
+        tokenInstanceIds,
+        getLabel: getInstanceLabel,
+      }),
+    [
+      pages,
+      instances,
+      styleSources,
+      styleSourceSelections,
+      styled,
+      selectedSourceId,
+      tokenInstanceIds,
+    ]
+  );
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchScopes, setSearchScopes] = useState(allSearchScopes);
+  const searchAll = searchScopes.size === allSearchScopes.size;
+  const [firstScope] = searchScopes;
+  const scopeLabel = searchAll
+    ? STYLE_MANAGER_COPY.searchAll
+    : searchScopes.size > 1
+      ? STYLE_MANAGER_COPY.searchCustom(searchScopes.size)
+      : firstScope
+        ? STYLE_MANAGER_SEARCH_SCOPES[firstScope]
+        : STYLE_MANAGER_COPY.typeSelector.none;
+  const updateSearch = (value: string, scopes = searchScopes) => {
+    setSearchQuery(value);
+    setSearchScopes(scopes);
+    if (scopes !== searchScopes && value === searchQuery && !value.trim()) {
+      return;
+    }
+    declarationPane.current?.scrollTo({ top: 0 });
+    setSelectedTokenIds(new Set());
+  };
+  const activeLocal = localTree.targets.get(selectedSourceId);
+  const [selectedState, setSelectedState] = useState<string>("");
+  const [customStateInput, setCustomStateInput] = useState<string>();
+  const commitState = (state: string) => {
+    setSelectedState(
+      state === STYLE_MANAGER_COPY.state.none ? "" : state.trimEnd()
+    );
+    setCustomStateInput(undefined);
+  };
+  const [openCollectionIds, setOpenCollectionIds] = useState<
+    Set<TokenSectionId>
+  >(() => new Set([allTokensSection]));
+  const setCollectionOpen = (id: TokenSectionId, open: boolean) => {
+    setOpenCollectionIds((ids) => updateMembership(ids, [id], open));
+  };
+  const [localStylesOpen, setLocalStylesOpen] = useState(false);
+  const [checkedTokens, setSelectedTokenIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [collapsedGroups, setCollapsedGroups] = useState(
+    () => new Set<string>()
+  );
+  const declarationPane = useRef<HTMLDivElement | null>(null);
+
+  // Creation / inline dialogs
+  const [creatingTokenIn, setCreatingTokenIn] = useState<TokenSectionId>();
+  const [collectionForm, setCollectionForm] = useState<
+    "opening" | "open" | { id: string }
+  >();
+
+  const toolbar = useRef<HTMLElement>(null);
+  const actions = useRef<SourceActions>(null);
+  const [draft, setDraft] = useState<{
+    context: string;
+    value: DeclarationDraft;
+  }>();
+  // Reused confirmation/rename dialogs & DTCG dialogs
+  const [tokenToDelete, setTokenToDelete] = useState<
+    { id: string; name: string } | undefined
+  >();
+  const [tokenToRename, setTokenToRename] = useState<
+    { id: string; name: string } | undefined
+  >();
+  const searchInput = useRef<HTMLInputElement>(null);
+  const bulkSelectionBox = useRef<HTMLButtonElement>(null);
+  const bulkActionButton = useRef<HTMLButtonElement | null>(null);
+  const confirmationCancelButton = useRef<HTMLButtonElement>(null);
+  const [bulkTokenAction, setBulkTokenAction] = useState<
+    "delete" | "clearStyles"
+  >();
+  const [importOpen, setImportOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+
+  const allTokens = useMemo(() => {
+    const tokens: StyleSourceToken[] = [];
+    for (const source of styleSources.values()) {
+      if (source.type === "token") {
+        tokens.push(source);
+      }
+    }
+    return tokens.sort((a, b) => a.name.localeCompare(b.name));
+  }, [styleSources]);
+
+  const tokenById = useMemo(
+    () => new Map(allTokens.map((token) => [token.id, token])),
+    [allTokens]
+  );
+
+  const tokenLabels = useMemo(() => {
+    const labels = new Map<string, string>();
+    const tokensByName = mapGroupBy(allTokens, (token) => token.name);
+    for (const tokens of tokensByName.values()) {
+      if (tokens.length === 1) {
+        labels.set(tokens[0].id, tokens[0].name);
+        continue;
+      }
+      const byContext = mapGroupBy(tokens, (token) => {
+        const ownerId = usages.get(token.id)?.values().next().value;
+        const owner = ownerId && instances.get(ownerId);
+        const collection = settings.collections.find((item) =>
+          item.tokenIds.includes(token.id)
+        );
+        return (
+          collection?.name ?? (owner ? getInstanceLabel(owner) : undefined)
+        );
+      });
+      for (const [context, matches] of byContext) {
+        for (const token of matches) {
+          const detail = context && matches.length === 1 ? context : token.id;
+          labels.set(
+            token.id,
+            detail === token.name ? token.name : `${token.name} · ${detail}`
+          );
+        }
+      }
+    }
+    return labels;
+  }, [allTokens, usages, instances, settings.collections]);
+
+  const activeSourceId =
+    activeLocal?.sourceIds.at(-1) ??
+    (tokenById.has(selectedSourceId) ? selectedSourceId : ROOT_INSTANCE_ID);
+
+  const resolveEntries = useCallback(
+    (styleSourceId: string, localSourceIds?: readonly string[]) =>
+      resolveStyleSourceEntries({
+        styleSourceId,
+        localSourceIds,
+        stylesBySource: stylesIndex.stylesByStyleSourceId,
+        styleSources,
+        styleSourceSelections,
+        breakpoints,
+        selectedBreakpointId: selectedBreakpoint?.id,
+        selectedState: selectedState || undefined,
+      }),
+    [
+      stylesIndex,
+      styleSources,
+      styleSourceSelections,
+      breakpoints,
+      selectedBreakpoint?.id,
+      selectedState,
+    ]
+  );
+
+  const rootEntries = useMemo(
+    () => resolveEntries(ROOT_INSTANCE_ID),
+    [resolveEntries]
+  );
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const isSearching = normalizedQuery.length > 0;
+  const searchDeclarations =
+    isSearching &&
+    (searchScopes.has("properties") ||
+      searchScopes.has("variables") ||
+      searchScopes.has("values"));
+  const searchableEntries = useMemo(() => {
+    const entries = new Map<string, ReturnType<typeof resolveEntries>>();
+    if (!searchDeclarations) {
+      return entries;
+    }
+    // Resolve once per active condition. Typing only matches the displayed
+    // declarations, including on legacy instances with multiple local sources.
+    entries.set(ROOT_INSTANCE_ID, rootEntries);
+    for (const { id } of allTokens) {
+      if (stylesIndex.stylesByStyleSourceId.has(id)) {
+        entries.set(id, resolveEntries(id));
+      }
+    }
+    const byLocalSources = new Map<string, ReturnType<typeof resolveEntries>>();
+    for (const [key, { sourceIds }] of localTree.targets) {
+      const sourceKey = JSON.stringify(sourceIds);
+      let declarations = byLocalSources.get(sourceKey);
+      if (declarations === undefined) {
+        declarations = resolveEntries(sourceIds.at(-1)!, sourceIds);
+        byLocalSources.set(sourceKey, declarations);
+      }
+      entries.set(key, declarations);
+    }
+    return entries;
+  }, [
+    searchDeclarations,
+    allTokens,
+    localTree.targets,
+    resolveEntries,
+    rootEntries,
+    stylesIndex,
+  ]);
+  const declarationMatches = useMemo(() => {
+    const matches = createDeclarationSearchMatcher(
+      normalizedQuery,
+      searchScopes
+    );
+    const ids = new Set<string>();
+    for (const [id, entries] of searchableEntries) {
+      for (const entry of entries.values()) {
+        if (matches(entry)) {
+          ids.add(id);
+          break;
+        }
+      }
+    }
+    return ids;
+  }, [normalizedQuery, searchScopes, searchableEntries]);
+  const tokenNameMatches = useMemo(
+    () =>
+      new Set(
+        searchScopes.has("tokens") && isSearching
+          ? allTokens.flatMap(({ id, name }) => {
+              const label = searchAll ? tokenLabels.get(id)! : name;
+              return label.toLowerCase().includes(normalizedQuery) ? [id] : [];
+            })
+          : []
+      ),
+    [
+      allTokens,
+      isSearching,
+      normalizedQuery,
+      searchAll,
+      searchScopes,
+      tokenLabels,
+    ]
+  );
+  const filteredTokens = useMemo(
+    () =>
+      isSearching
+        ? allTokens.filter(
+            ({ id }) => tokenNameMatches.has(id) || declarationMatches.has(id)
+          )
+        : allTokens,
+    [allTokens, declarationMatches, isSearching, tokenNameMatches]
+  );
+  const collections = useMemo(() => {
+    const matches = new Set(filteredTokens.map((token) => token.id));
+    return settings.collections.flatMap((collection) => {
+      const matchName =
+        searchAll && collection.name.toLowerCase().includes(normalizedQuery);
+      const tokens = collection.tokenIds.flatMap((id) => {
+        const token = tokenById.get(id);
+        return token && (!isSearching || matchName || matches.has(id))
+          ? [token]
+          : [];
+      });
+      return !isSearching || tokens.length
+        ? [{ collection, tokens, matchName }]
+        : [];
+    });
+  }, [
+    settings.collections,
+    filteredTokens,
+    isSearching,
+    normalizedQuery,
+    searchAll,
+    tokenById,
+  ]);
+  const rootNameMatches =
+    searchAll &&
+    STYLE_MANAGER_COPY.sections.globalRoot
+      .toLowerCase()
+      .includes(normalizedQuery);
+  const showGlobalRoot =
+    !isSearching || rootNameMatches || declarationMatches.has(ROOT_INSTANCE_ID);
+  const showAllTokens = !isSearching || filteredTokens.length > 0;
+  const expandAllTokens =
+    openCollectionIds.has(allTokensSection) || isSearching;
+  const searchLocalNames = searchScopes.has("localStyles");
+  const { localNodes, localMatches } = useMemo(() => {
+    const roots = localTree.roots;
+    const localMatches = new Map<string, boolean>();
+    const filter = (nodes: typeof roots): typeof roots =>
+      nodes.flatMap((node) => {
+        const nameMatches =
+          searchLocalNames && node.name.toLowerCase().includes(normalizedQuery);
+        const match = nameMatches || declarationMatches.has(node.key);
+        if (match && node.sourceIds.length) {
+          localMatches.set(node.key, nameMatches);
+        }
+        const children = filter(node.children);
+        return children.length || match
+          ? [{ ...node, children, sourceIds: match ? node.sourceIds : [] }]
+          : [];
+      });
+    return { localNodes: isSearching ? filter(roots) : roots, localMatches };
+  }, [
+    localTree.roots,
+    normalizedQuery,
+    isSearching,
+    searchLocalNames,
+    declarationMatches,
+  ]);
+  const sidebarHasResults =
+    showGlobalRoot ||
+    showAllTokens ||
+    collections.length > 0 ||
+    localNodes.length > 0;
+  const visibleTokenIds = Array.from(
+    new Set([
+      ...(expandAllTokens ? filteredTokens.map((token) => token.id) : []),
+      ...collections.flatMap(({ collection, tokens }) =>
+        isSearching || openCollectionIds.has(collection.id)
+          ? tokens.map((token) => token.id)
+          : []
+      ),
+    ])
+  );
+  const observeEditor = useMemo(
+    () => createEditorObserver(declarationPane),
+    []
+  );
+  const selectedTokenIds = new Set(
+    visibleTokenIds.filter((id) => checkedTokens.has(id))
+  );
+  const clearingTokenStyles = bulkTokenAction === "clearStyles";
+  const selectedTokens = Array.from(
+    selectedTokenIds,
+    (id) => tokenById.get(id)!
+  );
+  const canClearTokenStyles =
+    !selectedTokens.some((token) => token.locked) &&
+    selectedTokens.some(({ id }) =>
+      $stylesIndex.get().stylesByStyleSourceId.has(id)
+    );
+  if (selectedTokenIds.size !== checkedTokens.size) {
+    setSelectedTokenIds(selectedTokenIds);
+  }
+
+  const activeKey = activeLocal ? selectedSourceId : activeSourceId;
+  const savedGroups = useMemo(() => {
+    const bySource = mapGroupBy(
+      settings.groups,
+      (group) => group.styleSourceId
+    );
+    for (const id of settings.emptyGroupSourceIds ?? []) {
+      if (!bySource.has(id)) {
+        bySource.set(id, []);
+      }
+    }
+    return bySource;
+  }, [settings.groups, settings.emptyGroupSourceIds]);
+  const editContext = (key: string, id: string) =>
+    JSON.stringify([key, id, selectedBreakpoint?.id, selectedState]);
+  if (draft && draft.context !== editContext(activeKey, activeSourceId)) {
+    setDraft(undefined);
+  }
+  const hasDraft = draft !== undefined;
+  const sources = useMemo(() => {
+    const matches = new Map<string, boolean>();
+    if (!isSearching) {
+      matches.set(activeKey, true);
+    } else {
+      if (showGlobalRoot) {
+        matches.set(ROOT_INSTANCE_ID, rootNameMatches);
+      }
+      for (const { tokens, matchName } of collections) {
+        for (const { id } of tokens) {
+          matches.set(
+            id,
+            Boolean(matches.get(id)) || matchName || tokenNameMatches.has(id)
+          );
+        }
+      }
+      for (const { id } of filteredTokens) {
+        if (!matches.has(id)) {
+          matches.set(id, tokenNameMatches.has(id));
+        }
+      }
+      for (const [key, nameMatches] of localMatches) {
+        matches.set(key, nameMatches);
+      }
+      if (hasDraft && !matches.has(activeKey)) {
+        matches.set(activeKey, false);
+      }
+    }
+    let count = 0;
+    return Array.from(matches, ([key, showAllEntries]) => {
+      const local = localTree.targets.get(key);
+      const id = local?.sourceIds.at(-1) ?? key;
+      const label =
+        local?.label ??
+        tokenLabels.get(key) ??
+        STYLE_MANAGER_COPY.sections.globalRoot;
+      const entries =
+        searchableEntries.get(key) ??
+        (key === ROOT_INSTANCE_ID
+          ? rootEntries
+          : resolveEntries(id, local?.sourceIds));
+      const eager = count < 24;
+      count += entries.size + 1;
+      return { key, id, label, local, entries, eager, showAllEntries };
+    });
+  }, [
+    activeKey,
+    collections,
+    hasDraft,
+    filteredTokens,
+    isSearching,
+    localMatches,
+    localTree.targets,
+    resolveEntries,
+    rootEntries,
+    rootNameMatches,
+    searchableEntries,
+    showGlobalRoot,
+    tokenLabels,
+    tokenNameMatches,
+  ]);
+  const navigateToSource = (key: string) => {
+    setSelectedSourceId(key);
+    if (isSearching) {
+      declarationPane.current
+        ?.querySelector<HTMLElement>(`[data-source="${CSS.escape(key)}"]`)
+        ?.scrollIntoView({ block: "start" });
+    }
+  };
+  const focusSelectedToken = () =>
+    requestAnimationFrame(() =>
+      tokenPane.current
+        ?.querySelector<HTMLElement>('[data-list-item][aria-selected="true"]')
+        ?.focus()
+    );
+
+  const handleCreateToken = (
+    name: string,
+    sectionId: TokenSectionId,
+    focusCreatedToken = false
+  ) => {
+    if (!name) {
+      setCreatingTokenIn(undefined);
+      return;
+    }
+    try {
+      const mutation = executeDataMutation((data) => {
+        const created = createDesignTokens(
+          data,
+          { tokens: [{ name }] },
+          builderRuntimeContext
+        );
+        if (sectionId === allTokensSection) {
+          return created;
+        }
+        const changes = createRuntimeMutationAccumulator(data);
+        const result = changes.stage(created);
+        changes.stage(
+          updateStyleCollection(changes.state, {
+            collectionId: sectionId,
+            addTokenIds: result.tokenIds,
+          })
+        );
+        return changes.complete(result);
+      });
+      const tokenId = mutation?.result.tokenIds[0];
+      if (tokenId) {
+        updateSearch("");
+        setCollectionOpen(sectionId, true);
+        setSelectedSourceId(tokenId);
+        if (focusCreatedToken) {
+          focusSelectedToken();
+        }
+      }
+      setCreatingTokenIn(undefined);
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not create token."
+      );
+    }
+  };
+
+  const saveCollectionName = (
+    name: string,
+    collection?: StyleManagerCollection,
+    tokenIds = Array.from(selectedTokenIds)
+  ) => {
+    if (!name || name === collection?.name) {
+      setCollectionForm(undefined);
+      return;
+    }
+    try {
+      if (collection) {
+        executeRuntimeMutation({
+          id: "styleManager.updateCollection",
+          input: { collectionId: collection.id, name },
+        });
+        setCollectionForm(undefined);
+        return;
+      }
+      const mutation = executeRuntimeMutation({
+        id: "styleManager.createCollection",
+        input: {
+          name,
+          tokenIds,
+        },
+      });
+      if (mutation?.result.collectionId) {
+        setCollectionOpen(mutation.result.collectionId, true);
+      }
+      updateSearch("");
+      setCollectionForm(undefined);
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not create collection."
+      );
+    }
+  };
+
   const showInstance = ({ pageId, selector }: TokenInstanceTarget) => {
     if (pageId !== undefined) {
       $selectedPageId.set(pageId);
@@ -2434,10 +2924,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       targets={menuTokenId === token.id ? localTree.tokenTargets : []}
       onMenuOpenChange={(open) => setMenuTokenId(open ? token.id : undefined)}
       onShowInstance={showInstance}
-      onSelect={() => {
-        setSelectedSourceId(token.id);
-        setSelectedDeclarations(new Set());
-      }}
+      onSelect={() => navigateToSource(token.id)}
       onToggleChecked={(checked) => {
         setSelectedTokenIds((ids) =>
           updateMembership(ids, [token.id], checked)
@@ -2668,7 +3155,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
           <TreeNode
             level={level}
             tabbable={level === 1}
-            isSelected={selectedSourceId === key}
+            isSelected={sourceIds.length > 0 && selectedSourceId === key}
             scrollIntoViewOnSelect={!isSearching}
             isExpanded={isSearching ? undefined : expanded}
             onExpand={
@@ -2693,7 +3180,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
               "aria-expanded": isSearching ? undefined : expanded,
               title: name,
               onClick: sourceIds.length
-                ? () => setSelectedSourceId(key)
+                ? () => navigateToSource(key)
                 : isSearching
                   ? undefined
                   : (event) => onExpand(!expanded, event.altKey),
@@ -2715,24 +3202,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
         </Box>
       );
     });
-
-  // Append missing destinations so the results stay under the pointer.
-  const searchDropTargets: { name: string; groupId?: string }[] = [];
-  if (dragging && drag.current?.property) {
-    if (ungroupedEntries.length === 0) {
-      searchDropTargets.push({
-        name: STYLE_MANAGER_COPY.bulk.ungroup,
-      });
-    }
-    const visibleGroups = new Set(sections.map(({ group }) => group.id));
-    const destinations =
-      groupsBySource.get(getDeclarationSource(drag.current.property)) ?? [];
-    for (const group of destinations) {
-      if (!visibleGroups.has(group.id)) {
-        searchDropTargets.push({ name: group.name, groupId: group.id });
-      }
-    }
-  }
 
   return (
     <>
@@ -2763,7 +3232,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
             }
           }}
           onEscapeKeyDown={(event) => {
-            if (dragHandlers.cancelCurrentDrag()) {
+            if (actions.current?.cancelCurrentDrag()) {
               event.preventDefault();
               return;
             }
@@ -2783,7 +3252,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                 ? event.target.closest<HTMLElement>("[data-create]")?.dataset
                     .create
                 : undefined;
-            if (form === "rename") {
+            if (form === "rename" || form === "group") {
               event.preventDefault();
               return;
             }
@@ -2791,8 +3260,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
               setCreatingTokenIn(undefined);
             } else if (form === "collection") {
               setCollectionForm(undefined);
-            } else if (form === "group") {
-              setGroupForm(undefined);
             } else if (draft) {
               setDraft(undefined);
             } else if (searchQuery) {
@@ -2863,12 +3330,12 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                 paddingBlock: theme.panel.paddingBlock,
                 gridTemplateColumns:
                   "minmax(0, 1fr) auto minmax(max-content, 1fr)",
-                "& > :first-child": { gridColumn: "1 / -1", maxWidth: "none" },
+                "& > :first-child": { gridColumn: "1 / -1" },
                 "& > :nth-child(2)": { gridColumn: 2 },
               },
             }}
           >
-            <Box role="search" css={{ maxWidth: theme.spacing[33] }}>
+            <Box role="search" css={{ maxWidth: theme.spacing[29] }}>
               <SearchField
                 inputRef={searchInput}
                 value={searchQuery}
@@ -3104,7 +3571,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                         collapsible={false}
                         data-state="open"
                         aria-pressed={activeSourceId === ROOT_INSTANCE_ID}
-                        onClick={() => setSelectedSourceId(ROOT_INSTANCE_ID)}
+                        onClick={() => navigateToSource(ROOT_INSTANCE_ID)}
                         css={{
                           "& button[aria-pressed=true]": {
                             backgroundColor: selectedItemBackground,
@@ -3218,98 +3685,12 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
             end={
               <Flex direction="column" css={{ minWidth: 0, minHeight: 0 }}>
                 <PanelContent
+                  ref={toolbar}
                   as={Flex}
                   direction="column"
                   gap="2"
                   css={{ "&:empty": { display: "none" } }}
-                >
-                  {groupForm === "open" && groupNameField()}
-
-                  {sidebarHasResults && noResults && !draft && (
-                    <Text color="subtle">
-                      {STYLE_MANAGER_COPY.empty.noResults}
-                    </Text>
-                  )}
-                  {/* Bulk declaration selection bar */}
-                  {selectedDeclarations.size > 0 && (
-                    <Flex align="center" justify="between" gap="2" wrap="wrap">
-                      <SelectAll
-                        ids={declarationIds}
-                        selected={selectedDeclarations}
-                        onChange={setSelectedDeclarations}
-                      />
-                      <Flex gap="1" align="center" wrap="wrap">
-                        <Button
-                          color="ghost"
-                          disabled={groupSourceId === undefined}
-                          onClick={() => {
-                            setGroupError(undefined);
-                            setGroupForm("open");
-                          }}
-                        >
-                          {STYLE_MANAGER_COPY.bulk.group}
-                        </Button>
-                        {(groupDestinations.length > 0 || canUngroup) && (
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button color="ghost">
-                                {STYLE_MANAGER_COPY.bulk.move}
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              {groupDestinations.map((group) => (
-                                <DropdownMenuItem
-                                  key={group.id}
-                                  onSelect={() => {
-                                    moveDeclarationsToGroup(
-                                      Array.from(selectedDeclarations),
-                                      group.id
-                                    );
-                                    setSelectedDeclarations(new Set());
-                                  }}
-                                >
-                                  {group.name}
-                                </DropdownMenuItem>
-                              ))}
-                              {groupDestinations.length > 0 && canUngroup && (
-                                <DropdownMenuSeparator />
-                              )}
-                              {canUngroup && (
-                                <DropdownMenuItem
-                                  onSelect={() => {
-                                    moveDeclarationsToGroup(
-                                      Array.from(selectedDeclarations),
-                                      null
-                                    );
-                                    setSelectedDeclarations(new Set());
-                                  }}
-                                >
-                                  {STYLE_MANAGER_COPY.bulk.ungroup}
-                                </DropdownMenuItem>
-                              )}
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        )}
-                        <Button
-                          color="destructive"
-                          disabled={selectedLocal.length === 0}
-                          onClick={() => {
-                            resetDeclarations(
-                              selectedLocal.map((entry) => entry.property)
-                            );
-                            setSelectedDeclarations(new Set());
-                          }}
-                        >
-                          {STYLE_MANAGER_COPY.actions.reset}
-                        </Button>
-                        <CancelSelection
-                          pane={declarationPane}
-                          onChange={setSelectedDeclarations}
-                        />
-                      </Flex>
-                    </Flex>
-                  )}
-                </PanelContent>
+                />
                 <SplitView
                   separatorLabel={STYLE_MANAGER_COPY.sections.properties}
                   defaultSize={{
@@ -3322,8 +3703,9 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                   minimumRatio={0}
                 >
                   <Box
-                    ref={setDeclarationPane}
-                    onScroll={drop.handleScroll}
+                    ref={declarationPane}
+                    data-declaration-pane
+                    onScroll={() => actions.current?.handleScroll()}
                     css={{
                       overflowY: "auto",
                       paddingBlock: theme.panel.paddingBlock,
@@ -3339,203 +3721,115 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                       },
                     }}
                   >
-                    {dropLine !== undefined && (
-                      <ListPositionIndicator x={0} y={dropLine} length="100%" />
+                    {sidebarHasResults && sources.length === 0 && (
+                      <PanelContent>
+                        <Text color="subtle">
+                          {STYLE_MANAGER_COPY.empty.noResults}
+                        </Text>
+                      </PanelContent>
                     )}
-                    <Box data-ungrouped>
-                      {!noResults &&
-                        !draft &&
-                        groupForm !== "open" &&
-                        sourceGroups.length === 0 &&
-                        resolvedEntries.size === 0 && (
+                    {sources.map(
+                      ({
+                        key,
+                        id,
+                        local,
+                        entries,
+                        label,
+                        eager,
+                        showAllEntries,
+                      }) => {
+                        const selected = key === activeKey;
+                        const context = editContext(key, id);
+                        const activate = selected
+                          ? undefined
+                          : () => setSelectedSourceId(key);
+                        return (
                           <Box
-                            css={{ paddingInline: theme.panel.paddingInline }}
-                          >
-                            {addDeclarationButton()}
-                          </Box>
-                        )}
-                      {renderDeclarationList(ungroupedEntries)}
-                    </Box>
-                    {sections.map(
-                      ({ group, groupEntries, isGroupOpen }, index) => (
-                        <Box
-                          key={group.id}
-                          data-group-id={group.id}
-                          role="group"
-                          aria-label={group.name}
-                          css={{
-                            "@media (hover: hover)": {
-                              "&:not(:hover):not(:has(:focus-visible, [aria-haspopup][data-state=open])) [data-group-action]":
-                                {
-                                  opacity: 0,
-                                },
-                            },
-                          }}
-                        >
-                          <CollapsibleSectionRoot
-                            fullWidth
-                            collapsible={draft?.groupId !== group.id}
-                            isOpen={isGroupOpen}
-                            onOpenChange={(open) =>
-                              setGroupOpen(group.id, open)
-                            }
-                            trigger={
-                              <SectionTitle
-                                onDoubleClick={() => beginGroupRename(group.id)}
-                                onKeyDown={(event) => {
-                                  if (event.key === "F2") {
-                                    event.preventDefault();
-                                    beginGroupRename(group.id);
+                            key={context}
+                            data-source={key}
+                            role={isSearching ? "region" : undefined}
+                            aria-label={isSearching ? label : undefined}
+                            onPointerDownCapture={(event) => {
+                              if (
+                                event.target instanceof Element &&
+                                event.target.closest(
+                                  "[data-declaration-handle], [data-group-handle]"
+                                )
+                              ) {
+                                activate?.();
+                              }
+                            }}
+                            onClickCapture={activate}
+                            onChangeCapture={activate}
+                            onKeyDownCapture={(event) => {
+                              if (
+                                event.key === "Enter" ||
+                                event.key === " " ||
+                                event.key === "F2"
+                              ) {
+                                activate?.();
+                              }
+                            }}
+                            css={
+                              isSearching
+                                ? {
+                                    "& [data-focus-scope-start] + [data-state]":
+                                      { top: theme.spacing[14] },
                                   }
-                                }}
-                                css={{
-                                  "& > button": {
-                                    paddingInlineStart: theme.spacing[16],
-                                  },
-                                }}
-                                suffixPlaceholder={
-                                  <Flex gap="1">
-                                    <TrashIcon />
-                                    <PlusIcon />
-                                  </Flex>
-                                }
-                                suffix={
-                                  <Flex
-                                    align="center"
-                                    gap="1"
-                                    data-group-action
-                                  >
-                                    <IconButton
-                                      aria-label={
-                                        STYLE_MANAGER_COPY.actions.delete
-                                      }
-                                      onClick={() => setDeleteGroupId(group.id)}
-                                    >
-                                      <TrashIcon />
-                                    </IconButton>
-                                    {addDeclarationButton(group)}
-                                  </Flex>
-                                }
-                              >
-                                <Flex
-                                  align="center"
-                                  css={{
-                                    width: theme.spacing[12],
-                                    flexShrink: 0,
-                                  }}
-                                >
-                                  {sections.length > 1 && (
-                                    <IconButton
-                                      data-group-action
-                                      data-group-handle={group.id}
-                                      aria-label={`${STYLE_MANAGER_COPY.bulk.move} ${group.name}`}
-                                      css={{
-                                        ...dragHandleStyle,
-                                        pointerEvents: "auto",
-                                        "&:hover, &:active": {
-                                          backgroundColor: "transparent",
-                                        },
-                                      }}
-                                      onKeyDown={(event) => {
-                                        if (
-                                          event.key === "ArrowUp" ||
-                                          event.key === "ArrowDown"
-                                        ) {
-                                          event.preventDefault();
-                                          const target =
-                                            sections[
-                                              index +
-                                                (event.key === "ArrowUp"
-                                                  ? -1
-                                                  : 1)
-                                            ];
-                                          if (target) {
-                                            moveGroup(
-                                              group.id,
-                                              target.group.id
-                                            );
-                                          }
-                                        }
-                                      }}
-                                    >
-                                      <DragHandleIcon />
-                                    </IconButton>
-                                  )}
-                                  {groupEntries.length > 0 && (
-                                    <Checkbox
-                                      data-group-action={
-                                        selectedDeclarations.size === 0
-                                          ? true
-                                          : undefined
-                                      }
-                                      css={{
-                                        pointerEvents: "auto",
-                                      }}
-                                      aria-label={`${STYLE_MANAGER_COPY.bulk.selectAll} ${group.name}`}
-                                      checked={getSelectionState(
-                                        groupEntries.map(
-                                          (entry) => entry.property
-                                        ),
-                                        selectedDeclarations
-                                      )}
-                                      onCheckedChange={(checked) => {
-                                        if (checked === true) {
-                                          revealGroup(group.id);
-                                        }
-                                        checkDeclarations(
-                                          groupEntries,
-                                          checked === true
-                                        );
-                                      }}
-                                    />
-                                  )}
-                                </Flex>
-                                {typeof groupForm === "object" &&
-                                groupForm.id === group.id ? (
-                                  groupNameField(group.name)
-                                ) : (
-                                  <SectionTitleLabel
-                                    tag="label"
-                                    style={{ pointerEvents: "none" }}
-                                  >
-                                    {group.name}
-                                  </SectionTitleLabel>
-                                )}
-                              </SectionTitle>
+                                : undefined
                             }
                           >
-                            {renderDeclarationList(groupEntries, group)}
-                            {groupEntries.length > 0 && (
-                              <Box
-                                data-group-action
+                            {isSearching && (
+                              <Flex
+                                align="center"
                                 css={{
-                                  paddingInline: theme.panel.paddingInline,
+                                  position: "sticky",
+                                  top: 0,
+                                  zIndex: 1,
+                                  height: theme.spacing[14],
+                                  px: theme.panel.paddingInline,
+                                  background: selected
+                                    ? selectedItemBackground
+                                    : panelBackground,
                                 }}
                               >
-                                {addDeclarationButton(group)}
-                              </Box>
+                                <Text
+                                  as="h3"
+                                  variant="titles"
+                                  truncate
+                                  title={label}
+                                >
+                                  {label}
+                                </Text>
+                              </Flex>
                             )}
-                          </CollapsibleSectionRoot>
-                        </Box>
-                      )
+                            <SourceDeclarations
+                              styleSections={styleSections}
+                              savedGroups={savedGroups}
+                              activeSourceId={id}
+                              activeLocal={local}
+                              selectedState={selectedState}
+                              selected={selected}
+                              actions={actions}
+                              toolbar={toolbar}
+                              observeEditor={observeEditor}
+                              eager={eager}
+                              resolvedEntries={entries}
+                              rootEntries={rootEntries}
+                              searchQuery={searchQuery}
+                              searchScopes={searchScopes}
+                              showAllEntries={showAllEntries}
+                              collapsedGroups={collapsedGroups}
+                              setCollapsedGroups={setCollapsedGroups}
+                              draft={selected ? draft?.value : undefined}
+                              setDraft={(value) =>
+                                setDraft(value && { context, value })
+                              }
+                            />
+                          </Box>
+                        );
+                      }
                     )}
-                    {searchDropTargets.map(({ name, groupId }) => (
-                      <Box
-                        key={groupId ?? "ungroup"}
-                        role="group"
-                        aria-label={name}
-                        data-group-id={groupId}
-                        data-ungrouped={
-                          groupId === undefined ? true : undefined
-                        }
-                      >
-                        <SectionTitle collapsible={false}>
-                          <SectionTitleLabel tag="label">
-                            {name}
-                          </SectionTitleLabel>
-                        </SectionTitle>
-                      </Box>
-                    ))}
                   </Box>
                 </SplitView>
               </Flex>
@@ -3560,70 +3854,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
         onClose={() => setTokenToRename(undefined)}
         onConfirm={() => setTokenToRename(undefined)}
       />
-      <DeleteCssVariableDialog
-        cssVariable={varToDelete}
-        onClose={() => setVarToDelete(undefined)}
-        onConfirm={(property) => deleteCssVariable(property)}
-      />
-      <RenameCssVariableDialog
-        cssVariable={varToRename}
-        onClose={() => setVarToRename(undefined)}
-        onConfirm={() => setVarToRename(undefined)}
-      />
-
-      {groupToDelete && (
-        <Dialog open onOpenChange={() => setDeleteGroupId(undefined)}>
-          <DialogContent
-            onOpenAutoFocus={(event) => {
-              event.preventDefault();
-              confirmationCancelButton.current?.focus();
-            }}
-          >
-            <DialogTitle>Delete group?</DialogTitle>
-            <PanelContent>
-              <DialogDescription asChild>
-                <Text css={{ overflowWrap: "anywhere" }}>
-                  This will delete “{groupToDelete.name}” and its{" "}
-                  {declarationsToDelete.length}{" "}
-                  {declarationsToDelete.length === 1
-                    ? "declaration"
-                    : "declarations"}{" "}
-                  across all breakpoints, modes, and states.
-                </Text>
-              </DialogDescription>
-            </PanelContent>
-            <DialogActions>
-              <Button
-                color="destructive"
-                onClick={() => {
-                  const operations: RuntimeMutationOperation[] = [
-                    {
-                      id: "styleManager.deleteVariableGroup",
-                      input: { groupId: groupToDelete.id },
-                    },
-                  ];
-                  if (declarationsToDelete.length) {
-                    operations.push({
-                      id: "styleManager.deleteDeclarations",
-                      input: { declarations: declarationsToDelete },
-                    });
-                  }
-                  editGroups(...operations);
-                  setDeleteGroupId(undefined);
-                }}
-              >
-                Delete group
-              </Button>
-              <DialogClose>
-                <Button ref={confirmationCancelButton} color="ghost">
-                  {STYLE_MANAGER_COPY.actions.cancel}
-                </Button>
-              </DialogClose>
-            </DialogActions>
-          </DialogContent>
-        </Dialog>
-      )}
-
       <Dialog
         open={bulkTokenAction !== undefined}
         onOpenChange={() => setBulkTokenAction(undefined)}
