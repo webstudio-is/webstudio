@@ -18,11 +18,6 @@ export const STYLE_MANAGER_COPY = {
     group: "New group",
     mode: "New mode",
   },
-  add: {
-    variable: "Add variable",
-    property: "Add property",
-    group: "Add group",
-  },
   modes: {
     label: "Modes",
     manage: "Manage modes",

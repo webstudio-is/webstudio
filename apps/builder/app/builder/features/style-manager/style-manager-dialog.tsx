@@ -10,6 +10,7 @@ import {
   Combobox,
   Dialog,
   DialogActions,
+  DialogDescription,
   DialogClose,
   DialogContent,
   DialogMaximize,
@@ -186,6 +187,9 @@ import {
 } from "@webstudio-is/project-build/runtime";
 import { isValidDeclaration, propertiesData } from "@webstudio-is/css-data";
 import { DtcgExportDialog, DtcgImportDialog } from "./dtcg-transfer-dialogs";
+
+const savePropertyWidth = (width: number) =>
+  setSetting("styleManagerPropertyWidth", width);
 
 const saveSidebarWidth = (width: number) =>
   setSetting("styleManagerSidebarWidth", width);
@@ -928,15 +932,11 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   >();
   const draftInput = useRef<HTMLInputElement>(null);
   const draftValueInput = useRef<HTMLInputElement>(null);
-  const focusDraftOnMenuClose = useRef(false);
   const [draft, setDraft] = useState<{
-    variable: boolean;
     groupId?: string;
     name: string;
   }>();
-  const [groupForm, setGroupForm] = useState<
-    "opening" | "open" | { id: string }
-  >();
+  const [groupForm, setGroupForm] = useState<"open" | { id: string }>();
   const [groupError, setGroupError] = useState<string>();
   const groupNameInput = useRef<HTMLInputElement>(null);
 
@@ -950,7 +950,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   const sidebarSearchInput = useRef<HTMLInputElement>(null);
   const bulkSelectionBox = useRef<HTMLButtonElement>(null);
   const bulkActionButton = useRef<HTMLButtonElement | null>(null);
-  const bulkCancelButton = useRef<HTMLButtonElement>(null);
+  const confirmationCancelButton = useRef<HTMLButtonElement>(null);
   const [bulkTokenAction, setBulkTokenAction] = useState<
     "delete" | "clearStyles"
   >();
@@ -1275,6 +1275,36 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       ]),
     [defaults]
   );
+  const [deleteGroupId, setDeleteGroupId] = useState<string>();
+  const groupToDelete =
+    deleteGroupId === undefined
+      ? undefined
+      : orderedGroups.find((group) => group.id === deleteGroupId);
+  const declarationsToDelete = useMemo(() => {
+    if (!groupToDelete) {
+      return [];
+    }
+    const names = new Set(groupToDelete.properties);
+    const root = groupToDelete.styleSourceId === ROOT_INSTANCE_ID;
+    const styles = root
+      ? stylesIndex.stylesByInstanceId.get(ROOT_INSTANCE_ID)
+      : stylesIndex.stylesByStyleSourceId.get(groupToDelete.styleSourceId);
+    // Global root displays attached tokens too. Only its local declarations belong to it.
+    return (styles ?? [])
+      .filter(
+        (decl) =>
+          (!root || styleSources.get(decl.styleSourceId)?.type === "local") &&
+          isDeclaration(decl) &&
+          names.has(hyphenateProperty<string>(decl.property))
+      )
+      .map(({ styleSourceId, property, breakpointId, state, modes }) => ({
+        styleSourceId,
+        property,
+        breakpoint: breakpointId,
+        state,
+        modeIds: modes,
+      }));
+  }, [groupToDelete, stylesIndex, styleSources]);
   const sourceGroups = useMemo(() => {
     return orderedGroups
       .filter(
@@ -1308,6 +1338,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   const [selectionContext, setSelectionContext] = useState(editContext);
   if (selectionContext !== editContext) {
     setSelectionContext(editContext);
+    setDeleteGroupId(undefined);
     setSelectedDeclarations(new Set());
     setDraft(undefined);
     setGroupForm(undefined);
@@ -1894,19 +1925,11 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     }
   };
 
-  const beginDeclaration = (variable: boolean, groupId?: string) => {
-    setDraft({ variable, groupId, name: variable ? "--" : "" });
-    draftInput.current?.focus();
-    revealGroup(groupId);
-  };
-
-  const candidate = draft && resolveDeclarationDraft(draft, resolvedEntries);
+  const candidate =
+    draft && resolveDeclarationDraft(draft.name, resolvedEntries);
   const property = candidate?.property;
   const canCreate = Boolean(
-    property &&
-    property !== "--" &&
-    (draft?.variable || !property.startsWith("--")) &&
-    !candidate?.duplicate
+    property && property !== "--" && !candidate?.duplicate
   );
   const dragHandleStyle = {
     position: "absolute",
@@ -1922,9 +1945,11 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     userSelect: "none",
     color: cssVar("--foreground-secondary"),
   } as const;
+  // Measure from the pane edge to the middle of the gap after the name.
+  const nameOffset = `${theme.panel.paddingInline} + ${theme.spacing[8]} + ${theme.spacing[5]} + ${theme.spacing[3]}`;
   const declarationRowStyle = {
     position: "relative",
-    gridTemplateColumns: `${theme.spacing[8]} [name] min(45%, ${theme.spacing[26]}) minmax(0, max-content)`,
+    gridTemplateColumns: `${theme.spacing[8]} [name] calc(var(--split-start-size) - (${nameOffset})) minmax(0, max-content)`,
     paddingBlock: theme.spacing[2],
     paddingInline: theme.panel.paddingInline,
   } as const;
@@ -1934,7 +1959,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       gap="2"
       align="center"
       css={declarationRowStyle}
-      key={draft.variable ? "variable" : "property"}
       data-create="declaration"
       onBlur={(event) => {
         if (
@@ -1952,10 +1976,8 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
         inputRef={draftInput}
         aria-invalid={candidate?.duplicate || undefined}
         color={candidate?.duplicate ? "error" : undefined}
-        aria-label={
-          draft.variable ? "New CSS variable name" : "New property name"
-        }
-        placeholder={draft.variable ? "--token-name" : "color"}
+        aria-label="New property name"
+        placeholder="--brand-color"
         value={draft.name}
         onChange={(event) => setDraft({ ...draft, name: event.target.value })}
         onKeyDown={(event) => {
@@ -1980,10 +2002,8 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
           commitUnselectedOnBlur: true,
         }}
         variables={availableVariableOptions}
-        aria-label={
-          draft.variable ? "New CSS variable value" : "New property value"
-        }
-        placeholder={draft.variable ? "#000000" : "value"}
+        aria-label="New property value"
+        placeholder="#000"
         onChangeComplete={(value) => {
           const css = toValue(value).trim();
           if (
@@ -2004,61 +2024,21 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     </Grid>
   );
 
-  const addDeclarationMenu = (group?: { id: string; name: string }) => (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <IconButton
-          aria-label={
-            group
-              ? `${STYLE_MANAGER_COPY.actions.create} ${group.name}`
-              : STYLE_MANAGER_COPY.actions.create
-          }
-        >
-          <PlusIcon />
-        </IconButton>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        onCloseAutoFocus={(event) => {
-          if (!group && groupForm === "opening") {
-            event.preventDefault();
-            setGroupForm("open");
-          } else if (focusDraftOnMenuClose.current) {
-            focusDraftOnMenuClose.current = false;
-            event.preventDefault();
-            draftInput.current?.focus();
-          }
-        }}
-      >
-        <DropdownMenuItem
-          onSelect={() => {
-            focusDraftOnMenuClose.current = true;
-            beginDeclaration(true, group?.id);
-          }}
-        >
-          {STYLE_MANAGER_COPY.add.variable}
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          onSelect={() => {
-            focusDraftOnMenuClose.current = true;
-            beginDeclaration(false, group?.id);
-          }}
-        >
-          {STYLE_MANAGER_COPY.add.property}
-        </DropdownMenuItem>
-        {!group && (
-          <DropdownMenuItem
-            disabled={groupSourceId === undefined}
-            onSelect={() => {
-              setGroupError(undefined);
-              setGroupForm("opening");
-            }}
-          >
-            {STYLE_MANAGER_COPY.add.group}
-          </DropdownMenuItem>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+  const addDeclarationButton = (group?: StyleManagerGroup) => (
+    <IconButton
+      aria-label={
+        group
+          ? `${STYLE_MANAGER_COPY.actions.create} ${group.name}`
+          : STYLE_MANAGER_COPY.actions.create
+      }
+      onClick={() => {
+        setDraft({ groupId: group?.id, name: "" });
+        draftInput.current?.focus();
+        revealGroup(group?.id);
+      }}
+    >
+      <PlusIcon />
+    </IconButton>
   );
 
   const saveGroup = (name: string) => {
@@ -3155,7 +3135,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                         }}
                       />
                     </Box>
-                    {addDeclarationMenu()}
                   </Flex>
                 </Grid>
                 <Separator />
@@ -3252,202 +3231,234 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                     </Flex>
                   )}
                 </PanelContent>
-                <Box
-                  ref={setDeclarationPane}
-                  onScroll={drop.handleScroll}
-                  css={{
-                    flex: 1,
-                    overflowY: "auto",
-                    paddingBlock: theme.panel.paddingBlock,
-                    minWidth: 0,
-                    position: "relative",
-                    "& [data-property]": {
-                      contentVisibility: "auto",
-                      containIntrinsicSize: `auto ${theme.sizes.controlHeight}`,
-                    },
-                    "& [data-drop-target]": {
-                      outline: `2px solid ${cssVar("--border-focus")}`,
-                      outlineOffset: -2,
-                    },
+                <SplitView
+                  separatorLabel={STYLE_MANAGER_COPY.sections.properties}
+                  defaultSize={{
+                    value: getSetting("styleManagerPropertyWidth"),
+                    unit: "px",
                   }}
+                  onSizeCommit={savePropertyWidth}
+                  minimumStartSize={112}
+                  minimumEndSize={112}
+                  minimumRatio={0}
                 >
-                  {dropLine !== undefined && (
-                    <ListPositionIndicator x={0} y={dropLine} length="100%" />
-                  )}
-                  <Box data-ungrouped>
-                    {renderDeclarationList(ungroupedEntries)}
-                  </Box>
-                  {sections.map(
-                    ({ group, groupEntries, isGroupOpen }, index) => (
-                      <Box
-                        key={group.id}
-                        data-group-id={group.id}
-                        role="group"
-                        aria-label={group.name}
-                        css={{
-                          "@media (hover: hover)": {
-                            "&:not(:hover):not(:has(:focus-visible, [aria-haspopup][data-state=open])) [data-group-action]":
-                              {
-                                opacity: 0,
-                              },
-                          },
-                        }}
-                      >
-                        <CollapsibleSectionRoot
-                          fullWidth
-                          collapsible={draft?.groupId !== group.id}
-                          isOpen={isGroupOpen}
-                          onOpenChange={(open) => setGroupOpen(group.id, open)}
-                          trigger={
-                            <SectionTitle
-                              onDoubleClick={() => beginGroupRename(group.id)}
-                              onKeyDown={(event) => {
-                                if (event.key === "F2") {
-                                  event.preventDefault();
-                                  beginGroupRename(group.id);
-                                }
-                              }}
-                              css={{
-                                "& > button": {
-                                  paddingInlineStart: theme.spacing[16],
+                  <Box
+                    ref={setDeclarationPane}
+                    onScroll={drop.handleScroll}
+                    css={{
+                      overflowY: "auto",
+                      paddingBlock: theme.panel.paddingBlock,
+                      minWidth: 0,
+                      position: "relative",
+                      "& [data-property]": {
+                        contentVisibility: "auto",
+                        containIntrinsicSize: `auto ${theme.sizes.controlHeight}`,
+                      },
+                      "& [data-drop-target]": {
+                        outline: `2px solid ${cssVar("--border-focus")}`,
+                        outlineOffset: -2,
+                      },
+                    }}
+                  >
+                    {dropLine !== undefined && (
+                      <ListPositionIndicator x={0} y={dropLine} length="100%" />
+                    )}
+                    <Box data-ungrouped>
+                      {!searching &&
+                        !draft &&
+                        groupForm !== "open" &&
+                        sourceGroups.length === 0 &&
+                        resolvedEntries.size === 0 && (
+                          <Box
+                            css={{ paddingInline: theme.panel.paddingInline }}
+                          >
+                            {addDeclarationButton()}
+                          </Box>
+                        )}
+                      {renderDeclarationList(ungroupedEntries)}
+                    </Box>
+                    {sections.map(
+                      ({ group, groupEntries, isGroupOpen }, index) => (
+                        <Box
+                          key={group.id}
+                          data-group-id={group.id}
+                          role="group"
+                          aria-label={group.name}
+                          css={{
+                            "@media (hover: hover)": {
+                              "&:not(:hover):not(:has(:focus-visible, [aria-haspopup][data-state=open])) [data-group-action]":
+                                {
+                                  opacity: 0,
                                 },
-                              }}
-                              suffixPlaceholder={
-                                <Flex gap="1">
-                                  <TrashIcon />
-                                  <PlusIcon />
-                                </Flex>
-                              }
-                              suffix={
-                                <Flex align="center" gap="1" data-group-action>
-                                  <IconButton
-                                    aria-label={
-                                      STYLE_MANAGER_COPY.actions.delete
-                                    }
-                                    onClick={() => {
-                                      editGroups({
-                                        id: "styleManager.deleteVariableGroup",
-                                        input: { groupId: group.id },
-                                      });
-                                    }}
-                                  >
-                                    <TrashIcon />
-                                  </IconButton>
-                                  {addDeclarationMenu(group)}
-                                </Flex>
-                              }
-                            >
-                              <Flex
-                                align="center"
+                            },
+                          }}
+                        >
+                          <CollapsibleSectionRoot
+                            fullWidth
+                            collapsible={draft?.groupId !== group.id}
+                            isOpen={isGroupOpen}
+                            onOpenChange={(open) =>
+                              setGroupOpen(group.id, open)
+                            }
+                            trigger={
+                              <SectionTitle
+                                onDoubleClick={() => beginGroupRename(group.id)}
+                                onKeyDown={(event) => {
+                                  if (event.key === "F2") {
+                                    event.preventDefault();
+                                    beginGroupRename(group.id);
+                                  }
+                                }}
                                 css={{
-                                  width: theme.spacing[12],
-                                  flexShrink: 0,
+                                  "& > button": {
+                                    paddingInlineStart: theme.spacing[16],
+                                  },
+                                }}
+                                suffixPlaceholder={
+                                  <Flex gap="1">
+                                    <TrashIcon />
+                                    <PlusIcon />
+                                  </Flex>
+                                }
+                                suffix={
+                                  <Flex
+                                    align="center"
+                                    gap="1"
+                                    data-group-action
+                                  >
+                                    <IconButton
+                                      aria-label={
+                                        STYLE_MANAGER_COPY.actions.delete
+                                      }
+                                      onClick={() => setDeleteGroupId(group.id)}
+                                    >
+                                      <TrashIcon />
+                                    </IconButton>
+                                    {addDeclarationButton(group)}
+                                  </Flex>
+                                }
+                              >
+                                <Flex
+                                  align="center"
+                                  css={{
+                                    width: theme.spacing[12],
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {sections.length > 1 && (
+                                    <IconButton
+                                      data-group-action
+                                      data-group-handle={group.id}
+                                      aria-label={`${STYLE_MANAGER_COPY.bulk.move} ${group.name}`}
+                                      css={{
+                                        ...dragHandleStyle,
+                                        pointerEvents: "auto",
+                                        "&:hover, &:active": {
+                                          backgroundColor: "transparent",
+                                        },
+                                      }}
+                                      onKeyDown={(event) => {
+                                        if (
+                                          event.key === "ArrowUp" ||
+                                          event.key === "ArrowDown"
+                                        ) {
+                                          event.preventDefault();
+                                          const target =
+                                            sections[
+                                              index +
+                                                (event.key === "ArrowUp"
+                                                  ? -1
+                                                  : 1)
+                                            ];
+                                          if (target) {
+                                            moveGroup(
+                                              group.id,
+                                              target.group.id
+                                            );
+                                          }
+                                        }
+                                      }}
+                                    >
+                                      <DragHandleIcon />
+                                    </IconButton>
+                                  )}
+                                  {groupEntries.length > 0 && (
+                                    <Checkbox
+                                      data-group-action={
+                                        selectedDeclarations.size === 0
+                                          ? true
+                                          : undefined
+                                      }
+                                      css={{
+                                        pointerEvents: "auto",
+                                      }}
+                                      aria-label={`${STYLE_MANAGER_COPY.bulk.selectAll} ${group.name}`}
+                                      checked={getSelectionState(
+                                        groupEntries.map(
+                                          (entry) => entry.property
+                                        ),
+                                        selectedDeclarations
+                                      )}
+                                      onCheckedChange={(checked) => {
+                                        if (checked === true) {
+                                          revealGroup(group.id);
+                                        }
+                                        checkDeclarations(
+                                          groupEntries,
+                                          checked === true
+                                        );
+                                      }}
+                                    />
+                                  )}
+                                </Flex>
+                                {typeof groupForm === "object" &&
+                                groupForm.id === group.id ? (
+                                  groupNameField(group.name)
+                                ) : (
+                                  <SectionTitleLabel
+                                    tag="label"
+                                    style={{ pointerEvents: "none" }}
+                                  >
+                                    {group.name}
+                                  </SectionTitleLabel>
+                                )}
+                              </SectionTitle>
+                            }
+                          >
+                            {renderDeclarationList(groupEntries, group)}
+                            {groupEntries.length > 0 && (
+                              <Box
+                                data-group-action
+                                css={{
+                                  paddingInline: theme.panel.paddingInline,
                                 }}
                               >
-                                {sections.length > 1 && (
-                                  <IconButton
-                                    data-group-action
-                                    data-group-handle={group.id}
-                                    aria-label={`${STYLE_MANAGER_COPY.bulk.move} ${group.name}`}
-                                    css={{
-                                      ...dragHandleStyle,
-                                      pointerEvents: "auto",
-                                      "&:hover, &:active": {
-                                        backgroundColor: "transparent",
-                                      },
-                                    }}
-                                    onKeyDown={(event) => {
-                                      if (
-                                        event.key === "ArrowUp" ||
-                                        event.key === "ArrowDown"
-                                      ) {
-                                        event.preventDefault();
-                                        const target =
-                                          sections[
-                                            index +
-                                              (event.key === "ArrowUp" ? -1 : 1)
-                                          ];
-                                        if (target) {
-                                          moveGroup(group.id, target.group.id);
-                                        }
-                                      }
-                                    }}
-                                  >
-                                    <DragHandleIcon />
-                                  </IconButton>
-                                )}
-                                {groupEntries.length > 0 && (
-                                  <Checkbox
-                                    data-group-action={
-                                      selectedDeclarations.size === 0
-                                        ? true
-                                        : undefined
-                                    }
-                                    css={{
-                                      pointerEvents: "auto",
-                                    }}
-                                    aria-label={`${STYLE_MANAGER_COPY.bulk.selectAll} ${group.name}`}
-                                    checked={getSelectionState(
-                                      groupEntries.map(
-                                        (entry) => entry.property
-                                      ),
-                                      selectedDeclarations
-                                    )}
-                                    onCheckedChange={(checked) => {
-                                      if (checked === true) {
-                                        revealGroup(group.id);
-                                      }
-                                      checkDeclarations(
-                                        groupEntries,
-                                        checked === true
-                                      );
-                                    }}
-                                  />
-                                )}
-                              </Flex>
-                              {typeof groupForm === "object" &&
-                              groupForm.id === group.id ? (
-                                groupNameField(group.name)
-                              ) : (
-                                <SectionTitleLabel
-                                  tag="label"
-                                  style={{ pointerEvents: "none" }}
-                                >
-                                  {group.name}
-                                </SectionTitleLabel>
-                              )}
-                            </SectionTitle>
-                          }
-                        >
-                          {renderDeclarationList(groupEntries, group)}
-                          {groupEntries.length > 0 && (
-                            <Box
-                              data-group-action
-                              css={{ paddingInline: theme.panel.paddingInline }}
-                            >
-                              {addDeclarationMenu(group)}
-                            </Box>
-                          )}
-                        </CollapsibleSectionRoot>
+                                {addDeclarationButton(group)}
+                              </Box>
+                            )}
+                          </CollapsibleSectionRoot>
+                        </Box>
+                      )
+                    )}
+                    {searchDropTargets.map(({ name, groupId }) => (
+                      <Box
+                        key={groupId ?? "ungroup"}
+                        role="group"
+                        aria-label={name}
+                        data-group-id={groupId}
+                        data-ungrouped={
+                          groupId === undefined ? true : undefined
+                        }
+                      >
+                        <SectionTitle collapsible={false}>
+                          <SectionTitleLabel tag="label">
+                            {name}
+                          </SectionTitleLabel>
+                        </SectionTitle>
                       </Box>
-                    )
-                  )}
-                  {searchDropTargets.map(({ name, groupId }) => (
-                    <Box
-                      key={groupId ?? "ungroup"}
-                      role="group"
-                      aria-label={name}
-                      data-group-id={groupId}
-                      data-ungrouped={groupId === undefined ? true : undefined}
-                    >
-                      <SectionTitle collapsible={false}>
-                        <SectionTitleLabel tag="label">
-                          {name}
-                        </SectionTitleLabel>
-                      </SectionTitle>
-                    </Box>
-                  ))}
-                </Box>
+                    ))}
+                  </Box>
+                </SplitView>
               </Flex>
             }
           />
@@ -3481,6 +3492,59 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
         onConfirm={() => setVarToRename(undefined)}
       />
 
+      {groupToDelete && (
+        <Dialog open onOpenChange={() => setDeleteGroupId(undefined)}>
+          <DialogContent
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              confirmationCancelButton.current?.focus();
+            }}
+          >
+            <DialogTitle>Delete group?</DialogTitle>
+            <PanelContent>
+              <DialogDescription asChild>
+                <Text css={{ overflowWrap: "anywhere" }}>
+                  This will delete “{groupToDelete.name}” and its{" "}
+                  {declarationsToDelete.length}{" "}
+                  {declarationsToDelete.length === 1
+                    ? "declaration"
+                    : "declarations"}{" "}
+                  across all breakpoints, modes, and states.
+                </Text>
+              </DialogDescription>
+            </PanelContent>
+            <DialogActions>
+              <Button
+                color="destructive"
+                onClick={() => {
+                  const operations: RuntimeMutationOperation[] = [
+                    {
+                      id: "styleManager.deleteVariableGroup",
+                      input: { groupId: groupToDelete.id },
+                    },
+                  ];
+                  if (declarationsToDelete.length) {
+                    operations.push({
+                      id: "styleManager.deleteDeclarations",
+                      input: { declarations: declarationsToDelete },
+                    });
+                  }
+                  editGroups(...operations);
+                  setDeleteGroupId(undefined);
+                }}
+              >
+                Delete group
+              </Button>
+              <DialogClose>
+                <Button ref={confirmationCancelButton} color="ghost">
+                  {STYLE_MANAGER_COPY.actions.cancel}
+                </Button>
+              </DialogClose>
+            </DialogActions>
+          </DialogContent>
+        </Dialog>
+      )}
+
       <Dialog
         open={bulkTokenAction !== undefined}
         onOpenChange={() => setBulkTokenAction(undefined)}
@@ -3497,7 +3561,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
           }}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
-            bulkCancelButton.current?.focus();
+            confirmationCancelButton.current?.focus();
           }}
         >
           <DialogTitle>
@@ -3564,7 +3628,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                 : STYLE_MANAGER_COPY.actions.delete}
             </Button>
             <DialogClose>
-              <Button ref={bulkCancelButton} color="ghost">
+              <Button ref={confirmationCancelButton} color="ghost">
                 {STYLE_MANAGER_COPY.actions.cancel}
               </Button>
             </DialogClose>

@@ -83,6 +83,7 @@ const clampPanelSize = ({
 export const SplitView = ({
   start,
   end,
+  children,
   separatorLabel,
   defaultSize = { value: 50, unit: "%" },
   onSizeCommit,
@@ -91,8 +92,6 @@ export const SplitView = ({
   minimumRatio = 0.2,
   maximumRatio = 0.8,
 }: {
-  start: ReactNode;
-  end?: ReactNode;
   separatorLabel: string;
   defaultSize?: { value: number; unit: "%" | "px" };
   /** User-resized start pane size, in defaultSize units. */
@@ -101,7 +100,11 @@ export const SplitView = ({
   minimumEndSize?: number;
   minimumRatio?: number;
   maximumRatio?: number;
-}) => {
+} & (
+  | { start: ReactNode; end?: ReactNode; children?: never }
+  // One scrolling surface can align its columns to --split-start-size.
+  | { children: ReactNode; start?: never; end?: never }
+)) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const separatorRef = useRef<HTMLDivElement>(null);
   const normalizedMinimumRatio = Math.min(1, Math.max(0, minimumRatio));
@@ -120,7 +123,8 @@ export const SplitView = ({
   const sizeRef = useRef(initialSize);
   const [size, setSize] = useState(initialSize);
   const [containerSize, setContainerSize] = useState(0);
-  const resizable = end !== undefined;
+  const shared = children !== undefined;
+  const resizable = shared || end !== undefined;
 
   const clampSize = useCallback(
     (size: number, containerSize: number) =>
@@ -213,7 +217,7 @@ export const SplitView = ({
     });
   }, [getStartSize, onSizeCommit, resizable, updateSize]);
 
-  if (end === undefined) {
+  if (!resizable) {
     return <Box className={paneStyle()}>{start}</Box>;
   }
 
@@ -248,6 +252,12 @@ export const SplitView = ({
         minHeight: 0,
       }}
       style={{
+        ...(shared && {
+          "--split-start-size":
+            renderedStartSize === undefined
+              ? `${size}${sizeUnitRef.current}`
+              : `${renderedStartSize}px`,
+        }),
         gridTemplateColumns:
           renderedStartSize !== undefined
             ? `minmax(0, ${renderedStartSize}px) ${separatorWidth}px minmax(0, 1fr)`
@@ -258,10 +268,32 @@ export const SplitView = ({
                 }fr)`,
       }}
     >
-      <Box className={paneStyle()}>{start}</Box>
+      {shared ? (
+        <Box
+          css={{
+            gridArea: "1 / 1 / 2 / -1",
+            isolation: "isolate",
+            minHeight: 0,
+            display: "grid",
+          }}
+        >
+          {children}
+        </Box>
+      ) : (
+        <Box className={paneStyle()}>{start}</Box>
+      )}
       <div
         ref={separatorRef}
-        className={separatorStyle()}
+        className={separatorStyle({
+          css: shared
+            ? {
+                gridArea: "1 / 2",
+                "&:not(:hover):not(:focus-visible):not(:active)": {
+                  background: "transparent",
+                },
+              }
+            : undefined,
+        })}
         role="separator"
         aria-label={separatorLabel}
         aria-orientation="vertical"
@@ -299,7 +331,7 @@ export const SplitView = ({
           }
         }}
       />
-      <Box className={paneStyle()}>{end}</Box>
+      {!shared && <Box className={paneStyle()}>{end}</Box>}
     </Box>
   );
 };

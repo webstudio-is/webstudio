@@ -358,22 +358,24 @@ test("creating a declaration checks the full source but permits inherited overri
       selectedModeIds: [],
       modes,
     });
-  for (const [name, variable, property] of [
-    [" backgroundColor ", false, "background-color"],
-    ["background-color", false, "background-color"],
-    [" Brand ", true, "--Brand"],
-    ["--Brand", true, "--Brand"],
-  ] as const) {
-    expect(
-      resolveDeclarationDraft({ name, variable }, entries("base"))
-    ).toEqual({ property, duplicate: true });
-    expect(
-      resolveDeclarationDraft({ name, variable }, entries("mobile"))
-    ).toEqual({ property, duplicate: false });
+  for (const [name, property] of [
+    [" backgroundColor ", "background-color"],
+    ["background-color", "background-color"],
+    [" --Brand ", "--Brand"],
+  ]) {
+    expect(resolveDeclarationDraft(name, entries("base"))).toEqual({
+      property,
+      duplicate: true,
+    });
+    expect(resolveDeclarationDraft(name, entries("mobile"))).toEqual({
+      property,
+      duplicate: false,
+    });
   }
-  expect(
-    resolveDeclarationDraft({ name: "brand", variable: true }, entries("base"))
-  ).toEqual({ property: "--brand", duplicate: false });
+  expect(resolveDeclarationDraft("--brand", entries("base"))).toEqual({
+    property: "--brand",
+    duplicate: false,
+  });
 });
 
 test("select all follows expanded sections, mixed groups and search results", () => {

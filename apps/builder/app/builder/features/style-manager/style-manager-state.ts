@@ -352,18 +352,14 @@ export const getSelectionState = (
 };
 
 export const resolveDeclarationDraft = (
-  draft: { name: string; variable: boolean },
+  name: string,
   entries: ReturnType<typeof resolveStyleSourceEntries>
 ) => {
-  const name = draft.name.trim();
-  const property =
-    draft.variable && !name.startsWith("--")
-      ? `--${name}`
-      : hyphenateProperty(name);
-  const duplicate =
-    draft.variable === property.startsWith("--") &&
-    entries.get(property)?.exactDecl !== undefined;
-  return { property, duplicate };
+  const property = hyphenateProperty(name.trim());
+  return {
+    property,
+    duplicate: entries.get(property)?.exactDecl !== undefined,
+  };
 };
 
 export const getDeclarationSections = ({
