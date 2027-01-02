@@ -31,6 +31,7 @@ import {
   InputErrorsTooltip,
   List,
   ListItem,
+  ListPositionIndicator,
   PanelContent,
   Popover,
   PopoverContent,
@@ -182,6 +183,18 @@ import { DtcgExportDialog, DtcgImportDialog } from "./dtcg-transfer-dialogs";
 
 const saveSidebarWidth = (width: number) =>
   setSetting("styleManagerSidebarWidth", width);
+
+const updateMembership = <T,>(current: Set<T>, ids: T[], include: boolean) => {
+  const next = new Set(current);
+  for (const id of ids) {
+    if (include) {
+      next.add(id);
+    } else {
+      next.delete(id);
+    }
+  }
+  return next;
+};
 
 const allTokensSection = Symbol("All tokens");
 type TokenSectionId = string | typeof allTokensSection;
@@ -611,17 +624,8 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     () => getStyledLocalSources(styles, styleSources),
     [styles, styleSources]
   );
-  const [selectedSourceId, setSelectedSourceId] = useState(() => {
-    const selector = $selectedInstanceSelector
-      .get()
-      ?.filter((id) => instances.has(id));
-    return selector &&
-      styleSourceSelections
-        .get(selector[0])
-        ?.values.some((id) => styled.has(id))
-      ? getInstanceKey(selector)
-      : ROOT_INSTANCE_ID;
-  });
+  const [selectedSourceId, setSelectedSourceId] =
+    useState<string>(ROOT_INSTANCE_ID);
   const usages = useStore($styleSourceUsages);
   const [menuTokenId, setMenuTokenId] = useState<string>();
   const tokenInstanceIds = menuTokenId ? usages.get(menuTokenId) : undefined;
@@ -667,15 +671,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     Set<TokenSectionId>
   >(() => new Set([allTokensSection]));
   const setCollectionOpen = (id: TokenSectionId, open: boolean) => {
-    setOpenCollectionIds((previous) => {
-      const next = new Set(previous);
-      if (open) {
-        next.add(id);
-      } else {
-        next.delete(id);
-      }
-      return next;
-    });
+    setOpenCollectionIds((ids) => updateMembership(ids, [id], open));
   };
   const [localStylesOpen, setLocalStylesOpen] = useState(false);
   const [checkedTokens, setSelectedTokenIds] = useState<Set<string>>(
@@ -1316,15 +1312,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   };
 
   const setGroupOpen = (groupId: string, open: boolean) => {
-    setCollapsedGroupIds((prev) => {
-      const next = new Set(prev);
-      if (open) {
-        next.delete(groupId);
-      } else {
-        next.add(groupId);
-      }
-      return next;
-    });
+    setCollapsedGroupIds((ids) => updateMembership(ids, [groupId], !open));
   };
 
   const revealGroup = (groupId?: string) => {
@@ -1445,9 +1433,9 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   }>();
   const destination = useRef<{
     element: Element;
-    marker: Element;
-    before?: string | null;
+    before: string | null;
   }>();
+  const [dropLine, setDropLine] = useState<number>();
   const [dragging, setDragging] = useState(false);
   const scroll = useAutoScroll();
   const drop = useDrop<true>({
@@ -1475,26 +1463,31 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     getValidChildren: (element) => Array.from(orderedRows(element) ?? []),
     childrenOrientation: { type: "vertical", reverse: false },
     onDropTargetChange(target) {
-      destination.current?.marker.removeAttribute("data-drop-target");
+      destination.current?.element.removeAttribute("data-drop-target");
       destination.current = undefined;
-      if (!target) {
+      const pane = declarationPane.current;
+      if (!target || !pane) {
+        setDropLine(undefined);
         return;
       }
       const { element } = target;
       const rows = orderedRows(element);
       const next = rows?.[target.indexWithinChildren];
-      const marker = next ?? rows?.[rows.length - 1] ?? element;
-      marker.setAttribute(
-        "data-drop-target",
-        rows?.length ? (next ? "before" : "after") : "group"
-      );
       destination.current = {
         element,
-        marker,
-        before: rows
-          ? (next?.dataset.property ?? next?.dataset.groupId ?? null)
-          : undefined,
+        before: next?.dataset.property ?? next?.dataset.groupId ?? null,
       };
+      if (!rows?.length) {
+        element.setAttribute("data-drop-target", "");
+        setDropLine(undefined);
+        return;
+      }
+      const rect = (next ?? rows[rows.length - 1]).getBoundingClientRect();
+      setDropLine(
+        (next ? rect.top : rect.bottom) -
+          pane.getBoundingClientRect().top +
+          pane.scrollTop
+      );
     },
   });
   const dragHandlers = useDrag({
@@ -1525,8 +1518,9 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       const target = destination.current;
       drag.current = undefined;
       setDragging(false);
+      setDropLine(undefined);
       destination.current = undefined;
-      target?.marker.removeAttribute("data-drop-target");
+      target?.element.removeAttribute("data-drop-target");
       scroll.setEnabled(false);
       drop.handleEnd({ isCanceled });
       if (
@@ -1555,7 +1549,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
           [current.property],
           target.element.getAttribute("data-order-group") ??
             target.element.getAttribute("data-group-id"),
-          target.before ?? null
+          target.before
         );
       }
     },
@@ -1902,17 +1896,10 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     entries: ResolvedStyleManagerEntry[],
     checked: boolean
   ) => {
-    setSelectedDeclarations((previous) => {
-      const next = new Set(previous);
-      for (const { property } of entries) {
-        if (checked) {
-          next.add(property);
-        } else {
-          next.delete(property);
-        }
-      }
-      return next;
-    });
+    const properties = entries.map((entry) => entry.property);
+    setSelectedDeclarations((ids) =>
+      updateMembership(ids, properties, checked)
+    );
   };
 
   const renderDeclarationRow = (
@@ -2180,15 +2167,9 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
         setSelectedDeclarations(new Set());
       }}
       onToggleChecked={(checked) => {
-        setSelectedTokenIds((prev) => {
-          const next = new Set(prev);
-          if (checked) {
-            next.add(token.id);
-          } else {
-            next.delete(token.id);
-          }
-          return next;
-        });
+        setSelectedTokenIds((ids) =>
+          updateMembership(ids, [token.id], checked)
+        );
       }}
       onRename={() => setTokenToRename({ id: token.id, name: token.name })}
       onDelete={() =>
@@ -2648,11 +2629,9 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                             selectedTokenIds
                           )}
                           onCheckedChange={(checked) => {
-                            if (checked === true) {
-                              setSelectedTokenIds(new Set(visibleTokenIds));
-                            } else {
-                              setSelectedTokenIds(new Set());
-                            }
+                            setSelectedTokenIds(
+                              new Set(checked === true ? visibleTokenIds : [])
+                            );
                           }}
                         />
                         <Text color="subtle">
@@ -2982,11 +2961,9 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                             selectedDeclarations
                           )}
                           onCheckedChange={(checked) => {
-                            if (checked === true) {
-                              setSelectedDeclarations(new Set(declarationIds));
-                            } else {
-                              setSelectedDeclarations(new Set());
-                            }
+                            setSelectedDeclarations(
+                              new Set(checked === true ? declarationIds : [])
+                            );
                           }}
                         />
                         <Text color="subtle">
@@ -3082,22 +3059,20 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                     overflowY: "auto",
                     paddingBlock: theme.panel.paddingBlock,
                     minWidth: 0,
-                    "& [data-property]:not([data-drop-target])": {
+                    position: "relative",
+                    "& [data-property]": {
                       contentVisibility: "auto",
                       containIntrinsicSize: `auto ${theme.sizes.controlHeight}`,
                     },
-                    '& [data-drop-target="before"]': {
-                      boxShadow: `inset 0 2px ${cssVar("--border-focus")}`,
-                    },
-                    '& [data-drop-target="after"]': {
-                      boxShadow: `inset 0 -2px ${cssVar("--border-focus")}`,
-                    },
-                    '& [data-drop-target="group"]': {
+                    "& [data-drop-target]": {
                       outline: `2px solid ${cssVar("--border-focus")}`,
                       outlineOffset: -2,
                     },
                   }}
                 >
+                  {dropLine !== undefined && (
+                    <ListPositionIndicator x={0} y={dropLine} length="100%" />
+                  )}
                   <Box data-ungrouped>
                     {renderDeclarationList(ungroupedEntries)}
                   </Box>
@@ -3287,11 +3262,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
           if (selectedSourceId === id) {
             setSelectedSourceId(ROOT_INSTANCE_ID);
           }
-          setSelectedTokenIds((prev) => {
-            const next = new Set(prev);
-            next.delete(id);
-            return next;
-          });
         }}
       />
       <RenameStyleSourceDialog

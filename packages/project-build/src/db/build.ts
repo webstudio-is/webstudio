@@ -128,7 +128,7 @@ const parseCompactBuild = async (
     updatedAt: build.updatedAt,
     pages: removeLegacyProjectSettingsFromPages(pages),
     styleManager: parseStyleManagerSettings(
-      parseConfig<unknown>(build.styleManager)
+      parseConfig<unknown>(build.styleManager ?? "{}")
     ),
     projectSettings: parsedProjectSettings,
     breakpoints: parseCompactData<Breakpoint>(build.breakpoints),

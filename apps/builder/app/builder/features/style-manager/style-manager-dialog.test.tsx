@@ -232,6 +232,13 @@ const openSharedLocalStyles = (expand = true) => {
     .element() as HTMLButtonElement;
   if (expand) {
     act(() => localStyles.click());
+    act(() =>
+      (
+        page
+          .getByRole("button", { name: "Link", exact: true })
+          .element() as HTMLElement
+      ).click()
+    );
   }
   return { styles, selections, sources };
 };
@@ -589,6 +596,7 @@ test("Global root is the first section and selects root declarations from the ke
     name: "Global root",
     exact: true,
   });
+  expect(root.element().getAttribute("aria-pressed")).toBe("true");
   const collection = sidebar.getByRole("button", { name: "Brand (1)" });
   const tokens = sidebar.getByRole("button", {
     name: "Tokens",
@@ -3333,10 +3341,11 @@ test("dragging a search result reveals missing destinations only during the drag
   expect(search.value).toBe("display");
 });
 
-const pressDisplayGrip = () => {
-  const grip = checkbox("display").parentElement!.querySelector<HTMLElement>(
+const pressGrip = (
+  grip = checkbox("display").parentElement!.querySelector<HTMLElement>(
     "[data-declaration-handle]"
-  )!;
+  )!
+) => {
   const start = grip.getBoundingClientRect();
   const target = page
     .getByRole("button", { name: "Layout", exact: true })
@@ -3363,7 +3372,7 @@ const pressDisplayGrip = () => {
 
 test("Escape cancels a pressed grip before movement and keeps the dialog open", async () => {
   setDeclarationGroups();
-  const pointer = pressDisplayGrip();
+  const pointer = pressGrip();
   await act(async () => userEvent.keyboard("{Escape}"));
   await new Promise(requestAnimationFrame);
   expect($isStyleManagerOpen.get()).toBe(true);
@@ -3374,9 +3383,29 @@ test("Escape cancels a pressed grip before movement and keeps the dialog open", 
   await expect.poll(() => $isStyleManagerOpen.get()).toBe(false);
 });
 
+test("group drop line paints over the section header", () => {
+  setDeclarationGroups();
+  const pointer = pressGrip(
+    document.querySelector<HTMLElement>('[data-group-handle="brand"]')!
+  );
+  act(() => pointer("pointermove"));
+  const layout = page.getByRole("group", { name: "Layout" }).element();
+  const indicator = layout.parentElement!.querySelector<HTMLElement>(
+    ":scope > [style] > div"
+  )!;
+  expect(indicator.getBoundingClientRect().height).toBe(2);
+  expect(
+    Math.abs(
+      indicator.getBoundingClientRect().top - layout.getBoundingClientRect().top
+    )
+  ).toBeLessThanOrEqual(2);
+  act(() => pointer("pointerup"));
+  window.dispatchEvent(new MouseEvent("click"));
+});
+
 test("dropping a removed declaration cannot add stale group membership", () => {
   setDeclarationGroups();
-  const pointer = pressDisplayGrip();
+  const pointer = pressGrip();
   pointer("pointermove");
   const target = page
     .getByRole("group", { name: "Layout", exact: true })
