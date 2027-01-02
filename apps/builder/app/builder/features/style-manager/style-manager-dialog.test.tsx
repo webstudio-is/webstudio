@@ -60,6 +60,8 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  const preferences = getSetting("styleManager");
+  setSetting("styleManager", { ...preferences, tab: "globalRoot" });
   const breakpointId = $selectedBreakpointId.get();
   const pageId = $selectedPageId.get();
   $selectedBreakpointId.set("base");
@@ -123,6 +125,7 @@ beforeEach(async () => {
   return () => {
     act(() => root.unmount());
     container.remove();
+    setSetting("styleManager", preferences);
     $isStyleManagerOpen.set(false);
     $styles.set(styles);
     $pages.set(pages);
@@ -142,6 +145,10 @@ const checkbox = (label: string) =>
   document.querySelector<HTMLButtonElement>(
     `[role="dialog"] [role="checkbox"][aria-label="${label}"]`
   )!;
+
+const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+const selectTab = (name: string) =>
+  act(() => (tab(name).element() as HTMLElement).focus());
 
 const openSharedLocalStyles = (expand = true) => {
   const pages = createDefaultPages({ rootInstanceId: "body" });
@@ -222,18 +229,8 @@ const openSharedLocalStyles = (expand = true) => {
     $styleSourceSelections.set(selections);
   });
   act(() => $isStyleManagerOpen.set(true));
-  const localStyles = page
-    .getByRole("button", { name: "Local styles", exact: true })
-    .element() as HTMLButtonElement;
   if (expand) {
-    act(() => localStyles.click());
-    act(() =>
-      (
-        page
-          .getByRole("button", { name: "Link", exact: true })
-          .element() as HTMLElement
-      ).click()
-    );
+    selectTab("Local styles");
   }
   return { styles, selections, sources };
 };
@@ -278,7 +275,8 @@ test("the canvas stays interactive while Style Manager is open", async () => {
 });
 
 test("Show instance opens the chosen shared token occurrence on its own page", async () => {
-  openSharedLocalStyles();
+  openSharedLocalStyles(false);
+  selectTab("Tokens");
   await act(async () =>
     page.getByRole("button", { name: "Settings A" }).click()
   );
@@ -296,7 +294,8 @@ test("Show instance opens the chosen shared token occurrence on its own page", a
 });
 
 test("Show instance disables unused tokens and opens a locked token’s only use directly", async () => {
-  const { sources, selections } = openSharedLocalStyles();
+  const { sources, selections } = openSharedLocalStyles(false);
+  selectTab("Tokens");
   const settings = page.getByRole("button", { name: "Settings B" });
   await act(async () => settings.click());
   const action = page.getByRole("menuitem", { name: "Show instance" });
@@ -328,7 +327,8 @@ test("Show instance disables unused tokens and opens a locked token’s only use
 test.each([false, true])(
   "Show instance waits for a Collection row and respects a later selection (%s)",
   async (changeSelection) => {
-    openSharedLocalStyles();
+    openSharedLocalStyles(false);
+    selectTab("Tokens");
     const instances = new Map($instances.get());
     instances.set("about-body", {
       ...instances.get("about-body")!,
@@ -489,35 +489,108 @@ test("a hidden Builder boundary falls back to the viewport", async () => {
   }
 });
 
-test("Local styles starts collapsed and restores its manual state after search", async () => {
+test("tabs isolate sources, follow the keyboard and reopen with the last tab and search focus", async () => {
   openSharedLocalStyles(false);
   const sidebar = page.getByRole("complementary");
-  const section = sidebar.getByRole("button", {
-    name: "Local styles",
-    exact: true,
-  });
-  const globalRoot = sidebar.getByRole("button", {
-    name: "Global root",
-    exact: true,
-  });
-  const link = sidebar.getByRole("button", { name: "Link", exact: true });
+  const row = (name: string) =>
+    sidebar.getByRole("button", { name, exact: true });
+  expect(
+    sidebar
+      .getByRole("tab")
+      .elements()
+      .map((item) => item.textContent)
+  ).toEqual(["Global root", "Local styles", "Tokens"]);
+  expect(tab("Global root").element().getAttribute("aria-selected")).toBe(
+    "true"
+  );
+  expect(row("Global root").elements()).toHaveLength(0);
+  expect(row("Link").elements()).toHaveLength(0);
+  expect(row("A").elements()).toHaveLength(0);
+  expect(checkbox("--accent")).not.toBeNull();
+  selectTab("Global root");
+  await act(async () => userEvent.keyboard("{ArrowRight}"));
+  await expect
+    .poll(() => document.activeElement)
+    .toBe(tab("Local styles").element());
+  expect(row("Link").element().getAttribute("aria-selected")).toBe("true");
+  expect(checkbox("--space")).not.toBeNull();
+  expect(row("A").elements()).toHaveLength(0);
+  await act(async () => tab("Tokens").click());
+  expect(row("Link").elements()).toHaveLength(0);
+  await act(async () => row("B").click());
+  selectTab("Global root");
+  expect(checkbox("--accent")).not.toBeNull();
+  selectTab("Tokens");
+  expect(row("B").element().getAttribute("aria-selected")).toBe("true");
+  act(() => $isStyleManagerOpen.set(false));
+  await act(async () => $isStyleManagerOpen.set(true));
+  expect(tab("Tokens").element().getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(
+    page.getByPlaceholder("Search...").element()
+  );
+});
+
+test("renaming the initial token keeps it selected and removing it selects another token", () => {
+  selectTab("Tokens");
+  const sources = new Map($styleSources.get());
+  act(() =>
+    $styleSources.set(
+      new Map(sources).set("a", { type: "token", id: "a", name: "Z" })
+    )
+  );
+  const selected = () =>
+    page
+      .getByRole("complementary")
+      .element()
+      .querySelector('[data-list-item][aria-selected="true"]')?.textContent;
+  expect(selected()).toBe("Z");
+  sources.delete("a");
+  act(() => $styleSources.set(sources));
+  expect(selected()).toBe("B");
+});
+
+test("empty local and token tabs cannot edit root declarations", () => {
+  act(() =>
+    $styleSources.set(new Map([["local", { type: "local", id: "local" }]]))
+  );
+  for (const name of ["Local styles", "Tokens"]) {
+    selectTab(name);
+    expect(checkbox("--accent")).toBeNull();
+    expect(emptyCreate.elements()).toHaveLength(0);
+  }
+  expect(
+    page.getByRole("button", { name: "New token" }).elements()
+  ).toHaveLength(1);
+});
+
+test("search combines all tabs and clearing it follows the selected result", async () => {
+  const { styles } = openSharedLocalStyles();
+  const decl = { ...gapDeclarations(1)[0], styleSourceId: "b" };
+  act(() => $styles.set(new Map(styles).set(getStyleDeclKey(decl), decl)));
   const search = page.getByPlaceholder("Search...");
-  expect(section.element().getAttribute("aria-expanded")).toBe("false");
-  expect(globalRoot.elements()).toHaveLength(1);
-  expect(link.elements()).toHaveLength(0);
-  await act(async () => search.fill("link"));
-  expect(section.elements()).toHaveLength(0);
-  expect(link.elements()).toHaveLength(3);
-  expect(globalRoot.elements()).toHaveLength(0);
+  await act(async () => search.fill("--gap"));
+  expect(page.getByRole("tab").elements()).toHaveLength(0);
+  for (const name of ["Global root", "B", "Home / Body / Slot / Link"]) {
+    expect(sourceResult(name).elements()).toHaveLength(1);
+  }
   await act(async () => search.fill(""));
-  expect(link.elements()).toHaveLength(0);
-  await act(async () => section.click());
-  expect(link.elements()).toHaveLength(1);
-  await act(async () => search.fill("global"));
-  expect(globalRoot.elements()).toHaveLength(1);
-  expect(section.elements()).toHaveLength(0);
+  expect(tab("Local styles").element().getAttribute("aria-selected")).toBe(
+    "true"
+  );
+  await act(async () => search.fill("--gap"));
+  await act(async () =>
+    page.getByRole("button", { name: "B", exact: true }).click()
+  );
   await act(async () => search.fill(""));
-  expect(section.element().getAttribute("aria-expanded")).toBe("true");
+  expect(tab("Tokens").element().getAttribute("aria-selected")).toBe("true");
+  expect(
+    page
+      .getByRole("button", { name: "B", exact: true })
+      .element()
+      .getAttribute("aria-selected")
+  ).toBe("true");
+  expect(checkbox("--gap-0")).not.toBeNull();
+  expect(checkbox("--accent")).toBeNull();
 });
 
 test("Option-click, Option+arrows and Option+Space expand local branches recursively", async () => {
@@ -562,13 +635,10 @@ test("Option-click, Option+arrows and Option+Space expand local branches recursi
   expect(row("Link").elements()).toHaveLength(0);
 });
 
-test("the Local styles header expands or collapses every page only with Option", async () => {
+test("the Local styles tab expands or collapses every page only with Option", async () => {
   openSharedLocalStyles();
   const sidebar = page.getByRole("complementary");
-  const section = sidebar.getByRole("button", {
-    name: "Local styles",
-    exact: true,
-  });
+  const section = tab("Local styles");
   const pages = () =>
     ["Home", "About", "Article"].map((name) =>
       sidebar
@@ -579,7 +649,6 @@ test("the Local styles header expands or collapses every page only with Option",
   const links = () =>
     sidebar.getByRole("button", { name: "Link", exact: true }).elements();
   await act(async () => section.click({ modifiers: ["Alt"] }));
-  expect(section.element().getAttribute("aria-expanded")).toBe("false");
   await act(async () => section.click());
   expect(pages()).toEqual(["false", "false", "false"]);
   await act(async () => section.click());
@@ -592,48 +661,8 @@ test("the Local styles header expands or collapses every page only with Option",
   await act(async () => userEvent.keyboard("{Alt>}{ArrowRight}{/Alt}"));
   expect(links()).toHaveLength(3);
   await act(async () => userEvent.keyboard("{Alt>} {/Alt}"));
-  expect(section.element().getAttribute("aria-expanded")).toBe("false");
   await act(async () => section.click());
   expect(pages()).toEqual(["false", "false", "false"]);
-});
-
-test("Global root is the first section and selects root declarations from the keyboard", async () => {
-  openSharedLocalStyles(false);
-  const settings = $styleManager.get();
-  act(() =>
-    $styleManager.set({
-      ...settings,
-      collections: [{ id: "brand", name: "Brand", tokenIds: ["a"] }],
-    })
-  );
-  const sidebar = page.getByRole("complementary");
-  const root = sidebar.getByRole("button", {
-    name: "Global root",
-    exact: true,
-  });
-  expect(root.element().getAttribute("aria-pressed")).toBe("true");
-  const collection = sidebar.getByRole("button", { name: "Brand (1)" });
-  const tokens = sidebar.getByRole("button", {
-    name: "Tokens",
-    exact: true,
-    expanded: true,
-  });
-  await act(async () =>
-    sidebar.getByRole("button", { name: "A", exact: true }).click()
-  );
-  const bounds = root.element().getBoundingClientRect();
-  expect(bounds.top).toBeLessThan(
-    collection.element().getBoundingClientRect().top
-  );
-  expect(bounds.width).toBe(tokens.element().getBoundingClientRect().width);
-  expect(bounds.height).toBe(tokens.element().getBoundingClientRect().height);
-  expect(root.element().hasAttribute("aria-expanded")).toBe(false);
-  act(() => (root.element() as HTMLElement).focus());
-  await act(async () => userEvent.keyboard("{Enter}"));
-  expect(root.element().getAttribute("aria-pressed")).toBe("true");
-  expect(checkbox("--accent")).not.toBeNull();
-  await act(async () => userEvent.keyboard("{Tab}"));
-  expect(document.activeElement).toBe(collection.element());
 });
 
 test("Clear styles clears only the local row across shared paths in one undo step", async () => {
@@ -679,10 +708,7 @@ test("local styles follow the selected element across shared paths without editi
       .getByRole("button", { name, exact: true })
       .elements() as HTMLButtonElement[];
   expect(buttons("Home")).toHaveLength(1);
-  expect(
-    buttons("Home")[0].compareDocumentPosition(buttons("B")[0]) &
-      Node.DOCUMENT_POSITION_PRECEDING
-  ).toBeTruthy();
+  expect(buttons("B")).toHaveLength(0);
   expect(buttons("About")).toHaveLength(1);
   expect(buttons("Article")).toHaveLength(1);
   expect(buttons("Slot")).toHaveLength(1);
@@ -918,9 +944,7 @@ test("switching targets discards an invalid intermediate value for a shared prop
   await act(async () => userEvent.fill(input(), "invalid-dimension"));
   await act(async () => userEvent.keyboard("{Enter}"));
   expect(input().value).toBe("invalid-dimension");
-  await act(async () =>
-    page.getByRole("button", { name: "Global root", exact: true }).click()
-  );
+  await act(async () => tab("Global root").click());
   expect(input().value).toBe("0");
   expect($styles.get()).toEqual(styles);
 });
@@ -977,6 +1001,7 @@ test("hidden declarations show stored values and a mixed hidden layer list canno
 });
 
 test("bulk tools appear only during selection and empty declaration categories stay hidden", () => {
+  selectTab("Tokens");
   expect(page.getByText("Select all", { exact: true }).elements()).toHaveLength(
     0
   );
@@ -1202,6 +1227,7 @@ test("selection skips unchanged CSS editors while conditions and value edits upd
   let reads = 0;
   const base: StyleDecl = {
     ...gapDeclarations(1)[0],
+    styleSourceId: "a",
     value: {
       type: "unit",
       unit: "px",
@@ -1227,6 +1253,7 @@ test("selection skips unchanged CSS editors while conditions and value edits upd
         'input[aria-label="Value for --gap-0"]'
       )!.value
     );
+  selectTab("Tokens");
   expect(value()).toBe(11);
   const initialReads = reads;
   expect(initialReads).toBeGreaterThan(0);
@@ -1263,9 +1290,7 @@ test("editing and resetting a token state leaves the root and token default inta
       'input[aria-label="Value for --gap-0"]'
     )!;
   expect(input().value).toBe("0");
-  await act(async () =>
-    page.getByRole("button", { name: "A", exact: true }).click()
-  );
+  selectTab("Tokens");
   expect(input().value).toBe("12");
   await act(async () =>
     page.getByRole("textbox", { name: "State", exact: true }).fill(":hover")
@@ -1364,7 +1389,7 @@ test.each(["tokens", "declarations"] as const)(
     const sources = $styleSources.get();
     const token = page.getByRole("button", { name: "A", exact: true });
     const search = page.getByPlaceholder("Search...");
-    await act(async () => token.click());
+    selectTab("Tokens");
     await act(async () => search.fill("--gap"));
     act(() => checkbox("Select token A").click());
     const gap = sourceResult("A")
@@ -1432,10 +1457,11 @@ test("group checkboxes select matching rows and preserve other groups", async ()
 });
 
 test("each list reveals all checkboxes and tracks partial selection", () => {
-  for (const [first, other, master] of [
-    ["Select token A", "Select token B", "Select all tokens"],
-    ["--gap-0", "--accent", "Select all"],
+  for (const [name, first, other, master] of [
+    ["Tokens", "Select token A", "Select token B", "Select all tokens"],
+    ["Global root", "--gap-0", "--accent", "Select all"],
   ]) {
+    selectTab(name);
     act(() => checkbox(first).click());
     expect(checkbox(first).getAttribute("aria-checked")).toBe("true");
     expect(getComputedStyle(checkbox(other)).opacity).toBe("1");
@@ -1450,6 +1476,7 @@ test("each list reveals all checkboxes and tracks partial selection", () => {
 });
 
 test("selected token tree row fills the sidebar with its checkbox inside and its menu at the edge", async () => {
+  selectTab("Tokens");
   const list = page
     .getByRole("list", { name: "Tokens", exact: true })
     .element();
@@ -1458,15 +1485,15 @@ test("selected token tree row fills the sidebar with its checkbox inside and its
   act(() => setStyleSourceLocked("a", true));
   const row = token.getBoundingClientRect();
   const bounds = list.getBoundingClientRect();
-  const localRoot = page
-    .getByRole("button", { name: "Global root", exact: true })
+  const sidebar = page
+    .getByRole("complementary")
     .element()
     .getBoundingClientRect();
   const select = checkbox("Select token A").getBoundingClientRect();
   expect(row.left).toBe(bounds.left);
   expect(row.right).toBe(bounds.right);
-  expect(row.left).toBe(localRoot.left);
-  expect(row.right).toBe(localRoot.right);
+  expect(row.left).toBe(sidebar.left);
+  expect(row.right).toBe(sidebar.right);
   const settings = page.getByRole("button", { name: "Settings A" }).element();
   expect(row.right - settings.getBoundingClientRect().right).toBe(16);
   expect(select.left).toBeGreaterThanOrEqual(row.left);
@@ -1488,6 +1515,7 @@ test("selected token tree row fills the sidebar with its checkbox inside and its
 });
 
 test("arrow keys move between tokens without changing the editing target", async () => {
+  selectTab("Tokens");
   const token = (name: string) =>
     page.getByRole("button", { name, exact: true }).element() as HTMLElement;
   act(() => token("A").click());
@@ -1498,6 +1526,7 @@ test("arrow keys move between tokens without changing the editing target", async
 });
 
 test("scrolling past a selected token with a duplicate name preserves just its tree row", async () => {
+  selectTab("Tokens");
   const sources = new Map($styleSources.get());
   sources.set("other", { type: "token", id: "other", name: "A" });
   for (let index = 0; index < 40; index++) {
@@ -1549,6 +1578,7 @@ test("scrolling past a selected token with a duplicate name preserves just its t
 });
 
 test("opening a long sidebar and selecting a token in a collection preserves the scroll position", async () => {
+  selectTab("Tokens");
   act(() => {
     $isStyleManagerOpen.set(false);
     const sources = new Map($styleSources.get());
@@ -1582,6 +1612,7 @@ test("opening a long sidebar and selecting a token in a collection preserves the
 });
 
 test("search hides unrelated declarations and restores the collapsed selection when cleared", async () => {
+  selectTab("Tokens");
   const declaration = {
     ...gapDeclarations(1)[0],
     styleSourceId: "a",
@@ -1697,7 +1728,12 @@ test("project search keeps duplicate token names distinct and navigates to a res
   expect((search.element() as HTMLInputElement).value).toBe("Card");
   expect(first.elements()).toHaveLength(1);
   await act(async () => search.fill(""));
-  expect(target.getAttribute("aria-selected")).toBe("true");
+  expect(
+    page
+      .getByRole("button", { name: "Card · b", exact: true })
+      .element()
+      .getAttribute("aria-selected")
+  ).toBe("true");
   expect(checkbox("--accent")).toBeNull();
 });
 
@@ -1806,6 +1842,18 @@ const toggleSearchScopes = async (...names: string[]) => {
 };
 
 test("changing scopes before typing keeps both bulk selections", async () => {
+  const declaration: StyleDecl = {
+    styleSourceId: "a",
+    breakpointId: "base",
+    property: "display",
+    value: { type: "keyword", value: "grid" },
+  };
+  act(() =>
+    $styles.set(
+      new Map($styles.get()).set(getStyleDeclKey(declaration), declaration)
+    )
+  );
+  selectTab("Tokens");
   act(() => checkbox("Select token A").click());
   act(() => checkbox("display").click());
   await toggleSearchScopes("All", "Values");
@@ -2023,6 +2071,7 @@ test("search preserves collection and instance paths and restores collapsed bran
   await find("");
   expect(row("About").element().getAttribute("aria-expanded")).toBe("false");
   expect(row("Link").elements()).toHaveLength(1);
+  selectTab("Tokens");
   expect(cards.elements()).toHaveLength(0);
   expect(
     tokens.getByRole("button", { name: "B", exact: true }).elements()
@@ -2048,6 +2097,7 @@ const setBrandCollection = () =>
   );
 
 test("duplicate collections share tokens and have independent names and membership", async () => {
+  selectTab("Tokens");
   setBrandCollection();
   const sources = $styleSources.get();
   for (const name of ["Brand 2", "Brand 3"]) {
@@ -2072,6 +2122,7 @@ test("duplicate collections share tokens and have independent names and membersh
 });
 
 test("collection actions precede add and rename or delete only the collection", async () => {
+  selectTab("Tokens");
   setBrandCollection();
   const sidebar = page.getByRole("complementary");
   const collection = () => $styleManager.get().collections;
@@ -2130,6 +2181,7 @@ test("collection actions precede add and rename or delete only the collection", 
 });
 
 test("named collections use the Tokens header and create tokens in that collection", async () => {
+  selectTab("Tokens");
   setBrandCollection();
   const sidebar = page.getByRole("complementary");
   const name = sidebar.getByRole("button", {
@@ -2198,6 +2250,7 @@ test("named collections use the Tokens header and create tokens in that collecti
   expect($styleManager.get().collections[0].tokenIds).toEqual(["a"]);
 });
 test("the Tokens header creates a token even when collapsed", async () => {
+  selectTab("Tokens");
   const sidebar = page.getByRole("complementary");
   await act(async () =>
     sidebar.getByRole("button", { name: "Tokens", exact: true }).click()
@@ -2225,6 +2278,7 @@ test("the Tokens header creates a token even when collapsed", async () => {
 });
 
 test("new token commits on blur and discards empty or cancelled names", async () => {
+  selectTab("Tokens");
   const sidebar = page.getByRole("complementary");
   const add = sidebar.getByRole("button", { name: "New token" });
   const input = sidebar.getByRole("textbox", { name: "New token" });
@@ -2285,9 +2339,7 @@ test.each(["light", "dark"])(
     root.dataset.colorScheme = scheme;
     openSharedLocalStyles();
     setDeclarationGroups();
-    await act(async () =>
-      page.getByRole("button", { name: "Global root", exact: true }).click()
-    );
+    await act(async () => tab("Global root").click());
     try {
       const dialog = page.getByRole("dialog").element();
       const surface = getComputedStyle(dialog).backgroundColor;
@@ -2296,7 +2348,10 @@ test.each(["light", "dark"])(
         .element();
       await userEvent.hover(divider);
       const { left, right } = divider.getBoundingClientRect();
-      for (const name of ["Tokens", "Local styles", "Brand", "Layout"]) {
+      for (const name of ["Brand", "Layout", "Tokens"]) {
+        if (name === "Tokens") {
+          selectTab("Tokens");
+        }
         const header = page
           .getByRole("button", { name, exact: true })
           .element().parentElement!;
@@ -2632,9 +2687,7 @@ test("only empty content offers the general creation button", async () => {
   setDeclarationGroups();
   act(() => $styles.set(new Map()));
   expect(emptyCreate.elements()).toHaveLength(0);
-  await act(async () =>
-    page.getByRole("button", { name: "A", exact: true }).click()
-  );
+  selectTab("Tokens");
   expect(
     document.querySelector("[data-ungrouped]")!.contains(emptyCreate.element())
   ).toBe(true);
@@ -2654,9 +2707,7 @@ test.each([
 ])(
   "one click opens an empty, focused draft and accepts %s",
   async (property, value) => {
-    await act(async () =>
-      page.getByRole("button", { name: "A", exact: true }).click()
-    );
+    selectTab("Tokens");
     await act(async () => emptyCreate.click());
     expect(page.getByRole("menu").elements()).toHaveLength(0);
     expect(emptyCreate.elements()).toHaveLength(0);
@@ -2945,6 +2996,7 @@ test("collapsing a custom group drops its selection, and search reveals its matc
 });
 
 test("tree keyboard navigation moves from collections through tokens", async () => {
+  selectTab("Tokens");
   act(() => {
     $styleManager.set({
       collections: [{ id: "one", name: "Cards", tokenIds: ["a"] }],
@@ -2979,8 +3031,7 @@ test("the property divider resizes all groups and remembers its position", async
       .parentElement!.querySelector("input")!
       .getBoundingClientRect().left;
   const initial = position();
-  const previous = getSetting("styleManagerPropertyWidth");
-  const sidebar = getSetting("styleManagerSidebarWidth");
+  const sidebar = getSetting("styleManager").sidebarWidth;
   const gap = valueLeft("--gap-0");
   const display = valueLeft("display");
   const handle = divider.element();
@@ -3011,18 +3062,16 @@ test("the property divider resizes all groups and remembers its position", async
     await act(async () => userEvent.keyboard("{ArrowRight}"));
     const saved = position();
     expect(saved).toBeGreaterThan(initial + moved);
-    expect(getSetting("styleManagerSidebarWidth")).toBe(sidebar);
+    expect(getSetting("styleManager").sidebarWidth).toBe(sidebar);
     act(() => $isStyleManagerOpen.set(false));
     act(() => $isStyleManagerOpen.set(true));
     await expect.poll(position).toBeCloseTo(saved, 1);
   } finally {
     capture.mockRestore();
-    setSetting("styleManagerPropertyWidth", previous);
   }
 });
 
 test("the sidebar divider saves its width and clamps it when the dialog narrows", async () => {
-  const previous = getSetting("styleManagerSidebarWidth");
   const divider = page.getByRole("separator", {
     name: "Style manager",
     exact: true,
@@ -3035,7 +3084,7 @@ test("the sidebar divider saves its width and clamps it when the dialog narrows"
     await act(async () => userEvent.keyboard("{ArrowRight}"));
     expect(width()).toBeGreaterThan(initial);
     const resized = width();
-    expect(getSetting("styleManagerSidebarWidth")).toBeCloseTo(resized, 1);
+    expect(getSetting("styleManager").sidebarWidth).toBeCloseTo(resized, 1);
     act(() => $isStyleManagerOpen.set(false));
     act(() => $isStyleManagerOpen.set(true));
     await expect.poll(width).toBeCloseTo(resized, 1);
@@ -3050,16 +3099,16 @@ test("the sidebar divider saves its width and clamps it when the dialog narrows"
     expect(endPane.width).toBeGreaterThanOrEqual(224);
     act(() => (divider.element() as HTMLElement).focus());
     await act(async () => userEvent.keyboard("{ArrowRight}"));
-    expect(getSetting("styleManagerSidebarWidth")).toBeCloseTo(resized, 1);
+    expect(getSetting("styleManager").sidebarWidth).toBeCloseTo(resized, 1);
     await act(async () => page.viewport(1200, 700));
     await expect.poll(width).toBeCloseTo(resized, 1);
   } finally {
     await act(async () => page.viewport(1200, 700));
-    setSetting("styleManagerSidebarWidth", previous);
   }
 });
 
 test("the sidebar locks, unlocks and clears checked tokens in one undo step per action", async () => {
+  selectTab("Tokens");
   const sidebar = page.getByRole("complementary");
   const button = (name: string) =>
     sidebar.getByRole("button", { name, exact: true });
@@ -3146,6 +3195,7 @@ test("the sidebar locks, unlocks and clears checked tokens in one undo step per 
 });
 
 test("collapsed collections exclude hidden tokens from bulk deletion", async () => {
+  selectTab("Tokens");
   act(() => {
     $styleManager.set({
       collections: [{ id: "one", name: "Cards", tokenIds: ["a"] }],
@@ -3683,7 +3733,7 @@ test.each([true, false])(
   async (grouped) => {
     setDeclarationGroups();
     const manager = $styleManager.get();
-    const previous = getSetting("styleManagerPropertySort");
+    const previous = getSetting("styleManager").propertySort;
     try {
       act(() =>
         $styleManager.set({
@@ -3714,13 +3764,12 @@ test.each([true, false])(
         })
       );
       expect(order()).toEqual(["--accent", "display", "--gap-0"]);
-      expect(getSetting("styleManagerPropertySort")).not.toEqual(previous);
+      expect(getSetting("styleManager").propertySort).not.toEqual(previous);
       act(() => $isStyleManagerOpen.set(false));
       act(() => $isStyleManagerOpen.set(true));
       expect(order()).toEqual(["--accent", "display", "--gap-0"]);
     } finally {
       window.dispatchEvent(new MouseEvent("click"));
-      act(() => setSetting("styleManagerPropertySort", previous));
     }
   }
 );

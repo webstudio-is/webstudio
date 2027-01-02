@@ -43,6 +43,10 @@ import {
   ListPositionIndicator,
   panelBackground,
   PanelContent,
+  PanelTabs,
+  PanelTabsList,
+  PanelTabsTrigger,
+  PanelTabsContent,
   ResettableLabel,
   SearchField,
   SectionTitle,
@@ -114,6 +118,7 @@ import {
 } from "~/shared/sync/data-stores";
 import {
   $settings,
+  type Settings,
   getSetting,
   setSetting,
 } from "~/builder/shared/client-settings";
@@ -196,11 +201,14 @@ import {
 import { isValidDeclaration, propertiesData } from "@webstudio-is/css-data";
 import { DtcgExportDialog, DtcgImportDialog } from "./dtcg-transfer-dialogs";
 
-const savePropertyWidth = (width: number) =>
-  setSetting("styleManagerPropertyWidth", width);
+const updatePreferences = (changes: Partial<Settings["styleManager"]>) =>
+  setSetting("styleManager", { ...getSetting("styleManager"), ...changes });
 
-const saveSidebarWidth = (width: number) =>
-  setSetting("styleManagerSidebarWidth", width);
+const savePropertyWidth = (propertyWidth: number) =>
+  updatePreferences({ propertyWidth });
+
+const saveSidebarWidth = (sidebarWidth: number) =>
+  updatePreferences({ sidebarWidth });
 
 const updateMembership = <T,>(
   current: ReadonlySet<T>,
@@ -973,7 +981,7 @@ const SourceDeclarations = ({
     [activeLocal, resolvedEntries, activeSourceId]
   );
 
-  const { styleManagerPropertySort } = useStore($settings);
+  const { propertySort } = useStore($settings).styleManager;
   const projectId = useStore($project)?.id;
   const sortKey = useCallback(
     (groupId: string | null) =>
@@ -1030,10 +1038,7 @@ const SourceDeclarations = ({
           )
         : (savedGroups.get(activeSourceId) ?? []);
     return [...saved, ...defaults].map((group) => {
-      if (
-        defaults.includes(group) ||
-        styleManagerPropertySort[sortKey(group.id)]
-      ) {
+      if (defaults.includes(group) || propertySort[sortKey(group.id)]) {
         return group;
       }
       return {
@@ -1047,7 +1052,7 @@ const SourceDeclarations = ({
     defaults,
     activeLocal,
     activeSourceId,
-    styleManagerPropertySort,
+    propertySort,
     sortKey,
   ]);
   const editGroups = useCallback(
@@ -1135,7 +1140,7 @@ const SourceDeclarations = ({
   } = getDeclarationSections({
     entries: resolvedEntries,
     groups: sourceGroups,
-    ungroupedOrder: styleManagerPropertySort[sortKey(null)]?.order,
+    ungroupedOrder: propertySort[sortKey(null)]?.order,
     draftGroupId: draft?.groupId,
     query: searchQuery,
     scopes: searchScopes,
@@ -1389,10 +1394,12 @@ const SourceDeclarations = ({
     if (updates.length && !editGroups(...updates)) {
       return;
     }
-    if (members && (!target || !styleManagerPropertySort[key])) {
-      setSetting("styleManagerPropertySort", {
-        ...styleManagerPropertySort,
-        [key]: { mode: "manual", ...(!target && { order: members }) },
+    if (members && (!target || !propertySort[key])) {
+      updatePreferences({
+        propertySort: {
+          ...propertySort,
+          [key]: { mode: "manual", ...(!target && { order: members }) },
+        },
       });
     }
   };
@@ -2329,8 +2336,11 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       getStyledLocalSources(stylesIndex.stylesByStyleSourceId, styleSources),
     [stylesIndex, styleSources]
   );
-  const [selectedSourceId, setSelectedSourceId] =
-    useState<string>(ROOT_INSTANCE_ID);
+  const { tab, sidebarWidth, propertyWidth } = useStore($settings).styleManager;
+  const [targets, setTargets] = useState<{
+    localStyles?: string;
+    tokens?: string;
+  }>({});
   const usages = useStore($styleSourceUsages);
   const [menuTokenId, setMenuTokenId] = useState<string>();
   const tokenInstanceIds = menuTokenId ? usages.get(menuTokenId) : undefined;
@@ -2342,7 +2352,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
         styleSources,
         styleSourceSelections,
         styled,
-        selectedKey: selectedSourceId,
+        selectedKey: targets.localStyles ?? "",
         tokenInstanceIds,
         getLabel: getInstanceLabel,
       }),
@@ -2352,7 +2362,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       styleSources,
       styleSourceSelections,
       styled,
-      selectedSourceId,
+      targets.localStyles,
       tokenInstanceIds,
     ]
   );
@@ -2377,7 +2387,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     declarationPane.current?.scrollTo({ top: 0 });
     setSelectedTokenIds(new Set());
   };
-  const activeLocal = localTree.targets.get(selectedSourceId);
   const [selectedState, setSelectedState] = useState<string>("");
   const [customStateInput, setCustomStateInput] = useState<string>();
   const commitState = (state: string) => {
@@ -2392,7 +2401,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   const setCollectionOpen = (id: TokenSectionId, open: boolean) => {
     setOpenCollectionIds((ids) => updateMembership(ids, [id], open));
   };
-  const [localStylesOpen, setLocalStylesOpen] = useState(false);
   const [checkedTokens, setSelectedTokenIds] = useState<Set<string>>(
     () => new Set()
   );
@@ -2476,9 +2484,39 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     return labels;
   }, [allTokens, usages, instances, settings.collections]);
 
+  // Keep each editing target stable across tab changes, renames and reordering.
+  const activeKey =
+    tab === "globalRoot"
+      ? ROOT_INSTANCE_ID
+      : tab === "localStyles"
+        ? (
+            localTree.targets.get(targets.localStyles ?? "") ??
+            localTree.targets.get(
+              getInstanceKey($selectedInstanceSelector.get()) ?? ""
+            ) ??
+            localTree.targets.values().next().value
+          )?.key
+        : (tokenById.get(targets.tokens ?? "") ?? allTokens[0])?.id;
+  if (tab !== "globalRoot" && targets[tab] !== activeKey) {
+    setTargets({ ...targets, [tab]: activeKey });
+  }
   const activeSourceId =
-    activeLocal?.sourceIds.at(-1) ??
-    (tokenById.has(selectedSourceId) ? selectedSourceId : ROOT_INSTANCE_ID);
+    localTree.targets.get(activeKey ?? "")?.sourceIds.at(-1) ?? activeKey;
+
+  const selectTab = (next: typeof tab) => {
+    if (tab !== next) {
+      updatePreferences({ tab: next });
+    }
+  };
+  const selectSource = (key: string) => {
+    if (key === ROOT_INSTANCE_ID) {
+      selectTab("globalRoot");
+      return;
+    }
+    const next = localTree.targets.has(key) ? "localStyles" : "tokens";
+    setTargets({ ...targets, [next]: key });
+    selectTab(next);
+  };
 
   const resolveEntries = useCallback(
     (styleSourceId: string, localSourceIds?: readonly string[]) =>
@@ -2652,16 +2690,19 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     showAllTokens ||
     collections.length > 0 ||
     localNodes.length > 0;
-  const visibleTokenIds = Array.from(
-    new Set([
-      ...(expandAllTokens ? filteredTokens.map((token) => token.id) : []),
-      ...collections.flatMap(({ collection, tokens }) =>
-        isSearching || openCollectionIds.has(collection.id)
-          ? tokens.map((token) => token.id)
-          : []
-      ),
-    ])
-  );
+  const showTokens = isSearching || tab === "tokens";
+  const visibleTokenIds = !showTokens
+    ? []
+    : Array.from(
+        new Set([
+          ...(expandAllTokens ? filteredTokens.map((token) => token.id) : []),
+          ...collections.flatMap(({ collection, tokens }) =>
+            isSearching || openCollectionIds.has(collection.id)
+              ? tokens.map((token) => token.id)
+              : []
+          ),
+        ])
+      );
   const observeEditor = useMemo(
     () => createEditorObserver(declarationPane),
     []
@@ -2683,7 +2724,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     setSelectedTokenIds(selectedTokenIds);
   }
 
-  const activeKey = activeLocal ? selectedSourceId : activeSourceId;
   const savedGroups = useMemo(() => {
     const bySource = mapGroupBy(
       settings.groups,
@@ -2698,14 +2738,21 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
   }, [settings.groups, settings.emptyGroupSourceIds]);
   const editContext = (key: string, id: string) =>
     JSON.stringify([key, id, selectedBreakpoint?.id, selectedState]);
-  if (draft && draft.context !== editContext(activeKey, activeSourceId)) {
+  if (
+    draft &&
+    (activeKey === undefined ||
+      activeSourceId === undefined ||
+      draft.context !== editContext(activeKey, activeSourceId))
+  ) {
     setDraft(undefined);
   }
   const hasDraft = draft !== undefined;
   const sources = useMemo(() => {
     const matches = new Map<string, boolean>();
     if (!isSearching) {
-      matches.set(activeKey, true);
+      if (activeKey !== undefined) {
+        matches.set(activeKey, true);
+      }
     } else {
       if (showGlobalRoot) {
         matches.set(ROOT_INSTANCE_ID, rootNameMatches);
@@ -2726,7 +2773,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       for (const [key, nameMatches] of localMatches) {
         matches.set(key, nameMatches);
       }
-      if (hasDraft && !matches.has(activeKey)) {
+      if (hasDraft && activeKey !== undefined && !matches.has(activeKey)) {
         matches.set(activeKey, false);
       }
     }
@@ -2764,7 +2811,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
     tokenNameMatches,
   ]);
   const navigateToSource = (key: string) => {
-    setSelectedSourceId(key);
+    selectSource(key);
     if (isSearching) {
       declarationPane.current
         ?.querySelector<HTMLElement>(`[data-source="${CSS.escape(key)}"]`)
@@ -2811,7 +2858,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       if (tokenId) {
         updateSearch("");
         setCollectionOpen(sectionId, true);
-        setSelectedSourceId(tokenId);
+        selectSource(tokenId);
         if (focusCreatedToken) {
           focusSelectedToken();
         }
@@ -2852,6 +2899,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       if (mutation?.result.collectionId) {
         setCollectionOpen(mutation.result.collectionId, true);
       }
+      selectTab("tokens");
       updateSearch("");
       setCollectionForm(undefined);
     } catch (error) {
@@ -3155,7 +3203,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
           <TreeNode
             level={level}
             tabbable={level === 1}
-            isSelected={sourceIds.length > 0 && selectedSourceId === key}
+            isSelected={sourceIds.length > 0 && activeKey === key}
             scrollIntoViewOnSelect={!isSearching}
             isExpanded={isSearching ? undefined : expanded}
             onExpand={
@@ -3202,6 +3250,88 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
         </Box>
       );
     });
+
+  const anyPageExpanded = localTree.roots.some(
+    (node) => !collapsedNodes.has(node.key)
+  );
+  const localRows = (isSearching || tab === "localStyles") &&
+    localNodes.length > 0 && (
+      <TreeRoot>
+        <Box css={{ minWidth: "max-content" }}>
+          {renderLocalNodes(localNodes)}
+        </Box>
+      </TreeRoot>
+    );
+  const sidebarContent = (
+    <Box ref={tokenPane} css={{ flex: 1, overflowY: "auto" }}>
+      {isSearching && showGlobalRoot && (
+        <>
+          <SectionTitle
+            collapsible={false}
+            data-state="open"
+            aria-pressed={activeSourceId === ROOT_INSTANCE_ID}
+            onClick={() => navigateToSource(ROOT_INSTANCE_ID)}
+            css={{
+              "& button[aria-pressed=true]": {
+                backgroundColor: selectedItemBackground,
+              },
+              "&:hover": {
+                backgroundColor: cssVar("--overlay-interaction-hover"),
+              },
+            }}
+          >
+            <SectionTitleLabel>
+              {STYLE_MANAGER_COPY.sections.globalRoot}
+            </SectionTitleLabel>
+          </SectionTitle>
+          <Separator />
+        </>
+      )}
+      {showTokens && (
+        <>
+          <Box css={{ px: theme.panel.paddingInline }}>
+            {collectionForm === "open" && (
+              <Box data-create="collection">
+                <InputField
+                  {...getNameFieldProps(
+                    STYLE_MANAGER_COPY.create.collection,
+                    (name) => saveCollectionName(name)
+                  )}
+                />
+              </Box>
+            )}
+          </Box>
+          <TreeRoot>
+            <Box>
+              {collections.map(({ collection, tokens }) =>
+                renderTokenSection(tokens, collection)
+              )}
+              {showAllTokens && renderTokenSection(filteredTokens)}
+            </Box>
+          </TreeRoot>
+        </>
+      )}
+      {localRows &&
+        (isSearching ? (
+          <CollapsibleSectionRoot
+            label={STYLE_MANAGER_COPY.sections.localStyles}
+            fullWidth
+            showSeparator={false}
+            collapsible={false}
+          >
+            {localRows}
+          </CollapsibleSectionRoot>
+        ) : (
+          localRows
+        ))}
+      {(!sidebarHasResults ||
+        (!isSearching && tab === "localStyles" && localNodes.length === 0)) && (
+        <PanelContent>
+          <Text color="subtle">{STYLE_MANAGER_COPY.empty.noResults}</Text>
+        </PanelContent>
+      )}
+    </Box>
+  );
 
   return (
     <>
@@ -3290,6 +3420,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                     onCloseAutoFocus={(event) => {
                       if (collectionForm === "opening") {
                         event.preventDefault();
+                        selectTab("tokens");
                         setCollectionForm("open");
                       }
                     }}
@@ -3452,7 +3583,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
           <SplitView
             separatorLabel={STYLE_MANAGER_COPY.panelTitle}
             defaultSize={{
-              value: getSetting("styleManagerSidebarWidth"),
+              value: sidebarWidth,
               unit: "px",
             }}
             onSizeCommit={saveSidebarWidth}
@@ -3460,15 +3591,60 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
             minimumStartSize={112}
             minimumEndSize={224}
             start={
-              <Flex
-                as="aside"
-                direction="column"
+              <PanelTabs
+                role="complementary"
+                value={tab}
+                onValueChange={(next) => selectTab(next as typeof tab)}
                 css={{
                   minWidth: 0,
                   minHeight: 0,
                   [treeActionBoundary]: "100%",
                 }}
               >
+                {!isSearching && (
+                  <PanelTabsList
+                    aria-label={STYLE_MANAGER_COPY.panelTitle}
+                    css={{ flexWrap: "wrap" }}
+                  >
+                    <PanelTabsTrigger value="globalRoot">
+                      {STYLE_MANAGER_COPY.sections.globalRoot}
+                    </PanelTabsTrigger>
+                    <PanelTabsTrigger
+                      value="localStyles"
+                      onClick={(event) => {
+                        if (event.altKey) {
+                          setLocalNodesExpanded(
+                            localTree.roots,
+                            !anyPageExpanded,
+                            true
+                          );
+                        }
+                      }}
+                      onKeyDown={(event) => {
+                        if (!event.altKey || event.metaKey || event.ctrlKey) {
+                          return;
+                        }
+                        const expanded = getTreeExpansionFromKey(
+                          event.key,
+                          anyPageExpanded
+                        );
+                        if (expanded !== undefined) {
+                          event.preventDefault();
+                          setLocalNodesExpanded(
+                            localTree.roots,
+                            expanded,
+                            true
+                          );
+                        }
+                      }}
+                    >
+                      {STYLE_MANAGER_COPY.sections.localStyles}
+                    </PanelTabsTrigger>
+                    <PanelTabsTrigger value="tokens">
+                      {STYLE_MANAGER_COPY.sections.allTokens}
+                    </PanelTabsTrigger>
+                  </PanelTabsList>
+                )}
                 {selectedTokenIds.size > 0 && (
                   <>
                     <PanelContent as={Flex} align="center" wrap="wrap" gap="1">
@@ -3564,123 +3740,18 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                   </>
                 )}
 
-                <Box ref={tokenPane} css={{ flex: 1, overflowY: "auto" }}>
-                  {showGlobalRoot && (
-                    <>
-                      <SectionTitle
-                        collapsible={false}
-                        data-state="open"
-                        aria-pressed={activeSourceId === ROOT_INSTANCE_ID}
-                        onClick={() => navigateToSource(ROOT_INSTANCE_ID)}
-                        css={{
-                          "& button[aria-pressed=true]": {
-                            backgroundColor: selectedItemBackground,
-                          },
-                          "&:hover": {
-                            backgroundColor: cssVar(
-                              "--overlay-interaction-hover"
-                            ),
-                          },
-                        }}
-                      >
-                        <SectionTitleLabel>
-                          {STYLE_MANAGER_COPY.sections.globalRoot}
-                        </SectionTitleLabel>
-                      </SectionTitle>
-                      <Separator />
-                    </>
-                  )}
-                  <Box css={{ px: theme.panel.paddingInline }}>
-                    {collectionForm === "open" && (
-                      <Box data-create="collection">
-                        <InputField
-                          {...getNameFieldProps(
-                            STYLE_MANAGER_COPY.create.collection,
-                            (name) => saveCollectionName(name)
-                          )}
-                        />
-                      </Box>
-                    )}
-                  </Box>
-                  <TreeRoot>
-                    <Box>
-                      {collections.map(({ collection, tokens }) =>
-                        renderTokenSection(tokens, collection)
-                      )}
-                      {showAllTokens && renderTokenSection(filteredTokens)}
-                    </Box>
-                  </TreeRoot>
-                  {localNodes.length > 0 && (
-                    <CollapsibleSectionRoot
-                      trigger={
-                        <SectionTitle
-                          onClick={
-                            isSearching
-                              ? undefined
-                              : (event) => {
-                                  if (event.altKey) {
-                                    setLocalNodesExpanded(
-                                      localTree.roots,
-                                      !localStylesOpen,
-                                      true
-                                    );
-                                  }
-                                }
-                          }
-                          onKeyDown={(event) => {
-                            if (
-                              !event.altKey ||
-                              event.metaKey ||
-                              event.ctrlKey ||
-                              isSearching
-                            ) {
-                              return;
-                            }
-                            const expanded = getTreeExpansionFromKey(
-                              event.key,
-                              localStylesOpen
-                            );
-                            if (expanded !== undefined) {
-                              event.preventDefault();
-                              setLocalStylesOpen(expanded);
-                              setLocalNodesExpanded(
-                                localTree.roots,
-                                expanded,
-                                true
-                              );
-                            }
-                          }}
-                        >
-                          <SectionTitleLabel
-                            tag="label"
-                            style={{ pointerEvents: "none" }}
-                          >
-                            {STYLE_MANAGER_COPY.sections.localStyles}
-                          </SectionTitleLabel>
-                        </SectionTitle>
-                      }
-                      fullWidth
-                      showSeparator={false}
-                      collapsible={!isSearching}
-                      isOpen={localStylesOpen}
-                      onOpenChange={setLocalStylesOpen}
-                    >
-                      <TreeRoot>
-                        <Box css={{ minWidth: "max-content" }}>
-                          {renderLocalNodes(localNodes)}
-                        </Box>
-                      </TreeRoot>
-                    </CollapsibleSectionRoot>
-                  )}
-                  {!sidebarHasResults && (
-                    <PanelContent>
-                      <Text color="subtle">
-                        {STYLE_MANAGER_COPY.empty.noResults}
-                      </Text>
-                    </PanelContent>
-                  )}
-                </Box>
-              </Flex>
+                {isSearching ? (
+                  sidebarContent
+                ) : (
+                  <PanelTabsContent
+                    value={tab}
+                    tabIndex={-1}
+                    css={{ flex: 1, display: "flex", flexDirection: "column" }}
+                  >
+                    {sidebarContent}
+                  </PanelTabsContent>
+                )}
+              </PanelTabs>
             }
             end={
               <Flex direction="column" css={{ minWidth: 0, minHeight: 0 }}>
@@ -3694,7 +3765,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                 <SplitView
                   separatorLabel={STYLE_MANAGER_COPY.sections.properties}
                   defaultSize={{
-                    value: getSetting("styleManagerPropertyWidth"),
+                    value: propertyWidth,
                     unit: "px",
                   }}
                   onSizeCommit={savePropertyWidth}
@@ -3721,13 +3792,15 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                       },
                     }}
                   >
-                    {sidebarHasResults && sources.length === 0 && (
-                      <PanelContent>
-                        <Text color="subtle">
-                          {STYLE_MANAGER_COPY.empty.noResults}
-                        </Text>
-                      </PanelContent>
-                    )}
+                    {isSearching &&
+                      sidebarHasResults &&
+                      sources.length === 0 && (
+                        <PanelContent>
+                          <Text color="subtle">
+                            {STYLE_MANAGER_COPY.empty.noResults}
+                          </Text>
+                        </PanelContent>
+                      )}
                     {sources.map(
                       ({
                         key,
@@ -3742,7 +3815,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                         const context = editContext(key, id);
                         const activate = selected
                           ? undefined
-                          : () => setSelectedSourceId(key);
+                          : () => selectSource(key);
                         return (
                           <Box
                             key={context}
@@ -3842,12 +3915,7 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
       <DeleteStyleSourceDialog
         styleSource={tokenToDelete}
         onClose={() => setTokenToDelete(undefined)}
-        onConfirm={(id) => {
-          deleteStyleSource(id);
-          if (selectedSourceId === id) {
-            setSelectedSourceId(ROOT_INSTANCE_ID);
-          }
-        }}
+        onConfirm={deleteStyleSource}
       />
       <RenameStyleSourceDialog
         styleSource={tokenToRename}
@@ -3924,9 +3992,6 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                   id: "styleSources.delete",
                   input: { styleSourceIds: ids },
                 });
-                if (ids.includes(selectedSourceId)) {
-                  setSelectedSourceId(ROOT_INSTANCE_ID);
-                }
                 setSelectedTokenIds(new Set());
                 setBulkTokenAction(undefined);
               }}

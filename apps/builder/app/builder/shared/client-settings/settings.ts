@@ -15,19 +15,24 @@ const userSettings = z.object({
   showPresetStyles: z.boolean().default(false),
   showGlobalVariables: z.boolean().default(false),
   showGlobalKeyframes: z.boolean().default(false),
-  // Named groups already store their order in the project. Only loose rows
-  // need an explicit order here. Missing entries use alphabetical sorting.
-  styleManagerPropertySort: z
-    .record(
-      z.string(),
-      z.object({
-        mode: z.literal("manual"),
-        order: z.array(z.string()).optional(),
-      })
-    )
-    .default({}),
-  styleManagerPropertyWidth: z.number().positive().default(214),
-  styleManagerSidebarWidth: z.number().positive().default(288),
+  styleManager: z
+    .object({
+      tab: z.enum(["globalRoot", "localStyles", "tokens"]).catch("globalRoot"),
+      // Named groups already store their order in the project. Only loose rows
+      // need an explicit order here. Missing entries use alphabetical sorting.
+      propertySort: z
+        .record(
+          z.string(),
+          z.object({
+            mode: z.literal("manual"),
+            order: z.array(z.string()).optional(),
+          })
+        )
+        .default({}),
+      propertyWidth: z.number().positive().default(214),
+      sidebarWidth: z.number().positive().default(288),
+    })
+    .prefault({ tab: "globalRoot" }),
   sidebarPanelWidths: z
     .partialRecord(z.enum(sidebarPanelNames), z.number())
     .default({}),
@@ -52,7 +57,17 @@ const read = (): Settings => {
 
   if (settingsString != null) {
     try {
-      settings = userSettings.parse(JSON.parse(settingsString));
+      const stored = JSON.parse(settingsString);
+      // Earlier versions stored Style Manager preferences as separate keys.
+      settings = userSettings.parse({
+        ...stored,
+        styleManager: {
+          propertySort: stored.styleManagerPropertySort,
+          propertyWidth: stored.styleManagerPropertyWidth,
+          sidebarWidth: stored.styleManagerSidebarWidth,
+          ...stored.styleManager,
+        },
+      });
     } catch (error) {
       if (error instanceof Error) {
         console.error({
