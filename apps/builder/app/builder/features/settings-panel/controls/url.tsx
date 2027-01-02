@@ -204,6 +204,9 @@ const emailToProp = ({ email, subject }: EmailValue) => {
   const url = new URL(`mailto:${email}`);
   if (subject !== "") {
     url.searchParams.set("subject", subject);
+    // URLSearchParams writes a space as "+", but mail clients show it as is:
+    // mailto links need %20 (RFC 6068). A typed "+" is already encoded as %2B.
+    url.search = url.search.replaceAll("+", "%20");
   }
   return url.toString();
 };

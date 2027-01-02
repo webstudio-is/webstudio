@@ -14,6 +14,20 @@ describe("email url control value", () => {
     });
   });
 
+  test("encodes spaces in subject for mail clients", () => {
+    const value = { email: "john+news@example.com", subject: "1 + 1 = 2?" };
+    const prop =
+      "mailto:john+news@example.com?subject=1%20%2B%201%20%3D%202%3F";
+    expect(emailToProp(value)).toEqual(prop);
+    expect(propToEmail(prop)).toEqual(value);
+  });
+
+  test("reads subject saved with plus signs instead of spaces", () => {
+    expect(propToEmail("mailto:hello@example.com?subject=Hello+world")).toEqual(
+      { email: "hello@example.com", subject: "Hello world" }
+    );
+  });
+
   test("clears value when email and subject are empty", () => {
     expect(emailToProp({ email: "", subject: "" })).toEqual("");
   });
