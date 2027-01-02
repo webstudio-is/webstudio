@@ -263,6 +263,19 @@ const createStyleManagerSettingsPatch = (
   ),
 });
 
+const editStyleManager = <Result extends Record<string, unknown>>(
+  settings: StyleManagerSettings,
+  changes: Partial<StyleManagerSettings>,
+  result: Result
+) =>
+  createRuntimeMutation({
+    payload: [
+      createStyleManagerSettingsPatch(settings, { ...settings, ...changes }),
+    ],
+    result,
+    invalidatesNamespaces: ["styleManager"],
+  });
+
 const dedupeStrings = (values: readonly string[]): string[] =>
   Array.from(new Set(values));
 
@@ -483,6 +496,41 @@ export const getStyleManager = (
 // Collections
 // ---------------------------------------------------------------------------
 
+const editMembers = (
+  current: string[],
+  replacement: string[] | undefined,
+  { add, remove }: { add?: string[]; remove?: string[] }
+) => {
+  const members =
+    replacement || add?.length
+      ? dedupeStrings([...(replacement ?? current), ...(add ?? [])])
+      : current;
+  if (!remove?.length) {
+    return members;
+  }
+  const removed = new Set(remove);
+  return members.filter((id) => !removed.has(id));
+};
+
+const assertCollectionName = (
+  collections: StyleManagerCollection[],
+  name: string,
+  current?: StyleManagerCollection
+) => {
+  const normalized = name.toLowerCase();
+  if (
+    collections.some(
+      (item) =>
+        item !== current && item.name.trim().toLowerCase() === normalized
+    )
+  ) {
+    return throwBuilderRuntimeError(
+      "CONFLICT",
+      `A collection named "${name}" already exists`
+    );
+  }
+};
+
 export const styleCollectionCreateInput = z.object({
   name: z.string().trim().min(1),
   tokenIds: z.array(z.string().min(1)).default([]),
@@ -495,17 +543,7 @@ export const createStyleCollection = (
 ) => {
   const settings = getStyleManagerSettings(state);
   const name = input.name.trim();
-  const normalized = name.toLowerCase();
-  if (
-    settings.collections.some(
-      (collection) => collection.name.trim().toLowerCase() === normalized
-    )
-  ) {
-    return throwBuilderRuntimeError(
-      "CONFLICT",
-      `A collection named "${name}" already exists`
-    );
-  }
+  assertCollectionName(settings.collections, name);
   const tokenIds = dedupeStrings(input.tokenIds);
   assertValidTokenIds(state, tokenIds);
   const collection: StyleManagerCollection = {
@@ -513,15 +551,11 @@ export const createStyleCollection = (
     name,
     tokenIds,
   };
-  const next: StyleManagerSettings = {
-    ...settings,
-    collections: [...settings.collections, collection],
-  };
-  return createRuntimeMutation({
-    payload: [createStyleManagerSettingsPatch(settings, next)],
-    result: { collectionId: collection.id, collection },
-    invalidatesNamespaces: ["styleManager"],
-  });
+  return editStyleManager(
+    settings,
+    { collections: [...settings.collections, collection] },
+    { collectionId: collection.id, collection }
+  );
 };
 
 export const styleCollectionUpdateInput = z.object({
@@ -548,29 +582,11 @@ export const updateStyleCollection = (
   }
   const current = settings.collections[index];
   const nextName = input.name?.trim() ?? current.name;
-  const normalized = nextName.toLowerCase();
-  if (
-    settings.collections.some(
-      (item, idx) =>
-        idx !== index && item.name.trim().toLowerCase() === normalized
-    )
-  ) {
-    return throwBuilderRuntimeError(
-      "CONFLICT",
-      `A collection named "${nextName}" already exists`
-    );
-  }
-  let nextTokenIds =
-    input.tokenIds !== undefined
-      ? dedupeStrings(input.tokenIds)
-      : [...current.tokenIds];
-  if (input.addTokenIds !== undefined && input.addTokenIds.length > 0) {
-    nextTokenIds = dedupeStrings([...nextTokenIds, ...input.addTokenIds]);
-  }
-  if (input.removeTokenIds !== undefined && input.removeTokenIds.length > 0) {
-    const removed = new Set(input.removeTokenIds);
-    nextTokenIds = nextTokenIds.filter((id) => removed.has(id) === false);
-  }
+  assertCollectionName(settings.collections, nextName, current);
+  const nextTokenIds = editMembers(current.tokenIds, input.tokenIds, {
+    add: input.addTokenIds,
+    remove: input.removeTokenIds,
+  });
   assertValidTokenIds(state, nextTokenIds);
   const updated: StyleManagerCollection = {
     ...current,
@@ -579,13 +595,11 @@ export const updateStyleCollection = (
   };
   const collections = [...settings.collections];
   collections[index] = updated;
-  return createRuntimeMutation({
-    payload: [
-      createStyleManagerSettingsPatch(settings, { ...settings, collections }),
-    ],
-    result: { collectionId: updated.id, collection: updated },
-    invalidatesNamespaces: ["styleManager"],
-  });
+  return editStyleManager(
+    settings,
+    { collections },
+    { collectionId: updated.id, collection: updated }
+  );
 };
 
 export const styleCollectionDeleteInput = z.object({
@@ -597,25 +611,20 @@ export const deleteStyleCollection = (
   input: z.infer<typeof styleCollectionDeleteInput>
 ) => {
   const settings = getStyleManagerSettings(state);
-  const exists = settings.collections.some(
-    (item) => item.id === input.collectionId
+  const collections = settings.collections.filter(
+    (item) => item.id !== input.collectionId
   );
-  if (exists === false) {
+  if (collections.length === settings.collections.length) {
     return throwBuilderRuntimeError(
       "NOT_FOUND",
       `Collection "${input.collectionId}" not found`
     );
   }
-  const collections = settings.collections.filter(
-    (item) => item.id !== input.collectionId
+  return editStyleManager(
+    settings,
+    { collections },
+    { collectionId: input.collectionId }
   );
-  return createRuntimeMutation({
-    payload: [
-      createStyleManagerSettingsPatch(settings, { ...settings, collections }),
-    ],
-    result: { collectionId: input.collectionId },
-    invalidatesNamespaces: ["styleManager"],
-  });
 };
 
 // ---------------------------------------------------------------------------
@@ -634,6 +643,33 @@ export const variableGroupCreateInput = z.object({
   variables: styleManagerGroup.shape.properties.default([]),
 });
 
+// A declaration belongs to one group per source. Reassign it when creating or editing a group.
+const assignGroup = (
+  groups: StyleManagerGroup[],
+  group: StyleManagerGroup,
+  index = groups.length
+) => {
+  const normalized = group.name.toLowerCase();
+  const assigned = new Set(group.properties);
+  const next = groups.map((item) => {
+    if (item.styleSourceId !== group.styleSourceId) {
+      return item;
+    }
+    if (item.name.trim().toLowerCase() === normalized) {
+      return throwBuilderRuntimeError(
+        "CONFLICT",
+        `A variable group named "${group.name}" already exists in this style source`
+      );
+    }
+    return {
+      ...item,
+      properties: item.properties.filter((name) => !assigned.has(name)),
+    };
+  });
+  next.splice(Math.max(0, index), 0, group);
+  return next;
+};
+
 export const createVariableGroup = (
   state: Pick<BuilderState, "styleManager" | "styleSources">,
   input: z.infer<typeof variableGroupCreateInput>,
@@ -641,52 +677,22 @@ export const createVariableGroup = (
 ) => {
   assertValidStyleSourceTarget(state, input.styleSourceId);
   const settings = getStyleManagerSettings(state);
-  const name = input.name.trim();
-  const normalized = name.toLowerCase();
-  if (
-    settings.groups.some(
-      (group) =>
-        group.styleSourceId === input.styleSourceId &&
-        group.name.trim().toLowerCase() === normalized
-    )
-  ) {
-    return throwBuilderRuntimeError(
-      "CONFLICT",
-      `A variable group named "${name}" already exists in this style source`
-    );
-  }
-  const variables = dedupeStrings(input.variables);
-  const assignedSet = new Set(variables);
-  // Move listed variables out of any previous group in the same style source
-  const cleanedGroups = settings.groups.map((group) =>
-    group.styleSourceId === input.styleSourceId
-      ? {
-          ...group,
-          properties: group.properties.filter(
-            (v) => assignedSet.has(v) === false
-          ),
-        }
-      : group
-  );
   const group: StyleManagerGroup = {
     id: context.createId(),
     styleSourceId: input.styleSourceId,
-    name,
-    properties: variables,
+    name: input.name.trim(),
+    properties: dedupeStrings(input.variables),
   };
-  return createRuntimeMutation({
-    payload: [
-      createStyleManagerSettingsPatch(settings, {
-        ...settings,
-        groups: [...cleanedGroups, group],
-        emptyGroupSourceIds: settings.emptyGroupSourceIds?.filter(
-          (id) => id !== group.styleSourceId
-        ),
-      }),
-    ],
-    result: { groupId: group.id, group: toRuntimeGroup(group) },
-    invalidatesNamespaces: ["styleManager"],
-  });
+  return editStyleManager(
+    settings,
+    {
+      groups: assignGroup(settings.groups, group),
+      emptyGroupSourceIds: settings.emptyGroupSourceIds?.filter(
+        (id) => id !== group.styleSourceId
+      ),
+    },
+    { groupId: group.id, group: toRuntimeGroup(group) }
+  );
 };
 
 export const variableGroupUpdateInput = z.object({
@@ -713,64 +719,19 @@ export const updateVariableGroup = (
     );
   }
   const current = settings.groups[currentIndex];
-  const nextName = input.name?.trim() ?? current.name;
-  const normalized = nextName.toLowerCase();
-  if (
-    settings.groups.some(
-      (item, idx) =>
-        idx !== currentIndex &&
-        item.styleSourceId === current.styleSourceId &&
-        item.name.trim().toLowerCase() === normalized
-    )
-  ) {
-    return throwBuilderRuntimeError(
-      "CONFLICT",
-      `A variable group named "${nextName}" already exists in this style source`
-    );
-  }
-  let nextVariables =
-    input.variables !== undefined
-      ? dedupeStrings(input.variables)
-      : [...current.properties];
-  if (input.addVariables !== undefined && input.addVariables.length > 0) {
-    nextVariables = dedupeStrings([...nextVariables, ...input.addVariables]);
-  }
-  if (input.removeVariables !== undefined && input.removeVariables.length > 0) {
-    const removed = new Set(input.removeVariables);
-    nextVariables = nextVariables.filter((v) => removed.has(v) === false);
-  }
-  const assignedSet = new Set(nextVariables);
   const updatedGroup: StyleManagerGroup = {
     ...current,
-    name: nextName,
-    properties: nextVariables,
+    name: input.name?.trim() ?? current.name,
+    properties: editMembers(current.properties, input.variables, {
+      add: input.addVariables,
+      remove: input.removeVariables,
+    }),
   };
-  let nextGroups = settings.groups.map((group, idx) => {
-    if (idx === currentIndex) {
-      return updatedGroup;
-    }
-    if (group.styleSourceId === current.styleSourceId) {
-      return {
-        ...group,
-        properties: group.properties.filter(
-          (v) => assignedSet.has(v) === false
-        ),
-      };
-    }
-    return group;
-  });
-  if (input.index !== undefined) {
-    const clampedIndex = Math.min(
-      Math.max(0, input.index),
-      nextGroups.length - 1
-    );
-    const [moved] = nextGroups.splice(currentIndex, 1);
-    nextGroups = [
-      ...nextGroups.slice(0, clampedIndex),
-      moved,
-      ...nextGroups.slice(clampedIndex),
-    ];
-  }
+  const nextGroups = assignGroup(
+    settings.groups.filter((group) => group !== current),
+    updatedGroup,
+    input.index ?? currentIndex
+  );
   return createRuntimeMutation({
     payload: [
       createStyleManagerSettingsPatch(
@@ -804,24 +765,16 @@ export const deleteVariableGroup = (
     );
   }
   const groups = settings.groups.filter((item) => item.id !== input.groupId);
-  return createRuntimeMutation({
-    payload: [
-      createStyleManagerSettingsPatch(settings, {
-        ...settings,
-        groups,
-        ...(!groups.some(
-          (group) => group.styleSourceId === removed.styleSourceId
-        ) && {
-          emptyGroupSourceIds: [
-            ...(settings.emptyGroupSourceIds ?? []),
-            removed.styleSourceId,
-          ],
-        }),
-      }),
-    ],
-    result: { groupId: input.groupId },
-    invalidatesNamespaces: ["styleManager"],
-  });
+  const emptyGroupSourceIds = groups.some(
+    (group) => group.styleSourceId === removed.styleSourceId
+  )
+    ? settings.emptyGroupSourceIds
+    : [...(settings.emptyGroupSourceIds ?? []), removed.styleSourceId];
+  return editStyleManager(
+    settings,
+    { groups, emptyGroupSourceIds },
+    { groupId: removed.id }
+  );
 };
 
 // ---------------------------------------------------------------------------
@@ -834,14 +787,11 @@ export const styleModeCreateInput = z.object({
   index: z.number().int().min(0).optional(),
 });
 
-export const createStyleMode = (
-  state: Pick<BuilderState, "styleManager">,
-  input: z.infer<typeof styleModeCreateInput>,
-  context: BuilderRuntimeContext
+const validateMode = (
+  modes: StyleManagerMode[],
+  { name, value }: Pick<StyleManagerMode, "name" | "value">,
+  current?: StyleManagerMode
 ) => {
-  const settings = getStyleManagerSettings(state);
-  const name = input.name.trim();
-  const value = input.value.trim();
   const attribute = deriveModeAttributeName(name);
   if (attribute === undefined) {
     return throwBuilderRuntimeError(
@@ -855,8 +805,9 @@ export const createStyleMode = (
       `Mode value "${value}" is not a valid attribute selector value`
     );
   }
-  const duplicate = settings.modes.some(
+  const duplicate = modes.some(
     (mode) =>
+      mode !== current &&
       deriveModeAttributeName(mode.name) === attribute &&
       mode.value.trim().toLowerCase() === value.toLowerCase()
   );
@@ -866,25 +817,30 @@ export const createStyleMode = (
       `Mode "${attribute}=${value}" already exists`
     );
   }
+  return attribute;
+};
+
+export const createStyleMode = (
+  state: Pick<BuilderState, "styleManager">,
+  input: z.infer<typeof styleModeCreateInput>,
+  context: BuilderRuntimeContext
+) => {
+  const settings = getStyleManagerSettings(state);
+  const name = input.name.trim();
+  const value = input.value.trim();
+  const attribute = validateMode(settings.modes, { name, value });
   const mode: StyleManagerMode = {
     id: context.createId(),
     name,
     value,
   };
   const modes = [...settings.modes];
-  if (input.index !== undefined) {
-    const clamped = Math.min(Math.max(0, input.index), modes.length);
-    modes.splice(clamped, 0, mode);
-  } else {
-    modes.push(mode);
-  }
-  return createRuntimeMutation({
-    payload: [
-      createStyleManagerSettingsPatch(settings, { ...settings, modes }),
-    ],
-    result: { modeId: mode.id, mode, attribute },
-    invalidatesNamespaces: ["styleManager"],
-  });
+  modes.splice(Math.max(0, input.index ?? modes.length), 0, mode);
+  return editStyleManager(
+    settings,
+    { modes },
+    { modeId: mode.id, mode, attribute }
+  );
 };
 
 export const styleModeUpdateInput = z.object({
@@ -977,47 +933,14 @@ export const updateStyleMode = (
   const oldAttribute = deriveModeAttributeName(current.name);
   const nextName = input.name?.trim() ?? current.name;
   const nextValue = input.value?.trim() ?? current.value;
-  const nextAttribute = deriveModeAttributeName(nextName);
-  if (nextAttribute === undefined) {
-    return throwBuilderRuntimeError(
-      "BAD_REQUEST",
-      `Mode name "${nextName}" cannot derive a valid non-reserved data-* attribute`
-    );
-  }
-  if (isSafeModeAttributeValue(nextValue) === false) {
-    return throwBuilderRuntimeError(
-      "BAD_REQUEST",
-      `Mode value "${nextValue}" is not a valid attribute selector value`
-    );
-  }
-  const duplicate = settings.modes.some(
-    (mode, idx) =>
-      idx !== currentIndex &&
-      deriveModeAttributeName(mode.name) === nextAttribute &&
-      mode.value.trim().toLowerCase() === nextValue.toLowerCase()
-  );
-  if (duplicate) {
-    return throwBuilderRuntimeError(
-      "CONFLICT",
-      `Mode "${nextAttribute}=${nextValue}" already exists`
-    );
-  }
   const updatedMode: StyleManagerMode = {
     ...current,
     name: nextName,
     value: nextValue,
   };
-  let nextModes = [...settings.modes];
-  nextModes[currentIndex] = updatedMode;
-  if (input.index !== undefined) {
-    const clamped = Math.min(Math.max(0, input.index), nextModes.length - 1);
-    const [moved] = nextModes.splice(currentIndex, 1);
-    nextModes = [
-      ...nextModes.slice(0, clamped),
-      moved,
-      ...nextModes.slice(clamped),
-    ];
-  }
+  const nextAttribute = validateMode(settings.modes, updatedMode, current);
+  const nextModes = settings.modes.filter((mode) => mode !== current);
+  nextModes.splice(Math.max(0, input.index ?? currentIndex), 0, updatedMode);
   const occupied = new Set<string>();
   if (oldAttribute !== nextAttribute) {
     validateModeIdsAgainstSettings(settings.siteModeIds, nextModes);
@@ -1034,7 +957,6 @@ export const updateStyleMode = (
   }
 
   const propPatches: BuilderPatch[] = [];
-  let rewrittenPropCount = 0;
   let unrewrittenReferences: ReturnType<
     typeof collectUnrewrittenModeReferences
   > = [];
@@ -1063,7 +985,6 @@ export const updateStyleMode = (
             value: nextValue,
           },
         });
-        rewrittenPropCount += 1;
       }
     }
     unrewrittenReferences = collectUnrewrittenModeReferences({
@@ -1087,7 +1008,7 @@ export const updateStyleMode = (
       modeId: updatedMode.id,
       mode: updatedMode,
       attribute: nextAttribute,
-      rewrittenPropCount,
+      rewrittenPropCount: propPatches.length,
       unrewrittenReferences,
     },
     invalidatesNamespaces:
@@ -1170,21 +1091,9 @@ export const setSiteModes = (
   input: z.infer<typeof siteModesSetInput>
 ) => {
   const settings = getStyleManagerSettings(state);
-  const validated = validateModeIdsAgainstSettings(
-    input.modeIds,
-    settings.modes
-  );
-  const nextSiteModeIds = validated ?? [];
-  return createRuntimeMutation({
-    payload: [
-      createStyleManagerSettingsPatch(settings, {
-        ...settings,
-        siteModeIds: nextSiteModeIds,
-      }),
-    ],
-    result: { siteModeIds: nextSiteModeIds },
-    invalidatesNamespaces: ["styleManager"],
-  });
+  const siteModeIds =
+    validateModeIdsAgainstSettings(input.modeIds, settings.modes) ?? [];
+  return editStyleManager(settings, { siteModeIds }, { siteModeIds });
 };
 
 // ---------------------------------------------------------------------------

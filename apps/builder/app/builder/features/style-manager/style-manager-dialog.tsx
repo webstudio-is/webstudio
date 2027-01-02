@@ -246,17 +246,55 @@ const rowActions = (selecting: boolean) => ({
   },
 });
 
-const cancelBatchSelection = (
-  pane: HTMLElement | null,
-  setSelection: (selection: Set<string>) => void
-) => {
-  pane
-    ?.querySelector<HTMLButtonElement>(
-      '[role="listitem"] > [role="checkbox"][aria-checked="true"]'
-    )
-    ?.focus();
-  setSelection(new Set());
-};
+const SelectAll = ({
+  ids,
+  selected,
+  onChange,
+  label = STYLE_MANAGER_COPY.bulk.selectAll,
+  checkboxRef,
+}: {
+  ids: string[];
+  selected: Set<string>;
+  onChange: (selection: Set<string>) => void;
+  label?: string;
+  checkboxRef?: React.Ref<HTMLButtonElement>;
+}) => (
+  <Flex as="label" align="center" gap="1" css={{ cursor: "pointer" }}>
+    <Checkbox
+      ref={checkboxRef}
+      aria-label={label}
+      checked={getSelectionState(ids, selected)}
+      onCheckedChange={(checked) =>
+        onChange(new Set(checked === true ? ids : []))
+      }
+    />
+    <Text color="subtle">
+      {STYLE_MANAGER_COPY.bulk.selectedCount(selected.size)}
+    </Text>
+  </Flex>
+);
+
+const CancelSelection = ({
+  pane,
+  onChange,
+}: {
+  pane: React.RefObject<HTMLElement | null>;
+  onChange: (selection: Set<string>) => void;
+}) => (
+  <Button
+    color="ghost"
+    onClick={() => {
+      pane.current
+        ?.querySelector<HTMLButtonElement>(
+          '[role="listitem"] > [role="checkbox"][aria-checked="true"]'
+        )
+        ?.focus();
+      onChange(new Set());
+    }}
+  >
+    {STYLE_MANAGER_COPY.actions.cancel}
+  </Button>
+);
 
 const ClearStylesItem = ({ sourceIds }: { sourceIds: string[] }) => (
   <DropdownMenuItem
@@ -2615,31 +2653,13 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                   {/* Token bulk selection bar */}
                   {selectedTokenIds.size > 0 && (
                     <Flex align="center" wrap="wrap" gap="1">
-                      <Flex
-                        as="label"
-                        align="center"
-                        gap="1"
-                        css={{ cursor: "pointer" }}
-                      >
-                        <Checkbox
-                          ref={bulkSelectionBox}
-                          aria-label={`${STYLE_MANAGER_COPY.bulk.selectAll} tokens`}
-                          checked={getSelectionState(
-                            visibleTokenIds,
-                            selectedTokenIds
-                          )}
-                          onCheckedChange={(checked) => {
-                            setSelectedTokenIds(
-                              new Set(checked === true ? visibleTokenIds : [])
-                            );
-                          }}
-                        />
-                        <Text color="subtle">
-                          {STYLE_MANAGER_COPY.bulk.selectedCount(
-                            selectedTokenIds.size
-                          )}
-                        </Text>
-                      </Flex>
+                      <SelectAll
+                        ids={visibleTokenIds}
+                        selected={selectedTokenIds}
+                        onChange={setSelectedTokenIds}
+                        checkboxRef={bulkSelectionBox}
+                        label={`${STYLE_MANAGER_COPY.bulk.selectAll} tokens`}
+                      />
                       {[true, false].map((locked) => {
                         if (
                           !selectedTokens.some(
@@ -2716,17 +2736,10 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                       >
                         <TrashIcon />
                       </IconButton>
-                      <Button
-                        color="ghost"
-                        onClick={() =>
-                          cancelBatchSelection(
-                            tokenPane.current,
-                            setSelectedTokenIds
-                          )
-                        }
-                      >
-                        {STYLE_MANAGER_COPY.actions.cancel}
-                      </Button>
+                      <CancelSelection
+                        pane={tokenPane}
+                        onChange={setSelectedTokenIds}
+                      />
                     </Flex>
                   )}
                 </PanelContent>
@@ -2948,30 +2961,11 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                   {/* Bulk declaration selection bar */}
                   {selectedDeclarations.size > 0 && (
                     <Flex align="center" justify="between" gap="2" wrap="wrap">
-                      <Flex
-                        as="label"
-                        align="center"
-                        gap="1"
-                        css={{ cursor: "pointer" }}
-                      >
-                        <Checkbox
-                          aria-label={STYLE_MANAGER_COPY.bulk.selectAll}
-                          checked={getSelectionState(
-                            declarationIds,
-                            selectedDeclarations
-                          )}
-                          onCheckedChange={(checked) => {
-                            setSelectedDeclarations(
-                              new Set(checked === true ? declarationIds : [])
-                            );
-                          }}
-                        />
-                        <Text color="subtle">
-                          {STYLE_MANAGER_COPY.bulk.selectedCount(
-                            selectedDeclarations.size
-                          )}
-                        </Text>
-                      </Flex>
+                      <SelectAll
+                        ids={declarationIds}
+                        selected={selectedDeclarations}
+                        onChange={setSelectedDeclarations}
+                      />
                       <Flex gap="1" align="center" wrap="wrap">
                         <Button
                           color="ghost"
@@ -3036,17 +3030,10 @@ const OpenStyleManagerDialog = ({ styleSections }: StyleManagerProps) => {
                         >
                           {STYLE_MANAGER_COPY.actions.reset}
                         </Button>
-                        <Button
-                          color="ghost"
-                          onClick={() =>
-                            cancelBatchSelection(
-                              declarationPane.current,
-                              setSelectedDeclarations
-                            )
-                          }
-                        >
-                          {STYLE_MANAGER_COPY.actions.cancel}
-                        </Button>
+                        <CancelSelection
+                          pane={declarationPane}
+                          onChange={setSelectedDeclarations}
+                        />
                       </Flex>
                     </Flex>
                   )}

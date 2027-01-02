@@ -281,6 +281,24 @@ describe("styleManager runtime operations and MCP parity", () => {
       groups.find((g) => g.id === grp2.result.groupId)?.properties
     ).toEqual(["--fg", "background-color"]);
 
+    state = applyMutation(
+      state,
+      await executeBuilderRuntimeOperation({
+        id: "styleManager.updateVariableGroup",
+        state,
+        input: {
+          groupId: grp2.result.groupId,
+          addVariables: ["--bg", "--fg"],
+          removeVariables: ["--fg"],
+          index: 0,
+        },
+        context,
+      })
+    ).state;
+    expect(state.styleManager?.groups.map((group) => group.properties)).toEqual(
+      [["background-color", "--bg"], []]
+    );
+
     // Deleting group leaves variables ungrouped without deleting style declarations
     const removed = applyMutation(
       state,
